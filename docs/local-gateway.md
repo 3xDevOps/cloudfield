@@ -236,7 +236,8 @@ carry up to 64 MiB, and `workspace.import`, whose first fetch of a large reposit
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
-seconds.
+seconds. `agent.login.cancel` waits up to 6 minutes for the sign-in to end,
+so it gets those plus 60 seconds.
 Only that call's channel closes: a slow server
 handler is not a dead connection, so the connection, its streams and its
 other calls stay up. The keepalive below drops a dead one. A `run.launch`
@@ -1479,7 +1480,15 @@ whose launch failed before creating a session launches again; so does one
 after the server stopped in the instant between creating the session and
 recording it. When recording the session fails, the launch answers the store
 error naming the session it started: a retry with that key would launch
-again, so look the session up instead.
+again, so look the session up instead. A [member merge](teams.md#link-or-merge-sign-ins)
+gives the survivor the absorbed member's keys: the survivor's retry with
+the same params replays the absorbed member's session, and other params
+are `-32003`. Under a key both members used, the survivor's own launch
+keeps it. A launch still between reserving its key and recording its
+session when the merge lands fails: it is refused because the member was
+merged, or it answers the recording error above. Either way the
+reservation moves with no session, and the survivor's retry launches
+again.
 
 `run.pr.status` and `run.pr.feedback` default an omitted `expected` to the
 checkout's branch and head, and an omitted `target` to the pull request the
@@ -1524,13 +1533,13 @@ The dashboard also calls these methods through the same route:
 | `run.patch` | `RunPatchParams` (`{"run_id":"...","from":"...","to":"...","repo":"..."}`; `from` and `to` optional, `to` only with `from`; `repo` is a workspace ID from the session's `repos`, empty for the primary repo) | `RunPatchResult` - the same JSON shape the patch `GET` answers |
 | `coord.messages.list` | `{"workspace_id":"...","run_id":"...","correlation_id":"...","before":"...","limit":50}` (only `workspace_id` required; `run_id` matches either side) | `{"messages":[{"id":"...","workspace_id":"...","from_run_id":"...","to_run_id":"...","kind":"message"\|"question"\|"reply"\|"report","correlation_id":"...","body":"...","created_at":"...","delivered_at":"...","acked_at":"...","outcome":"...","summary":"...","next_action":"..."}],"next_before":"..."}` newest first; report fields only on `report` rows. See [coordination.md](coordination.md#seeing-agent-messages) |
 | `server.disk` | none | `ServerDiskResult` - the same JSON shape the disk `GET` answers |
-| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
+| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`: what a launch leaves free, `save_band_bytes` of it for saving session VM memory, `booked_bytes`: what is booked by the server's writes under way, each at its full size until it ends, which a launch needs free as well) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
 | `host.list` | none | `{"hosts":[Host]}`; any member. Every [host](security.md#hosts) not removed, oldest first: `id`, `name`, `fingerprint` (SHA256 of its key), `mode` (`joined`, `named`, `on` or `off`), `session_cap`, `release` and `protocol` from its last hello, `link` (`connected`, `unreachable` or `never`; the server holds it in memory) with `link_since`, `round_trip_ms`, `needs_update`, `second_connection_at`, `refusal` and `refusal_at` (why the server last refused a connection made with its key, until the next accepted one), `report` (memory, disk, CPU and VM counts under the names of `MachineReport` in `internal/hostproto/hostpb/host.proto`; absent when older than the grace period) with `report_at`, `joined_at`, and `home_allowed`, whether the caller lets it serve their home. A super admin also gets `workspaces`, the ids of the workspaces it is allowed; for anyone else `report.vm_host_error` is a fixed sentence. A server with no host answers `{"hosts":[]}` |
 | `host.set` | `{"host_id":"...","name":"...","mode":"named"\|"on"\|"off","session_cap":n}`, each but `host_id` optional; super admin only | the `Host`, as `host.list` shows it. A mode never goes back to `joined` |
 | `host.remove` | `{"host_id":"..."}`; super admin only | `{}`. The host's key is refused from then on and its connections are closed |
 | `host.workspace.set` | `{"host_id":"...","workspace_id":"...","allowed":bool}`, all required; super admin only | the `Host` |
 | `host.member.set` | `{"host_id":"...","allowed":bool}`, both required; any member, for their own home | the `Host` |
-| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available` ([install.md](install.md#automatic-updates)); `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` when an `available` update tries again after a starting session undid an attempt, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
+| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available` ([install.md](install.md#automatic-updates)); `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` the earliest the server tries again after it took an attempt back, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
 | `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything ([install.md](install.md#release-channel)) |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
@@ -1588,7 +1597,7 @@ The dashboard also calls these methods through the same route:
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |
 | `workspace.origin` | `WorkspaceOriginParams` (`{"workspace_id":"...","origin":"https://github.com/acme/app.git"}`; `origin` empty clears it) | `WorkspaceOriginResult` - the workspace with its new `origin`, the upstream every new session checkout's `origin` remote points at |
 | `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value` |
-| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). Admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
+| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
 | `workspace.mirror.status` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | Read-only for admitted members. `WorkspaceMirrorResult` reports whether mirroring is enabled, source, branch, status, observed and accepted commits, check times, public key, and safe warning/error fields; no private key or server path |
 | `workspace.mirror.configure` | `WorkspaceMirrorConfigureParams` (`{"workspace_id":"...","source_url":"https://github.com/acme/app.git","branch":"main","auth":"public"\|"deploy-key"\|"github","known_hosts":"...","github_account_id":42}`; last two fields optional and mode-specific) | `WorkspaceMirrorResult`; deploy-key configuration includes only the public key and safe installation warning; GitHub mode binds the authenticated admin and verified numeric account |
 | `workspace.mirror.refresh` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `WorkspaceMirrorResult` after fetching the configured source branch |
@@ -1662,19 +1671,42 @@ caller already keeps for the same `workspace_id`, or for none, fails with
 `-32003` `already remembered as preference <id>`. None of these writes
 anything.
 
-### Export method
+### Export and import methods
 
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
-in memory and returns it. Any member may call it for their own data; a
-connector is refused (`-32001`). Every call is audited with the file's
-SHA-256 as the target.
+in memory and returns it; `member.import` adds a file's preferences and
+notes as the caller's own. Any member may call them for their own data; a
+connector is refused (`-32001`). Every call the server dispatches to the
+method is audited; for an import whose `content_base64` decodes, the
+target is the file's SHA-256, also when the import refused it. A call
+refused before dispatch is not audited: the version gate (`-32005`), a
+member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added item carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
-An unknown section, or a file over 4 MiB, fails with `-32602`; the second
-names the largest section to leave out with `--only`.
+An unknown section, or a file over 4 MiB, fails with `-32602`; on export
+the message names the largest section to leave out with `--only`. Import
+also fails with `-32602`, writing nothing, for a file that is not format
+`cloudfield-export` version 1, is not valid UTF-8, holds more items than
+an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
+section it reads, a key that section does not have, a key twice, or a key
+not in lowercase as `cloudfield export` writes it; its message never
+quotes the file. The size, UTF-8 and surrogate checks cover the whole
+file; the item count and key checks cover only the sections it reads. A
+`leave_out` entry that is empty,
+repeated, also a key of `workspaces`, or not the workspace of any item in
+the sections imported fails with `-32602`, naming the entry by position.
+The plan covers the `leave_out` list, so a write sending another list
+fails with `-32003`. A write without a `plan` fails with
+`-32602`, and one whose `plan` differs from what the server would now do
+fails with `-32003`, writing nothing; past that check each item is written
+on its own and reported with its outcome. The gateway admits a
+`member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
+and counts it against the two import slots `config.import` uses, with the
+same body and response time limits (see the HTTP proxy limits below).
 
 ### Session branch and pull request methods
 
@@ -1992,11 +2024,30 @@ The generic HTTP proxy caps ordinary `/api/v1` JSON bodies at 1 MiB,
 and `config.import`, `home.upload`, `files.upload` and `terminal.file` at 96 MiB. The 64 MiB file and
 per-request import limits remain authoritative after JSON decoding. The SSH control-channel line cap is
 96 MiB, allowing base64 import requests without unbounded framing.
-The HTTP gateway admits at most two imports at once, before reading their
+The HTTP gateway admits at most two imports (`config.import` and
+`member.import` together) at once, before reading their
 bodies, and retains admission through backend processing and the response.
-Excess requests receive HTTP 503 (`configuration import capacity is busy;
-retry later`) without being read. An import body must make progress within
-30 seconds and finish within 15 minutes; expired reads return HTTP 408.
+Excess requests receive HTTP 503 without being read: `configuration import
+capacity is busy; retry later` for `config.import`, `member import capacity
+is busy; retry later` for `member.import`. A refusal here reaches no server
+and is not audited. An import body must make progress within 30 seconds and
+finish within 15 minutes; expired reads return HTTP 408. While a
+connection carries an admitted import, each write the server makes to its
+socket must complete within 30 seconds: the reply, a result or an error (a
+failed body read included), the `100 Continue`, a TLS key update
+acknowledgement, and over HTTP/2 the frames of the connection's other
+requests, including a write already pending when the import is admitted. A
+write past that fails and the connection closes, over HTTP/2 with its
+other requests. The reply is written in 16 KiB pieces, about one
+TLS record each, so on every protocol a reader must take about 16 KiB every
+30 seconds; a reply that fits in the socket buffers frees the slot as soon
+as it is buffered. Over HTTP/2 each piece must be written within 30
+seconds, waiting for the client's flow-control credit included, or its
+stream is reset. No reply piece starts after 15 minutes; a reply cut there
+ends short of its `Content-Length`. The body and the reply each have their
+own 15 minutes and neither limits the server's processing of the import,
+so an import has no end-to-end time limit. With no import in flight, the
+connection's writes have no deadline.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
 and one per member, retained through the response. Small control requests
@@ -2177,6 +2228,9 @@ Optional `used_bytes`, `total_bytes`, `free_bytes` and `shared_filesystem`
 require a verified local daemon whose measured storage roots share a
 filesystem. Classic layer directories and containerd content/snapshotter
 roots are checked separately; different filesystems have no single aggregate.
+Until Docker's first pull creates containerd's
+`io.containerd.content.v1.content` directory, the directory that will hold it
+is measured instead.
 Filesystem used totals must not be added together. An omitted measurement is
 unknown, not zero.
 `docker.error` retains diagnostic causes with private paths and credentials
@@ -2548,8 +2602,9 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cloudfield link --repo`: a single workspace resolves implicitly; none or several
-  answers `-32002` (invalid state). Use `--workspace <name-or-id>` from the CLI.
+  `cloudfield link <server-address-or-id> --repo <path>`: a single workspace
+  resolves implicitly; none or several answers `-32002` (invalid state). Use
+  `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
   The UI checks `link.status` before mutations; the gateway verifies that the

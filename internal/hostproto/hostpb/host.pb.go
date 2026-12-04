@@ -323,9 +323,12 @@ type MachineReport struct {
 	// What the host holds, so that the primary sends only what is missing:
 	// "image:<config digest>", "program:sha256:<disk sum>" or
 	// "pack:<base commit id>".
-	Staged        []string `protobuf:"bytes,17,rep,name=staged,proto3" json:"staged,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Staged []string `protobuf:"bytes,17,rep,name=staged,proto3" json:"staged,omitempty"`
+	// Set while the freeze of the host's session VMs is not confirmed:
+	// "since <RFC3339>: <error>".
+	FenceUnconfirmed string `protobuf:"bytes,18,opt,name=fence_unconfirmed,json=fenceUnconfirmed,proto3" json:"fence_unconfirmed,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *MachineReport) Reset() {
@@ -475,6 +478,13 @@ func (x *MachineReport) GetStaged() []string {
 		return x.Staged
 	}
 	return nil
+}
+
+func (x *MachineReport) GetFenceUnconfirmed() string {
+	if x != nil {
+		return x.FenceUnconfirmed
+	}
+	return ""
 }
 
 type ReportReply struct {
@@ -1929,7 +1939,7 @@ const file_host_proto_rawDesc = "" +
 	"\x0flast_rtt_micros\x18\x02 \x01(\x03R\rlastRttMicros\"6\n" +
 	"\x0eHeartbeatReply\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x12\n" +
-	"\x04mode\x18\x02 \x01(\tR\x04mode\"\xcc\x04\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\"\xf9\x04\n" +
 	"\rMachineReport\x12&\n" +
 	"\x0fmem_total_bytes\x18\x01 \x01(\x04R\rmemTotalBytes\x12.\n" +
 	"\x13mem_available_bytes\x18\x02 \x01(\x04R\x11memAvailableBytes\x12&\n" +
@@ -1951,7 +1961,8 @@ const file_host_proto_rawDesc = "" +
 	"\tvms_saved\x18\x0e \x01(\x05R\bvmsSaved\x12\x10\n" +
 	"\x03kvm\x18\x0f \x01(\bR\x03kvm\x12\"\n" +
 	"\rvm_host_error\x18\x10 \x01(\tR\vvmHostError\x12\x16\n" +
-	"\x06staged\x18\x11 \x03(\tR\x06staged\"\r\n" +
+	"\x06staged\x18\x11 \x03(\tR\x06staged\x12+\n" +
+	"\x11fence_unconfirmed\x18\x12 \x01(\tR\x10fenceUnconfirmed\"\r\n" +
 	"\vReportReply\"t\n" +
 	"\rDeniedRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +

@@ -43,3 +43,24 @@ func TestLegacy(t *testing.T) {
 		t.Fatalf("Legacy = %q, want old: an image older than v0.8.7 reads only the AETHER_ name", got)
 	}
 }
+
+func TestSetName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"neither", map[string]string{}, "CLOUDFIELD_X"},
+		{"old only", map[string]string{"AETHER_X": "1"}, "AETHER_X"},
+		{"new only", map[string]string{"CLOUDFIELD_X": "1"}, "CLOUDFIELD_X"},
+		{"both", map[string]string{"AETHER_X": "1", "CLOUDFIELD_X": "1"}, "CLOUDFIELD_X"},
+		{"empty new, old set", map[string]string{"AETHER_X": "1", "CLOUDFIELD_X": ""}, "AETHER_X"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(name string) string { return tc.env[name] }
+			if got := SetName(getenv, "AETHER_X"); got != tc.want {
+				t.Fatalf("SetName = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

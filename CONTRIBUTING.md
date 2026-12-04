@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -242,8 +242,12 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
+
+A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
+`aether update` if `cloudfield` is not found; an older or unversioned one
+is told `aether update` alone.
 
 A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
@@ -270,9 +274,18 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-No nightly or main-branch release is published: the installer, `cloudfield
-update` and `cloudfield-server update` install only published releases, by
-default the newest that is not a prerelease. Build `main` yourself:
+A nightly release is a `main` commit with green push CI, normally the newest
+one when its run started ([Nightlies](#nightlies)), published and signed
+like any release. A server on the `nightly` channel installs it, and the
+CLI and desktop app follow their default linked server
+([docs/install.md](docs/install.md#release-channel)):
+
+```sh
+sudo cloudfield-server update --channel nightly --yes
+sudo cloudfield-server update
+```
+
+For a `main` commit that is not in a nightly yet, build it yourself:
 
 ```sh
 git fetch --tags origin
@@ -419,10 +432,17 @@ Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
 pinned by digest, so it needs Docker and no Android SDK:
 
 ```sh
-make android         # JUnit tests, then dist/aether-android-unsigned.apk and .aab
+make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
+                     # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
 make android-debug   # dist/aether-android-debug.apk, without the tests
 adb install -r dist/aether-android-debug.apk
 ```
+
+One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
+release workflow changes.
 
 `make android` first builds the dashboard and the CLI into
 `android/app/src/main/jniLibs/<abi>/libaether.so`. A debug or unsigned APK
@@ -433,8 +453,10 @@ the Play listing in `android/listing/` and [docs/privacy.md](docs/privacy.md).
 <details>
 <summary>Signing, version codes and pinned dependencies</summary>
 
-With signing variables set, `make android` writes `dist/aether-android.apk`
-and `.aab` and fails unless both carry the keystore's certificate. Keep the
+With signing variables set, `make android` writes `dist/cloudfield-android.apk`,
+`dist/aether-android.apk` and `dist/aether-android.aab` and fails unless each
+APK and the bundle carry the keystore's certificate, and unless each APK has
+the package id above. Keep the
 keystore outside the checkout:
 
 ```sh
@@ -631,8 +653,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until 4
-hours after the last nightly unless an admin ran
+minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
+the newest `main` commit with green push CI, waits until
+50 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -640,18 +663,40 @@ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 with `AETHER_NIGHTLY_SIGNING_KEY` and moves `nightly.json`; `promote-edge.yml`
 then moves `aether-edge:nightly`. A run that finds a nightly tag its failed
 predecessor left without a release builds that tag again, but not
-before 4 hours have passed since the later of the tag and the newest failed
+before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
+
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so a
+nightly starts about once an hour while new green commits arrive, never
+much closer than an hour after the last. GitHub delays and drops
+scheduled runs under load; the start on a passed push CI does not depend
+on the schedule, so a merge still starts a plan, which builds once the
+50-minute wait has passed or leaves the commit to the next start. A
+`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
+job skips every run but a passed `push` run of `CI` on this repository's
+`main`: never a pull request, a fork or the merge queue.
+
+A run, "build now" included, builds nothing while a `promote.yml` run has
+not ended (`reason=a Promote run holds the channels group until it ends:
+<run URL>`): a Promote holds the `channels` group through its approvals,
+and a nightly queued behind it would hold the `nightly` group, stopping
+every later nightly until the Promote is decided. Once it has ended, runs
+plan as usual.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
 anything is built or tagged.
 
 With `NIGHTLY_PRUNE_ENABLED` also `true`, it deletes once a day (04:07 UTC) the release
-and images, never the git tag, of each nightly older than 14 days, except
-the newest, every nightly above `stable.json`'s build, and a nightly whose
-image a channel tag (`nightly`, `beta`, `stable` or `latest`) still carries,
-which keeps its release and images. It prunes nothing while `nightly.json` or
+and images, never the git tag, of each nightly older than 3 days
+(`keep_hours` in `scripts/nightly-prune.sh`), except the newest, every
+nightly above `stable.json`'s build, every nightly a published beta or
+stable was promoted from (the same build and commit in its signed
+manifest), and a nightly whose image a channel tag (`nightly`, `beta`,
+`stable` or `latest`) still carries, which keeps its release and images. A
+beta or stable whose manifest cannot be read and verified keeps every
+nightly published before it. It prunes nothing while `nightly.json` or
 `stable.json` cannot be read and verified. This lists what it would
 delete, and deletes nothing (`gh` needs the `read:packages` scope):
 
