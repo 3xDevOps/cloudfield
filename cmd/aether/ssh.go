@@ -108,7 +108,7 @@ func sshStdio(host string) error {
 		return fmt.Errorf("ssh into %s: %w", run, err)
 	}
 	defer func() { _ = stream.Close() }()
-	if err = cli.TrustRunHostKey(hostKey); err != nil {
+	if err = cli.TrustRunHostKey(hostKey, os.Stderr); err != nil {
 		return err
 	}
 	return copyRawStreams(stream, os.Stdin, os.Stdout, 0)

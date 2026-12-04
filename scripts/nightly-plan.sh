@@ -1,7 +1,7 @@
 #!/bin/sh
 # Decides what nightly.yml builds. Run in a full clone of main whose HEAD
-# is the main commit the run started from. EVENT is schedule or
-# workflow_dispatch; RUN_ID is this run's id. It reads the tags, the
+# is the main commit the run started from. EVENT is schedule, workflow_run
+# (a passed push CI on main) or workflow_dispatch; RUN_ID is this run's id. It reads the tags, the
 # releases and the channels release's pointers, has nightly-plan
 # ($NIGHTLY_PLAN, built from main) verify them, and walks main back from
 # HEAD to the newest commit whose push CI passes release-ci-check.sh. Prints
@@ -17,12 +17,13 @@ script_dir=$(dirname -- "$0")
 # How far back from main's head a green commit is looked for, how long a
 # scheduled run waits after the newest nightly was published, and how long
 # after the last try it retries a failed one. Runs start every 30 minutes
-# and a build publishes about 10 minutes after its run starts, so a
-# 30-minute wait starts a nightly about every hour. A failed run's try is
-# counted from that run's start, so a 30-minute retry wait would retry at
-# every run; an hour keeps retries to about one an hour.
+# and on every passed push CI on main, and a build publishes about 10
+# minutes after its run starts, so a 50-minute wait keeps two nightlies at
+# least about an hour apart. A failed run's try is counted from that run's
+# start, so a 30-minute retry wait would retry at every run; an hour keeps
+# retries to about one an hour.
 walk="${NIGHTLY_WALK:-30}"
-wait_seconds=1800
+wait_seconds=3000
 retry_seconds=3600
 
 fail() {
@@ -36,7 +37,17 @@ skip() {
 	exit 0
 }
 
-case $event in schedule | workflow_dispatch) ;; *) fail "event $event is not schedule or workflow_dispatch" ;; esac
+case $event in schedule | workflow_run | workflow_dispatch) ;; *) fail "event $event is not schedule, workflow_run or workflow_dispatch" ;; esac
+
+# A Promote holds the channels group from its start until it publishes,
+# through its approvals, and the build below joins that group while this
+# run holds the nightly group. Queuing behind a Promote that waits for a
+# person would stop every nightly until it is decided, so this run builds
+# nothing, before it reads the pointers a Promote may be replacing, and
+# later runs plan as usual once the Promote has ended.
+promote=$(gh api "repos/$repo/actions/workflows/promote.yml/runs?per_page=100" \
+	--jq '[.workflow_runs[] | select(.status != "completed")][0] | .html_url // empty')
+[ -z "$promote" ] || skip "a Promote run holds the channels group until it ends: $promote"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -61,12 +72,12 @@ value() {
 	sed -n "s/^$1=//p" "$tmp/state"
 }
 
-# A scheduled run waits $2 seconds after $1 (a time), unless an admin
-# dispatched a run since. GitHub keeps one pending run per group and
-# cancels the older one, so a build now waiting behind a running build can
-# be replaced by this scheduled run.
+# A run that build now did not start waits $2 seconds after $1 (a time),
+# unless an admin dispatched a run since. GitHub keeps one pending run per
+# group and cancels the older one, so a build now waiting behind a running
+# build can be replaced by this run.
 waited() {
-	[ "$event" = schedule ] && [ -n "$1" ] || return 0
+	[ "$event" != workflow_dispatch ] && [ -n "$1" ] || return 0
 	since=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ)
 	age=$(($(date +%s) - $(date -d "$since" +%s)))
 	[ "$age" -lt "$2" ] || return 0
@@ -116,7 +127,7 @@ done
 [ -n "$commit" ] || skip "none of main's last $walk commits has green push CI"
 
 published=$(value newest-published-at)
-waited "$published" "$wait_seconds" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 30 minutes after the last was published"
+waited "$published" "$wait_seconds" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 50 minutes after the last was published"
 
 echo "run=true"
 echo "reason=building $commit"

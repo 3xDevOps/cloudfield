@@ -40,6 +40,7 @@ func TestStatusPrintsTheMachineTheRefusalsAndTheThreeAnswers(t *testing.T) {
 		"which refuses launches: 12.5%, limit 10%",
 		"which saves session VMs once it lasts 30s: not measured (the kernel reports no memory pressure)",
 		"disk     Cloudfield data filesystem: 4.0 GiB free of 100.0 GiB; the server keeps 5.0 GiB, and a launch needs at least 1.0 GiB above that",
+		"(more by what the running server's writes under way, such as a save of VM memory, have booked; this command sees neither that nor the filesystems of the server's container or VM runtime",
 		"VMs      3 awake, 1 frozen by the memory brake, 2 asleep in memory, 4 asleep on disk, 5 asleep with nothing kept; 6 of closed sessions still in memory",
 		"counted by the server 40s ago, at 2026-11-27T23:00:00Z",
 		"last refused launch: 2026-11-27T22:10:03Z, session run-new\n  scheduler: insufficient host memory headroom: 1 available bytes",
