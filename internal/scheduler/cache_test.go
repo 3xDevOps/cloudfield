@@ -728,18 +728,25 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	}
 }
 
-// Another server on the same Docker daemon may run any browser tag, and
-// this server does not record the ones it used.
-func TestSweepKeepsBrowserImagesInDocker(t *testing.T) {
+// Another server on the same Docker daemon may run any browser tag; only
+// the ones Docker created a companion from for this server are its to remove.
+func TestSweepRemovesOnlyRecordedBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	repo := "registry.example/aether-browser"
-	current, old := repo+":v0.2.0", repo+":v0.1.0"
+	current, recorded, other := repo+":v0.3.0", repo+":v0.2.0", repo+":v0.1.0"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "registry.example/aether-standard:v2", "registry.example/aether-standard:v2"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
-	e.rt.images = map[string]string{current: "image", old: "image"}
-	writeImageRecord(t, e, old)
+	e.rt.images = map[string]string{current: "image", recorded: "image", other: "image"}
+	writeImageRecord(t, e, recorded)
 	e.sched.sweepCaches(t.Context(), false)
-	if !e.rt.hasImage(current) || !e.rt.hasImage(old) {
-		t.Fatalf("sweep removed a browser image from Docker: %v", e.rt.images)
+	if e.rt.hasImage(recorded) {
+		t.Fatal("sweep kept an unused browser tag this server recorded")
+	}
+	if !e.rt.hasImage(current) || !e.rt.hasImage(other) {
+		t.Fatalf("sweep removed the current or an unrecorded browser tag: %v", e.rt.images)
+	}
+	if got := readImageRecord(t, e); got != "registry.example/aether-standard:v2\n" {
+		t.Fatalf("record = %q, want the removed browser tag dropped", got)
 	}
 }
 

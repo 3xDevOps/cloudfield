@@ -197,12 +197,22 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		k.mu.Unlock()
 		return handler(ctx, req)
 	}
+	lock, _ := req.(*guestpb.HomeLockRequest)
+	wait := method == "Lock" && lock.GetWait()
 	r, run := k.admit(op, k.sum(method, req), sameTwice(req))
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
 		// the host's disk through the monitor's log.
 		return nil, status.Errorf(codes.DataLoss, "%s %s attempt %d: its result is lost, so it is not run again", method, op.id, op.attempt)
+	case !run && wait:
+		// A repeat does not hold a stream for the rest of the slice.
+		select {
+		case <-r.done:
+			return r.reply, r.err
+		default:
+			return &guestpb.HomeErrnoReply{Errno: int32(unix.EINPROGRESS)}, nil
+		}
 	case !run:
 		select {
 		case <-r.done:
@@ -210,6 +220,13 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		case <-ctx.Done():
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
+	}
+	if wait {
+		ctx = context.WithValue(ctx, supersededKey{}, func() bool {
+			k.mu.Lock()
+			defer k.mu.Unlock()
+			return op.conn < k.lockTable.conn
+		})
 	}
 	reply, err := handler(ctx, req)
 	r.reply, r.err = reply, err
@@ -236,6 +253,15 @@ func bootKey(boot string) [8]byte {
 	var b [8]byte
 	_, _ = hex.Decode(b[:], []byte(boot))
 	return b
+}
+
+type supersededKey struct{}
+
+// superseded reports whether the guest has called on a newer connection than
+// ctx's call came on: it has repeated or ended that call.
+func superseded(ctx context.Context) bool {
+	f, _ := ctx.Value(supersededKey{}).(func() bool)
+	return f != nil && f()
 }
 
 // admit returns the result to answer op from and whether op runs to fill

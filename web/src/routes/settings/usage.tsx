@@ -10,6 +10,7 @@ import { useClock } from '@/lib/clock'
 import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const METHOD_NOT_FOUND = -32601
 
@@ -119,6 +120,7 @@ export function UsageMeters({ label, windows, now, days }: { label: string; wind
 }
 
 function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; provider: UsageProvider | undefined; now: number; own: boolean }) {
+  const canSignIn = useCanSignIn()
   const label = providerLabels[name]
   const status = provider?.status ?? 'unavailable'
   const windows = currentWindows(provider, now)
@@ -129,9 +131,8 @@ function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; pr
   return (
     <SettingRow
       label={label}
-      help={status === 'unauthenticated' && own
-        ? <>{help} <Button variant="link" size="sm" onClick={() => useStore.getState().navigate('agents')}>Sign in on Agents</Button></>
-        : help}
+      help={help}
+      control={status === 'unauthenticated' && own && canSignIn && <Button variant="secondary" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button>}
     >
       {windows.length > 0 ? (
         <UsageMeters label={label} windows={windows} now={now} />
@@ -219,6 +220,13 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
     setFailure(null)
     void request(false)
   }, [connection, request, selectedID])
+
+  const signingIn = useSignInDialog((s) => s.target !== null)
+  const wasSigningIn = useRef(signingIn)
+  useEffect(() => {
+    if (wasSigningIn.current && !signingIn) void request(true)
+    wasSigningIn.current = signingIn
+  }, [signingIn, request])
 
   const byName = useMemo(() => new Map((providers?.list ?? []).map((provider) => [provider.provider, provider])), [providers])
   if (!selfID) return null

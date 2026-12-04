@@ -2108,7 +2108,7 @@ hashes - is ever written, and the scratch files are deleted once the patch is
 rendered.
 
 Every server read of a checkout - stats, patch, snapshot, evidence, and the
-staging behind an `aether:` or `wip:` commit - uses the server's own Git
+staging behind a `cloudfield:` or `wip:` commit - uses the server's own Git
 configuration and the `.gitattributes` of the fork point, never the copies in
 the worktree. A file the fork point declares `eol=crlf` is therefore compared
 after the same line-ending conversion that checked it out. A linked worktree

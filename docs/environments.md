@@ -489,6 +489,30 @@ What changes:
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
+- A session's VM starts, and wakes from disk, ahead of the other VMs for
+  the server's CPUs: its unit starts with `CPUWeight=1000`, where every
+  other VM unit has the default 100. A VM paused in memory wakes at 100:
+  its unit never stopped. While other sessions want more CPU than the server
+  has, a starting VM gets ten times the share of a running one, up to its
+  own CPU limit, which is all that the start of a session asks for. The
+  server puts the unit back
+  (`systemctl set-property --runtime <unit> CPUWeight=100`) once an
+  Enhanced session's agent has opened, once the terminal of any other
+  session has printed for the first time, or once a wake or a relaunch has
+  taken the session up again; a start that has not got there after a
+  minute is put back then, and a server that starts puts back every VM an
+  earlier server left raised. If that fails,
+  the journal has `vm runtime: return a started VM to the CPU weight of the
+  others; it keeps the CPUs ahead of them` with the error.
+  `cat /sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/cpu.weight`
+  prints the weight in force. The weight orders the units in `aether.slice`
+  among themselves only: the slice keeps its own weight against the rest of
+  the server
+  ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
+  of terminals, the assistant and the agent updater stay at 100, and so
+  does the VM of a [spare session](enhanced-sessions.md#spare-sessions)
+  until a launch claims it: it starts right after a launch, and nobody
+  waits for it.
 - `/tmp`, nested Docker's images and containers, and what an Isolated
   session writes to its home share the session's data disk, as the
   environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
