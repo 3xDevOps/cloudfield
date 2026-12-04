@@ -696,6 +696,8 @@ type supervised struct {
 	// another one ignores the exit it sees. waking is closed when the wake
 	// in flight settles, wakeErr is the last wake's failure and
 	// wakeErrSince when the wakes that failed without a break began.
+	// wakeTries counts the wakes this server process began since the
+	// sleep or the last wake that succeeded.
 	asleepSince  time.Time
 	sleeping     bool
 	sleepDone    chan struct{}
@@ -703,6 +705,7 @@ type supervised struct {
 	waking       chan struct{}
 	wakeErr      error
 	wakeErrSince time.Time
+	wakeTries    int
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
