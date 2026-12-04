@@ -184,23 +184,24 @@ func (t *lockTable) releasing(h uint64) *lockCall {
 	return c
 }
 
-// heard notes the lock_gen of an answer that changes no lock, such as
-// Getlk's or LockRenew's, and reports whether the service lost locks since,
-// or that the answer is not from the current run.
-func (t *lockTable) heard(run string, gen uint64) (lost, stale bool) {
+// heard notes the lock_seq and lock_gen of an answer that changes no lock,
+// LockRenew's, or Getlk's with lock_seq 0, and reports whether the service
+// lost locks since, or that the answer is not from the current run.
+func (t *lockTable) heard(run string, seq, gen uint64) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.observe(run, gen)
+	return t.observe(run, seq, gen)
 }
 
 // observe: lock_gen counts from 1 in each run, so any generation above 1 is
 // a lapse unless one before it was heard.
-func (t *lockTable) observe(run string, gen uint64) (lost, stale bool) {
+func (t *lockTable) observe(run string, seq, gen uint64) (lost, stale bool) {
 	if run == "" || run != t.run {
 		return false, true
 	}
 	lost = gen > max(t.gen, 1)
 	t.gen = max(t.gen, gen)
+	t.seq = max(t.seq, seq)
 	return lost, false
 }
 
@@ -225,22 +226,27 @@ func (t *lockTable) newRun(run string) (lost bool) {
 	return lost
 }
 
-// answered notes a's run and generation; stale means a is not from the
-// current run or c was sent to another, so c is to be sent again.
+// answered notes a's run, number and generation; stale means a is not from
+// the current run or c was sent to another, so c is to be sent again, and
+// a changes nothing. A stale answer is told apart before its generation is
+// heard, so it cannot take the current run's lapse from a later answer.
 func (t *lockTable) answered(c *lockCall, a lockAnswer) (lost, stale bool) {
-	lost, stale = t.observe(a.run, a.gen)
-	stale = stale || c.run != a.run
-	if !stale {
-		t.seq = max(t.seq, a.seq)
+	if c.run != a.run {
+		return false, true
 	}
-	return lost, stale
+	return t.observe(a.run, a.seq, a.gen)
 }
 
-// ranged ends a range call of c's owner through h with its answer.
+// ranged ends a range call of c's owner through h with its answer, except
+// EINPROGRESS to a wait: an earlier attempt still runs, and the caller
+// repeats the operation under c.
 func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ int16) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	lost, stale = t.answered(c, a)
+	if !stale && a.errno == unix.EINPROGRESS {
+		return lost, stale
+	}
 	id := c.ids[0]
 	r := t.records[id]
 	if r == nil {
@@ -276,9 +282,12 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 // released ends c, the Release of c.h. Only an answer of 0 with a number
 // releases; EBUSY, a refusal at the kept bound, changes nothing and the
 // caller sends the Release again. ESTALE means the service holds the id for
-// another file: the Open that rebound it ended this file's locks at a point
-// no number gives, so the close is placed after the call's mark and the
-// table reports the locks lost, to be taken again as believed.
+// another file: an Open of another client rebound it, which ended the
+// records as a Release does, at a point no number gives. The table
+// places the program's close just after the call's mark and reports
+// a loss: the service may lack a range taken through another handle after
+// that mark, which a retake of what is believed takes again, or still hold
+// one the table ended, until it ends that record.
 func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -306,19 +315,24 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 }
 
 // failed ends c, which got no answer (EIO: the call's time limit, or a
-// repeat refused as lost): it changes nothing. The caller does not know
-// what c did: within the same run it repeats the same operation under c
-// rather than calling this; it calls this when it gives up, or when the run
-// changed, whose new run holds nothing.
-func (t *lockTable) failed(c *lockCall) {
+// repeat refused as lost) and whose error the program got: what the program
+// believes is what it held before c, and so is the table. Within the same
+// run the service may have run c, so the table reports a loss: a retake of
+// what is believed takes again what c may have unlocked or downgraded, and
+// downgrades what it may have upgraded; a range c may have taken stays on
+// the service until it ends that record. A new run holds nothing and was
+// reported.
+func (t *lockTable) failed(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, id := range c.ids {
 		if r := t.records[id]; r != nil {
 			r.done(c)
 			t.settle(id, r)
+			lost = c.run == t.run
 		}
 	}
+	return lost
 }
 
 // settle forgets r once it holds nothing and nothing of it is out.

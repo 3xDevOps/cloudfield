@@ -81,24 +81,24 @@ func TestNewerLockGenIsReportedOnce(t *testing.T) {
 	for i, c := range []struct {
 		seq, gen uint64
 		lost     bool
-	}{{1, 1, false}, {2, 1, false}, {4, 2, true}, {3, 1, false}} {
+	}{{1, 1, false}, {2, 1, false}, {4, 2, true}, {3, 1, false}, {5, 2, false}} {
 		if lost, _ := tab.ranged(tab.begin(id), answer(c.seq, c.gen), 1, c.seq*10, c.seq*10, unix.F_RDLCK); lost != c.lost {
 			t.Errorf("answer %d under lock_gen %d: lost %v, want %v", i, c.gen, lost, c.lost)
 		}
 	}
-	if got := len(heldOf(tab, id)); got != 4 {
-		t.Errorf("held %d ranges, want 4: an answer under an older lock_gen is still what the program believes", got)
+	if got := len(heldOf(tab, id)); got != 5 {
+		t.Errorf("held %d ranges, want 5: an answer under an older lock_gen is still what the program believes", got)
 	}
-	if lost, _ := tab.heard(lockRun, 3); !lost {
+	if lost, _ := tab.heard(lockRun, 0, 3); !lost {
 		t.Error("a Getlk or LockRenew under lock_gen 3 did not report the lapse")
 	}
-	if lost, _ := tab.heard(lockRun, 3); lost {
+	if lost, _ := tab.heard(lockRun, 0, 3); lost {
 		t.Error("lock_gen 3 was reported twice")
 	}
-	if lost, _ := tab.ownerReleased(tab.begin(id), answer(5, 4)); !lost {
+	if lost, _ := tab.ownerReleased(tab.begin(id), answer(6, 4)); !lost {
 		t.Error("a LockRelease under lock_gen 4 did not report the lapse")
 	}
-	if lost, _ := tab.released(tab.releasing(1), answer(6, 5)); !lost {
+	if lost, _ := tab.released(tab.releasing(1), answer(7, 5)); !lost {
 		t.Error("a Release under lock_gen 5 did not report the lapse")
 	}
 }
@@ -172,11 +172,11 @@ func TestAnswerFromAnEarlierRunIsStale(t *testing.T) {
 	late, end := tab.begin(id), tab.begin(id)
 	take(tab, id, 1, 90, 20, 29, unix.F_WRLCK)
 	release := tab.releasing(1)
-	tab.heard(lockRun, 3)
+	tab.heard(lockRun, 0, 3)
 	if !tab.newRun("run-b") {
 		t.Fatal("a new run while holding lost nothing")
 	}
-	if lost, _ := tab.heard("run-b", 2); !lost {
+	if lost, _ := tab.heard("run-b", 0, 2); !lost {
 		t.Error("lock_gen 2 of the new run did not report a lapse")
 	}
 	if got, want := heldOf(tab, id), []lockRange{{20, 29, unix.F_WRLCK}}; !slices.Equal(got, want) {
@@ -198,7 +198,7 @@ func TestAnswerFromAnEarlierRunIsStale(t *testing.T) {
 	if got := heldOf(tab, id); got != nil {
 		t.Errorf("held %v, want nothing: the new run's unlock comes after the old run's take", got)
 	}
-	if lost, stale := tab.heard(lockRun, 6); lost || !stale {
+	if lost, stale := tab.heard(lockRun, 0, 6); lost || !stale {
 		t.Errorf("the run before heard again: lost %v, stale %v", lost, stale)
 	}
 }
@@ -213,7 +213,7 @@ func TestOnlyTheCurrentRunIsHeard(t *testing.T) {
 	if _, stale := tab.ranged(inB, lockAnswer{run: "run-b", seq: 1, gen: 1}, 1, 0, 9, unix.F_WRLCK); !stale {
 		t.Error("an answer from a run never made current was not stale")
 	}
-	if lost, stale := tab.heard("run-b", 1); lost || !stale {
+	if lost, stale := tab.heard("run-b", 0, 1); lost || !stale {
 		t.Errorf("run-b heard: lost %v, stale %v", lost, stale)
 	}
 	if _, stale := tab.ranged(tab.begin(id), lockAnswer{run: "run-c", seq: 1, gen: 1}, 1, 0, 9, unix.F_WRLCK); stale {
@@ -335,5 +335,77 @@ func TestRecordsAreKeptPerShare(t *testing.T) {
 	tab.ownerReleased(tab.begin(home), answer(3, 1))
 	if tab.owned(home) || !tab.owned(pin) {
 		t.Errorf("after a LockRelease through share 0: owned %v through share 0, %v through share 2", tab.owned(home), tab.owned(pin))
+	}
+}
+
+// A stale answer changes nothing, not even the lock_gen the current run's
+// own answers are measured against.
+func TestStaleAnswerTakesNoLapse(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	inA := tab.begin(id)
+	tab.newRun("run-b")
+	if lost, stale := tab.ranged(inA, lockAnswer{run: "run-b", seq: 9, gen: 2}, 1, 0, 9, unix.F_WRLCK); lost || !stale {
+		t.Errorf("a call to the run before answered by the new one: lost %v, stale %v; want false, true", lost, stale)
+	}
+	if lost, _ := tab.ranged(tab.begin(id), lockAnswer{run: "run-b", seq: 1, gen: 2}, 1, 0, 9, unix.F_WRLCK); !lost {
+		t.Error("the new run's first answer under lock_gen 2 did not report the lapse")
+	}
+}
+
+// LockRenew's lock_seq raises the mark of the calls sent after it, so a
+// Release answered ESTALE is placed after a take the service decided before
+// the renewal, as a Release numbered after both would be.
+func TestRenewalNumberMarksLaterCalls(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	rebound := answer(0, 0)
+	rebound.errno = unix.ESTALE
+	for _, a := range []lockAnswer{answer(6, 1), rebound} {
+		tab := lockTableFor(t)
+		take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+		late := tab.begin(id)
+		tab.heard(lockRun, 5, 1)
+		tab.released(tab.releasing(1), a)
+		tab.ranged(late, answer(4, 1), 2, 20, 29, unix.F_WRLCK)
+		if got := heldOf(tab, id); got != nil {
+			t.Errorf("a Release answered errno %d after a renewal at 5 and a take at 4: held %v, want nothing", a.errno, got)
+		}
+	}
+}
+
+// A call given up in the run it was sent to may have run: the table keeps
+// what the program was told and reports a loss, so the caller takes that
+// again. One sent to a run before changes nothing the new run holds.
+func TestGivenUpCallIsALossInItsRun(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	if !tab.failed(tab.begin(id)) {
+		t.Error("a downgrade given up in its run was no loss")
+	}
+	if got, want := heldOf(tab, id), []lockRange{{0, 9, unix.F_WRLCK}}; !slices.Equal(got, want) {
+		t.Errorf("after a downgrade given up: held %v, want %v", got, want)
+	}
+	before := tab.begin(id)
+	tab.newRun("run-b")
+	if tab.failed(before) {
+		t.Error("a call to the run before, given up, was a loss of the new run")
+	}
+}
+
+// EINPROGRESS does not end a call: the caller repeats it under the same call,
+// whose mark still places its final answer before a later one.
+func TestInterimAnswerKeepsTheCallOut(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	wait := tab.begin(id)
+	interim := lockAnswer{run: lockRun, errno: unix.EINPROGRESS}
+	if lost, stale := tab.ranged(wait, interim, 1, 0, 9, unix.F_WRLCK); lost || stale {
+		t.Errorf("EINPROGRESS: lost %v, stale %v", lost, stale)
+	}
+	take(tab, id, 2, 5, 0, 9, unix.F_RDLCK)
+	tab.ranged(wait, answer(4, 1), 1, 0, 9, unix.F_WRLCK)
+	if got, want := heldOf(tab, id), []lockRange{{0, 9, unix.F_RDLCK}}; !slices.Equal(got, want) {
+		t.Errorf("a wait decided at 4 answered after a read at 5: held %v, want %v", got, want)
 	}
 }
