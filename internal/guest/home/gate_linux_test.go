@@ -489,13 +489,13 @@ func TestServeGatesBeforeKept(t *testing.T) {
 		return metadata.NewOutgoingContext(t.Context(), md)
 	}
 	var md metadata.MD
-	if _, err := api.Statfs(op(1, 1, ""), &guestpb.HomeNodeRequest{}, grpc.Header(&md)); err != nil {
+	if _, err = api.Statfs(op(1, 1, ""), &guestpb.HomeNodeRequest{}, grpc.Header(&md)); err != nil {
 		t.Fatal(err)
 	}
 	service := md.Get(ServiceKey)[0]
 	rename := &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/b.txt"}
 	md = nil
-	if _, err := api.Rename(op(2, 1, service, "AAAAAAAAAAAAAAAAAAAAAAAAAA.1"), rename, grpc.Header(&md)); !refused(err) {
+	if _, err = api.Rename(op(2, 1, service, "AAAAAAAAAAAAAAAAAAAAAAAAAA.1"), rename, grpc.Header(&md)); !refused(err) {
 		t.Fatalf("the rename stamped with another run = %v, want FailedPrecondition", err)
 	}
 	r, err := api.Rename(op(2, 2, service, md.Get(LocksKey)...), rename)
