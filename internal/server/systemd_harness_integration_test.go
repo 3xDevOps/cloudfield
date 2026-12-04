@@ -48,7 +48,7 @@ var systemdMaskedUnits = []string{
 	"systemd-udev-settle.service", "systemd-rfkill.service", "systemd-backlight@.service",
 	"apparmor.service", "dev-hugepages.mount", "sys-fs-fuse-connections.mount",
 	"sys-kernel-config.mount", "sys-kernel-debug.mount", "sys-kernel-tracing.mount",
-	"systemd-logind.service", "getty@.service", "autovt@.service", "console-getty.service",
+	"systemd-journald-audit.socket", "systemd-logind.service", "getty@.service", "autovt@.service", "console-getty.service",
 	"serial-getty@.service", "e2scrub_reap.service", "e2scrub_all.timer", "fstrim.timer",
 }
 

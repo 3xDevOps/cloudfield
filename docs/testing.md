@@ -476,7 +476,9 @@ a machine, are added by the rows that implement them.
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access
 for the image builds. It does not change the machine's kernel settings,
-modules, clock, devices or consoles: the images mask the units that would
+clock, devices or consoles, and loads no kernel module itself (Docker inside
+the container may make the kernel load the netfilter modules it needs, as
+Docker on the machine does): the images mask the units that would
 (`systemdMaskedUnits` in the harness), `/proc/sys` is read-only in each
 container except its own `net` keys, and every case fails first if a
 masked unit runs or a `kernel.kptr_restrict` write is not refused.
