@@ -5273,7 +5273,11 @@ and the Environment keep native xterm scrollback.
   An interactive attach remains open as a read-only mirror, with no replay or
   reconnect. Input carries the current `control_generation`; stale input is
   fenced. Take and release do not reconnect or replay, and the UI changes its
-  writable state only from acknowledged metadata.
+  writable state only from acknowledged metadata. Closing or reloading the
+  tab sends that release on `pagehide` for a lease the tab holds
+  (`routes/terminal/session.ts`), so a reload's write attach takes it
+  straight back. A tab that never gets `pagehide`, such as one that crashed
+  or a phone discarded, leaves the lease to its reconnect window.
 - **A missing session is not a dead terminal.** `-32004` means the session has
   no PTY, and `internal/sshd/attach.go` refuses rather than waits
   for one, so the client is what has to tell a container that is still
@@ -7543,7 +7547,7 @@ There are three shapes. A gh the member installed into their own home
 directory - which the probe reports as `path`, and which comes first on PATH
 and survives every image - is named as the file it is, with no image command
 at all. A member on their own saved image is offered the install-and-save that
-keeps it first, and told that `aether env reset` removes it. A member on the
+keeps it first, and told that `cloudfield env reset` removes it. A member on the
 server's standard image is told an admin runs the command, or just to reopen
 the terminal when the image has already moved without them. Every remedy the
 copy names is reachable from the dock right below: **Save environment**, or
@@ -8025,7 +8029,7 @@ read with `workspace.environment.get` when the page opens. A link that opens
 the page with `section: 'environment'` scrolls that section into view once it
 has loaded.
 
-- An admin edits the **Setup script** in a monospace field and each variable
+- The workspace's owner or a super admin edits the **Setup script** in a monospace field and each variable
   as a row: name, value, a **Secret** checkbox and **Remove**. A saved secret
   shows a fixed row of dots, since the page never holds its value: its name is
   read-only, **Replace** swaps the dots for an empty field and **Keep
@@ -8350,9 +8354,15 @@ Categories:
     memory stall could not be read, and why: what could not be
     measured, memory or a disk under its launch line (what the server keeps
     free plus the least a launch needs), or the server's memory stall at
-    its limit.
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
   - **Memory** and each **Disk** show free against total as a meter marked
-    at the launch line. **Memory stall** shows the server's figure over 60
+    at the launch line. A disk's line counts what is booked by the server's writes
+    under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -9016,8 +9026,9 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  *up to 6 scheduled releases a day, each a restart* on nightly, more if
-  one is rolled back or an admin cuts builds by hand. Once saved,
+  on nightly, *at most about once an hour* published, of which the server's
+  6-hour check installs *up to about 4 a day, each a restart*, more when someone
+  checks for updates by hand or a release is rolled back. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,
@@ -9161,8 +9172,11 @@ that runs a newer release than a client refuses that client
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
-      and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). Who
+      and names only the sessions still starting. After the server took
+      an attempt back, for a session that was starting or for room that
+      writes under way have booked, a scheduled row under either rule
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the

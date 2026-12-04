@@ -1575,7 +1575,8 @@ Against an edge without regional relays, these differ:
   signed. A compromised edge can have servers and clients send HTTPS
   requests to an origin it names, with a pass and no device token or key.
 
-It holds the edge's public key and its own TLS certificate: no database, no
+It holds the edge's public key, or two of them
+([Two edge keys](#two-edge-keys)), and its own TLS certificate: no database, no
 signing key and no device token, and it connects to nothing but Let's
 Encrypt. It takes the two sides of a connection at
 `GET /v1/relay/conn/<conn id>`, the client's socket and the server's, each
@@ -1585,9 +1586,9 @@ without decrypting them; SSH runs end to end. Each side waits up to 10
 seconds for the other: a client side alone gets `504 server did not
 attach`, and a server side alone is closed. A refused pass gets `403`, a
 second socket for one side `429`, and any host but its own `421`.
-`GET /v1/relay` answers its release, origin, the fingerprint of the edge key
-it holds, its clock, whether it is draining, and the bytes it copied since
-it started.
+`GET /v1/relay` answers its release, origin, the fingerprints of the edge
+keys it holds (`fingerprints`, and the first of them in `fingerprint`), its
+clock, whether it is draining, and the bytes it copied since it started.
 
 When an edge answers a client's connection with a regional relay instead
 of carrying it, the client connects there with the pass the edge sent,
@@ -1641,7 +1642,7 @@ address's limits. Do the same with `curl -4`.
 | Flag | Environment | Default |
 | --- | --- | --- |
 | `--regional-origin` | `AETHER_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
-| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64 |
+| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64, or two separated by a comma ([Two edge keys](#two-edge-keys)) |
 | `--listen` | `AETHER_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
 | `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
 | `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
@@ -1673,6 +1674,72 @@ at each probe and adds it to its own [egress budget](#egress-budget).
 `aether-edge-update` keeps a relay on a release channel as it does the edge
 ([Updating a regional relay](#updating-a-regional-relay)).
 
+#### Two edge keys
+
+So that an edge can change its signing key without a moment in which its
+relays refuse every pass, a relay takes two keys, comma-separated with no
+space, and accepts a pass that verifies under either:
+
+```sh
+AETHER_EDGE_PUBLIC_KEY=<key the edge's /v1/edge answers now>,<the other key>
+```
+
+Each pass is still bound to this relay's origin, one connection and one
+side, under whichever key verifies it. `GET /v1/relay` lists both
+fingerprints, and the log line `aether-edge: serving` names both in
+`edge_key`. The edge and servers of this release accept a relay that holds
+their key in either place. Edges and servers of earlier releases read only
+`fingerprint`, the first key: put the key the edge's `/v1/edge` answers in
+`key` first. Otherwise an earlier edge finds the relay `down` with `other
+edge key: the relay holds "<first fingerprint>", this edge's is
+<fingerprint>`, and an earlier server leaves it out when it picks the
+fastest of the edge and its relays, so it may pick another relay rather
+than the edge.
+
+A second key is for the time of a key change only. While a key is listed,
+whoever holds its private key can sign passes this relay accepts for any
+connection: they can relay their own traffic through it, counted against
+the edge's [egress budget](#egress-budget) where one is set, and take one
+side of a connection whose id they know. Once the edge's `/v1/edge` answers
+the new key in `key`, wait 90 seconds (a pass lives at most 60 seconds, and
+the relay allows 30 seconds of clock skew), then set
+`AETHER_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
+`sudo docker compose up -d --wait` in `/opt/aether-edge`. If the old key
+leaked, remove it at once; connections being set up at that moment fail.
+`curl -fsS https://<regional-relay-host>/v1/relay` then lists one entry in
+`fingerprints`, equal to `fingerprint` and to the edge's.
+
+The relay refuses to start on a value that is not one or two keys, each a
+point of large order, with an error such as:
+
+```
+aether-edge: --public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma
+aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys
+aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
+```
+
+The two keys sit on one line: a line break anywhere in a two-key value is
+refused with `--public-key "<value>" holds a line break`. A single key may
+still carry line breaks, which base64 decoding skips.
+
+A release before two keys reads the whole value as one key and refuses to
+start the same way, naming both keys. The relay reads `--public-key` over
+`CLOUDFIELD_EDGE_PUBLIC_KEY` over `AETHER_EDGE_PUBLIC_KEY`. Before
+`aether-edge-update --rollback` to such a release, set each of them that
+`compose.yaml` sets to the one key the edge's `/v1/edge` answers in `key`
+now. The updater does not check this first: it starts the older release,
+whose relay exits, so `docker compose up --wait` fails, at the latest after
+180 seconds. It then switches back to the current release, checks it with
+`aether-edge healthcheck --ready`, adds the older digest to
+`/var/lib/aether-edge-update/failed` and exits 1 with:
+
+```
+edge-update: rolled back to <current release> after <older release> failed; sha256:<older digest> is in /var/lib/aether-edge-update/failed
+```
+
+The relay is down from the switch until the current release is ready again.
+Fix the setting and run `aether-edge-update --rollback` once more.
+
 #### Adding a relay to the edge
 
 List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
@@ -1700,7 +1767,8 @@ removing a relay restarts the edge, which ends every connection once.
 
 The edge probes each relay at `GET /v1/relay` when it starts and every 20
 seconds, waiting at most 5 seconds. A relay is `up` when it answers 200, is
-not draining, holds this edge's key, serves the origin as listed and has a
+not draining, holds this edge's key, alone or beside another
+([Two edge keys](#two-edge-keys)), serves the origin as listed and has a
 clock within 30 seconds of the edge's. One failed probe marks it `down` and
 one good probe `up`; the edge logs each change once, as `relay: regional
 relay down` with the reason or `relay: regional relay up`. A down relay never
@@ -1881,7 +1949,7 @@ Check from another machine:
    sudo cloudfield-server edge claim-code
    ```
 
-   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `aether
+   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `cloudfield
    sessions` on the laptop.
 
 ### Monitoring
@@ -2214,7 +2282,7 @@ updater does the rest.
   its line to try it again.
 - `/var/lib/aether-edge-update/releases/<tag>.json` and `.json.sig` are the signed
   manifests `release-check` verified, kept so updates still order after GitHub
-  prunes the release the edge runs (nightlies after 14 days). An update switches
+  prunes the release the edge runs (nightlies after 3 days). An update switches
   only once the new release's copy is kept; otherwise nothing changes and the
   next run retries. A copy that does not verify is
   refused with `saved <file>: ... is not signed by a trusted release key`; delete

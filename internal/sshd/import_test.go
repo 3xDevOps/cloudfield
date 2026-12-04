@@ -341,7 +341,7 @@ func TestMemberImportLeavesAnAmbiguousNameOut(t *testing.T) {
 	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"dup","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
 	var res protocol.MemberImportResult
 	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file, DryRun: true}, &res)
-	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace dup=<id> (cloudfield workspace list shows ids)`
+	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace "dup"=<id> (cloudfield workspace list shows ids)`
 	if got := outcomes(res); len(got) != 1 || got[0] != want {
 		t.Fatalf("import = %q, want %q", got, want)
 	}
@@ -510,7 +510,7 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 			t.Errorf("item %+v holds more than its place and reason", it)
 		}
 	}
-	if len(res.Items) != 7 || !slices.Equal(res.LeftAlone, []string{"a section whose name the secret scanner flags"}) {
+	if len(res.Items) != 7 || len(res.LeftAlone) != 0 || res.LeftAloneFlagged != 1 {
 		t.Fatalf("import = %+v", res)
 	}
 	raw, err := json.Marshal(res)
@@ -542,5 +542,52 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 		if strings.Contains(string(b), secret) || strings.Contains(string(b), "FzZTY0") {
 			t.Errorf("the %s hold the secret: %s", name, b)
 		}
+	}
+}
+
+// A note is planned as the trimmed text memory.add stores, so the preview,
+// the plan and the write agree on it.
+func TestMemberImportPlansTheNoteTextItStores(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[
+		{"workspace":"a","kind":"gotcha","text":"build ","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"a","kind":"gotcha","text":"Run make deps first.\n","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	p := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"a": string(e.ws.ID)}, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &preview)
+	if len(preview.Items) != 2 || preview.Items[0].Text != "build" || preview.Items[1].Text != "Run make deps first." {
+		t.Fatalf("preview = %+v, want the trimmed texts", preview.Items)
+	}
+	p.DryRun, p.Plan = false, preview.Plan
+	var done protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &done)
+	if got := outcomes(done); !slices.Equal(got, []string{"note 1 add ", "note 2 add "}) || done.Items[0].Text != "build" {
+		t.Fatalf("write = %q, %+v", got, done.Items)
+	}
+	ws := string(e.ws.ID)
+	if _, notes := stored(t, e, dana.ID); !slices.Equal(notes, []string{ws + "|gotcha|workspace|Run make deps first.|", ws + "|gotcha|workspace|build|"}) {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
+// A preference is planned as the text preference.add stores, so a format
+// character between a letter and its accent cannot make the preview show
+// one text and the store hold another.
+func TestMemberImportPlansThePreferenceTextItStores(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"preferences":[{"text":"Use cafe\u200b\u0301 in labels","enabled":true,"workspace":""}]}`)
+	p := protocol.MemberImportParams{Content: file, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &preview)
+	p.DryRun, p.Plan = false, preview.Plan
+	var done protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &done)
+	prefs, _ := stored(t, e, dana.ID)
+	if len(preview.Items) != 1 || len(prefs) != 1 || prefs[0] != preview.Items[0].Text+"||on|import" || preview.Items[0].Text != "Use caf\u00e9 in labels" {
+		t.Fatalf("previewed %+v, stored %+q", preview.Items, prefs)
 	}
 }

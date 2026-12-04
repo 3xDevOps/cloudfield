@@ -194,3 +194,59 @@ func TestDeclareHostLost(t *testing.T) {
 		t.Errorf("DeclareHostLost of a removed host = %v, want ErrNotFound", err)
 	}
 }
+
+// Pruning drops old answers but keeps open calls and the newest call of
+// each run and generation, so numbering goes on after it.
+func TestPruneHostOps(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	if n, err := db.PruneHostOps(ctx, time.Now()); err != nil || n != 0 {
+		t.Fatalf("PruneHostOps with no host = %d, %v; want nothing", n, err)
+	}
+	h := mustJoinHost(t, db, testKey(t, ""))
+	old, recent := time.Now().Add(-40*24*time.Hour), time.Now()
+	record := func(run domain.RunID, generation int64, op, state string, at time.Time) *HostOp {
+		t.Helper()
+		o := &HostOp{HostID: h.ID, RunID: run, Generation: generation, Op: op, SentAt: at}
+		if err := db.RecordHostOp(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		if state != HostOpSent {
+			if err := db.AnswerHostOp(ctx, o.ID, state, "", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return o
+	}
+	gone := []*HostOp{
+		record("r1", 1, "create", HostOpDone, old), record("r1", 1, "boot", HostOpFailed, old),
+		record("", 0, "list", HostOpDone, old),
+	}
+	kept := []*HostOp{
+		record("r1", 1, "save", HostOpDone, old), record("r1", 2, "create", HostOpDone, old),
+		record("r2", 1, "create", HostOpUnknown, old), record("r2", 1, "boot", HostOpDone, recent),
+		record("", 0, "list", HostOpDone, recent),
+	}
+	n, err := db.PruneHostOps(ctx, time.Now().Add(-30*24*time.Hour))
+	if err != nil || n != int64(len(gone)) {
+		t.Fatalf("PruneHostOps = %d, %v; want %d", n, err, len(gone))
+	}
+	for _, o := range gone {
+		var left int
+		mustScan(t, db, &left, `SELECT COUNT(*) FROM host_ops WHERE id = ?`, o.ID)
+		if left != 0 {
+			t.Errorf("%s %s/%d seq %d was kept", o.Op, o.RunID, o.Generation, o.Seq)
+		}
+	}
+	for _, o := range kept {
+		var left int
+		mustScan(t, db, &left, `SELECT COUNT(*) FROM host_ops WHERE id = ?`, o.ID)
+		if left != 1 {
+			t.Errorf("%s %s/%d seq %d was pruned", o.Op, o.RunID, o.Generation, o.Seq)
+		}
+	}
+	if next := record("r1", 1, "restore", HostOpSent, recent); next.Seq != 4 {
+		t.Errorf("seq after pruning = %d, want 4", next.Seq)
+	}
+}

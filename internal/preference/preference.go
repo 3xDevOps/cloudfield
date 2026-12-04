@@ -61,16 +61,17 @@ func New(st Store, tombstonePath string) *Service {
 		changes: make(map[domain.MemberID][]string), told: make(map[domain.MemberID]bool)}
 }
 
-// Normalize is the form preferences are stored and compared in: NFKC,
-// without format or control characters such as bidi overrides, with runs
-// of whitespace collapsed to one space.
+// Normalize is the form preferences are stored and compared in: without
+// format or control characters such as bidi overrides, then NFKC, with runs
+// of whitespace collapsed to one space. Removing before NFKC keeps it
+// idempotent: a removed character cannot leave a pair NFKC would compose.
 func Normalize(text string) string {
-	text = strings.Map(func(r rune) rune {
+	text = norm.NFKC.String(strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
 			return -1
 		}
 		return r
-	}, norm.NFKC.String(text))
+	}, text))
 	return strings.Join(strings.Fields(text), " ")
 }
 

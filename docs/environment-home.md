@@ -282,7 +282,8 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
   `.aether-profile-ignore` are never read. `cloudfield config ls` lists each
   agent's credential and runtime paths.
 - A file the secret scanner flags is left out on your computer, so its bytes
-  never leave it. There is no override.
+  never leave it. There is no override, and a `gitleaks:allow` comment in the
+  file does not exempt it.
 - A file over 64 MiB is left out with `<size> bytes is over the 64 MiB upload
   limit; copy it onto the server from cloudfield terminal`.
 - A file the server has with different content is refused and the server's
@@ -311,7 +312,7 @@ session files. It shows your whole home, dotfiles included. Each row's **…** m
 deletes. Drag a row onto a folder to move it, or drag files from your desktop
 to upload. Deleting, moving and replacing ask first, and there is no trash.
 
-- Nothing is filtered in **Files**. The upload exclusions apply to `aether
+- Nothing is filtered in **Files**. The upload exclusions apply to `cloudfield
   config push` only.
 - Credential files show a lock and cannot be opened, edited, downloaded,
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,

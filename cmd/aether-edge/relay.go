@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,8 +41,9 @@ type relayOptions struct {
 	// origin is the relay's own origin, written as edgeproto.CanonicalOrigin
 	// writes it, which every pass names.
 	origin string
-	// edgeKey is the public key of the edge whose passes the relay takes.
-	edgeKey ed25519.PublicKey
+	// edgeKeys are the public keys of the edge whose passes the relay
+	// takes: one, or two while the edge changes its key.
+	edgeKeys []ed25519.PublicKey
 }
 
 // refusedSettings are settings of aether-edge serve that a regional relay
@@ -81,8 +84,9 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 		"ACME directory URL")
 	origin := fs.String("regional-origin", env("AETHER_EDGE_REGIONAL_ORIGIN"),
 		"this relay's public URL, https://host[:port], which the edge names in every pass")
-	key := fs.String("public-key", env("AETHER_EDGE_PUBLIC_KEY"),
-		"the edge's public key: the key field of GET https://<edge relay host>/v1/edge")
+	keys := fs.String("public-key", env("AETHER_EDGE_PUBLIC_KEY"),
+		"the edge's public key: the key field of GET https://<edge relay host>/v1/edge; while the edge changes its key, "+
+			"its two keys separated by a comma, the one that field answers first")
 	if err := fs.Parse(args); err != nil {
 		return relayOptions{}, err
 	}
@@ -115,18 +119,33 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 		return relayOptions{}, err
 	}
 	o.origin = edgeproto.CanonicalOrigin(*origin)
-	raw, err := base64.StdEncoding.DecodeString(*key)
-	var a *edwards25519.Point
-	if err == nil {
-		a, err = new(edwards25519.Point).SetBytes(raw)
+	listed := strings.Split(*keys, ",")
+	if len(listed) > 2 {
+		return relayOptions{}, fmt.Errorf("--public-key holds %d keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma", len(listed))
 	}
-	// An edge's key is a multiple of the base point, never of small order;
-	// under a point of small order, passes forged without any key verify.
-	if err != nil || a.MultByCofactor(a).Equal(edwards25519.NewIdentityPoint()) == 1 {
-		return relayOptions{}, fmt.Errorf("--public-key %q is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY "+
-			"to the key field that GET https://<edge relay host>/v1/edge answers", *key)
+	// Base64 decoding skips CR and LF, which a single key has always been
+	// allowed to carry.
+	if len(listed) == 2 && strings.ContainsAny(*keys, "\r\n") {
+		return relayOptions{}, fmt.Errorf("--public-key %q holds a line break; set it or AETHER_EDGE_PUBLIC_KEY to two keys separated by a comma alone, on one line", *keys)
 	}
-	o.edgeKey = raw
+	for _, key := range listed {
+		raw, err := base64.StdEncoding.DecodeString(key)
+		var a *edwards25519.Point
+		if err == nil {
+			a, err = new(edwards25519.Point).SetBytes(raw)
+		}
+		// An edge's key is a multiple of the base point, never of small order;
+		// under a point of small order, passes forged without any key verify.
+		if err != nil || a.MultByCofactor(a).Equal(edwards25519.NewIdentityPoint()) == 1 {
+			return relayOptions{}, fmt.Errorf("--public-key %q is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY "+
+				"to the key field that GET https://<edge relay host>/v1/edge answers", key)
+		}
+		if slices.ContainsFunc(o.edgeKeys, func(k ed25519.PublicKey) bool { return k.Equal(ed25519.PublicKey(raw)) }) {
+			return relayOptions{}, fmt.Errorf("--public-key names the key %s twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys",
+				edgeproto.EdgeKeyFingerprint(raw))
+		}
+		o.edgeKeys = append(o.edgeKeys, raw)
+	}
 	return o, nil
 }
 
@@ -151,7 +170,7 @@ func relayCmd(args []string) error {
 		return err
 	}
 
-	rl := regional.New(regional.Config{Origin: o.origin, EdgeKey: o.edgeKey})
+	rl := regional.New(regional.Config{Origin: o.origin, EdgeKeys: o.edgeKeys})
 	web := webServer(options{}, rl.Handler())
 	var listener listenerState
 	metrics := &http.Server{Handler: regionalMetricsHandler(rl, &listener), ReadHeaderTimeout: 10 * time.Second}
@@ -177,7 +196,11 @@ func relayCmd(args []string) error {
 	}
 	go func() { errc <- serveRelay() }()
 	go func() { errc <- serveHTTP("metrics", metrics, metricsLn) }()
-	slog.Info("aether-edge: serving", "regional", o.origin, "edge_key", edgeproto.EdgeKeyFingerprint(o.edgeKey), "metrics", metricsLn.Addr())
+	var fps []string
+	for _, k := range o.edgeKeys {
+		fps = append(fps, edgeproto.EdgeKeyFingerprint(k))
+	}
+	slog.Info("aether-edge: serving", "regional", o.origin, "edge_key", strings.Join(fps, ","), "metrics", metricsLn.Addr())
 	return waitAndDrain(ctx, stop, errc, func(drainCtx context.Context) error {
 		rl.Shutdown(drainCtx)
 		return nil
