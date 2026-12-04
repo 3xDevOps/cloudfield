@@ -95,3 +95,14 @@ func TestSessionKeepsItsPriorityNeedBesideItsQuestions(t *testing.T) {
 		t.Fatalf("aether_list_sessions needs_you = %v, want the permission's label", row["needs_you"])
 	}
 }
+
+// An in-person question of a session that ended with nothing to read an
+// answer is not one the CLI can answer either: it points at Follow up or
+// Dismiss.
+func TestEndedInPersonQuestionPointsAtNeedsYou(t *testing.T) {
+	q := &protocol.AttentionQuestion{ID: "q-1", Text: "Tag v1.2?", Source: "ask", InPerson: true, Ended: true, State: protocol.QuestionOpen}
+	got := answerWith(protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", Question: q})
+	if !strings.HasPrefix(got, "Follow up or Dismiss in Needs you") {
+		t.Fatalf("answer_with = %q, want Follow up or Dismiss in Needs you", got)
+	}
+}

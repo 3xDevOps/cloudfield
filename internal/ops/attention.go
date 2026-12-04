@@ -177,10 +177,10 @@ func answerWith(it protocol.AttentionItem) string {
 		switch q := it.Question; {
 		case q == nil:
 			return dashboard
+		case q.Ended && !q.ToParent:
+			return "Follow up or Dismiss in Needs you in the Cloudfield dashboard: the session ended and nothing reads an answer"
 		case q.InPerson:
 			return "a person in the Cloudfield dashboard or cloudfield answer; a connector may not answer it"
-		case q.Ended && !q.ToParent:
-			return dashboard + " (dismiss it: the session ended)"
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
