@@ -1927,12 +1927,13 @@ To rerun only the failed jobs of a session: `gh run rerun <session-id> --failed`
 You can work on Cloudfield from inside a Cloudfield run (an agent's container on
 a Cloudfield server). Two things differ there.
 
-A session sets `AETHER_*` variables (`AETHER_RUN_ID`, `AETHER_HARNESS`,
-`AETHER_WORKSPACE_ID` and others) that some tests read. `internal/coordcli`
-fails with them set. Unset them for the test command:
+A session sets `CLOUDFIELD_*` and `AETHER_*` variables (`CLOUDFIELD_RUN_ID`,
+`CLOUDFIELD_HARNESS`, `CLOUDFIELD_WORKSPACE_ID` and others, each also under
+its `AETHER_` name) that some tests read. `internal/coordcli` fails with them
+set. Unset both names for the test command:
 
 ```sh
-env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make test
+env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make test
 ```
 
 The Docker suites need a Docker daemon inside the session. On a server with
