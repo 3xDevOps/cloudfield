@@ -44,6 +44,12 @@ export interface TimelineSlice {
   feedError: string | null
   /** The read stopped on its page budget with history still unread. */
   feedTruncated: boolean
+  /**
+   * A forward read failed or stopped short, so the stretch from `feedCursor`
+   * to the head is unread. "Load older" keeps that read's error and notice
+   * standing; only a forward read that reaches the head clears it.
+   */
+  feedGap: boolean
   /** Live events are added only while a feed view is mounted. */
   feedViews: number
   holdFeed: () => () => void
@@ -58,6 +64,7 @@ export interface TimelineSlice {
   appendFeed: (events: Event[], cursor: number) => void
   setFeedLoading: (loading: boolean, error?: string | null) => void
   setFeedTruncated: (truncated: boolean) => void
+  setFeedGap: (gap: boolean) => void
 }
 
 export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
@@ -72,6 +79,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   feedLoading: false,
   feedError: null,
   feedTruncated: false,
+  feedGap: false,
   feedViews: 0,
   holdFeed: () => {
     set((s) => ({ feedViews: s.feedViews + 1 }))
@@ -99,13 +107,17 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   setFeedFilters: (filters) =>
     set((s) => ({ feedFilters: { ...s.feedFilters, ...filters } })),
   beginFeed: (open = false) =>
-    set((s) => ({
-      feedRequest: s.feedRequest + 1,
-      feedLoading: true,
-      feedError: null,
-      feedTruncated: false,
-      feedReached: open ? 'nothing' : s.feedReached,
-    })),
+    set((s) => {
+      const keep = !open && s.feedGap
+      return {
+        feedRequest: s.feedRequest + 1,
+        feedLoading: true,
+        feedError: keep ? s.feedError : null,
+        feedTruncated: keep && s.feedTruncated,
+        feedGap: keep,
+        feedReached: open ? 'nothing' : s.feedReached,
+      }
+    }),
   resetFeed: (floor, older) =>
     set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older, feedReached: 'head' })),
   clearFeed: () =>
@@ -127,6 +139,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   setFeedLoading: (feedLoading, feedError = null) =>
     set({ feedLoading, feedError }),
   setFeedTruncated: (feedTruncated) => set({ feedTruncated }),
+  setFeedGap: (feedGap) => set({ feedGap }),
 })
 
 /** Firehoses the server's reader leaves out unless asked for by type. */

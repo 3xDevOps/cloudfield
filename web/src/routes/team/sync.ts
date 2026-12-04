@@ -164,7 +164,7 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
  * Drains only from where rows this read paged in end; any other cursor is an
  * earlier read's or a floor the log may have outgrown, so the head is probed again.
  */
-function retry(store: RootStore, client: Api): Promise<void> {
+export function retry(store: RootStore, client: Api = api): Promise<void> {
   return store.getState().feedReached === 'page' ? drain(store, client) : openFeed(store, client)
 }
 
@@ -233,6 +233,12 @@ async function read(
   id: number,
 ): Promise<boolean> {
   const filters = store.getState().feedFilters
+  const forward = until === 0
+  // An older stretch leaves a forward read's failure standing: its gap is still unread.
+  const settle = () => {
+    const s = store.getState()
+    s.setFeedLoading(false, !forward && s.feedGap ? s.feedError : null)
+  }
   let cursor = after
   try {
     for (let page = 0; page < maxPages; page++) {
@@ -242,18 +248,23 @@ async function read(
       store.getState().appendFeed(got.events, got.next_seq)
       cursor = got.next_seq
       if (!got.more || (until > 0 && cursor >= until)) {
-        store.getState().setFeedLoading(false)
+        settle()
         // Read through to the head, nothing past the cursor is missing.
-        if (until === 0) store.getState().setFeedTruncated(false)
+        if (forward) {
+          store.getState().setFeedTruncated(false)
+          store.getState().setFeedGap(false)
+        }
         return true
       }
     }
-    store.getState().setFeedLoading(false)
+    settle()
     store.getState().setFeedTruncated(true)
+    if (forward) store.getState().setFeedGap(true)
     return true
   } catch (err) {
     if (store.getState().feedRequest === id) {
       store.getState().setFeedLoading(false, message(err))
+      if (forward) store.getState().setFeedGap(true)
       return false
     }
     return true

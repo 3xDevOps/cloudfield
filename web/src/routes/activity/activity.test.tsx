@@ -87,6 +87,7 @@ function seed() {
     feedLoading: false,
     feedError: null,
     feedTruncated: false,
+    feedGap: false,
     lastSeq: 0,
     route: { name: 'timeline', params: {} },
   })
@@ -721,6 +722,98 @@ describe('activity reader', () => {
     await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
     expect(windowsAsked(client)[before]).toBe(head)
     expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+  })
+
+  it('reads again from Retry after a failed first read', async () => {
+    let fail = true
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        if (fail) throw new Error('502 Bad Gateway')
+        if ((q.after_seq ?? 0) >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        return { events: history, next_seq: head, more: false }
+      }),
+    })
+    openActivity(client)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('502 Bad Gateway')
+
+    fail = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText(/waiting on a question/)).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client)).toEqual([head - window])
+  })
+
+  it('keeps a failed forward read standing through Load older, so Retry still reads the gap', async () => {
+    const floor = head - window
+    const firstRow = { ...history[0], seq: floor + 100 }
+    const gapRow = { ...history[1], id: 'evt_gap', seq: floor + 300 }
+    let failGap = true
+    let releaseOlder = () => {}
+    const olderAnswered = new Promise<void>((resolve) => {
+      releaseOlder = resolve
+    })
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) {
+          await olderAnswered
+          return { events: olderHistory, next_seq: floor, more: false }
+        }
+        if (after === floor) return { events: [firstRow], next_seq: floor + 200, more: true }
+        if (failGap) throw new Error('connection reset')
+        return { events: [gapRow], next_seq: head, more: false }
+      }),
+    })
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('connection reset')
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toHaveProperty('disabled', true)
+
+    await act(async () => releaseOlder())
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400)
+    expect(screen.getByRole('alert').textContent).toContain('connection reset')
+
+    // A live event must not carry the cursor past the unread stretch.
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(floor + 200)
+
+    failGap = false
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400, floor + 100, floor + 300, head + 5]))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client).at(-1)).toBe(floor + 200)
+  })
+
+  it('keeps a cut-short forward read standing through Load older', async () => {
+    const floor = head - window
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) return { events: olderHistory, next_seq: floor, more: false }
+        return { events: [], next_seq: after + 200, more: true }
+      }),
+    })
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id }, feedViews: 1 })
+    await openFeed(useStore, client)
+    const cursor = useStore.getState().feedCursor
+    expect(useStore.getState().feedTruncated).toBe(true)
+
+    await olderFeed(useStore, client)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+    expect(useStore.getState().feedTruncated).toBe(true)
+
+    useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: cursor + 5000 })
+    expect(useStore.getState().feedCursor).toBe(cursor)
   })
 
   it('abandons a read the view has already moved on from', async () => {

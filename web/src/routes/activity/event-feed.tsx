@@ -10,7 +10,7 @@ import { EventRow, VisitRow } from '@/routes/activity/event-row'
 import { FeedSkeleton } from '@/routes/activity/feed-skeleton'
 import { VirtualList } from '@/routes/activity/virtual-list'
 import { type FeedItem, foldVisits } from '@/routes/activity/visits'
-import { olderFeed, pageBudget } from '@/routes/team/sync'
+import { olderFeed, pageBudget, retry } from '@/routes/team/sync'
 import { useStore } from '@/store'
 import { useHeldRuns } from '@/store/run-history'
 
@@ -32,7 +32,16 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
 
   return (
     <>
-    {error && <Callout tone="failed" role="alert" className="m-3">{error}</Callout>}
+    {error && (
+      <Callout
+        tone="failed"
+        role="alert"
+        className="m-3"
+        actions={<Button variant="secondary" size="sm" disabled={loading} onClick={() => void retry(useStore, client)}>Retry</Button>}
+      >
+        {error}
+      </Callout>
+    )}
     <div ref={scroller} role="region" aria-label="Activity feed" className="min-h-0 flex-1 overflow-y-auto">
       {waiting && <FeedSkeleton label="Loading activity" />}
       {feed.length === 0 && !loading && !error && (

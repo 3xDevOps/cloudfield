@@ -6551,12 +6551,17 @@ in **Needs you**.
   is whole - no read in flight, failed or cut short. A view reads again when
   the stream reconnects, and retries a failed or cut-short read on the next
   event applied, so one bad response does not pin the error until the user
-  changes a filter. Either read goes on from the cursor only once a forward
+  changes a filter. The error callout carries **Retry**, which runs the same
+  read at once and is disabled while a read is in flight, so a quiet
+  workspace need not wait for an event. Any of these reads goes on from the cursor only once a forward
   page has landed after the current open's probe found the head, since only
   then do the rows on screen run up to it; otherwise it probes the head
   again. "Load older" stays disabled until then, so it never reads under a
   floor the current filters did not find. A read that reaches the log head
-  clears the cut-short notice. "Load older" reads the new stretch only, up to where the previous window began,
+  clears the cut-short notice. A forward read that failed or was cut short
+  leaves the stretch from the cursor to the head unread (`feedGap`); "Load
+  older" keeps that read's error, notice and held cursor standing rather
+  than clearing them, so Retry or the next event still reads the stretch. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,
