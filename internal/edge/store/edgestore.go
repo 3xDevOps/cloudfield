@@ -62,8 +62,10 @@ type Store struct {
 	// directoryTx, when set, runs before a directory store begins its
 	// transaction; tests commit a write there.
 	directoryTx func()
-	// traceWrite, when set, sees each write as it takes the writer.
-	traceWrite func(name string, full bool)
+	// writeHook, when set, sees the writer connection each write holds,
+	// set to its synchronous level, before the write uses it; tests read
+	// the level there.
+	writeHook func(c *sql.Conn, name string)
 }
 
 // Open opens (creating if necessary) the database at path and applies
@@ -140,12 +142,12 @@ func (s *Store) writer(ctx context.Context, w write) (c *sql.Conn, done func(), 
 		}
 		return nil, nil, err
 	}
-	if s.traceWrite != nil {
-		s.traceWrite(w.name, w.full)
-	}
 	if err = syncFor(ctx, c, w); err != nil {
 		release(ctx, c, w)
 		return nil, nil, err
+	}
+	if s.writeHook != nil {
+		s.writeHook(c, w.name)
 	}
 	return c, func() { release(ctx, c, w) }, nil
 }

@@ -56,11 +56,6 @@ var (
 	wPrepare          = write{name: "prepare", full: true}
 )
 
-// TraceWrites makes f see each write as it takes the writer connection:
-// its name and whether it commits at synchronous FULL. Tests set it before
-// the store is shared.
-func (s *Store) TraceWrites(f func(name string, full bool)) { s.traceWrite = f }
-
 // normalUnless is w, made ordinary when full is false.
 func (w write) normalUnless(full bool) write {
 	w.full = w.full && full

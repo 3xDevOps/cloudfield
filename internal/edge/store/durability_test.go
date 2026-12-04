@@ -2,6 +2,7 @@ package edgestore
 
 import (
 	"context"
+	"database/sql"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,13 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // reads are the exported Store methods that write nothing.
 var reads = []string{
 	"AccountAccess", "Close", "DeviceAuth", "Devices", "Egress", "HasIdentities", "ListAccounts",
 	"ListServers", "OwnedBy", "Pairings", "PendingDeletions", "PendingDeviceAuth", "Ping", "Recorded",
-	"Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin", "TraceWrites",
+	"Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin",
 }
 
 // writeHelpers take a write; with Close, they are the only code that uses
@@ -175,6 +179,200 @@ func writeName(t *testing.T, lit *ast.CompositeLit) string {
 	}
 	t.Fatalf("a write is declared without a literal name")
 	return ""
+}
+
+// hold is one hold of the writer connection: the write's name and the
+// connection's synchronous level for it, 1 NORMAL or 2 FULL.
+type hold struct {
+	name  string
+	level int
+}
+
+// recordHolds makes s record each hold of its writer connection; take
+// returns the holds since the last take.
+func recordHolds(t *testing.T, s *Store) (take func() []hold) {
+	var holds []hold
+	s.writeHook = func(c *sql.Conn, name string) {
+		var level int
+		if err := c.QueryRowContext(context.Background(), `PRAGMA synchronous`).Scan(&level); err != nil {
+			t.Errorf("%s: read PRAGMA synchronous: %v", name, err)
+		}
+		holds = append(holds, hold{name, level})
+	}
+	return func() []hold {
+		h := holds
+		holds = nil
+		return h
+	}
+}
+
+func newDeviceAuth(ctx context.Context, s *Store, name string) error {
+	return s.CreateDeviceAuth(ctx, DeviceAuth{CodeHash: "code-" + name, UserCodeHash: "user-" + name, Label: "laptop",
+		Key: "ssh-ed25519 AAAA", CreatedAt: testNow, ExpiresAt: testNow.Add(time.Hour)})
+}
+
+// An ordinary write commits at synchronous NORMAL, without an fsync.
+func TestOrdinaryWritesCommitAtNormal(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	a := owner()
+	claim(t, s, serverA, "alpha", a)
+	id, err := s.SignIn(ctx, a, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	take := recordHolds(t, s)
+	writes := []struct {
+		name  string
+		write func() error
+	}{
+		{"CreateDeviceAuth", func() error { return newDeviceAuth(ctx, s, "approved") }},
+		{"DecideDeviceAuth approving", func() error { return s.DecideDeviceAuth(ctx, "user-approved", id, true, testNow) }},
+		{"EnrollServer with a new name", func() error {
+			_, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, testEnrollment)
+			return err
+		}},
+	}
+	for _, w := range writes {
+		if err := w.write(); err != nil {
+			t.Fatalf("%s: %v", w.name, err)
+		}
+		holds := take()
+		if len(holds) == 0 {
+			t.Errorf("%s took no writer connection", w.name)
+		}
+		for _, h := range holds {
+			if h.level != 1 {
+				t.Errorf("%s committed %s at synchronous %d, want 1 (NORMAL)", w.name, h.name, h.level)
+			}
+		}
+	}
+}
+
+// A write that takes access away commits at synchronous FULL, which
+// fsyncs the WAL and every ordinary write before it.
+func TestAccessRemovingWritesCommitAtFull(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	a := owner()
+	claim(t, s, serverA, "alpha", a)
+	id, err := s.SignIn(ctx, a, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addDevice(t, s, id, "device", "device-token")
+	if err := s.CreateSession(ctx, "session", "session-token", id, "", testNow, testNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"denied", "redeemed"} {
+		if err := newDeviceAuth(ctx, s, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DecideDeviceAuth(ctx, "user-redeemed", id, true, testNow); err != nil {
+		t.Fatal(err)
+	}
+	take := recordHolds(t, s)
+	writes := []struct {
+		name  string
+		write func() error
+	}{
+		{"SignIn", func() error { _, err := s.SignIn(ctx, a, testNow.Add(time.Minute)); return err }},
+		{"DecideDeviceAuth denying", func() error { return s.DecideDeviceAuth(ctx, "user-denied", id, false, testNow) }},
+		{"RedeemDeviceAuth", func() error {
+			_, err := s.RedeemDeviceAuth(ctx, "code-redeemed", Device{ID: "redeemed", TokenHash: "redeemed-token"}, true, testNow)
+			return err
+		}},
+		{"DeleteSession", func() error { return s.DeleteSession(ctx, "session") }},
+		{"DeleteDevice", func() error { return s.DeleteDevice(ctx, id, "device") }},
+		{"EnrollServer with a new access policy", func() error {
+			_, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, testEnrollment)
+			return err
+		}},
+		{"RecordReach", func() error { return s.RecordReach(ctx, serverA, a) }},
+		{"BlockServer", func() error { return s.BlockServer(ctx, serverB, testNow) }},
+		{"UnblockServer", func() error { return s.UnblockServer(ctx, serverB) }},
+		{"DropOwner", func() error { return s.DropOwner(ctx, serverA) }},
+		{"DeleteServer", func() error { return s.DeleteServer(ctx, serverA) }},
+	}
+	for _, w := range writes {
+		if err := w.write(); err != nil {
+			t.Fatalf("%s: %v", w.name, err)
+		}
+		holds := take()
+		if len(holds) == 0 {
+			t.Errorf("%s took no writer connection", w.name)
+		}
+		for _, h := range holds {
+			if h.level != 2 {
+				t.Errorf("%s committed %s at synchronous %d, want 2 (FULL)", w.name, h.name, h.level)
+			}
+		}
+	}
+}
+
+// TestSignInWriterHolds makes the store calls of a first `cloudfield
+// login` from a browser with no edge session, in the order the service's
+// handlers make them: start (apiDeviceStart), two pending polls and the
+// collecting one (apiDeviceToken), GitHub sign-in (startSession), four
+// signed-in pages (visitor), and the approval (pages.go). It takes the
+// writer 11 times plus once per poll, and commits at synchronous FULL only
+// SignIn, which can take a GitHub login from another account, and
+// RedeemDeviceAuth, which spends the code. A write added to these, or
+// made full, queues every sign-in behind more fsyncs on the one writer
+// connection (#1975).
+func TestSignInWriterHolds(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	take := recordHolds(t, s)
+	now := testNow
+	if err := newDeviceAuth(ctx, s, "login"); err != nil {
+		t.Fatal(err)
+	}
+	const pendingPolls = 2
+	for range pendingPolls {
+		if _, err := s.PollDeviceAuth(ctx, "code-login", now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Second)
+	}
+	id, err := s.SignIn(ctx, owner(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, "session", "session-token", id, "", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := s.UseSession(ctx, "session-token", "", now, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DecideDeviceAuth(ctx, "user-login", id, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PollDeviceAuth(ctx, "code-login", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RedeemDeviceAuth(ctx, "code-login", Device{ID: "laptop", TokenHash: "laptop-token"}, true, now); err != nil {
+		t.Fatal(err)
+	}
+
+	holds := take()
+	var writes, full []string
+	for _, h := range holds {
+		writes = append(writes, h.name)
+		if h.level == 2 {
+			full = append(full, h.name)
+		}
+	}
+	polls := pendingPolls + 1
+	if limit := 11 + polls; len(writes) > limit {
+		t.Errorf("a sign-in with %d polls took the writer %d times, want at most %d: %v", polls, len(writes), limit, writes)
+	}
+	if want := []string{"SignIn", "RedeemDeviceAuth"}; !slices.Equal(full, want) {
+		t.Errorf("a sign-in committed %v at synchronous FULL, want only %v; all writes: %v", full, want, writes)
+	}
 }
 
 // A full write leaves the writer connection at synchronous NORMAL.

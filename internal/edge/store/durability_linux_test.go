@@ -5,13 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
 	xunix "golang.org/x/sys/unix"
-
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // dirtyPages counts path's page-cache pages not yet written to disk.
@@ -68,80 +65,30 @@ func durabilityStore(t *testing.T) (*Store, string) {
 	return s, filepath.Join(dir, "edge.db-wal")
 }
 
-// An ordinary write commits without an fsync: its WAL pages stay dirty.
-func TestOrdinaryWriteDoesNotSync(t *testing.T) {
-	s, wal := durabilityStore(t)
-	ctx := context.Background()
-	claim(t, s, serverA, "alpha", owner())
-	writes := []struct {
-		name  string
-		write func() error
-	}{
-		{"CreateDeviceAuth", func() error {
-			return s.CreateDeviceAuth(ctx, DeviceAuth{CodeHash: "code", UserCodeHash: "user", Label: "laptop",
-				Key: "ssh-ed25519 AAAA", CreatedAt: testNow, ExpiresAt: testNow.Add(time.Hour)})
-		}},
-		{"EnrollServer with a new name", func() error {
-			_, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, testEnrollment)
-			return err
-		}},
-	}
-	for _, w := range writes {
-		fsync(t, wal)
-		if err := w.write(); err != nil {
-			t.Fatalf("%s: %v", w.name, err)
-		}
-		if dirtyPages(t, wal) == 0 {
-			t.Errorf("%s synced the WAL to disk, want an ordinary write left unsynced", w.name)
-		}
-	}
-}
-
-// A write that takes access away fsyncs the WAL, and with it every
-// ordinary write before it.
-func TestAccessRemovingWriteSyncs(t *testing.T) {
+// A write at synchronous FULL fsyncs the WAL, and with it the ordinary
+// writes before it. Background writeback can only clean pages early, so
+// the test skips when it already cleaned the ordinary write's, and the
+// check after the full write cannot fail for it.
+func TestFullWriteSyncsTheWAL(t *testing.T) {
 	s, wal := durabilityStore(t)
 	ctx := context.Background()
 	a := owner()
-	claim(t, s, serverA, "alpha", a)
 	id, err := s.SignIn(ctx, a, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	addDevice(t, s, id, "device", "device-token")
-	if err := s.CreateSession(ctx, "session", "session-token", id, "", testNow, testNow.Add(time.Hour)); err != nil {
+	if err := s.CreateDeviceAuth(ctx, DeviceAuth{CodeHash: "code", UserCodeHash: "user", Label: "laptop",
+		Key: "ssh-ed25519 AAAA", CreatedAt: testNow, ExpiresAt: testNow.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	writes := []struct {
-		name  string
-		write func() error
-	}{
-		{"SignIn", func() error { _, err := s.SignIn(ctx, a, testNow.Add(time.Minute)); return err }},
-		{"DeleteSession", func() error { return s.DeleteSession(ctx, "session") }},
-		{"DeleteDevice", func() error { return s.DeleteDevice(ctx, id, "device") }},
-		{"EnrollServer with a new access policy", func() error {
-			_, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, testEnrollment)
-			return err
-		}},
-		{"RecordReach", func() error { return s.RecordReach(ctx, serverA, a) }},
-		{"BlockServer", func() error { return s.BlockServer(ctx, serverB, testNow) }},
-		{"UnblockServer", func() error { return s.UnblockServer(ctx, serverB) }},
-		{"DropOwner", func() error { return s.DropOwner(ctx, serverA) }},
-		{"DeleteServer", func() error { return s.DeleteServer(ctx, serverA) }},
+	if dirtyPages(t, wal) == 0 {
+		t.Skip("writeback cleaned the WAL before the full write")
 	}
-	for i, w := range writes {
-		if err := s.CreateDeviceAuth(ctx, DeviceAuth{CodeHash: "code" + strconv.Itoa(i), UserCodeHash: "user" + strconv.Itoa(i),
-			Label: "laptop", Key: "ssh-ed25519 AAAA", CreatedAt: testNow, ExpiresAt: testNow.Add(time.Hour)}); err != nil {
-			t.Fatal(err)
-		}
-		if dirtyPages(t, wal) == 0 {
-			t.Fatalf("before %s: an ordinary write left no dirty WAL page", w.name)
-		}
-		if err := w.write(); err != nil {
-			t.Fatalf("%s: %v", w.name, err)
-		}
-		if n := dirtyPages(t, wal); n != 0 {
-			t.Errorf("%s left %d WAL pages unsynced, want the WAL on disk", w.name, n)
-		}
+	if err := s.DeleteDevice(ctx, id, "device"); err != nil {
+		t.Fatal(err)
+	}
+	if n := dirtyPages(t, wal); n != 0 {
+		t.Errorf("DeleteDevice left %d WAL pages unsynced, want the WAL on disk", n)
 	}
 }
