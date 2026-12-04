@@ -6,8 +6,9 @@ import { EmptyState } from '@/components/ui/empty-state'
 import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import type { Event } from '@/lib/types'
-import { EventRow, VisitRow } from '@/routes/activity/event-row'
+import { EventRow, isAgentMessage, VisitRow } from '@/routes/activity/event-row'
 import { FeedSkeleton } from '@/routes/activity/feed-skeleton'
+import { runTypes } from '@/routes/activity/filter'
 import { VirtualList } from '@/routes/activity/virtual-list'
 import { type FeedItem, foldVisits } from '@/routes/activity/visits'
 import { olderFeed, pageBudget } from '@/routes/team/sync'
@@ -25,6 +26,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
   const error = useStore((s) => s.feedError)
   const truncated = useStore((s) => s.feedTruncated)
   const paged = useStore((s) => s.feedReached === 'page')
+  const runLink = useStore(({ feedFilters: { runID, type } }) => (runID !== '' || runTypes.has(type)) && (raw || !isAgentMessage(type)))
   const newestFirst = useMemo(() => feedItems(feed, raw).reverse(), [feed, raw])
   useHeldRuns(useMemo(() => [...new Set(feed.flatMap((event) => event.run_id || []))], [feed]))
   const scroller = useRef<HTMLDivElement>(null)
@@ -34,7 +36,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
     <>
     {error && <Callout tone="failed" role="alert" className="m-3">{error}</Callout>}
     <div ref={scroller} role="region" aria-label="Activity feed" className="min-h-0 flex-1 overflow-y-auto">
-      {waiting && <FeedSkeleton label="Loading activity" />}
+      {waiting && <FeedSkeleton label="Loading activity" runLink={runLink} />}
       {feed.length === 0 && !loading && !error && (
         <EmptyState icon={<History />} title="Nothing here yet">Activity appears here as your team works in this workspace.</EmptyState>
       )}
