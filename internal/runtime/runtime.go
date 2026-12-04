@@ -74,6 +74,14 @@ type InitPIDRuntime interface {
 	InitPID(context.Context, ID) (int, error)
 }
 
+// CgroupRuntime optionally names the cgroup v2 path of a container's own
+// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// container runs in it or below it. The namer Cgroups returns asks a
+// daemon at most once, its failure included.
+type CgroupRuntime interface {
+	Cgroups(context.Context) func(ID) (string, error)
+}
+
 // MemoryEventsRuntime optionally reports out-of-memory kills inside a
 // container whose own kernel does the killing, where its host cgroup cannot
 // see them. ok is false for a container its host cgroup accounts for.

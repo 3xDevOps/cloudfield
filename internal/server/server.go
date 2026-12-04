@@ -59,7 +59,8 @@ const (
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
@@ -314,6 +315,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
+	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -347,7 +349,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
+		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
 			return nil, err
 		}
 		s.rt = s.docker
@@ -365,7 +367,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -514,6 +516,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
+		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -810,11 +813,16 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
-	for _, ws := range workspaces {
+	ids := make([]domain.WorkspaceID, len(workspaces))
+	for i, ws := range workspaces {
 		if _, err := s.git.InitWorkspaceRepo(ctx, ws.ID); err != nil {
 			return errors.Join(fmt.Errorf("server: init repo for workspace %s: %w", ws.ID, err), s.Close())
 		}
+		ids[i] = ws.ID
 	}
+	// Before the services, the scheduler, SSH and the dashboard start,
+	// which clone and write the repositories.
+	s.git.CompactWorkspaceRepos(ctx, ids)
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}

@@ -36,11 +36,22 @@ var rawStatus = map[byte]string{'A': "added", 'D': "deleted"}
 // MaxSnapshotInputBytes, the most a snapshot would stage. truncated reports
 // a file left unread at zero, which makes the totals a floor.
 func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base string) (files []events.FileDiffStat, truncated bool, err error) {
-	out, err := e.gitCheckout(ctx, run, checkout, "diff", "--raw", "--numstat", "--no-renames", "-z", base)
+	out, err := e.gitCheckout(ctx, run, checkout, "diff", "--ignore-submodules=dirty", "--raw", "--numstat", "--no-renames", "-z", base)
 	if err != nil {
 		return nil, false, err
 	}
 	files = parseDiffRawNumstat(out)
+	// Like git's diff, the stats hide a gitlink .gitmodules marks ignore =
+	// all; the explicit --ignore-submodules above overrides that mark.
+	if gitlinks := rawGitlinkPaths(out); len(gitlinks) > 0 {
+		ignored, ignoredErr := e.submodulesIgnoredAll(ctx, run, checkout)
+		if ignoredErr != nil {
+			return nil, false, ignoredErr
+		}
+		files = slices.DeleteFunc(files, func(file events.FileDiffStat) bool {
+			return gitlinks[file.Path] && ignored[file.Path]
+		})
+	}
 	untracked, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, false, err

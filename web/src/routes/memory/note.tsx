@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { Pin } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,7 +12,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import type { MemoryItem, MemoryShowResult } from '@/lib/types'
+import type { MemoryItem, MemoryPinResult, MemoryShowResult } from '@/lib/types'
 import { kindLabel, mayChange, mayPinForSelf, sourceLabel, superseded } from '@/routes/memory/model'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
@@ -130,6 +131,7 @@ export function NoteDialog({
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState<{ done: string; warnings: string[] } | null>(null)
   const request = useRef(0)
   const self = useSelf(workspaceID)
   const mergedInto = useStore((s) => s.mergedInto)
@@ -138,6 +140,7 @@ export function NoteDialog({
     const at = ++request.current
     setLoad({ kind: 'loading' })
     setError('')
+    setNotice(null)
     try {
       const result = await client.memoryShow(workspaceID, id)
       if (at === request.current) setLoad({ kind: 'ready', result })
@@ -150,11 +153,20 @@ export function NoteDialog({
     void read()
   }, [read])
 
-  const act = async (call: () => Promise<{ item: MemoryItem }>) => {
+  useEffect(() => () => {
+    request.current++
+  }, [])
+
+  const act = async (done: string, call: () => Promise<MemoryPinResult>) => {
+    const at = request.current
     setBusy(true)
     setError('')
+    setNotice(null)
     try {
-      const { item } = await call()
+      const { item, warnings } = await call()
+      // Closed, or showing another note: the warning would be lost with this one.
+      if (warnings?.length && at === request.current) setNotice({ done, warnings })
+      else for (const warning of warnings ?? []) toast.warning(warning)
       setLoad((current) => (current.kind === 'ready' && current.result.item.id === item.id ? { kind: 'ready', result: { ...current.result, item } } : current))
       onChanged()
     } catch (err) {
@@ -193,16 +205,17 @@ export function NoteDialog({
           </div>
         )}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        {notice && <Callout tone="needs-you" role="status" title={notice.done}>{notice.warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {item && canWrite && mayChange(item, self, mergedInto) && (
           <DialogFooter>
             <Button variant="secondary" className="sm:mr-auto" disabled={busy} onClick={() => onRemove(item)}>Remove</Button>
             {!superseded(item) && <Button variant="secondary" disabled={busy} onClick={() => onReplace(item)}>Replace…</Button>}
             {item.pinned_at ? (
-              <Button variant="secondary" disabled={busy} onClick={() => void act(() => client.memoryUnpin(workspaceID, item.id))}>Unpin</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => void act('Unpinned', () => client.memoryUnpin(workspaceID, item.id))}>Unpin</Button>
             ) : !superseded(item) && (
               <>
-                {mayPinForSelf(item, self, mergedInto) && <Button variant="secondary" disabled={busy} onClick={() => void act(() => client.memoryPin(workspaceID, item.id, 'member'))}>Pin for me only</Button>}
-                {item.scope === 'workspace' && <Button variant="secondary" disabled={busy} onClick={() => void act(() => client.memoryPin(workspaceID, item.id))}>Pin</Button>}
+                {mayPinForSelf(item, self, mergedInto) && <Button variant="secondary" disabled={busy} onClick={() => void act('Pinned', () => client.memoryPin(workspaceID, item.id, 'member'))}>Pin for me only</Button>}
+                {item.scope === 'workspace' && <Button variant="secondary" disabled={busy} onClick={() => void act('Pinned', () => client.memoryPin(workspaceID, item.id))}>Pin</Button>}
               </>
             )}
           </DialogFooter>

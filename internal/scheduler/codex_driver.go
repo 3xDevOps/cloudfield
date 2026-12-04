@@ -295,7 +295,7 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 	ctx, cancel := context.WithTimeout(context.Background(), appServerConnectTimeout)
 	defer cancel()
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv: codexapp.BridgeCommand, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
+		Argv: codexapp.BridgeCommand(d.s.containerServer(ctx, cid)), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("start the bridge: %w", err)

@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ApiError } from '@/lib/api'
+import { toast } from 'sonner'
+import { type Api, ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import type { MemberExportResult, MemberImportItem, MemberImportResult, Preference } from '@/lib/types'
 import { PortableSection, quoted, visible } from '@/routes/settings/memory-portable'
 import { PreferenceRow } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
-import { alice, bob, fakeApi, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, memoryItem, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 
 vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
@@ -617,6 +618,36 @@ describe('import', () => {
     pinning.reject(new Error('memory.pin: the note is gone'))
     expect((await within(done).findByRole('alert')).textContent).toBe('the note is gone')
     expect(within(done).getByRole('button', { name: 'Pin for me' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('shows what a stored pin of an imported note could not do', async () => {
+    const said = 'Activity may not show that note-new was pinned: bus down'
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
+    const { client, dialog } = await pick(memberImport)
+    vi.mocked(client.memoryPin).mockResolvedValueOnce({ item: memoryItem({ id: 'note-new' }), warnings: [said] })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
+    expect((await within(done).findByRole('status')).textContent).toBe(`Pinned${said}`)
+    expect(within(done).getByText('Pinned for you')).toBeDefined()
+    expect(within(done).queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a pin warning as a toast when the import dialog closed before the pin answered', async () => {
+    const said = 'Activity may not show that note-new was pinned: bus down'
+    const warning = vi.spyOn(toast, 'warning')
+    const pinning = Promise.withResolvers<Awaited<ReturnType<Api['memoryPin']>>>()
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
+    const { client, dialog } = await pick(memberImport)
+    vi.mocked(client.memoryPin).mockReturnValueOnce(pinning.promise)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
+    await userEvent.click(within(done).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    pinning.resolve({ item: memoryItem({ id: 'note-new' }), warnings: [said] })
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
+    warning.mockRestore()
   })
 
   it('shows file text, a note’s kind and its files the way the CLI does', async () => {
