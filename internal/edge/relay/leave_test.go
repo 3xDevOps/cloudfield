@@ -199,11 +199,37 @@ func TestReconnectAfterALeaveStarted(t *testing.T) {
 	wantReady(t, answer(t, msgs), edgeproto.StateUnclaimed)
 }
 
-// TestRemoveDuringAReconnect has the server's owner remove it, as the
-// sign-in service's Remove does, after the server's reconnect read the
-// claim and before it installed its registration. The server ends up
-// removed and the reconnect learns it: either told unclaimed, or told
-// claimed and then unenrolled.
+// removeWaiting starts the owner's removal of serverID, as the sign-in
+// service's Remove does, and waits until it waits for the server's turn.
+func removeWaiting(t *testing.T, e *env, waiting <-chan struct{}, serverID string, owner edgeproto.Account) <-chan error {
+	t.Helper()
+	removed := make(chan error, 1)
+	go func() { removed <- e.r.Remove(context.Background(), serverID, owner) }()
+	select {
+	case <-waiting:
+	case err := <-removed:
+		t.Fatalf("the removal ended without waiting for the reconnect: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removal did not wait for the reconnect within 5s")
+	}
+	return removed
+}
+
+func removalResult(t *testing.T, removed <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-removed:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removal did not end within 5s")
+		return nil
+	}
+}
+
+// TestRemoveDuringAReconnect has the server's owner remove it after the
+// server's reconnect read the claim and before it installed its
+// registration. The removal waits; the reconnect is told claimed, and
+// then the server is removed and told so.
 func TestRemoveDuringAReconnect(t *testing.T) {
 	e := newEnv(t)
 	signer := newSigner(t)
@@ -215,23 +241,10 @@ func TestRemoveDuringAReconnect(t *testing.T) {
 	if !wantRead(t, read) {
 		t.Fatal("the reconnect read the server unclaimed before the removal")
 	}
-	removed := make(chan error, 1)
-	go func() { removed <- e.r.Remove(context.Background(), a.id) }()
-	select {
-	case <-waiting:
-	case err := <-removed:
-		removed <- err
-	case <-time.After(5 * time.Second):
-		t.Fatal("the removal neither waited nor ended")
-	}
+	removed := removeWaiting(t, e, waiting, a.id, account("owner"))
 	close(proceed)
-	select {
-	case err := <-removed:
-		if err != nil {
-			t.Fatalf("remove: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the removal did not end within 5s")
+	if err := removalResult(t, removed); err != nil {
+		t.Fatalf("remove: %v", err)
 	}
 	e.dir.mu.Lock()
 	removals, claimed := len(e.dir.unenrolled), e.dir.owners[a.id]
@@ -239,23 +252,98 @@ func TestRemoveDuringAReconnect(t *testing.T) {
 	if removals != 1 || claimed {
 		t.Fatalf("removals %d, claimed %v: want the server removed once", removals, claimed)
 	}
-	m := answer(t, msgs)
-	if ready, ok := m.(edgeproto.Ready); !ok || ready.State == edgeproto.StateUnclaimed {
-		return
+	wantReady(t, answer(t, msgs), edgeproto.StateClaimed)
+	if _, ok := answer(t, msgs).(edgeproto.Carried); !ok {
+		t.Fatal("reconnect: no carried after ready")
 	}
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case m, ok := <-msgs:
-			if !ok {
-				t.Fatal("reconnect told claimed: the control channel closed without unenroll")
-			}
-			if _, ok := m.(edgeproto.Unenroll); ok {
-				return
-			}
-		case <-timeout:
-			t.Fatal("reconnect told claimed of a removed server and not unenrolled within 5s")
-		}
+	if m := answer(t, msgs); m == nil {
+		t.Fatal("reconnect told claimed: the control channel closed without unenroll")
+	} else if _, ok := m.(edgeproto.Unenroll); !ok {
+		t.Fatalf("reconnect told claimed: edge sent %+v, want unenroll", m)
+	}
+}
+
+// TestRemoveAfterATransfer has the server's owner remove it while the
+// server's reconnect holds its turn, and the server's transfer to another
+// account commit while the removal waits. The removal forgets nothing and
+// tells the server nothing.
+func TestRemoveAfterATransfer(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	a := claimedAgentWith(t, e, signer)
+	waiting := waitTurn(e)
+	read, proceed := holdEnrollment(e, edgeproto.PolicyAccount)
+
+	msgs := reconnect(t, e, signer, edgeproto.PolicyAccount)
+	if !wantRead(t, read) {
+		t.Fatal("the reconnect read the server unclaimed before the removal")
+	}
+	removed := removeWaiting(t, e, waiting, a.id, account("owner"))
+	if err := e.dir.TransferOwner(context.Background(), a.id, edgeproto.AccountPrincipal(account("next"))); err != nil {
+		t.Fatal(err)
+	}
+	close(proceed)
+	if err := removalResult(t, removed); err == nil {
+		t.Fatal("the previous owner removed a transferred server")
+	}
+	wantReady(t, answer(t, msgs), edgeproto.StateClaimed)
+	e.dir.mu.Lock()
+	removals, claimed := len(e.dir.unenrolled), e.dir.owners[a.id]
+	e.dir.mu.Unlock()
+	e.r.mu.Lock()
+	reg := e.r.servers[a.id]
+	unenrolled := reg == nil || reg.unenrolled || reg.ctx.Err() != nil
+	e.r.mu.Unlock()
+	if removals != 0 || !claimed || unenrolled {
+		t.Fatalf("removals %d, claimed %v, registration unenrolled %v: want the transferred server kept and not told", removals, claimed, unenrolled)
+	}
+}
+
+// TestClaimDuringALeaveConnectionsEnrollment has an unclaimed server's
+// running control channel report its first claim after a newer control
+// channel of the server, such as `cloudfield-server edge leave` opens,
+// read the server unclaimed and before it installed its registration.
+// What the edge stores and what the live registration was told agree.
+func TestClaimDuringALeaveConnectionsEnrollment(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	a := enroll(t, e, signer)
+	a.attach = true
+	go a.run()
+	acct := account("7")
+	open := claimOpen(t, e, a, acct)
+	waiting := waitTurn(e)
+	claiming := make(chan struct{}, 1)
+	e.dir.mu.Lock()
+	e.dir.claimHook = func() { claiming <- struct{}{} }
+	e.dir.mu.Unlock()
+	read, proceed := holdEnrollment(e, edgeproto.PolicyAccount)
+
+	msgs := reconnect(t, e, signer, edgeproto.PolicyAccount)
+	if wantRead(t, read) {
+		t.Fatal("the newer channel read the server claimed before the claim")
+	}
+	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	select {
+	case <-waiting:
+	case <-claiming:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claim report neither waited nor was recorded")
+	}
+	close(proceed)
+	m := answer(t, msgs)
+	ready, ok := m.(edgeproto.Ready)
+	if !ok {
+		t.Fatalf("newer channel: edge sent %+v, want ready", m)
+	}
+	_ = a.closedWith(t)
+	_, stored := e.dir.owner(a.id)
+	e.r.mu.Lock()
+	reg := e.r.servers[a.id]
+	live := reg != nil && reg.claimed
+	e.r.mu.Unlock()
+	if told := ready.State == edgeproto.StateClaimed; stored != told || stored != live {
+		t.Fatalf("stored claimed %v, newer channel told %s, live registration claimed %v", stored, ready.State, live)
 	}
 }
 

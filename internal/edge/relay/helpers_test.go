@@ -51,10 +51,12 @@ type fakeDir struct {
 	// enrollHook, when set, runs after every Enroll read the claim, with
 	// the policy the enrollment announced.
 	enrollHook func(policy edgeproto.AccessPolicy, claimed bool)
-	// unenrollHook, when set, runs at the start of every Unenroll, before
-	// the removal.
+	// unenrollHook, when set, runs at the start of every Unenroll and
+	// Remove, before the removal.
 	unenrollHook func()
-	unenrolled   []string
+	// claimHook, when set, runs at the start of every RecordClaim.
+	claimHook  func()
+	unenrolled []string
 	// claimRefusal, when set, is AdmitClaim's answer; claimAddrs are the
 	// addresses AdmitClaim was called with.
 	claimRefusal error
@@ -185,6 +187,12 @@ func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) erro
 
 func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
 	d.mu.Lock()
+	hook := d.claimHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.recordErr != nil {
@@ -254,6 +262,15 @@ func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries [
 }
 
 func (d *fakeDir) Unenroll(ctx context.Context, serverID string) error {
+	return d.remove(ctx, serverID, nil)
+}
+
+// Remove removes as the edge's service does: only for the owner.
+func (d *fakeDir) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	return d.remove(ctx, serverID, &owner)
+}
+
+func (d *fakeDir) remove(ctx context.Context, serverID string, owner *edgeproto.Account) error {
 	d.mu.Lock()
 	hook := d.unenrollHook
 	d.mu.Unlock()
@@ -265,6 +282,9 @@ func (d *fakeDir) Unenroll(ctx context.Context, serverID string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if owner != nil && d.ownerOf[serverID] != edgeproto.AccountPrincipal(*owner) {
+		return errors.New("only the owner can remove it")
+	}
 	d.unenrolled = append(d.unenrolled, serverID)
 	delete(d.owners, serverID)
 	delete(d.ownerOf, serverID)

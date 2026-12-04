@@ -171,10 +171,11 @@ type ServerLink interface {
 	// Online reports whether the claimed server serverID holds a control
 	// channel.
 	Online(serverID string) bool
-	// Remove forgets serverID through the Service, as its owner asked,
-	// then tells the server, if connected, and closes its control
-	// channel, in sequence with the server's enrollments.
-	Remove(ctx context.Context, serverID string) error
+	// Remove forgets serverID through the Service's RemoveOwnedServer,
+	// as owner asked, then tells the server, if connected, and closes its
+	// control channel, in sequence with the server's enrollments. It
+	// tells the server nothing when RemoveOwnedServer fails.
+	Remove(ctx context.Context, serverID string, owner edgeproto.Account) error
 	// RevokeDevice closes the device's live connections and tells the
 	// servers they reach.
 	RevokeDevice(deviceID string)

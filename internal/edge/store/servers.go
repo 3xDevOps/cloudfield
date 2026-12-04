@@ -244,6 +244,37 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 	return err
 }
 
+// DeleteOwnedServer forgets server id with its directory when the account
+// owner owns it. It fails, forgetting nothing, with ErrNotFound for a
+// server that is not claimed and ErrNotOwner for one owner does not own.
+func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeproto.Account) error {
+	tx, end, err := s.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	defer end()
+	err = oneRow(tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ?
+		AND owner_account_id = (SELECT id FROM accounts WHERE provider = ? AND subject = ?)`,
+		id, owner.Provider, owner.Subject))
+	if errors.Is(err, ErrNotFound) {
+		var exists bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers WHERE id = ?)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("edgestore: delete server: %w", err)
+		}
+		if exists {
+			return ErrNotOwner
+		}
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	return nil
+}
+
 // ReplaceDirectory replaces a claimed server's directory with entries in
 // one transaction. The caller validates the entries. A directory equal to
 // the stored one, in the same order, records nothing: the server pushes

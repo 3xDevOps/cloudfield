@@ -107,9 +107,12 @@ type fakeLink struct {
 	revoked  []string
 	unenroll []string
 	// remove is what Remove forgets the server with, the Service's
-	// RemoveServer as the relay's Directory calls it.
-	remove  func(ctx context.Context, serverID string) error
-	deleted []deletion
+	// RemoveOwnedServer as the relay's Directory calls it. removing, when
+	// set, runs first, as while the relay waits for the server's turn.
+	// unenroll holds the servers a removal forgot, which the relay tells.
+	remove   func(ctx context.Context, serverID string, owner edgeproto.Account) error
+	removing func()
+	deleted  []deletion
 }
 
 type deletion struct {
@@ -130,11 +133,17 @@ func (l *fakeLink) Online(serverID string) bool {
 	return ok
 }
 
-func (l *fakeLink) Remove(ctx context.Context, serverID string) error {
+func (l *fakeLink) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	if l.removing != nil {
+		l.removing()
+	}
+	if err := l.remove(ctx, serverID, owner); err != nil {
+		return err
+	}
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.unenroll = append(l.unenroll, serverID)
-	l.mu.Unlock()
-	return l.remove(ctx, serverID)
+	return nil
 }
 
 func (l *fakeLink) RevokeDevice(deviceID string) {
@@ -245,7 +254,7 @@ func newHarness(t *testing.T, configure ...func(*Config, *fakeProvider)) *harnes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { svc.Close() }) //nolint:errcheck // test cleanup
-	link := &fakeLink{remove: svc.RemoveServer}
+	link := &fakeLink{remove: svc.RemoveOwnedServer}
 	svc.SetLink(link)
 	ts.Config.Handler = svc.Handler()
 	transport := ts.Client().Transport.(*http.Transport).Clone()
