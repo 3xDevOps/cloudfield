@@ -21,7 +21,7 @@ import (
 // for a launch that goes on cold. A subsession never does under a spare's
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
-	kind, spareable := spareTargetOf(launch, opts, profile, parent)
+	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent)
 	switch {
 	case reserved == "" && !spareable:
 		// A launch no spare can stand in for leaves the member's spare.

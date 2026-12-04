@@ -204,7 +204,7 @@ func (e *testEnv) subsessionSpares(t *testing.T) []domain.RunID {
 // reserve reserves the lead's spare for its next subsession.
 func (e *testEnv) reserve(t *testing.T, parent *domain.Run, spare domain.RunID) {
 	t.Helper()
-	if got := e.sched.ReserveSpare(parent, e.child(parent, "", "", testBaseCommit)); got != spare {
+	if got := e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the lead's next subsession, want its spare %s", got, spare)
 	}
 }
@@ -322,7 +322,7 @@ func TestAReservedSpareIsDroppedAndTheLeadGetsAnother(t *testing.T) {
 	}
 	e.opened(t, third.ID)
 	waitFor(t, "another spare for the lead's subsessions", func() bool {
-		return e.sched.ReserveSpare(parent, e.child(parent, "", "", testBaseCommit)) != ""
+		return e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)) != ""
 	})
 }
 

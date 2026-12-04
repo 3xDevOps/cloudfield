@@ -44,7 +44,7 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	e.git.mu.Lock()
 	e.git.onSwitch = func() { atSwitch = agent.conversations() }
 	e.git.mu.Unlock()
-	if got := e.sched.ReserveSpare(two, e.child(two, "", "", movedBaseCommit)); got != spare {
+	if got := e.sched.ReserveSpare(t.Context(), two, e.child(two, "", "", movedBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the second lead's subsession, want the pool's spare %s", got, spare)
 	}
 	claimed, err := e.subsession(t, two, "claimed", spare, movedBaseCommit)
@@ -100,7 +100,7 @@ func TestABurstOfSubsessionsTakesThePoolsSparesThenStartsCold(t *testing.T) {
 	// The starts come first, as a lead's calls do, each reserving a spare.
 	var reserved []domain.RunID
 	for range 3 {
-		reserved = append(reserved, e.sched.ReserveSpare(parent, e.child(parent, "", "", movedBaseCommit)))
+		reserved = append(reserved, e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", movedBaseCommit)))
 	}
 	if !slices.Equal(reserved, []domain.RunID{pool[0], pool[1], ""}) {
 		t.Fatalf("three starts at once reserved %q, want the pool's %q and none", reserved, pool)
@@ -153,11 +153,45 @@ func TestASubsessionNoSpareStandsInForIsReservedUnderNone(t *testing.T) {
 	} {
 		lead, c := *parent, e.child(parent, "", "", testBaseCommit)
 		change(&lead, c)
-		if got := e.sched.ReserveSpare(&lead, c); got != "" {
+		if got := e.sched.ReserveSpare(t.Context(), &lead, c); got != "" {
 			t.Errorf("%s: reserved the spare %s", name, got)
 		}
 	}
+	script := func(script string) {
+		t.Helper()
+		if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: script}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script("true")
+	if got := e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)); got != "" {
+		t.Errorf("a workspace with a setup script: reserved the spare %s", got)
+	}
+	script("")
 	e.reserve(t, parent, spare)
+}
+
+// A workspace's setup script ran in a spare at the workspace's base, and
+// every subsession starts from its lead's commit, where the script has to
+// run again: no spare is kept for subsessions there.
+func TestNoSpareIsKeptForSubsessionsWhereASetupScriptRuns(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.launchClaude(t, "lead", domain.LaunchOptions{})
+	e.opened(t, parent.ID)
+	if _, err := e.subsession(t, parent, "first", "", testBaseCommit); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	for target := range e.sched.members[e.member.ID].slots {
+		if target.subsession {
+			t.Fatal("the member keeps spares for subsessions in a workspace with a setup script")
+		}
+	}
 }
 
 // No spare starts while a launch's agent still opens its conversation, also

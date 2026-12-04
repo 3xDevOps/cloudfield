@@ -134,8 +134,10 @@ type memberSpare struct {
 // is set, and whether a spare can stand in for it: an Enhanced session on a
 // member's default login, in one repository, at the workspace's base or its
 // parent's commit, that no issue and no waiting launch asked for, of an
-// agent that takes an effort on a live session.
-func spareTargetOf(run *domain.Run, opts domain.LaunchOptions, profile harness.Profile, parent domain.RunID) (spareTarget, bool) {
+// agent that takes an effort on a live session. None stands in for a
+// subsession in a workspace ws with a setup script, which ran in the spare
+// at another commit than the subsession's.
+func spareTargetOf(run *domain.Run, ws *domain.Workspace, opts domain.LaunchOptions, profile harness.Profile, parent domain.RunID) (spareTarget, bool) {
 	target := spareTarget{
 		workspace: run.WorkspaceID, harness: run.Harness, account: run.AccountMember(),
 		// No tier named is the default tier.
@@ -143,7 +145,8 @@ func spareTargetOf(run *domain.Run, opts domain.LaunchOptions, profile harness.P
 	}
 	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs &&
 		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
-		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == (parent == "")
+		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == (parent == "") &&
+		(parent == "" || ws.Environment.SetupPolicy.Script == "")
 }
 
 // launchBegan cancels member's spares while they still start, since one
@@ -407,12 +410,17 @@ func (s *Scheduler) takeSpare(member domain.MemberID, target spareTarget, reserv
 // c, a subsession parent is about to start, can start as: c is then
 // reserved under it so its launch claims that spare. It returns "" when
 // they have none of c's kind, or when no spare stands in for c, whose
-// launch would remove the one it was reserved under. Whichever session of
-// the member parent is, the spare is of the same member, workspace, agent,
-// account and permission tier as the subsession.
-func (s *Scheduler) ReserveSpare(parent *domain.Run, c *domain.ChildReservation) domain.RunID {
+// launch would remove the one it was reserved under, as every subsession's
+// does in a workspace with a setup script. Whichever session of the member
+// parent is, the spare is of the same member, workspace, agent, account and
+// permission tier as the subsession.
+func (s *Scheduler) ReserveSpare(ctx context.Context, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
 	if c.Mode != domain.LaunchACP || c.AccountLogin.Added() || len(parent.Extras) > 0 ||
 		parent.LinearIssueURL != "" || linear.FindIssueURL(c.Task) != "" {
+		return ""
+	}
+	// A workspace that cannot be read fails the subsession's launch.
+	if ws, err := s.cfg.Store.GetWorkspace(ctx, c.WorkspaceID); err != nil || ws.Environment.SetupPolicy.Script != "" {
 		return ""
 	}
 	target := spareTarget{

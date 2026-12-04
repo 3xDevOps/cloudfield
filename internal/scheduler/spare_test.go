@@ -341,6 +341,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		opts      domain.LaunchOptions
 		profile   harness.Profile
 		parent    domain.RunID
+		ws        domain.Workspace
 		spareable bool
 	}{
 		"own login":                         {profile: claude, spareable: true},
@@ -348,22 +349,27 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude, spareable: true},
 		"instructions as the first message": {profile: codex, spareable: true},
 		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent", spareable: true},
-		"Standard":                          {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
-		"Background":                        {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
-		"from a session not its parent":     {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
-		"a launch that waited for room":     {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
-		"extra repository":                  {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
-		"added login":                       {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
-		"login billed per use":              {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
-		"requested account":                 {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
-		"Linear issue":                      {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
-		"effort set at the agent's start":   {profile: effort},
+		"launch where a setup script runs":  {profile: claude, ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}}, spareable: true},
+		"subsession where a setup script runs": {
+			opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent",
+			ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}},
+		},
+		"Standard":                        {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
+		"Background":                      {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
+		"from a session not its parent":   {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
+		"a launch that waited for room":   {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
+		"extra repository":                {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
+		"added login":                     {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
+		"login billed per use":            {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
+		"requested account":               {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
+		"Linear issue":                    {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
+		"effort set at the agent's start": {profile: effort},
 	} {
 		run := eligible()
 		if c.run != nil {
 			c.run(run)
 		}
-		if _, spareable := spareTargetOf(run, c.opts, c.profile, c.parent); spareable != c.spareable {
+		if _, spareable := spareTargetOf(run, &c.ws, c.opts, c.profile, c.parent); spareable != c.spareable {
 			t.Errorf("%s: a spare stands in for the launch = %v, want %v", name, spareable, c.spareable)
 		}
 	}

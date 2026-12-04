@@ -30,7 +30,7 @@ type Runs interface {
 	// ReserveSpare returns the session ID of a spare session of c's owner
 	// that c, a subsession of parent, can start as, for c to be reserved
 	// under, or "". DropReservedSpare removes one no subsession starts as.
-	ReserveSpare(parent *domain.Run, c *domain.ChildReservation) domain.RunID
+	ReserveSpare(ctx context.Context, parent *domain.Run, c *domain.ChildReservation) domain.RunID
 	DropReservedSpare(member domain.MemberID, run domain.RunID)
 	// SpareMissed reports whether a launch failed only because the spare
 	// session the subsession was reserved under differs from it and is

@@ -187,8 +187,10 @@ by its member, among the largest storage owners.
   the dashboard, the CLI or a connector, and a subsession a lead session
   starts. A launch on an added or per-use login, one moved to another
   account by usage fallback, one with extra repositories or a Linear issue,
-  one that waited for room, and one of an agent that takes its effort only
-  when it starts (GitHub Copilot CLI) leaves no spare and claims none.
+  one that waited for room, one of an agent that takes its effort only
+  when it starts (GitHub Copilot CLI), and a subsession in a workspace with
+  a [setup script](environments.md#setup-script) leaves no spare and claims
+  none.
   A launch a template's schedule fired does not count as you being at work,
   but claims your spare when it matches.
 - **When one is made.** Once the agent of a launch has opened its
@@ -239,7 +241,9 @@ by its member, among the largest storage owners.
   become that session: a file in the spare's checkout that its base does
   not have, tracked, untracked or ignored; and a workspace
   [setup script](environments.md#setup-script), which ran in the spare at
-  the spare's base.
+  the spare's base. Every subsession in a workspace with a setup script
+  would miss, so no spare is kept for subsessions there and none is
+  reserved.
 - **Subsessions.** When a lead session starts a subsession and one of your
   spares for subsessions waits, the subsession gets that spare's session
   ID, and its launch claims that spare alone. The spare's sandbox started
@@ -247,8 +251,9 @@ by its member, among the largest storage owners.
   lead: the lead is recorded with the reservation, and the agent's
   instructions name it when the conversation opens. A subsession no spare
   can stand in for (extra repositories, a Linear issue in its task or on
-  its lead, an added login) reserves none. A spare whose subsession is
-  cancelled or refused before it starts is removed.
+  its lead, an added login, a workspace with a setup script) reserves
+  none. A spare whose subsession is cancelled or refused before it starts
+  is removed.
 - **Miss.** When anything else differs, the spare is removed and the
   launch runs as it does without one. A subsession starts once its spare is
   gone, since it starts under the same session ID. No other launch waits

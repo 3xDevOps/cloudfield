@@ -420,7 +420,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if stored, getErr := s.cfg.Store.GetRun(ctx, run.ID); getErr == nil {
 			parent = stored.ParentRunID
 		}
-		if kind, spareable := spareTargetOf(run, opts, profile, parent); spareable {
+		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent); spareable {
 			target = &kind
 		}
 	}
