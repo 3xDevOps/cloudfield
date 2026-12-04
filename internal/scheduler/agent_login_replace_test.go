@@ -205,6 +205,17 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 	if err := e.sched.CancelLoginSignIn(ctx, e.member.ID, "claude", id); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `signed your login "job" in again`) {
 		t.Fatalf("cancel after it finished = %v; want it to say the login was signed in again", err)
 	}
+	// Before recovery the server cannot know no container mounts the old
+	// profile, so it is kept; removing the login removes it too.
+	if _, err := os.Lstat(dir + ".replaced"); err != nil {
+		t.Fatalf("the old profile before recovery: %v; want it kept", err)
+	}
+	if err := e.logins.Remove(e.member.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir + ".replaced"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the old profile after the login was removed: %v; want it gone", err)
+	}
 }
 
 // A sign-in of another kind, or of another account the login recorded, is
@@ -393,5 +404,70 @@ func TestMountsOfAnAddedLoginWaitForItsLock(t *testing.T) {
 	unlock()
 	if err := <-built; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The profile directory a sign-in again moved out of a login is kept beside
+// it, never read as a login, while a session may still mount it, and goes
+// at the first reconcile once none may.
+func TestSignInAgainKeepsTheOldProfileWhileTheLoginIsInUse(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, dir, "anthropic/marker", "test-old-profile")
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir+".replaced", string(id), "marker")
+	keptNow := func() bool {
+		t.Helper()
+		data, readErr := os.ReadFile(kept)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			t.Fatal(readErr)
+		}
+		return string(data) == "test-old-profile"
+	}
+	if !keptNow() {
+		t.Fatal("the old profile is not kept while a session is on the login")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "anthropic", "marker")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the login's own profile after = %v; want the new sign-in's", err)
+	}
+	if stored, err := e.logins.List(e.member.ID); err != nil || len(stored) != 1 || stored[0].ID != work.ID {
+		t.Fatalf("login directories = %+v, %v; want work alone", stored, err)
+	}
+	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil || !keptNow() {
+		t.Fatalf("after a reconcile while the session runs: %v, kept %v; want it kept", err, keptNow())
+	}
+	ended := time.Now()
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &ended); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir + ".replaced"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("what was kept, once no session is on the login: %v; want it gone", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the login after = %s, %v; want it signed in again", data, err)
 	}
 }

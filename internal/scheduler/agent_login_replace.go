@@ -89,5 +89,29 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 	if err != nil {
 		slog.Warn("scheduler: remove the directory of a sign-in that replaced a login", "login", sign.id, "error", err)
 	}
+	if err := s.dropKept(ctx, sign.member, sign.agent, login.ID); err != nil {
+		slog.Warn("scheduler: remove what a login signed in again kept", "login", login.ID, "error", err)
+	}
 	return login, nil
+}
+
+// dropKept removes the profile directories a sign-in again kept beside
+// member's login id once no container may mount them: no session on the
+// login, kept container included. Before recovery has found every
+// container it keeps them; the reconcile after recovery tries again.
+func (s *Scheduler) dropKept(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error {
+	select {
+	case <-s.recoveryReady:
+	default:
+		return nil
+	}
+	kept, err := s.cfg.Logins.Kept(member, agent, id)
+	if err != nil || !kept {
+		return err
+	}
+	inUse, err := s.LoginInUse(ctx, domain.Account{Member: member, Login: id})
+	if err != nil || len(inUse) > 0 {
+		return err
+	}
+	return s.cfg.Logins.RemoveKept(member, agent, id)
 }
