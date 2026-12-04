@@ -211,37 +211,6 @@ func (s *State) PinnedKey() (ed25519.PublicKey, error) {
 	return p.Key, err
 }
 
-// Pin replaces the pinned edge key. It deletes the notices stored for the
-// key it replaces and for key, so none survives a change of pin, and the
-// record that the edge holding key proved it holds it.
-func (s *State) Pin(key ed25519.PublicKey) error {
-	unlock, err := s.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	cur, err := s.pinned()
-	if err != nil {
-		return err
-	}
-	return s.replacePin(cur, key)
-}
-
-// replacePin replaces cur, the pin in place, with key, under the state
-// lock.
-func (s *State) replacePin(cur pin, key ed25519.PublicKey) error {
-	if len(key) != ed25519.PublicKeySize {
-		return fmt.Errorf("edgeagent: edge key is %d bytes, want %d", len(key), ed25519.PublicKeySize)
-	}
-	if err := s.forgetNotices(cur.Key, key); err != nil {
-		return err
-	}
-	if err := s.remove(keyDirFile(key, signedFile)); err != nil {
-		return err
-	}
-	return s.write(pinFile, pin{Key: key})
-}
-
 func (s *State) noReplace(oldname, newname string) error {
 	if s.renameNoReplace != nil {
 		return s.renameNoReplace(oldname, newname)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +129,7 @@ func TestConnectionWithoutKeyProofAfterOneWithItIsRefused(t *testing.T) {
 			}
 
 			unsigned := newFakeEdgeWithKey(t, signed.priv)
-			unsigned.notices = func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+			unsigned.notices = func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 				return nil, tc.sign(unsigned, id, nonce)
 			}
 			unsigned.afterReady = []edgeproto.Message{edgeproto.Unenroll{}}
@@ -153,11 +155,15 @@ func TestConnectionWithoutKeyProofAfterOneWithItIsRefused(t *testing.T) {
 	}
 }
 
-// trustPinned does what edge trust does after a yes for key, the pinned
-// key: it removes key's proof record.
-func trustPinned(state *State, key ed25519.PublicKey) error {
-	since, err := state.SignedSince(key)
-	return state.Trust(key, key, since, err)
+// trustKey does what edge trust does after a yes for key: it pins key,
+// or removes its proof record when key is pinned.
+func trustKey(state *State, key ed25519.PublicKey) error {
+	was, err := state.PinnedKey()
+	if err != nil {
+		return err
+	}
+	since, sinceErr := state.SignedSince(key)
+	return state.Trust(key, was, since, sinceErr)
 }
 
 // A later edge's notices verify as sent: after the edge proved its key, a
@@ -175,12 +181,75 @@ func TestLaterEdgeNoticesKeepTheConnection(t *testing.T) {
 
 	known := edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: "https://edge.example.test", Replacement: "https://edge2.example.test"}
 	later := edgeproto.Notice{State: "moved", Origin: "https://edge3.example.test", Replacement: "https://edge2.example.test"}
-	signedNotices(edge, edge.priv, edgeproto.Notices{later, known})
+	signedNotices(edge, edge.priv, []edgeproto.Notice{later, known})
 	edge.unchecked = true
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
 	stored, err := state.Notices(edgeproto.ServerID(hostKey.PublicKey()))
 	if err != nil || len(stored.Notices) != 1 || stored.Notices[0] != known {
 		t.Fatalf("stored notices = %+v, %v; want only %+v", stored.Notices, err, known)
+	}
+}
+
+// After an edge proved it holds its key, a ready whose notices cannot be
+// read as sent, whatever list the signature covers, is refused, and the
+// stored notices stay: a notices member that comes more than once, a list
+// over MaxRelayOrigins, an entry that is not a notice.
+func TestUnreadableNoticesAreRefusedAfterAProof(t *testing.T) {
+	signed := newFakeEdge(t)
+	warning := edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: signed.origin, Replacement: "https://edge2.example.test"}
+	signedNotices(signed, signed.priv, []edgeproto.Notice{warning})
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	enrollUntilDirectory(t, signed, dir, newFakeSSH(), hostKey)
+	state := OpenState(dir)
+	since, err := state.SignedSince(signed.pub)
+	if err != nil || since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want the first proof recorded", since, err)
+	}
+	serverID := edgeproto.ServerID(hostKey.PublicKey())
+
+	retired := edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: signed.origin, Replacement: "https://edge3.example.test"}
+	entry, err := json.Marshal(retired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var many []edgeproto.Notice
+	for i := range edgeproto.MaxRelayOrigins + 1 {
+		many = append(many, edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: fmt.Sprintf("https://old%d.example.test", i), Replacement: signed.origin})
+	}
+	manyJSON, err := json.Marshal(many)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, members, err string
+		signedList         []edgeproto.Notice
+	}{
+		{"a signed empty list after a notice", `"notices":[` + string(entry) + `],"notices":[]`, "more than once", nil},
+		{"a notice after a signed empty list", `"notices":[],"notices":[` + string(entry) + `]`, "more than once", nil},
+		{"a notice after a member that is not a list", `"notices":5,"notices":[` + string(entry) + `]`, "more than once", nil},
+		{"a signed empty list under another spelling", `"Notices":[` + string(entry) + `],"notices":[]`, "more than once", nil},
+		{"more than the limit, all signed", `"notices":` + string(manyJSON), "more than 16 notices", many},
+		{"an entry that is not a notice", `"notices":[{"state":5},` + string(entry) + `]`, "notice 1", []edgeproto.Notice{retired}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edge := newFakeEdgeWithKey(t, signed.priv)
+			signedNotices(edge, edge.priv, tc.signedList)
+			edge.unchecked, edge.noticesJSON = true, tc.members
+			a := serverWith(t, edge.srv.URL, dir, newFakeSSH(), hostKey)
+			stop, _ := run(t, a)
+			refusal := "the edge at " + edge.origin + " presented the pinned key "
+			st := waitStatus(t, state, func(st Status) bool { return strings.HasPrefix(st.Error, refusal) })
+			if !strings.Contains(st.Error, noProofRefusal) || !strings.Contains(st.Error, tc.err) {
+				t.Errorf("status error = %q, want the refusal naming %q", st.Error, tc.err)
+			}
+			stop()
+			if stored, err := state.Notices(serverID); err != nil || len(stored.Notices) != 1 || stored.Notices[0] != warning {
+				t.Errorf("stored notices = %+v, %v; want only %+v kept", stored.Notices, err, warning)
+			}
+			if got, err := state.SignedSince(signed.pub); err != nil || !got.Equal(since) {
+				t.Errorf("signed since = %v, %v; want %v kept", got, err, since)
+			}
+		})
 	}
 }
 
@@ -206,7 +275,7 @@ func TestKeyProofRecordWithoutATimeIsUnreadable(t *testing.T) {
 	for len(edge.controls) > 0 {
 		<-edge.controls
 	}
-	if err := trustPinned(state, edge.pub); err != nil {
+	if err := trustKey(state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
@@ -223,7 +292,7 @@ func TestTrustRefusesWhatChangedSinceItWasShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := OpenState(t.TempDir())
-	if err := state.Pin(key); err != nil {
+	if err := trustKey(state, key); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.recordSigned(key, time.Now()); err != nil {
@@ -241,8 +310,9 @@ func TestTrustRefusesWhatChangedSinceItWasShown(t *testing.T) {
 	}
 }
 
-// Only edge trust, through Trust or Pin, makes the server accept a
-// connection without the key proof from an edge that has proved it.
+// Only edge trust, removing the record or pinning the key again, makes
+// the server accept a connection without the key proof from an edge that
+// has proved it.
 func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 	edge := newFakeEdge(t)
 	signedNotices(edge, edge.priv, nil)
@@ -258,7 +328,7 @@ func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 		<-edge.controls
 	}
 
-	if err := trustPinned(state, edge.pub); err != nil {
+	if err := trustKey(state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
@@ -268,11 +338,17 @@ func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 	if since, err := state.SignedSince(edge.pub); err != nil || since.IsZero() {
 		t.Fatalf("signed since = %v, %v; want the proof recorded again", since, err)
 	}
-	if err := state.Pin(edge.pub); err != nil {
+	other, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
 		t.Fatal(err)
 	}
+	for _, key := range []ed25519.PublicKey{other, edge.pub} {
+		if err := trustKey(state, key); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if since, err := state.SignedSince(edge.pub); err != nil || !since.IsZero() {
-		t.Fatalf("signed since after a pin = %v, %v; want none", since, err)
+		t.Fatalf("signed since after pinning the key again = %v, %v; want none", since, err)
 	}
 }
 

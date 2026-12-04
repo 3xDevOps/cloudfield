@@ -81,10 +81,7 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // member ignores it. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
-// the members ignores them. SignedNotices, filled by DecodeControl and
-// never sent, holds every entry of the notices as sent that decodes as a
-// Notice, those of a later edge included: the list NoticesSignature
-// covers. RegionalRelays lists the regional relays of
+// the members ignores them. RegionalRelays lists the regional relays of
 // the edge, each written as CanonicalOrigin writes it, for the server to
 // choose from with Home; a server that does not know the member ignores
 // it.
@@ -93,9 +90,8 @@ type Ready struct {
 	State            string            `json:"state"`
 	EdgeKey          ed25519.PublicKey `json:"edge_key"`
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
-	Notices          Notices           `json:"notices,omitempty"`
+	Notices          Notices           `json:"notices,omitzero"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
-	SignedNotices    []Notice          `json:"-"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 }
 
@@ -312,13 +308,6 @@ func (m Ready) validate() error {
 		return fmt.Errorf("unknown server state %q", m.State)
 	case len(m.EdgeKey) != ed25519.PublicKeySize:
 		return fmt.Errorf("edge key is %d bytes, want %d", len(m.EdgeKey), ed25519.PublicKeySize)
-	case len(m.Notices) > MaxRelayOrigins:
-		return fmt.Errorf("%d notices, limit %d", len(m.Notices), MaxRelayOrigins)
-	}
-	for _, n := range m.Notices {
-		if err := n.validate(); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -536,7 +525,6 @@ func DecodeControl(data []byte) (Message, error) {
 		r := m.(Ready)
 		r.RelayOrigins = usableOrigins(r.RelayOrigins)
 		r.RegionalRelays = usableRegionalRelays(r.RegionalRelays)
-		r.SignedNotices = signedNotices(data)
 		return r, nil
 	case "open":
 		return decodeAs[Open](data)

@@ -257,7 +257,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
 	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub, RelayOrigins: r.announced,
-		Notices: notices, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
+		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
 	}

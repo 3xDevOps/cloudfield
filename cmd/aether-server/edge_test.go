@@ -71,7 +71,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 	}
 
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Pin(pub); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -337,7 +337,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Pin(pub); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -439,7 +439,7 @@ func TestEdgeTrustNeedsConfirmation(t *testing.T) {
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
 	state := edgeagent.OpenState(dir)
-	if err := state.Pin(old); err != nil {
+	if err := state.Trust(old, nil, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -496,7 +496,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			if tc.pinned == "other" {
 				pin = other
 			}
-			if err := state.Pin(pin); err != nil {
+			if err := state.Trust(pin, nil, time.Time{}, nil); err != nil {
 				t.Fatal(err)
 			}
 			record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
@@ -572,7 +572,7 @@ func TestEdgeTrustRefusesAPinMadeWhileItAsked(t *testing.T) {
 	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
 	record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
 	in := &answerAfter{answer: strings.NewReader("yes\n"), meanwhile: func() {
-		if err := state.Pin(pub); err != nil {
+		if err := state.Trust(pub, nil, time.Time{}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {

@@ -392,7 +392,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 // server serverID, which dialed origin and sent nonce in its hello;
 // nothing when the nonce is not NonceSize bytes, as from a server that
 // does not know notices.
-func (r *Relay) signNotices(serverID, origin string, nonce []byte) (edgeproto.Notices, []byte) {
+func (r *Relay) signNotices(serverID, origin string, nonce []byte) ([]edgeproto.Notice, []byte) {
 	if len(nonce) != edgeproto.NonceSize {
 		return nil, nil
 	}

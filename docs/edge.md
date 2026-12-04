@@ -1365,7 +1365,9 @@ server dialed, its nonce and every entry's state, origins and date, so the list
 is good for one server and one connection and never verifies as a grant or a
 connector assertion. The server checks the signature over the list as sent,
 entries it does not know included, against the edge key it pinned, and keeps
-the entries it knows only when it verifies. Until one list has verified under that key, it
+the entries it knows only when it verifies. A `notices` member that is not an
+array or appears more than once, a list of more than 16 entries, or an entry
+that is not a notice object never verifies. Until one list has verified under that key, it
 otherwise keeps none and still accepts the `ready`; after that it refuses a
 `ready` whose list does not verify and keeps the stored notices
 ([Checking the connection](#checking-the-connection)). It stores the list with

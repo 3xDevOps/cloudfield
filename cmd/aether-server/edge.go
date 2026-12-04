@@ -576,7 +576,7 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 		}
 		for _, key := range []string{"edge-url", "data-dir"} {
 			if now[key] != snapshot[key] {
-				return fmt.Errorf("%s changed while edge move ran: %s is now %q, was %q; nothing changed, run it again", configPath, key, now[key], snapshot[key])
+				return fmt.Errorf("%s changed while edge move ran: %s is now %q, was %q; edge-url was not changed, run it again", configPath, key, now[key], snapshot[key])
 			}
 		}
 		now["edge-url"] = m.To

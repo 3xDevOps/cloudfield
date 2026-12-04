@@ -370,8 +370,8 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 				nonces[e.link] = m.NoticeNonce
 			case edgeproto.Ready:
 				if e.link.host == hostA {
-					m.Notices = edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: replacement}}
-					m.NoticesSignature = edgeproto.SignNotices(key, m.ServerID, relayA, nonces[e.link], m.Notices)
+					m.Notices.Sent = []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: replacement}}
+					m.NoticesSignature = edgeproto.SignNotices(key, m.ServerID, relayA, nonces[e.link], m.Notices.Sent)
 					return m, true
 				}
 			}
