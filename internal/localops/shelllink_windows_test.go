@@ -101,8 +101,10 @@ if ($process.ExitCode -ne 0) { exit $process.ExitCode }
 			err = fmt.Errorf("%w (%v)", err, ctxErr)
 			listCtx, cancelList := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancelList()
-			list, listErr := exec.CommandContext(listCtx, "tasklist.exe", "/v", "/fo", "csv").CombinedOutput()
-			processes = fmt.Sprintf("\ntasklist /v after the timeout (err %v):\n%s", listErr, list)
+			for _, image := range []string{"powershell.exe", "fixture*", "OpenWith.exe"} {
+				list, listErr := exec.CommandContext(listCtx, "tasklist.exe", "/fo", "csv", "/fi", "IMAGENAME eq "+image).CombinedOutput()
+				processes += fmt.Sprintf("\ntasklist for %s after the timeout (err %v):\n%s", image, listErr, list)
+			}
 		}
 		var marker string
 		if info, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
