@@ -208,7 +208,7 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 
 // newScheduler builds a "rebooted server" over the same store, state dir
 // and bus, with fresh PTY state.
-func (e *testEnv) newScheduler(t *testing.T, rt *fakeRuntime, pty *fakePTY) *Scheduler {
+func (e *testEnv) newScheduler(t *testing.T, rt runtime.Runtime, pty *fakePTY) *Scheduler {
 	t.Helper()
 	cfg := e.cfg
 	cfg.Runtime = rt
@@ -1655,10 +1655,12 @@ func TestContainerAddrRequiresSupervisedRun(t *testing.T) {
 
 func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	sub := e.subscribe(t)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
 	run, c := e.launchFake(t, "wait transport retry")
 
 	if got := waitScriptedWaitCall(t, rt); got != c.id {
@@ -1687,9 +1689,11 @@ func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 
 func TestSuperviseWaitCancellationDuringRetryLeavesRunLive(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	run, c := e.launchFake(t, "wait cancellation")
 	waitScriptedWaitCall(t, rt)
 	sendScriptedWaitOutcome(t, rt, scriptedWaitOutcome{err: errors.New("test: daemon unavailable")})

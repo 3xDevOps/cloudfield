@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -87,6 +88,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkUnitID(t, e, key, rec.UnitID)
 	booted, err := readLaunch(e.dir(key))
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +260,161 @@ echo probe-done`
 	if strings.Contains(got, "hypervisor-listed") {
 		t.Errorf("the probe unit's PID namespace lists the VM's Cloud Hypervisor:\n%s", got)
 	}
+}
+
+// checkUnitID checks that key's monitor and Cloud Hypervisor run as the
+// unit id id, every one of their uids and gids, and can take no other.
+func checkUnitID(t *testing.T, e *engine, key string, id int) {
+	t.Helper()
+	if id < firstUnitID || id > lastUnitID {
+		t.Fatalf("%s has unit id %d, outside %d-%d", key, id, firstUnitID, lastUnitID)
+	}
+	st, err := e.units.State(t.Context(), unitName(key))
+	if err != nil || st.MainPID == 0 {
+		t.Fatalf("unit state %+v, %v", st, err)
+	}
+	ch, err := e.hypervisor(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := fmt.Sprintf("\t%d\t%d\t%d\t%d\n", id, id, id, id)
+	const idCapMask = 1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETPCAP | 1<<unix.CAP_SYS_ADMIN
+	for name, pid := range map[string]int{"monitor": st.MainPID, "cloud-hypervisor": ch} {
+		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := string(data); !strings.Contains(status, "\nUid:"+ids) || !strings.Contains(status, "\nGid:"+ids) {
+			t.Errorf("the %s of %s does not run as %d:\n%s", name, key, id, status)
+		}
+		if mask := capBounding(t, pid); mask&idCapMask != 0 {
+			t.Errorf("the %s of %s can still change its ids or mounts: CapBnd %x", name, key, mask)
+		}
+	}
+}
+
+// statusField is the value of field in a /proc/<pid>/status.
+func statusField(t *testing.T, status, field string) string {
+	t.Helper()
+	for line := range strings.Lines(status) {
+		if v, ok := strings.CutPrefix(line, field+":"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	t.Fatalf("no %s in %s", field, status)
+	return ""
+}
+
+// TestKVMMonitorTakesItsUnitID runs takeUnitID in a child of the test as
+// root, then has it start cat as the monitor starts Cloud Hypervisor, and
+// checks that both run as the id with none of the dropped capabilities,
+// and that cat holds what the child kept. It needs root, not a VM.
+func TestKVMMonitorTakesItsUnitID(t *testing.T) {
+	if id := os.Getenv("AETHER_VM_TEST_TAKE_UNIT_ID"); id != "" {
+		n, err := strconv.Atoi(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ambient, err := takeUnitID(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := os.ReadFile("/proc/self/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("cat", "/proc/self/status")
+		cmd.SysProcAttr = &syscall.SysProcAttr{AmbientCaps: ambient}
+		started, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("%s\x00%s\x00", own, started)
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run", "^TestKVMMonitorTakesItsUnitID$")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("AETHER_VM_TEST_TAKE_UNIT_ID=%d", firstUnitID))
+	out, err := cmd.CombinedOutput()
+	parts := strings.Split(string(out), "\x00")
+	if err != nil || len(parts) != 3 {
+		t.Fatalf("child: %v:\n%s", err, out)
+	}
+	ids := fmt.Sprintf("%d\t%d\t%d\t%d", firstUnitID, firstUnitID, firstUnitID, firstUnitID)
+	const dropped = 1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETPCAP | 1<<unix.CAP_SYS_ADMIN
+	for name, status := range map[string]string{"monitor": parts[0], "started": parts[1]} {
+		if statusField(t, status, "Uid") != ids || statusField(t, status, "Gid") != ids || statusField(t, status, "Groups") != "" {
+			t.Errorf("the %s does not run as %d alone:\n%s", name, firstUnitID, status)
+		}
+		for _, field := range []string{"CapBnd", "CapPrm", "CapEff"} {
+			if mask, err := strconv.ParseUint(statusField(t, status, field), 16, 64); err != nil || mask&dropped != 0 {
+				t.Errorf("the %s holds %s %x, %v", name, field, mask, err)
+			}
+		}
+	}
+	if kept, got := statusField(t, parts[0], "CapPrm"), statusField(t, parts[1], "CapEff"); kept != got || kept == "0000000000000000" {
+		t.Errorf("the started process holds %s, want the monitor's %s", got, kept)
+	}
+}
+
+// TestKVMUnitsRunAsTheirRecordsIDs boots two VMs and checks that each
+// unit runs as the unit id its record holds, then that a VM saved with no
+// unit id, in a directory root owns, as a server before unit ids left it,
+// wakes as one and answers.
+func TestKVMUnitsRunAsTheirRecordsIDs(t *testing.T) {
+	e := kvmEngine(t)
+	keys := []string{"run-vmids-a", "run-vmids-b"}
+	holders := map[int]string{}
+	for _, key := range keys {
+		kvmSession(t, e, key)
+		if out, code := vmRun(t, e, key, "echo up"); code != 0 || strings.TrimSpace(out) != "up" {
+			t.Fatalf("exec in %s: %d %q", key, code, out)
+		}
+		rec, err := e.load(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other := holders[rec.UnitID]; other != "" {
+			t.Errorf("%s and %s share unit id %d", key, other, rec.UnitID)
+		}
+		holders[rec.UnitID] = key
+		checkUnitID(t, e, key, rec.UnitID)
+	}
+
+	key := keys[0]
+	if out, code := vmRun(t, e, key, "echo kept > /root/kept"); code != 0 {
+		t.Fatalf("write in %s: %d %s", key, code, out)
+	}
+	if err := e.save(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	withoutUnitID(t, e, key)
+	err := filepath.WalkDir(e.dir(key), func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, 0, 0)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.restore(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := vmRun(t, e, key, "cat /root/kept"); code != 0 || strings.TrimSpace(out) != "kept" {
+		t.Errorf("the woken VM reads %d %q, want kept", code, out)
+	}
+	rec, err := e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUnitID(t, e, key, rec.UnitID)
 }
 
 // ownPIDs reports whether this host's systemd gives a unit its own PID

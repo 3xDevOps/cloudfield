@@ -128,6 +128,13 @@ type Engine struct {
 	// repoMaintenanceMu prevents internal repository writers from racing
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
+	// repoLocks holds one lock per workspace repository. A clone of the
+	// repository, which links or copies each object file it lists, holds it
+	// shared; the evidence gc, which deletes object files, holds it alone.
+	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
+	// mu, and nothing holding it waits for those: the gc only tries it under
+	// the engine locks (pruneEvidence). mu guards the map.
+	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
 	alternatesMu sync.Mutex
@@ -138,8 +145,9 @@ type Engine struct {
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
 	// evidencePrunes holds each workspace's debounced object prune. mu
-	// guards it and may be taken under fileWriteMu and repoMaintenanceMu,
-	// never the reverse. Close cancels pruneCtx and waits for prunesRunning.
+	// guards it and may be taken under repoLocks, fileWriteMu and
+	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
+	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
 	pruneCtx           context.Context
@@ -190,6 +198,7 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		evidencePruneDelay: evidencePruneDelay,
 		pruneCtx:           pruneCtx,
@@ -426,6 +435,17 @@ func (e *Engine) existingRepoPath(ws domain.WorkspaceID) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRepoNotFound, ws)
 	}
 	return path, nil
+}
+
+func (e *Engine) repoLock(ws domain.WorkspaceID) *sync.RWMutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lock := e.repoLocks[ws]
+	if lock == nil {
+		lock = &sync.RWMutex{}
+		e.repoLocks[ws] = lock
+	}
+	return lock
 }
 
 // checkoutPath validates run and returns the checkout path without checking

@@ -38,8 +38,9 @@ type assistantRuntime struct {
 	*e2eRuntime
 	fixture acpmock.Fixture
 
-	mu    sync.Mutex
-	execs []*assistantExec
+	mu       sync.Mutex
+	execs    []*assistantExec
+	starting func()
 }
 
 func (r *assistantRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec) (runtime.ManagedExec, error) {
@@ -47,6 +48,12 @@ func (r *assistantRuntime) StartExecTTY(context.Context, runtime.ID, runtime.Exe
 }
 
 func (r *assistantRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	r.mu.Lock()
+	starting := r.starting
+	r.mu.Unlock()
+	if starting != nil && strings.HasPrefix(spec.CreationKey, "assistant-") {
+		starting()
+	}
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &assistantExec{
@@ -790,18 +797,42 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 }
 
 // TestIntegrationAssistantKeyKept drops the caller
-// while the agent has the prompt: the retry must not run it twice.
+// while the agent starts for its prompt: the retry must not run it twice.
 func TestIntegrationAssistantKeyKept(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
-	callerCtx, leave := context.WithCancel(ctx)
-	time.AfterFunc(300*time.Millisecond, leave)
-	if err := promptErr(env.srv.assistant.Prompt(callerCtx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door(""))); err != nil {
-		t.Fatalf("prompt of a caller that left = %v, want its entry", err)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var enter, unblock sync.Once
+	defer unblock.Do(func() { close(release) })
+	env.rt.mu.Lock()
+	env.rt.starting = func() {
+		enter.Do(func() { close(entered) })
+		<-release
 	}
+	env.rt.mu.Unlock()
+	callerCtx, leave := context.WithCancel(ctx)
+	first := make(chan error, 1)
+	go func() {
+		first <- promptErr(env.srv.assistant.Prompt(callerCtx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door("")))
+	}()
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the prompt never started the agent")
+	}
+	leave()
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("prompt of a caller that left = %v, want its entry", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the caller that left still waits for the agent to start")
+	}
+	unblock.Do(func() { close(release) })
 	if err := promptErr(env.srv.assistant.Prompt(ctx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door(""))); err != nil {
 		t.Fatalf("retry of a dispatched prompt = %v, want it ignored", err)
 	}

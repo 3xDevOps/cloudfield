@@ -236,7 +236,8 @@ func TestEdgeKeyFingerprint(t *testing.T) {
 }
 
 // TestSignedObjectsAreDomainSeparated signs a grant, a regional pass, a
-// connector assertion and a notice list with one edge key, and an
+// connector assertion, a notice list, a root certificate, a root
+// introduction and a root-ready signature with one edge key, and an
 // enrollment with the same private key as a host key, and presents each
 // signature to every verifier: only its own accepts it. A verifier of the
 // signed-token form refuses another object's bytes, its own context
@@ -245,7 +246,8 @@ func TestEdgeKeyFingerprint(t *testing.T) {
 func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 	key, host, now, nonce := edgeKey(1), seedSigner(t, 1), time.Now(), testNonce(2)
 	pub, server := key.Public().(ed25519.PublicKey), ServerID(seedSigner(t, 1).PublicKey())
-	contexts := []string{grantContext, regionalPassContext, assertionContext, noticesContext, enrollContext}
+	contexts := []string{grantContext, regionalPassContext, assertionContext, noticesContext, enrollContext,
+		rootCertContext, rootIntroContext, rootReadyContext}
 	for i, a := range contexts {
 		for j, b := range contexts {
 			if i != j && strings.HasPrefix(a, b) || !strings.HasSuffix(a, "\x00") {
@@ -300,6 +302,17 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 			_, err := VerifyEnrollment(host.PublicKey(), testOrigin, nonce, ssh.Marshal(ssh.Signature{Format: ssh.KeyAlgoED25519, Blob: s}))
 			return err
 		}},
+		{name: "root certificate", ctx: rootCertContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyRootCert(pub, testEdgeName, token(m, s))
+			return err
+		}},
+		{name: "root introduction", ctx: rootIntroContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyRootIntro(pub, token(m, s))
+			return err
+		}},
+		{name: "root ready", ctx: rootReadyContext, verify: func(_, s []byte) error {
+			return VerifyRootReady(pub, server, testOrigin, nonce, "cert", "intro", s)
+		}},
 	}
 	objects[0].msg, objects[0].sig = fromToken(grantContext, must(SignGrant(key, g)))
 	objects[1].msg, objects[1].sig = fromToken(regionalPassContext, must(SignRegionalPass(key, p)))
@@ -317,6 +330,14 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects[4].sig = sshSig.Blob
+	cert := RootCert{Edge: testEdgeName, Root: pub, Seq: 1, Key: pubOf(edgeKey(2)), IssuedAt: now}
+	objects[5].msg, objects[5].sig = fromToken(rootCertContext, must(SignRootCert(key, cert)))
+	intro := RootIntro{Edge: testEdgeName, Key: pub, Root: pubOf(edgeKey(2)), IssuedAt: now}
+	objects[6].msg, objects[6].sig = fromToken(rootIntroContext, must(SignRootIntro(key, intro)))
+	objects[7].msg = rootReadyMessage(server, testOrigin, nonce, "cert", "intro")
+	if objects[7].sig, err = SignRootReady(key, server, testOrigin, nonce, "cert", "intro"); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, o := range objects {
 		if !strings.HasPrefix(string(o.msg), o.ctx) || !ed25519.Verify(pub, o.msg, o.sig) {

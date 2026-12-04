@@ -17,6 +17,7 @@ const readline = require('node:readline')
 
 const { boundCli } = require('./cli-binding')
 const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
+const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
 const { chooseUserData } = require('./user-data')
@@ -517,11 +518,10 @@ function main() {
     // exactly the shape the dashboard writes it: a link in agent output
     // reaches this function too, and an editor scheme can carry far more
     // than "open this run's checkout".
-    const editorLink = /^(?:(?:vscode|cursor):\/\/vscode-remote\/ssh-remote\+|zed:\/\/ssh\/)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aether\/workspace$/
     const openExternalURL = (target) => {
       try {
         const protocol = new URL(target).protocol
-        if (protocol === 'http:' || protocol === 'https:' || editorLink.test(target)) shell.openExternal(target)
+        if (protocol === 'http:' || protocol === 'https:' || EDITOR_LINK.test(target)) shell.openExternal(target)
       } catch {
         // Invalid navigation targets are denied without launching anything.
       }

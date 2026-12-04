@@ -550,11 +550,11 @@ describe('add login', () => {
     onTestFinished(() => { useStore.setState({ info }) })
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
     const { unmount } = addLogin({ client })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on, so Cloudfield may start or move your sessions onto it. Use for shares lets sessions of teammates you share your account with run on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change either on the next screen.')
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on, so Cloudfield may start or move your sessions onto it. Use for shares lets sessions of teammates you share your account with run on it; it starts off for a Console account, which charges your organisation per use. Change either on the next screen.')
     unmount()
 
     const { rerender } = addLogin({ client, sharedWith: [bob] })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`Use for shares lets sessions of ${bob.display_name} run on it; it starts on for a subscription and off for a Console account`)
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`Use for shares lets sessions of ${bob.display_name} run on it; it starts off for a Console account`)
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'api')
     await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
     await screen.findByRole('heading', { name: 'Sign in to api' })

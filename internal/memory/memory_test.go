@@ -1064,6 +1064,9 @@ func TestMemberChangesToAnAgentNoteNameItsSession(t *testing.T) {
 	if _, err = f.svc.Unpin(ctx, f.dana.ID, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}); err != nil {
 		t.Fatal(err)
 	}
+	if dup := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Keep the lease.", Pin: true}); !dup.Duplicate || dup.Item.ID != id || dup.Item.PinnedAt == nil {
+		t.Fatalf("duplicate add with pin = %+v, want %s pinned", dup, id)
+	}
 	if _, err = f.svc.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: ws, ID: id}); err != nil {
 		t.Fatal(err)
 	}

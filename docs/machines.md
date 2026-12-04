@@ -124,27 +124,55 @@ slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
   over the link. This release's primary does not send that thaw yet, so
   `aether.slice` stays frozen on a joined host; the thaw arrives with the
   primary's `Group` call, before the first VM launch on a host;
-- no heartbeat was answered for 30 seconds: `host serve` restarts
-  `aether-host-freeze.timer` at every answer, and when it stops (its
-  process died, or the link is down or stalled) the timer runs
-  `aether-host-freeze.service`, which runs
-  `cloudfield-server host freeze-group --data-dir <data-dir>`;
-- the timer cannot be restarted: `host serve` freezes the slice and drops
-  the link until a restart works;
+- no heartbeat was answered for 30 seconds while the slice runs:
+  `aether-host.service` has a systemd watchdog (`WatchdogSec=30s`), which
+  `host serve` feeds at every answer. When the link is down or stalled, or
+  the process hangs or is stopped with `SIGSTOP`, systemd kills it with
+  `SIGKILL` 30 seconds after the last feed (the journal says `Watchdog
+  timeout`) and starts `aether-host-freeze.service`, which runs
+  `cloudfield-server host freeze-group --data-dir <data-dir>`. The freeze
+  starts 30 to 34 seconds after the last answer (38 seconds measured with
+  every CPU busy), whatever `systemctl daemon-reload` or `daemon-reexec`
+  runs meanwhile. systemd counts a feed from when it reads it, so a
+  reload that is running when the last answer comes adds its own length;
+- `host serve` stops for any other reason (`systemctl stop aether-host`, a
+  crash, a restart): the unit's `ExecStopPost=` and `OnFailure=` start
+  `aether-host-freeze.service` once the process has ended. systemd does not
+  watch a unit it is stopping, so a hung process that ignores `SIGTERM` is
+  killed after `TimeoutStopSec=5s`;
+- the watchdog cannot be fed: `host serve` freezes the slice and drops the
+  link until a feed works;
 - the machine is about to sleep: `/usr/lib/systemd/system-sleep/aether-host`
-  runs `host freeze-group --reason sleep`, because the timer does not count
-  time asleep.
+  runs `host freeze-group --reason sleep`, because the watchdog does not
+  count time asleep.
 
-`host join` writes the timer, its service and the sleep hook beside
-`aether-host.service`, and `host serve` writes them again when they differ.
-Run any other way than by `aether-host.service` (with `--no-service`, or
-by hand), `host serve` runs no VM and freezes nothing.
+After a watchdog kill or a crash, `Restart=always` starts `host serve`
+again 5 seconds later, and it dials the primary again; after `systemctl
+stop aether-host` it stays stopped, with the slice frozen. While the slice
+reads frozen, or does not exist, and no VM is being created, booted, saved
+or restored, `host serve` feeds the watchdog itself, so a host whose link
+stays down is killed once, not every 30 seconds.
+
+The watchdog works only while systemd's service watchdogs are on, which is
+the default. With them off (`systemctl service-watchdogs no`, or
+`systemd.service_watchdogs=0` on the kernel command line), `host serve`
+refuses to start and says so; `sudo systemctl service-watchdogs yes` turns
+them on.
+
+`host join` writes `aether-host.service`, the freeze service and the sleep
+hook, and `host serve` writes them again when they differ. A host joined by
+an earlier release has `aether-host-freeze.timer`: `host serve` writes the
+new units, then stops and deletes the timer, runs `systemctl
+daemon-reload`, freezes the slice and exits, and systemd starts it again
+with the watchdog. A write that fails leaves the old timer running. Run any
+other way than by `aether-host.service` (with `--no-service`, or by hand),
+`host serve` runs no VM and freezes nothing.
 
 A freeze counts when the slice's `cgroup.events` reads `frozen 1`, or its
 `cgroup.freeze` reads `1` and every VM unit's `cgroup.events` reads
 `frozen 1`. When neither shows within 5 seconds, the host drops every
 packet to and from the VMs' network devices (the nft table
-`inet aether_host_fence`), and the timer's freeze keeps trying for 10
+`inet aether_host_fence`), and the freeze service keeps trying for 10
 minutes. Until a freeze is confirmed or the primary thaws the VMs,
 `host status` prints `session VMs: freeze not confirmed, since <time>:
 <error>` (the error says whether the fence failed too). Once the link is
@@ -152,9 +180,10 @@ back, the host sends the same text to the primary in the
 `fence_unconfirmed` field of each report; the primary does not show it
 yet.
 
-A freeze that comes while the host creates, boots, saves or restores a VM
-cuts the VMs' network at once and freezes when that operation ends, or
-when the operation's own time limit passes if it is still running then;
+A freeze that comes while the host creates, boots, stops, pauses, resumes,
+saves, restores or destroys a VM cuts the VMs' network at once and freezes
+when that operation ends, or when the operation's own time limit passes if
+it is still running then;
 before a sleep it freezes at once. Only the primary's thaw over a live
 link lifts the freeze and the fence. Each freeze, fence and thaw is a line
 in `<data-dir>/host/freeze.jsonl`.
@@ -164,6 +193,16 @@ directory, a machine with `/etc/systemd/system/aether-server.service` and
 one where root runs `cloudfield-server serve` under either of the
 binary's names, and `host freeze-group` and
 `aether-host.service` stop with that error.
+
+## A host's session VMs
+
+The primary names each session VM it asks a host for by the session's
+generation, which grows each time the session gets a new VM. A host takes
+`end` and `destroy` at any generation, so a primary that has moved a
+session on still stops its older VM. Any other call (`boot`, `stop`,
+`pause`, `resume`, `save`, `restore`, `hold`, `release`) whose generation
+is not the VM's is refused, and a `create` for a session that still has a
+VM is refused until that VM is destroyed.
 
 ## What a host is not
 

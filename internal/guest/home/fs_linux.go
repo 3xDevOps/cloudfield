@@ -170,9 +170,10 @@ type reply interface{ GetErrno() int32 }
 
 // call runs one operation, again after a connection that dropped under it.
 // Every attempt carries the operation's id, so a service that ran it before
-// the cut answers the repeat with that run's result.
+// the cut answers the repeat with that run's result. The kernel's interrupt
+// does not end it, since the service may already have run it.
 func call[R reply](ctx context.Context, fsys *filesystem, op func(context.Context) (R, error)) (R, syscall.Errno) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
 	n, heard := fsys.ops.begin()
 	defer fsys.ops.end(n)
@@ -185,9 +186,6 @@ func call[R reply](ctx context.Context, fsys *filesystem, op func(context.Contex
 		}
 		if status.Code(err) == codes.Unavailable && attempt < retries && ctx.Err() == nil {
 			continue
-		}
-		if ctx.Err() != nil && status.Code(err) == codes.Canceled {
-			return r, syscall.EINTR
 		}
 		slog.Warn("guest: home file service", "error", err)
 		return r, syscall.EIO
