@@ -8116,6 +8116,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
+| You | Memory (`memory`) | Assistant: Use my preferences in the assistant (`preferences-enabled`); Preferences (`preference-list`); Export and import (`export-import`) |
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
@@ -8123,6 +8124,49 @@ while one of its entries is visible, so the nav and search never disagree.
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
+
+**Export and import** (`memory-portable.tsx`), at the end of Memory, has
+two buttons. **Export…** opens a dialog that calls `member.export` with
+`dry_run` for each choice of sections and shows their counts, what was left
+out and why, what is never included and the secret scan; **Download** calls
+it again, checks the file's SHA-256 in the browser and saves
+`cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
+mismatch; closing the dialog first discards the download. With nothing to
+export it reads **Nothing to export yet**.
+**Import…** takes a file and shows `member.import`'s dry run item by item,
+each group in the file's order, a **Left out** row in warning text with
+its reason; each group shows 20 rows and **Show N more**
+the next 20, and its tally counts them all. A workspace name in the file
+that matched none, or several, of the member's workspaces in any dry run,
+as the server reports it, gets a select (20, then **Show N more**) that
+maps it, by id, to one of them (`workspaces`) or leaves its items out
+(`leave_out`); a name several workspaces share is told apart by base
+branch, owner, origin and id. Rows of a name the latest dry run could not
+resolve, and no choice covers, read **Needs a workspace**, and a line beside
+**Import** counts them, such as `7 items need a workspace`; left out, they
+read **Left out**, muted, with the server's reason. A row mapped to a
+workspace of another name shows both, such as `"old-project" → "project"`.
+Each choice runs the dry
+run again, and **Import** waits for it and sends the same `workspaces` and
+`leave_out`; the plan digest covers every planned item, with its workspace,
+and the `leave_out` names. Text from the file
+or the server shows as the CLI's `visible()` shows it: control characters as
+spaces, format characters as `\u` escapes. **Import** sends the same call
+without `dry_run` and with the preview's `plan`, and locks the selects and
+**Cancel** until it answers; a `-32003` refusal shows the server's message
+and **Preview again**, and **Import** stays off until the new dry run
+answers. A dry run the server answers with a 5xx, such as `member import
+capacity is busy; retry later`, with a 408 because the upload timed out,
+or that loses its connection offers **Preview again** too; a failed write
+shows its error as it is, and **Import** sends the same `plan` again, which
+the server refuses if the first write landed. A 408 on the write leaves
+**Import** on for the same `plan`: the gateway answers 408 only while it
+reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
+**Close**.
+After the write the dialog lists what was added, with **Pin for me** on an
+added note the file had pinned for its exporter, and the preferences
+reload. The file stays in the dialog's own state: never in the store, local
+storage or a log. An imported preference reads **Imported** in the list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
