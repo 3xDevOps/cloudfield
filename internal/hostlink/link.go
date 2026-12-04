@@ -33,12 +33,24 @@ const (
 // Guard keeps a host's VMs from running while the link is down. Up runs
 // once a link is set up, Answered after each answered heartbeat, Down when
 // the link ends; an error from Up or Answered ends the link. Unconfirmed
-// goes into each report as fence_unconfirmed.
+// goes into each report as fence_unconfirmed. Link numbers the link that
+// is up, 0 when none is; each of the primary's calls carries it (CallLink).
 type Guard interface {
 	Up() error
 	Answered() error
 	Down()
 	Unconfirmed() string
+	Link() uint64
+}
+
+type callLinkKey struct{}
+
+// CallLink is the Guard's number of the link a call of the primary came
+// on, 0 when the host has no Guard, so a call sent on an old link is not
+// taken on a new one.
+func CallLink(ctx context.Context) uint64 {
+	n, _ := ctx.Value(callLinkKey{}).(uint64)
+	return n
 }
 
 // linker owns the link of one host: it alone dials, and dials again, both
@@ -385,7 +397,13 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 // the channel only with the connection.
 func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, lost chan<- error) {
 	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
-	g := grpc.NewServer()
+	var link uint64
+	if l.opts.Guard != nil {
+		link = l.opts.Guard.Link()
+	}
+	g := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		return handler(context.WithValue(ctx, callLinkKey{}, link), req)
+	}))
 	hostpb.RegisterHostServer(g, l.opts.Calls)
 	go func() { _ = g.Serve(chanconn.Listen(conn)) }()
 	select {
