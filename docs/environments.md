@@ -454,8 +454,8 @@ one that only keeps its sandbox, and a
 [spare session](enhanced-sessions.md#spare-sessions) do not count. It is
 `0`, no limit, on a new server and after an upgrade. Lowering it stops
 nothing that runs: a member over it is refused with
-`<member> has 9 live sessions, more than the limit of 8; close one or ask an
-admin` until they are under it.
+`<member> has 9 live sessions, more than the limit of 8; close 2 or ask an
+admin`: the number to close leaves them one under the limit.
 
 A super admin sets it in **Settings → Server → Live sessions per member**,
 which calls `server.live_session_limit`. The row suggests the most live

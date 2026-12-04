@@ -40,7 +40,7 @@ func (e *LiveSessionLimitError) Error() string {
 		sessions = "session"
 	}
 	if e.Live > e.Limit {
-		return fmt.Sprintf("%s has %d live %s, more than the limit of %d; close one or ask an admin", e.Member, e.Live, sessions, e.Limit)
+		return fmt.Sprintf("%s has %d live %s, more than the limit of %d; close %d or ask an admin", e.Member, e.Live, sessions, e.Limit, e.Live-e.Limit+1)
 	}
 	return fmt.Sprintf("%s has %d live %s, the limit; close one or ask an admin", e.Member, e.Live, sessions)
 }
