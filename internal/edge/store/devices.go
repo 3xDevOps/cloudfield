@@ -95,7 +95,7 @@ func (s *Store) DecideDeviceAuth(ctx context.Context, userCodeHash string, accou
 	if approve {
 		status, account = AuthApproved, sql.NullInt64{Int64: accountID, Valid: true}
 	}
-	err := oneRow(s.exec(ctx, wDecideDeviceAuth, `UPDATE device_authorizations SET status = ?, account_id = ?
+	err := oneRow(s.exec(ctx, wDecideDeviceAuth.normalUnless(!approve), `UPDATE device_authorizations SET status = ?, account_id = ?
 		WHERE user_code_hash = ? AND status = ? AND expires_at > ?`,
 		status, account, userCodeHash, AuthPending, unix(now)))
 	if err != nil && !errors.Is(err, ErrNotFound) {

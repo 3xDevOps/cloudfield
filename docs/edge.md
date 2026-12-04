@@ -993,14 +993,15 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
   owns or may reach a server: sign-outs and device revocations, blocks and
   unblocks, account and server removal, claims and owner changes, a change of a
   server's access policy, retired sign-ins, the servers an account reached and
-  the account deletions owed to them, and a sign-in, which can take a GitHub
-  login from another account. A killed edge loses no committed write. A power
-  loss or kernel crash can roll back the last few other writes, never one of
-  those, and the database stays consistent: a device that signed in just
-  before is unknown to the edge and runs `cloudfield login` again, a browser
-  signs in again, and a server's directory goes back to the one it pushed
-  before until it reconnects and pushes again; the server refuses a removed
-  member itself.
+  the account deletions owed to them, a sign-in, which can take a GitHub login
+  from another account, and a device sign-in code's denial and its use. A
+  killed edge loses no committed write. A power loss or kernel crash can roll
+  back every other write since the last sync to disk, at one of those or at a
+  checkpoint of the write-ahead log, never one of them, and the database stays
+  consistent: a browser signs in again, a device sign-in code approved just
+  before is pending again until it is approved again or expires, and a
+  server's directory goes back to the one it pushed before until it
+  reconnects and pushes again; the server refuses a removed member itself.
 
 ## Running your own edge
 

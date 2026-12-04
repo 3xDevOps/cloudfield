@@ -24,10 +24,13 @@ var (
 	wUseSession       = write{name: "UseSession"}
 	wDeleteSession    = write{name: "DeleteSession", full: true}
 	wCreateDeviceAuth = write{name: "CreateDeviceAuth"}
-	wDecideDeviceAuth = write{name: "DecideDeviceAuth"}
+	// DecideDeviceAuth is full only when it denies: a pending request
+	// grants nothing, and a rolled-back denial could be approved again.
+	wDecideDeviceAuth = write{name: "DecideDeviceAuth", full: true}
 	wPollDeviceAuth   = write{name: "PollDeviceAuth"}
 	wDeleteDeviceAuth = write{name: "DeleteDeviceAuth"}
-	wRedeemDeviceAuth = write{name: "RedeemDeviceAuth"}
+	// A rolled-back redeem would restore an approved, unspent code.
+	wRedeemDeviceAuth = write{name: "RedeemDeviceAuth", full: true}
 	wUseDevice        = write{name: "UseDevice"}
 	wDeleteDevice     = write{name: "DeleteDevice", full: true}
 	wRecordReach      = write{name: "RecordReach", full: true}
