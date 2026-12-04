@@ -176,7 +176,10 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		prior, txErr := scanQuestion(tx.QueryRowContext(ctx,
 			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
 		if txErr == nil {
-			if prior.Text != q.Text || prior.Source != q.Source || prior.InPerson != q.InPerson || prior.Urgency != q.Urgency {
+			// A needs-input question may have been filed in person because
+			// of another open in-person question; a retry may not know that.
+			weaker := prior.InPerson != q.InPerson && !(q.Source == QuestionFromNeedsInput && prior.InPerson)
+			if prior.Text != q.Text || prior.Source != q.Source || weaker || prior.Urgency != q.Urgency {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *prior
@@ -184,6 +187,14 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		}
 		if !errors.Is(txErr, sql.ErrNoRows) {
 			return txErr
+		}
+		if q.Source == QuestionFromNeedsInput && !q.InPerson {
+			// While the run waits on an in-person question, a needs-input
+			// question is in person too: its answer is the next prompt.
+			if txErr = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM questions WHERE run_id = ? AND state = 'open' AND in_person = 1)`,
+				q.RunID).Scan(&q.InPerson); txErr != nil {
+				return txErr
+			}
 		}
 		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
 			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ? LIMIT 1`,

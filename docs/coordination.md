@@ -1440,8 +1440,12 @@ nothing is filed or routed from summary text.
 A `needs-input` report also files its summary as a `blocking` question with no
 default and no deadline, first in `question_ids`. Its answer is the session's
 next prompt, as before. It is `in_person` when any of the report's
-`questions` is, so a connector cannot answer it either. The session's next report of any outcome marks it
-`superseded`.
+`questions` is, or while the session has any other open `in_person`
+question, so a connector cannot answer it with `question.answer` either.
+`in_person` governs `question.answer` only: anyone who may steer the
+session can still send it a prompt with `run.inject`, as today, and the
+agent cannot tell that prompt from an answer. The session's next report of
+any outcome marks it `superseded`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
 `text` in words). A question is its recipient's: the member in control of the

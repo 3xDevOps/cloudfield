@@ -304,3 +304,25 @@ func TestHandoffMovesQuestionsToTheNewOwner(t *testing.T) {
 		t.Fatalf("question after the handoff = %+v, %v; want owner %s", got, err, to.ID)
 	}
 }
+
+// While a run waits on an in-person question, a later needs-input question
+// of the run is filed in person too, and a retry of it is not a conflict.
+func TestNeedsInputIsInPersonWhileAnInPersonQuestionIsOpen(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	tag := &Question{RunID: run.ID, Source: QuestionFromAsk, IdempotencyKey: "tag", Text: "Tag the release?", InPerson: true}
+	if _, err := db.CreateQuestion(ctx, tag, 3); err != nil {
+		t.Fatal(err)
+	}
+	needs := &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:n2", Text: "Still waiting on the tag"}
+	if _, err := db.CreateQuestion(ctx, needs, 0); err != nil || !needs.InPerson {
+		t.Fatalf("needs-input beside an open in-person question = %+v, %v; want in person", needs, err)
+	}
+	again := &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:n2", Text: "Still waiting on the tag"}
+	if _, err := db.CreateQuestion(ctx, again, 0); err != nil || again.ID != needs.ID || !again.InPerson {
+		t.Fatalf("retry = %+v, %v; want %s in person", again, err, needs.ID)
+	}
+}
