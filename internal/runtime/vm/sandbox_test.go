@@ -590,31 +590,159 @@ func TestVMUnitIDSkipsTheHostsUsersAndGroups(t *testing.T) {
 	}
 }
 
+// TestVMWakeMovesOffAUnitIDTheHostCameToName checks that a VM whose
+// stored id a user or group of the host has taken since wakes with a new
+// one, stored in its record.
+func TestVMWakeMovesOffAUnitIDTheHostCameToName(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.hostHasID = func(_ context.Context, id int) (bool, error) { return id == firstUnitID, nil }
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.UnitID; got != firstUnitID+1 || rec.UnitID != got {
+		t.Errorf("run-a woke as %d, its record holds %d, want %d past the host's %d", got, rec.UnitID, firstUnitID+1, firstUnitID)
+	}
+}
+
+// TestVMUnitIDLookupHoldsUpOnlyItsOwnLaunch checks that a launch whose
+// host lookup has not returned does not keep another VM from its id.
+func TestVMUnitIDLookupHoldsUpOnlyItsOwnLaunch(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	asked, release := make(chan struct{}), make(chan struct{})
+	h.engine.hostHasID = func(_ context.Context, id int) (bool, error) {
+		if id != firstUnitID {
+			close(asked)
+			<-release
+		}
+		return false, nil
+	}
+	recA, errA := h.engine.load("run-a")
+	recB, errB := h.engine.load("run-b")
+	if err := errors.Join(errA, errB); err != nil {
+		t.Fatal(err)
+	}
+	stalled := make(chan error, 1)
+	go func() { stalled <- h.engine.unitID(t.Context(), recB) }()
+	<-asked
+	done := make(chan error, 1)
+	go func() { done <- h.engine.unitID(t.Context(), recA) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("run-a's unit id waited on run-b's host lookup")
+	}
+	close(release)
+	if err := <-stalled; err != nil {
+		t.Error(err)
+	}
+}
+
+// TestVMUnitIDsCountAnIDTheRecordLost checks that a running VM whose record
+// a server without unit ids rewrote keeps its id from the next VM.
+func TestVMUnitIDsCountAnIDTheRecordLost(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.UnitID = 0
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if got := h.units.last().launch.UnitID; got != firstUnitID+1 {
+		t.Errorf("run-b got unit id %d, want %d past run-a's running %d", got, firstUnitID+1, firstUnitID)
+	}
+}
+
+// TestVMUnitIDNeedsEveryRecordToBeListed checks that a VM is given no unit
+// id while another VM's record cannot be looked up, and that the other
+// listings of VMs still leave that VM out and go on.
+func TestVMUnitIDNeedsEveryRecordToBeListed(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.createStarted("run-c", sessionSpec("run-c"))
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	path := h.engine.path("run-a", recordFile)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(recordFile, path); err != nil {
+		t.Fatal(err)
+	}
+	cgroup := h.units.cgroup(unitName("run-c"))
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(cgroup, "memory.current"), []byte("1048576\n"), 0o644),
+		os.WriteFile(filepath.Join(cgroup, "memory.stat"), []byte("inactive_file 0\n"), 0o644),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if use, err := h.engine.memoryUse(); err != nil || len(use) != 1 || use["vm-run-c"] != 1<<20 {
+		t.Errorf("memory use beside a record that cannot be looked up = %v, %v, want run-c's alone", use, err)
+	}
+	err := h.engine.start(t.Context(), "run-b")
+	if err == nil || !strings.Contains(err.Error(), "run-a") {
+		t.Errorf("a launch beside a record that cannot be looked up = %v, want an error naming it", err)
+	}
+	if rec, loadErr := h.engine.load("run-b"); loadErr != nil || rec.UnitID != 0 {
+		t.Errorf("run-b's record = %+v, %v, want no unit id", rec, loadErr)
+	}
+}
+
 // TestHostHasIDAsksTheUserAndGroupDatabases checks hostHasID against root,
-// which every host names, and against the first unit id.
+// which every host names, and that it finds an id in the unit range that
+// neither database names.
 func TestHostHasIDAsksTheUserAndGroupDatabases(t *testing.T) {
 	if root, err := hostHasID(t.Context(), 0); err != nil || !root {
 		t.Errorf("hostHasID(0) = %v, %v, want root found", root, err)
 	}
-	if free, err := hostHasID(t.Context(), firstUnitID); err != nil || free {
-		t.Errorf("hostHasID(%d) = %v, %v, want no user or group", firstUnitID, free, err)
+	for id := firstUnitID; id < firstUnitID+100; id++ {
+		named, err := hostHasID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !named {
+			return
+		}
 	}
+	t.Errorf("hostHasID named every id from %d to %d", firstUnitID, firstUnitID+99)
 }
 
-// TestVMUnitIDsSkipARecordDestroyedMeanwhile checks that a VM listed but
-// gone by the time its record is read holds no id, while a record that
+// TestVMUnitIDsSkipARecordDestroyedMeanwhile checks that a VM directory
+// whose record a destroy already removed holds no id, while a record that
 // cannot be decoded still fails.
 func TestVMUnitIDsSkipARecordDestroyedMeanwhile(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
-	used, err := h.engine.heldUnitIDs([]string{"run-a", "run-gone"}, "run-b")
+	if err := os.Mkdir(h.engine.dir("run-gone"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	used, err := h.engine.heldUnitIDs("run-b")
 	if err != nil || len(used) != 1 || used[firstUnitID] != "run-a" {
 		t.Errorf("held unit ids = %v, %v, want run-a's alone", used, err)
 	}
 	if err = os.WriteFile(h.engine.path("run-a", recordFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.engine.heldUnitIDs([]string{"run-a"}, "run-b"); err == nil {
+	if _, err = h.engine.heldUnitIDs("run-b"); err == nil {
 		t.Error("an undecodable record was skipped")
 	}
 }

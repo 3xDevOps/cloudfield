@@ -112,7 +112,10 @@ limits what a flaw in them reaches:
   its foreign range, which systemd gives to no user or service. The server
   gives the lowest id no other VM holds and that `getent passwd` and
   `getent group` do not name, so a user or group from LDAP or SSSD is
-  skipped too; when every id is taken the launch fails naming the range. A
+  skipped too; when every id is taken the launch fails naming the range.
+  Each launch asks `getent` again, and a VM whose id a user or group has
+  taken since gets a new one. A VM whose record an earlier release rewrote
+  without its id keeps the id its `launch.json` names from other VMs. A
   launch fails when the record's id is outside the range or another VM's
   record holds it too, naming the id, or when another VM's record cannot
   be read, naming that VM. A VM launched by a server still running after

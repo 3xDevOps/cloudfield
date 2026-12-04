@@ -47,43 +47,74 @@ var lastUnitID = 0x7FFDFFFF
 func validUnitID(id int) bool { return id >= firstUnitID && id <= lastUnitID }
 
 // unitID checks rec's unit id before a launch: one in the range that no
-// other VM's record holds. A record without one is given the lowest id
-// that no other record holds and no user or group of the host has, and
-// stored.
+// other VM's record holds and no user or group of the host has. A record
+// without one, or whose id the host has come to name, is given the lowest
+// id free of both, and stored. The host is asked outside unitIDMu;
+// claimUnitID reads the records again under it.
 func (e *engine) unitID(ctx context.Context, rec *record) error {
-	e.unitIDMu.Lock()
-	defer e.unitIDMu.Unlock()
-	keys, err := e.keys()
-	if err != nil {
-		return err
-	}
-	used, err := e.heldUnitIDs(keys, rec.Key)
-	if err != nil {
-		return err
-	}
-	if rec.UnitID != 0 {
-		if !validUnitID(rec.UnitID) {
-			return fmt.Errorf("vm runtime: VM %s has unit id %d, outside %d-%d", rec.Key, rec.UnitID, firstUnitID, lastUnitID)
-		}
-		if other, ok := used[rec.UnitID]; ok {
-			return fmt.Errorf("vm runtime: VM %s has unit id %d, which VM %s holds too", rec.Key, rec.UnitID, other)
-		}
-		return nil
-	}
-	for id := firstUnitID; id <= lastUnitID; id++ {
-		if _, ok := used[id]; ok {
-			continue
+	named := map[int]bool{}
+	for {
+		id, err := e.unitIDCandidate(rec, named)
+		if err != nil {
+			return err
 		}
 		host, err := e.hostHasID(ctx, id)
 		if err != nil {
 			return err
 		}
-		if !host {
-			rec.UnitID = id
-			return e.store(rec)
+		if host {
+			named[id] = true
+			continue
+		}
+		if taken, err := e.claimUnitID(rec, id); taken || err != nil {
+			return err
 		}
 	}
-	return fmt.Errorf("vm runtime: every unit id from %d to %d is held by a VM or by a user or group of the host", firstUnitID, lastUnitID)
+}
+
+// unitIDCandidate gives rec's own id unless the host names it, else the
+// lowest id no other record holds and the host was not found to name.
+func (e *engine) unitIDCandidate(rec *record, named map[int]bool) (int, error) {
+	e.unitIDMu.Lock()
+	defer e.unitIDMu.Unlock()
+	used, err := e.heldUnitIDs(rec.Key)
+	if err != nil {
+		return 0, err
+	}
+	if rec.UnitID != 0 && !named[rec.UnitID] {
+		if !validUnitID(rec.UnitID) {
+			return 0, fmt.Errorf("vm runtime: VM %s has unit id %d, outside %d-%d", rec.Key, rec.UnitID, firstUnitID, lastUnitID)
+		}
+		if other, ok := used[rec.UnitID]; ok {
+			return 0, fmt.Errorf("vm runtime: VM %s has unit id %d, which VM %s holds too", rec.Key, rec.UnitID, other)
+		}
+		return rec.UnitID, nil
+	}
+	for id := firstUnitID; id <= lastUnitID; id++ {
+		if _, ok := used[id]; !ok && !named[id] {
+			return id, nil
+		}
+	}
+	return 0, fmt.Errorf("vm runtime: every unit id from %d to %d is held by a VM or by a user or group of the host", firstUnitID, lastUnitID)
+}
+
+// claimUnitID stores id as rec's unless another VM's record took it while
+// the host was asked, and reports whether it did.
+func (e *engine) claimUnitID(rec *record, id int) (bool, error) {
+	e.unitIDMu.Lock()
+	defer e.unitIDMu.Unlock()
+	used, err := e.heldUnitIDs(rec.Key)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := used[id]; ok {
+		return false, nil
+	}
+	if rec.UnitID == id {
+		return true, nil
+	}
+	rec.UnitID = id
+	return true, e.store(rec)
 }
 
 // hostHasID reports whether the host's user or group database names id.
@@ -107,13 +138,21 @@ func hostHasID(ctx context.Context, id int) (bool, error) {
 	return false, nil
 }
 
-// heldUnitIDs maps the unit id of each VM of keys but except to its key. A
-// record a destroy removed after keys were listed is skipped: a destroy
-// removes it only once its unit has no process.
-func (e *engine) heldUnitIDs(keys []string, except string) (map[int]string, error) {
+// heldUnitIDs maps the unit id of each VM but except to its key. Unlike
+// keys, it fails on a record it cannot read. A directory without a record,
+// as a destroy leaves one before removing it once its unit has no process,
+// is skipped. A record without an id, as a server older than unit ids
+// rewrites one, holds the id its last launch file names, which its unit
+// may still run as.
+func (e *engine) heldUnitIDs(except string) (map[int]string, error) {
+	entries, err := os.ReadDir(e.root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+	}
 	used := map[int]string{}
-	for _, key := range keys {
-		if key == except {
+	for _, entry := range entries {
+		key := entry.Name()
+		if !entry.IsDir() || checkKey(key) != nil || key == except {
 			continue
 		}
 		other, err := e.load(key)
@@ -123,7 +162,15 @@ func (e *engine) heldUnitIDs(keys []string, except string) (map[int]string, erro
 		if err != nil {
 			return nil, fmt.Errorf("vm runtime: read the unit ids of the other VMs: %w", err)
 		}
-		used[other.UnitID] = key
+		id := other.UnitID
+		if id == 0 {
+			l, err := readLaunch(e.dir(key))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("vm runtime: read the unit id VM %s last launched with: %w", key, err)
+			}
+			id = l.UnitID
+		}
+		used[id] = key
 	}
 	return used, nil
 }
