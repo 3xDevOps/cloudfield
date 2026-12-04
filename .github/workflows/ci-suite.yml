@@ -42,7 +42,7 @@ jobs:
   # with every server test no other job names.
   integration-server-rest:
     name: integration (server-rest, browser)
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: ./.github/workflows/azure-job.yml
     with:
       size: 8
       timeout: 60
@@ -76,7 +76,7 @@ jobs:
   # hang ends in go test's goroutine dump.
   integration-server-restart:
     name: integration (server-restart, server-flows)
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: ./.github/workflows/azure-job.yml
     with:
       size: 8
       timeout: 60
@@ -106,7 +106,7 @@ jobs:
   # failed.
   integration-packages:
     name: integration (scheduler, other packages)
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: ./.github/workflows/azure-job.yml
     with:
       size: 8
       timeout: 60
@@ -128,7 +128,7 @@ jobs:
   # loaded here.
   integration-agents:
     name: integration (server-chaos, agents, smoke)
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: ./.github/workflows/azure-job.yml
     with:
       size: 8
       timeout: 60
@@ -283,7 +283,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: ./.github/workflows/azure-job.yml
     with:
       size: 8
       timeout: 40
