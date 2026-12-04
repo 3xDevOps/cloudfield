@@ -154,7 +154,7 @@ func (s *Service) withdraw(ctx context.Context, member domain.MemberID, n *store
 			fmt.Sprintf("Delivered, then withdrawing it failed after %d attempts; the server stopped before the last result was saved", n.PushAttempts))
 	}
 	// A newer need shares the notification, so a clear would hide it.
-	current, err := s.currentNeeds(ctx, w)
+	current, _, err := s.currentNeeds(ctx, w)
 	if err != nil {
 		return fmt.Errorf("notice %s: %w", n.ID, err)
 	}
@@ -216,9 +216,9 @@ func (s *Service) hold(ctx context.Context, w *store.Watch, n *store.WatchNotifi
 	return s.settle(ctx, w, n, n.PushState, n.PushAttempts, &held, protocol.WatchStatusPending, dashboardHold)
 }
 
-// errRunPaused keeps a needs_you push queued while its run is paused: the
-// run's need reads as none then, though it is still pending.
-var errRunPaused = errors.New("the session is paused")
+// errRunPaused keeps a needs_you push queued while its run's needs are
+// held: they read as none then, though they can still come back.
+var errRunPaused = errors.New("the session's needs are held")
 
 // stillDue reads n's watch and returns the status that drops n's push,
 // empty when it is still to be sent.
@@ -244,12 +244,12 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 	if !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
 		return w, protocol.WatchStatusCleared, stoppedNeeds, nil
 	}
-	if w.TargetKind == protocol.WatchTargetRun && s.runs.Paused(w.RunID) {
-		return w, "", "", errRunPaused
-	}
-	current, err := s.currentNeeds(ctx, w)
+	current, held, err := s.currentNeeds(ctx, w)
 	if err != nil {
 		return nil, "", "", err
+	}
+	if held {
+		return w, "", "", errRunPaused
 	}
 	if !slices.ContainsFunc(current, func(c need) bool { return c.key == n.Key }) {
 		return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
@@ -258,23 +258,24 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 }
 
 // currentNeeds is what w's target waits on its owner for now, as far as
-// they still watch for it.
-func (s *Service) currentNeeds(ctx context.Context, w *store.Watch) ([]need, error) {
+// they still watch for it, and whether the same read found them held.
+func (s *Service) currentNeeds(ctx context.Context, w *store.Watch) ([]need, bool, error) {
 	if !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
-		return nil, nil
+		return nil, false, nil
 	}
 	switch w.TargetKind {
 	case protocol.WatchTargetRun:
 		run, err := s.store.GetRun(ctx, w.RunID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
+			return nil, false, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return s.runNeeds(run), nil
+		needs, held := s.runNeeds(run)
+		return needs, held, nil
 	}
-	return nil, nil
+	return nil, false, nil
 }
 
 // send pushes n to member's devices and records the result: delivered
@@ -331,11 +332,11 @@ func (s *Service) withdrawIfEnded(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("watch %s: %w", id, err)
 	}
-	current, err := s.currentNeeds(ctx, w)
+	current, held, err := s.currentNeeds(ctx, w)
 	if err != nil || len(current) > 0 {
 		return err
 	}
-	return s.withdrawEnded(ctx, w)
+	return s.withdrawEnded(ctx, w, held)
 }
 
 func pushOutcome(results []push.DeviceResult, err error) (string, string) {

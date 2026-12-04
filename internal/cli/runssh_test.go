@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
@@ -103,6 +104,32 @@ func TestInstallSSHConfigCreatesAMissingConfig(t *testing.T) {
 	}
 	if !result.Included || !strings.HasSuffix(string(written), "Include \""+filepath.ToSlash(result.Hosts)+"\"\n") {
 		t.Fatalf("created config = %+v:\n%s", result, written)
+	}
+}
+
+func TestInstallSSHConfigRewritesAetherToTheCloudfieldOnPath(t *testing.T) {
+	testhome.Isolate(t)
+	dir := pathToThisBinary(t, "")
+	proxy := func(name string) string {
+		return "\n  ProxyCommand " + shellquote.Quote(filepath.Join(dir, name)) + " ssh --stdio '%h'\n"
+	}
+	for _, name := range []string{"aether", "cloudfield"} {
+		if name == "cloudfield" {
+			if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := InstallSSHConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hosts, err := os.ReadFile(result.Hosts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(hosts), proxy(name)) {
+			t.Fatalf("%s lacks %q:\n%s", result.Hosts, proxy(name), hosts)
+		}
 	}
 }
 
