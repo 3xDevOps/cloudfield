@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,7 +105,9 @@ func holdWriteLock(t *testing.T, path string) (release func()) {
 // report what the edge stores, half of them ownerless, while another
 // connection holds the write lock: none of them needs the lock, which
 // would fail them with SQLITE_BUSY after the busy timeout, and nothing is
-// committed.
+// committed. Once the lock is free, the same reconnects on an edge that
+// records each enrollment's origin and time, at a later time each, commit
+// every one.
 func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -119,14 +122,13 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 		}
 	}
 	committed := commits(t, path)
-	defer holdWriteLock(t, path)()
+	release := sync.OnceFunc(holdWriteLock(t, path))
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for i, r := range servers {
-		for _, e := range []Enrollment{{}, testEnrollment} {
-			if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
-				t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
-			}
+		if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
+			t.Fatalf("enroll %s: claimed %v, %v", r.id, claimed, err)
 		}
 		if i%2 == 1 {
 			if err := s.DropOwner(ctx, r.id); err != nil {
@@ -141,6 +143,22 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	}
 	if n := committed(); n != 0 {
 		t.Fatalf("unchanged reconnects committed: data_version moved by %d", n)
+	}
+	release()
+
+	e := testEnrollment
+	for _, r := range servers {
+		e.At = e.At.Add(time.Second)
+		before := committed()
+		if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
+			t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
+		}
+		if committed() == before {
+			t.Errorf("enroll %s with origins recorded: nothing committed", r.id)
+		}
+		if got := readServerState(t, s, r.id).at; got.Int64 != e.At.UnixNano() {
+			t.Errorf("%s enrolled at %d, want %d", r.id, got.Int64, e.At.UnixNano())
+		}
 	}
 }
 

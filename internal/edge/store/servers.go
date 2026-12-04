@@ -64,22 +64,21 @@ func (e Enrollment) columns() (origin, build sql.NullString, at sql.NullInt64) {
 
 // EnrollServer records the name and access policy a claimed server
 // announced when it enrolled, with its enrollment, and reports whether it
-// is claimed. An unclaimed server records nothing, and neither does an
-// enrollment of a claimed server that would change nothing stored: it
-// reads on the read pool and does not wait for the writer. Any other
+// is claimed. An unclaimed server records nothing, and neither does a
+// zero e for a claimed server whose name and policy are stored already:
+// it reads on the read pool and does not wait for the writer. Any other
 // outcome of that read, an unknown server included, takes the writer, so
-// an enrollment during the server's first claim waits for that claim.
+// an enrollment during the server's first claim waits for that claim. A
+// non-zero e always takes the writer to record its time.
 func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed bool, err error) {
 	origin, build, at := e.columns()
-	var storedName string
-	var storedPolicy edgeproto.AccessPolicy
-	var storedOrigin, storedBuild sql.NullString
-	var storedAt sql.NullInt64
-	if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
-		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil &&
-		storedName == name && storedPolicy == policy &&
-		(!origin.Valid || storedOrigin == origin && storedBuild == build && storedAt == at) {
-		return true, nil
+	if !origin.Valid {
+		var storedName string
+		var storedPolicy edgeproto.AccessPolicy
+		if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy FROM servers WHERE id = ?`, id).Scan(&storedName, &storedPolicy) == nil &&
+			storedName == name && storedPolicy == policy {
+			return true, nil
+		}
 	}
 	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
 	switch {

@@ -51,11 +51,12 @@ func (h *harness) helloAs(s stormServer) *rawAgent {
 	return a
 }
 
-// TestLeaveDuringAReconnect has `cloudfield-server edge leave` remove a
-// claimed server after the server's running agent, which the leave
-// displaced, reconnected with an unchanged hello and read the claim, and
-// before that reconnect installed its registration. The reconnect is
-// told the server is unclaimed and the server stays removed.
+// TestLeaveDuringAReconnect has `cloudfield-server edge leave` ask to
+// remove a claimed server after the server's running agent, which the
+// leave displaced, reconnected with an unchanged hello and read the
+// claim, and before that reconnect installed its registration. The
+// reconnect is told the server is claimed, the leave's registration was
+// replaced and removes nothing, and the server stays claimed.
 func TestLeaveDuringAReconnect(t *testing.T) {
 	h := newHarness(t)
 	s := seedStorm(t, filepath.Join(h.edgeDir, "edge.db"), 1)[0]
@@ -82,6 +83,10 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 		t.Fatal("the reconnect did not read the claim")
 	}
 	leaver.send(edgeproto.Unenroll{})
+	close(proceed)
+	if ready, ok := daemon.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
+		t.Errorf("reconnect across the leave: edge sent %+v, want ready and claimed", ready)
+	}
 	for {
 		_, _, err := leaver.c.Read(t.Context())
 		if err == nil {
@@ -92,15 +97,7 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 		}
 		break
 	}
-	if _, err := h.edgeStore().Server(context.Background(), s.id); err == nil {
-		t.Fatal("the server is still claimed after its leave ended")
-	}
-
-	close(proceed)
-	if ready, ok := daemon.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateUnclaimed {
-		t.Errorf("reconnect across the leave: edge sent %+v, want ready and unclaimed", ready)
-	}
-	if _, err := h.edgeStore().Server(context.Background(), s.id); err == nil {
-		t.Error("the server is claimed again after it left")
+	if _, err := h.edgeStore().Server(context.Background(), s.id); err != nil {
+		t.Errorf("the server is no longer stored after a leave its reconnect replaced: %v", err)
 	}
 }

@@ -187,10 +187,9 @@ func (s *Service) serverRemove(w http.ResponseWriter, r *http.Request, v visitor
 	if srv.Owner == nil || srv.Owner.Provider != v.Account.Provider || srv.Owner.Subject != v.Account.Subject {
 		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", id)
 	}
-	if err := s.RemoveServer(r.Context(), id); err != nil {
+	if err := s.link.Remove(r.Context(), id); err != nil {
 		return err
 	}
-	s.link.Unenroll(id)
 	http.Redirect(w, r, "/servers", http.StatusSeeOther)
 	return nil
 }

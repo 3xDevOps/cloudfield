@@ -227,7 +227,7 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		e.r.Unenroll(a.id)
+		e.r.unenroll(a.id)
 		close(done)
 	}()
 	select {

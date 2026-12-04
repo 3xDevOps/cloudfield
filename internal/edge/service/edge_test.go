@@ -106,7 +106,10 @@ type fakeLink struct {
 	enrolled map[string]string
 	revoked  []string
 	unenroll []string
-	deleted  []deletion
+	// remove is what Remove forgets the server with, the Service's
+	// RemoveServer as the relay's Directory calls it.
+	remove  func(ctx context.Context, serverID string) error
+	deleted []deletion
 }
 
 type deletion struct {
@@ -127,10 +130,11 @@ func (l *fakeLink) Online(serverID string) bool {
 	return ok
 }
 
-func (l *fakeLink) Unenroll(serverID string) {
+func (l *fakeLink) Remove(ctx context.Context, serverID string) error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.unenroll = append(l.unenroll, serverID)
+	l.mu.Unlock()
+	return l.remove(ctx, serverID)
 }
 
 func (l *fakeLink) RevokeDevice(deviceID string) {
@@ -241,7 +245,7 @@ func newHarness(t *testing.T, configure ...func(*Config, *fakeProvider)) *harnes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { svc.Close() }) //nolint:errcheck // test cleanup
-	link := &fakeLink{}
+	link := &fakeLink{remove: svc.RemoveServer}
 	svc.SetLink(link)
 	ts.Config.Handler = svc.Handler()
 	transport := ts.Client().Transport.(*http.Transport).Clone()

@@ -48,8 +48,9 @@ type fakeDir struct {
 	admittedCalls map[edgeproto.Principal]int
 	// authHook, when set, runs once at the start of the next Authenticate.
 	authHook func()
-	// enrollHook, when set, runs after every Enroll read the claim.
-	enrollHook func(claimed bool)
+	// enrollHook, when set, runs after every Enroll read the claim, with
+	// the policy the enrollment announced.
+	enrollHook func(policy edgeproto.AccessPolicy, claimed bool)
 	// unenrollHook, when set, runs at the start of every Unenroll, before
 	// the removal.
 	unenrollHook func()
@@ -170,7 +171,7 @@ func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto
 	claimed, hook := d.owners[serverID], d.enrollHook
 	d.mu.Unlock()
 	if hook != nil {
-		hook(claimed)
+		hook(policy, claimed)
 	}
 	return claimed, nil
 }

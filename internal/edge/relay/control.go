@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -200,45 +201,24 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	f := r.fenceLocked(id)
-	f.enrolling++
-	defer r.unfence(id, f)
-	var claimed bool
-	for {
-		gen := f.gen
-		r.mu.Unlock()
-		claimed, err = r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
-		var refusal edgeproto.Refusal
-		if errors.As(err, &refusal) {
-			return nil, refusal
-		}
-		if err != nil {
-			return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
-		}
-		r.mu.Lock()
-		if f.left == nil && f.gen == gen {
-			break
-		}
-		left := f.left
-		if left == nil {
-			continue
-		}
-		r.mu.Unlock()
-		if r.leaveWait != nil {
-			r.leaveWait(id)
-		}
-		select {
-		case <-left:
-		case <-ctx.Done():
-			return nil, fmt.Errorf("relay: wait for %s to leave: %w", id, context.Cause(ctx))
-		}
-		r.mu.Lock()
+	release, err := r.turn(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", id, err)
+	}
+	defer release()
+	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
+	var refusal edgeproto.Refusal
+	if errors.As(err, &refusal) {
+		return nil, refusal
+	}
+	if err != nil {
+		return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
 	}
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{})}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
+	r.mu.Lock()
 	if r.closing {
 		r.mu.Unlock()
 		return nil, errDraining
@@ -268,6 +248,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		}
 	}
 	r.mu.Unlock()
+	release()
 	if old != nil {
 		old.cancel(errReplaced)
 	}
@@ -817,71 +798,75 @@ func (r *Relay) admitted(ctx context.Context, c *relayConn) (refusal, err error)
 	return nil, err
 }
 
-// leaveFence orders a server's leave against its enrollments, which read
-// the claim before they install their registration. gen counts the leaves
-// started and left is closed when the running one ends. An enrollment
-// installs only if no leave runs and gen is what it was before its read;
-// otherwise it waits for the leave and reads again, so it never reports
-// a claim the leave removed.
-type leaveFence struct {
-	gen       uint64
-	left      chan struct{}
-	enrolling int
+// serverTurn puts one server's enrollments, leaves and owner removals in
+// sequence: each decides the server's claim, from the claim it reads or
+// removes to the registration it installs or ends, while it holds the
+// turn. held has room for the one holder; users counts the holder and
+// those waiting, so the last one out forgets the turn.
+type serverTurn struct {
+	held  chan struct{}
+	users int
 }
 
-func (r *Relay) fenceLocked(id string) *leaveFence {
-	f := r.fences[id]
-	if f == nil {
-		f = &leaveFence{}
-		r.fences[id] = f
+// turn waits until serverID's turn is free or ctx ends, takes the turn
+// and returns its release, which may be called more than once.
+func (r *Relay) turn(ctx context.Context, serverID string) (release func(), err error) {
+	r.turnsMu.Lock()
+	t := r.turns[serverID]
+	if t == nil {
+		t = &serverTurn{held: make(chan struct{}, 1)}
+		r.turns[serverID] = t
 	}
-	return f
-}
-
-// dropFenceLocked forgets f once nothing holds it, so a later one starts
-// from a gen no enrollment has read.
-func (r *Relay) dropFenceLocked(id string, f *leaveFence) {
-	if f.enrolling == 0 && f.left == nil {
-		delete(r.fences, id)
+	t.users++
+	r.turnsMu.Unlock()
+	select {
+	case t.held <- struct{}{}:
+	default:
+		if r.turnWait != nil {
+			r.turnWait(serverID)
+		}
+		select {
+		case t.held <- struct{}{}:
+		case <-ctx.Done():
+			r.leaveTurn(serverID, t)
+			return nil, context.Cause(ctx)
+		}
 	}
+	return sync.OnceFunc(func() {
+		<-t.held
+		r.leaveTurn(serverID, t)
+	}), nil
 }
 
-func (r *Relay) unfence(id string, f *leaveFence) {
-	r.mu.Lock()
-	f.enrolling--
-	r.dropFenceLocked(id, f)
-	r.mu.Unlock()
+func (r *Relay) leaveTurn(serverID string, t *serverTurn) {
+	r.turnsMu.Lock()
+	if t.users--; t.users == 0 {
+		delete(r.turns, serverID)
+	}
+	r.turnsMu.Unlock()
 }
 
 // leave removes reg's server at the server's request. A registration that
 // another enrollment replaced removes nothing: that enrollment already
 // told the server its claim.
 func (r *Relay) leave(reg *registration) error {
-	r.mu.Lock()
-	if r.servers[reg.id] != reg {
-		r.mu.Unlock()
-		return errReplaced
-	}
-	if !reg.claimed {
-		r.mu.Unlock()
-		r.CloseServer(reg.id)
-		return errUnenrolled
-	}
-	f := r.fenceLocked(reg.id)
-	f.gen++
-	left := make(chan struct{})
-	f.left = left
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		f.left = nil
-		r.dropFenceLocked(reg.id, f)
-		r.mu.Unlock()
-		close(left)
-	}()
-	r.CloseServer(reg.id)
 	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
 	defer cancel()
+	release, err := r.turn(ctx, reg.id)
+	if err != nil {
+		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+	}
+	defer release()
+	r.mu.Lock()
+	current, claimed := r.servers[reg.id] == reg, reg.claimed
+	r.mu.Unlock()
+	if !current {
+		return errReplaced
+	}
+	r.CloseServer(reg.id)
+	if !claimed {
+		return errUnenrolled
+	}
 	if err := r.dir.Unenroll(ctx, reg.id); err != nil {
 		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
 	}

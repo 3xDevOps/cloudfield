@@ -171,9 +171,10 @@ type ServerLink interface {
 	// Online reports whether the claimed server serverID holds a control
 	// channel.
 	Online(serverID string) bool
-	// Unenroll tells serverID, if connected, that its owner removed it,
-	// and closes its control channel.
-	Unenroll(serverID string)
+	// Remove forgets serverID through the Service, as its owner asked,
+	// then tells the server, if connected, and closes its control
+	// channel, in sequence with the server's enrollments.
+	Remove(ctx context.Context, serverID string) error
 	// RevokeDevice closes the device's live connections and tells the
 	// servers they reach.
 	RevokeDevice(deviceID string)

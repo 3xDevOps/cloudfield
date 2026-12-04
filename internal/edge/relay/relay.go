@@ -214,12 +214,14 @@ type Relay struct {
 	// revoking holds the servers with a pass over their connections
 	// running; true when another was asked for meanwhile.
 	revoking map[string]bool
-	// fences holds, per server id, the leaveFence its enrollments and its
-	// leave share while any of them runs.
-	fences map[string]*leaveFence
-	// leaveWait, when set, runs when an enrollment starts waiting for its
-	// server's leave. Tests set it.
-	leaveWait func(serverID string)
+	// turnsMu guards turns, which holds, per server id, the serverTurn
+	// its enrollments, leaves and removals share while any of them runs
+	// or waits.
+	turnsMu sync.Mutex
+	turns   map[string]*serverTurn
+	// turnWait, when set, runs when one of them starts waiting for its
+	// turn. Tests set it.
+	turnWait func(serverID string)
 	// connectors records connector requests, and connectorUsed holds,
 	// for each server and relay origin, when one was last recorded, is
 	// being recorded, or may next be tried after a failure, less
@@ -355,7 +357,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		claims:            map[string]claimGrant{},
 		directories:       map[string]*directoryWrite{},
 		revoking:          map[string]bool{},
-		fences:            map[string]*leaveFence{},
+		turns:             map[string]*serverTurn{},
 		connectors:        cfg.Connectors,
 		connectorUsed:     map[connectorUse]time.Time{},
 		connectorPruneAt:  connectorPruneMin,
@@ -594,10 +596,30 @@ func (r *Relay) CloseServer(serverID string) {
 	r.closeConns(r.byServer.conns(serverID), edgeproto.RefusalNotConnected)
 }
 
-// Unenroll tells serverID that its owner removed it at the edge, closes
+// Remove forgets serverID at the edge, as its owner asked, then tells the
+// server, closes its control channel and closes its connections. It runs
+// in serverID's turn, so an enrollment of the server either installs its
+// registration before the removal, which then ends it, or reads the
+// server unclaimed after it.
+func (r *Relay) Remove(ctx context.Context, serverID string) error {
+	ctx, cancel := context.WithTimeout(ctx, directoryTimeout)
+	defer cancel()
+	release, err := r.turn(ctx, serverID)
+	if err != nil {
+		return fmt.Errorf("relay: remove server %s: %w", serverID, err)
+	}
+	defer release()
+	if err := r.dir.Unenroll(ctx, serverID); err != nil {
+		return fmt.Errorf("relay: remove server %s: %w", serverID, err)
+	}
+	r.unenroll(serverID)
+	return nil
+}
+
+// unenroll tells serverID that its owner removed it at the edge, closes
 // its control channel and closes its connections. The server closes those
 // a regional relay carries when it reads the message.
-func (r *Relay) Unenroll(serverID string) {
+func (r *Relay) unenroll(serverID string) {
 	r.mu.Lock()
 	reg := r.servers[serverID]
 	if reg != nil {
