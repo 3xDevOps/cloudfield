@@ -92,3 +92,32 @@ func TestAddReturnsTheStoredNoteWhenLaterStepsFail(t *testing.T) {
 		})
 	}
 }
+
+// A pin that is stored but whose event is not published is a warning: the
+// note is in every brief, so an error saying it is not pinned would be false.
+func TestAddPinWithFailingPublishReturnsThePinnedNote(t *testing.T) {
+	f := newFixture(t)
+	healthy := f.svc
+	svc, err := New(Config{Store: storetest.Unscoped{DB: f.db}, Bus: downBus{f.bus}, Log: f.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Add(context.Background(), f.dana.ID, protocol.MemoryAddParams{WorkspaceID: string(f.ws.ID),
+		Kind: protocol.MemoryKindConvention, Text: "Use bun in web/; never npm.", Pin: true})
+	if err != nil {
+		t.Fatalf("Add = %v, want the pinned note", err)
+	}
+	id := res.Item.ID
+	want := []string{"Activity does not show that " + id + " was added: bus down",
+		"Activity does not show that " + id + " was pinned: bus down"}
+	if id == "" || res.Item.PinnedAt == nil || !slices.Equal(res.Warnings, want) {
+		t.Fatalf("Add = %+v, want a pinned note with warnings %q", res, want)
+	}
+	found, err := healthy.Search(context.Background(), f.dana.ID, protocol.MemorySearchParams{WorkspaceID: string(f.ws.ID), Pinned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Items) != 1 || found.Items[0].ID != id {
+		t.Fatalf("pinned notes = %+v, want only %s", found.Items, id)
+	}
+}
