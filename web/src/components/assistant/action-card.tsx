@@ -57,11 +57,9 @@ const goneWord: Partial<Record<ActionTarget['kind'], string>> = {
   workspace: 'This workspace no longer exists',
 }
 
-const launchTools = new Set(['aether_launch_session', 'aether_relaunch_session'])
-
 /** Whether the call starts a run, whose target can reach the transcript before the store. */
 function startsWork(action: AssistantAction): boolean {
-  return launchTools.has(action.tool) || (action.tool === 'aether_session_lifecycle' && action.input.action === 'relaunch')
+  return action.tool === 'aether_launch_session' || (action.tool === 'aether_session_lifecycle' && action.input.action === 'relaunch')
 }
 
 /** States the member chose or let lapse: said quietly, with any error kept for the details. */

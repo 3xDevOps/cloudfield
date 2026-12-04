@@ -42,11 +42,11 @@ type DeviceAuth struct {
 
 // CreateDeviceAuth stores a pending authorization and drops expired ones.
 func (s *Store) CreateDeviceAuth(ctx context.Context, a DeviceAuth) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE expires_at <= ?`,
+	if _, err := s.exec(ctx, `DELETE FROM device_authorizations WHERE expires_at <= ?`,
 		unix(a.CreatedAt)); err != nil {
 		return fmt.Errorf("edgestore: drop expired device authorizations: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO device_authorizations
+	if _, err := s.exec(ctx, `INSERT INTO device_authorizations
 		(code_hash, user_code_hash, label, public_key, client_addr, status, created_at, expires_at, last_poll_at, signin_origin, relay_origin)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULLIF(?, ''), NULLIF(?, ''))`,
 		a.CodeHash, a.UserCodeHash, a.Label, a.Key, a.ClientAddr, AuthPending, unix(a.CreatedAt), unix(a.ExpiresAt), a.SigninOrigin, a.RelayOrigin); err != nil {
@@ -79,7 +79,7 @@ func scanDeviceAuth(row *sql.Row) (DeviceAuth, error) {
 // PendingDeviceAuth returns the pending, unexpired authorization whose user
 // code hashes to userCodeHash.
 func (s *Store) PendingDeviceAuth(ctx context.Context, userCodeHash string, now time.Time) (DeviceAuth, error) {
-	a, err := scanDeviceAuth(s.db.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
+	a, err := scanDeviceAuth(s.rdb.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
 		FROM device_authorizations WHERE user_code_hash = ? AND status = ? AND expires_at > ?`,
 		userCodeHash, AuthPending, unix(now)))
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -95,7 +95,7 @@ func (s *Store) DecideDeviceAuth(ctx context.Context, userCodeHash string, accou
 	if approve {
 		status, account = AuthApproved, sql.NullInt64{Int64: accountID, Valid: true}
 	}
-	err := oneRow(s.db.ExecContext(ctx, `UPDATE device_authorizations SET status = ?, account_id = ?
+	err := oneRow(s.exec(ctx, `UPDATE device_authorizations SET status = ?, account_id = ?
 		WHERE user_code_hash = ? AND status = ? AND expires_at > ?`,
 		status, account, userCodeHash, AuthPending, unix(now)))
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -107,7 +107,7 @@ func (s *Store) DecideDeviceAuth(ctx context.Context, userCodeHash string, accou
 // DeviceAuth returns the authorization under codeHash without recording
 // a poll.
 func (s *Store) DeviceAuth(ctx context.Context, codeHash string) (DeviceAuth, error) {
-	a, err := scanDeviceAuth(s.db.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
+	a, err := scanDeviceAuth(s.rdb.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
 		FROM device_authorizations WHERE code_hash = ?`, codeHash))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: find device authorization: %w", err)
@@ -118,11 +118,11 @@ func (s *Store) DeviceAuth(ctx context.Context, codeHash string) (DeviceAuth, er
 // PollDeviceAuth records a poll at now and returns the authorization as it
 // was before, so LastPollAt is the previous poll.
 func (s *Store) PollDeviceAuth(ctx context.Context, codeHash string, now time.Time) (DeviceAuth, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return DeviceAuth{}, fmt.Errorf("edgestore: poll device authorization: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	a, err := scanDeviceAuth(tx.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
 		FROM device_authorizations WHERE code_hash = ?`, codeHash))
 	if errors.Is(err, ErrNotFound) {
@@ -143,7 +143,7 @@ func (s *Store) PollDeviceAuth(ctx context.Context, codeHash string, now time.Ti
 
 // DeleteDeviceAuth drops an authorization that ended denied or expired.
 func (s *Store) DeleteDeviceAuth(ctx context.Context, codeHash string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE code_hash = ?`, codeHash); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM device_authorizations WHERE code_hash = ?`, codeHash); err != nil {
 		return fmt.Errorf("edgestore: delete device authorization: %w", err)
 	}
 	return nil
@@ -173,11 +173,11 @@ type Device struct {
 // an authorization started while the edge did not record origins,
 // d.SigninOrigin, marked as seen there.
 func (s *Store) RedeemDeviceAuth(ctx context.Context, codeHash string, d Device, record bool, now time.Time) (Device, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return Device{}, fmt.Errorf("edgestore: redeem device authorization: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var issuedAt string
 	err = tx.QueryRowContext(ctx, `DELETE FROM device_authorizations
 		WHERE code_hash = ? AND status = ? AND expires_at > ?
@@ -240,14 +240,14 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 // with no sign-in origin is recorded as seen at signin, unless signin is
 // "".
 func (s *Store) UseDevice(ctx context.Context, tokenHash, signin string, now time.Time) (Device, error) {
-	err := oneRow(s.db.ExecContext(ctx, useDeviceQuery, unix(now), signin, signin, tokenHash))
+	err := oneRow(s.exec(ctx, useDeviceQuery, unix(now), signin, signin, tokenHash))
 	if errors.Is(err, ErrNotFound) {
 		return Device{}, err
 	}
 	if err != nil {
 		return Device{}, fmt.Errorf("edgestore: use device: %w", err)
 	}
-	d, err := scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+`
+	d, err := scanDevice(s.rdb.QueryRowContext(ctx, `SELECT `+deviceCols+`
 		FROM devices d JOIN accounts a ON a.id = d.account_id WHERE d.token_hash = ?`, tokenHash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, ErrNotFound
@@ -265,7 +265,7 @@ var useDeviceQuery = `UPDATE devices SET last_used_at = ?, ` + seenAt + `
 
 // Devices lists an account's devices, newest first.
 func (s *Store) Devices(ctx context.Context, accountID int64) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deviceCols+`
+	rows, err := s.rdb.QueryContext(ctx, `SELECT `+deviceCols+`
 		FROM devices d JOIN accounts a ON a.id = d.account_id
 		WHERE d.account_id = ? ORDER BY d.created_at DESC, d.id`, accountID)
 	if err != nil {
@@ -289,7 +289,7 @@ func (s *Store) Devices(ctx context.Context, accountID int64) ([]Device, error) 
 // DeleteDevice revokes one of accountID's devices by deleting it, token
 // hash included.
 func (s *Store) DeleteDevice(ctx context.Context, accountID int64, deviceID string) error {
-	err := oneRow(s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND account_id = ?`, deviceID, accountID))
+	err := oneRow(s.exec(ctx, `DELETE FROM devices WHERE id = ? AND account_id = ?`, deviceID, accountID))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: delete device: %w", err)
 	}

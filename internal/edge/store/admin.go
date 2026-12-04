@@ -14,7 +14,7 @@ import (
 // ServerBlocked reports whether the operator blocked server id.
 func (s *Store) ServerBlocked(ctx context.Context, id string) (bool, error) {
 	var blocked bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
 		Scan(&blocked); err != nil {
 		return false, fmt.Errorf("edgestore: read block of server %s: %w", id, err)
 	}
@@ -24,11 +24,11 @@ func (s *Store) ServerBlocked(ctx context.Context, id string) (bool, error) {
 // BlockServer blocks server id and forgets its claim and directory, in one
 // transaction. Blocking a blocked id succeeds.
 func (s *Store) BlockServer(ctx context.Context, id string, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return fmt.Errorf("edgestore: block server: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO blocked_servers (id, blocked_at) VALUES (?, ?)
 		ON CONFLICT (id) DO NOTHING`, id, unix(now)); err != nil {
 		return fmt.Errorf("edgestore: block server: %w", err)
@@ -45,7 +45,7 @@ func (s *Store) BlockServer(ctx context.Context, id string, now time.Time) error
 // UnblockServer lifts the block on server id, or returns ErrNotFound when
 // it is not blocked.
 func (s *Store) UnblockServer(ctx context.Context, id string) error {
-	err := oneRow(s.db.ExecContext(ctx, `DELETE FROM blocked_servers WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, `DELETE FROM blocked_servers WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: unblock server: %w", err)
 	}
@@ -66,7 +66,7 @@ type ServerRow struct {
 // ListServers returns the claimed servers, then the blocked server ids,
 // each ordered by id.
 func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT 0, s.id, s.name, s.claimed_at,
+	rows, err := s.rdb.QueryContext(ctx, `SELECT 0, s.id, s.name, s.claimed_at,
 			COALESCE(a.provider, ''), COALESCE(a.subject, ''), COALESCE(a.email, ''), COALESCE(a.login, '')
 		FROM servers s LEFT JOIN accounts a ON a.id = s.owner_account_id
 		UNION ALL
@@ -103,11 +103,11 @@ func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
 // device authorizations, in one transaction. Blocking a blocked account
 // succeeds.
 func (s *Store) BlockAccount(ctx context.Context, provider, subject string, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return fmt.Errorf("edgestore: block account: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO blocked_accounts (provider, subject, blocked_at) VALUES (?, ?, ?)
 		ON CONFLICT (provider, subject) DO NOTHING`, provider, subject, unix(now)); err != nil {
 		return fmt.Errorf("edgestore: block account: %w", err)
@@ -127,7 +127,7 @@ func (s *Store) BlockAccount(ctx context.Context, provider, subject string, now 
 // UnblockAccount lifts the block on the account keyed by provider and
 // subject, or returns ErrNotFound when it is not blocked.
 func (s *Store) UnblockAccount(ctx context.Context, provider, subject string) error {
-	err := oneRow(s.db.ExecContext(ctx, `DELETE FROM blocked_accounts WHERE provider = ? AND subject = ?`,
+	err := oneRow(s.exec(ctx, `DELETE FROM blocked_accounts WHERE provider = ? AND subject = ?`,
 		provider, subject))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: unblock account: %w", err)
@@ -148,7 +148,7 @@ type AccountRow struct {
 // ListAccounts returns every account, then every blocked account without
 // an account row, each ordered by provider and subject.
 func (s *Store) ListAccounts(ctx context.Context) ([]AccountRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.provider, a.subject, a.email, a.login, a.name, a.created_at,
+	rows, err := s.rdb.QueryContext(ctx, `SELECT a.provider, a.subject, a.email, a.login, a.name, a.created_at,
 			(SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
 			(SELECT COUNT(*) FROM servers s WHERE s.owner_account_id = a.id),
 			EXISTS (SELECT 1 FROM blocked_accounts b WHERE b.provider = a.provider AND b.subject = a.subject),
@@ -216,11 +216,11 @@ type DeletedAccount struct {
 // whoever holds that login or email, and the server that sent them
 // decides.
 func (s *Store) DeleteAccount(ctx context.Context, provider, subject string, now time.Time) (DeletedAccount, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return DeletedAccount{}, fmt.Errorf("edgestore: delete account: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var out DeletedAccount
 	var id int64
 	err = tx.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.provider = ? AND a.subject = ?`,

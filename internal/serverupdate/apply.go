@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -20,13 +21,14 @@ import (
 // gets before it is recorded failed.
 const maxRetries = 3
 
-// startingPause is how long an update under the available rule waits
-// before its next attempt after a starting session undid one, doubling
-// with each in a row up to startingPauseMax, so a server that launches all
-// the time does not download the release every poll.
+// retryPause is how long a scheduled update waits before its next attempt
+// after one was taken back for a session that was starting or for room
+// that writes under way have booked, doubling with each in a row up to
+// retryPauseMax, so a server that launches or writes all the time does not
+// download the release every poll.
 const (
-	startingPause    = 5 * time.Minute
-	startingPauseMax = time.Hour
+	retryPause    = 5 * time.Minute
+	retryPauseMax = time.Hour
 )
 
 // Tick is the idle poll: the scheduler calls it once per poll interval. A
@@ -64,14 +66,14 @@ func (s *Service) Tick(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	paused := rule == store.AutoUpdateAvailable && s.startingFor == state.Pending.Version && s.cfg.Now().Before(s.startingUntil)
+	paused := sameRequest(s.pausedFor, *state.Pending) && s.cfg.Now().Before(s.pausedUntil)
 	s.mu.Unlock()
 	if paused || holds(s.busyNow(ctx), rule) {
 		return
 	}
 	restart, err := s.apply(ctx, *state.Pending, false, true, rule)
 	if err != nil {
-		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) {
+		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) && !bookedOnly(err) {
 			slog.Error("serverupdate: scheduled update failed", "version", state.Pending.Version, "error", err)
 		}
 		return
@@ -122,7 +124,8 @@ func (s *Service) busyNow(ctx context.Context) domain.ServerBusy {
 // which re-executes the server and never returns on success. The update is
 // pending until the swap is recorded, so a process that dies mid-download
 // retries it at the next idle moment; a scheduled update whose preflight
-// or download fails on the network is retried up to maxRetries polls, and
+// or download fails on the network, or whose database copy has no room, is
+// retried up to maxRetries polls, and
 // one that finds the server busy again after the download is undone and
 // waits for the next idle moment. Any other failure leaves the running
 // binaries untouched, clears the pending row, and is reported as `last` on
@@ -194,6 +197,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	if err != nil {
 		return nil, s.failOrRetry(ctx, pending, scheduled, err)
 	}
+	s.mu.Lock()
+	s.unbook = rec.unbook
+	s.mu.Unlock()
 	slog.Info("serverupdate: binaries replaced", "version", pending.Version, "paths", rec.Binaries)
 	if _, err := s.cfg.Host.LinkUnit(); err != nil {
 		slog.Warn("serverupdate: link the unit's second name", "error", err)
@@ -228,15 +234,8 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		s.release()
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			s.mu.Lock()
-			if s.startingFor != pending.Version {
-				s.startingFor, s.startingUndone = pending.Version, 0
-			}
-			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
-			s.startingUndone++
-			s.startingUntil = s.cfg.Now().Add(pause)
-			s.mu.Unlock()
-			became = fmt.Errorf("%w in %s", errStarting, pause)
+			s.pause(pending)
+			became = errStarting
 		}
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
@@ -273,6 +272,18 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
+// pause holds back the next scheduled attempt at pending.
+func (s *Service) pause(pending store.PendingServerUpdate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !sameRequest(s.pausedFor, pending) {
+		s.pausedFor, s.pauses = pending, 0
+	}
+	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
+	s.pauses++
+	s.pausedUntil = s.cfg.Now().Add(pause)
+}
+
 // errNoLongerPending is a scheduled update cancelled or replaced during
 // its preflight or download.
 var errNoLongerPending = errors.New("the scheduled update was cancelled or replaced before it applied")
@@ -283,20 +294,39 @@ var errBecameBusy = errors.New("a session started while the release downloaded; 
 
 // errStarting is an update under AutoUpdateAvailable undone because a
 // session was starting once the release had downloaded.
-var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again")
+var errStarting = errors.New("a session was starting when the release had downloaded; the server tries again by itself")
 
-// retryable marks a failure of the network or the release host, which a
+// retryable marks a failure of the network or the release host, or a
+// database copy with no room while other writes hold some, which a
 // scheduled update retries at a later idle poll.
 type retryable struct{ error }
 
 func (r retryable) Unwrap() error { return r.error }
 
 // failOrRetry records err, except that a scheduled update whose failure is
-// retryable stays pending for the next idle poll, up to maxRetries times.
+// retryable stays pending for the next idle poll, up to maxRetries times. A
+// database copy refused only for what writes under way have booked counts
+// toward none of them: the room is booked, not missing. Its
+// attempt is taken back on the feed as scheduled, with the refusal, and
+// the next one waits out a pause.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
-	if scheduled && errors.As(err, new(retryable)) {
+	switch booked := bookedOnly(err); {
+	case booked && scheduled:
+		s.pause(pending)
+		err = fmt.Errorf("%w; the server tries again by itself", err)
+		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
+		rule := s.rule(ctx, pending.RequestedBy)
+		s.release()
+		// The feed said applying; this takes it back.
+		if s.stillPending(ctx, pending) {
+			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, err.Error(), rule)
+		}
+		return err
+	case booked:
+		err = fmt.Errorf("%w; update again then", err)
+	case scheduled && errors.As(err, new(retryable)):
 		s.mu.Lock()
-		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
+		if !sameRequest(s.retrying, pending) {
 			s.retrying, s.retries = pending, 0
 		}
 		s.retries++
@@ -321,6 +351,13 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 		s.decideMu.Unlock()
 	}
 	return s.fail(ctx, pending, scheduled, err)
+}
+
+// bookedOnly reports whether err is a write refused only for what writes
+// under way have booked: it would fit with nothing booked.
+func bookedOnly(err error) bool {
+	var short *disk.Shortage
+	return errors.As(err, &short) && short.Lacking() == 0
 }
 
 // ensureSettled refuses while the last update's trial has not committed:
@@ -348,8 +385,15 @@ func ensureSettled(dir string) error {
 // the swap record the next start reads. Before the first rename the record
 // says swapping, so a start after a crash mid-swap puts the previous
 // binaries back. When the release migrates the database the record names
-// the snapshot the restart takes. A failure restores whatever it replaced.
-func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swapRecord, error) {
+// the snapshot the restart takes, whose room is booked before anything is
+// replaced. A failure restores whatever it replaced.
+func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *swapRecord, err error) {
+	unbook := func() {}
+	defer func() {
+		if err != nil {
+			unbook()
+		}
+	}()
 	rec := &swapRecord{
 		Phase:       recordSwapping,
 		FromVersion: version.Version,
@@ -373,6 +417,12 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
 		}
+		if p.Ledger != nil {
+			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {
+				unbook = func() {}
+				return nil, retryable{err}
+			}
+		}
 		rec.Database, rec.Snapshot, rec.SchemaBefore = p.Database, snap, schema
 	}
 	if err = keepPrevious(rec.Binaries); err != nil {
@@ -391,7 +441,33 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 	if err := linkBinaries(rec.Binaries); err != nil {
 		slog.Warn("serverupdate: give the binaries their second names", "error", err)
 	}
+	rec.unbook = unbook
 	return rec, nil
+}
+
+// bookSnapshot books the copy of the database a migrating release rolls
+// back to, at most the database file with its write-ahead log: a copy that
+// does not fit is never started. after says what a refusal leaves done.
+func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
+	var size uint64
+	for _, file := range []string{p.Database, p.Database + "-wal"} {
+		if info, err := os.Stat(file); err == nil {
+			size += uint64(info.Size())
+		}
+	}
+	release, err := p.Ledger.Book(disk.Optional, size, "the database copy an update rolls back to")
+	var short *disk.Shortage
+	switch {
+	case bookedOnly(err):
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end",
+			tag, snap, err, after)
+	case errors.As(err, &short):
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+			tag, snap, err, after, short.Lacking())
+	case err != nil:
+		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)
+	}
+	return release, nil
 }
 
 // linkBinaries is selfupdate.LinkAll, a variable so a test can make it
@@ -518,6 +594,10 @@ func (s *Service) release() {
 	if s.unlock != nil {
 		s.unlock()
 		s.unlock = nil
+	}
+	if s.unbook != nil {
+		s.unbook()
+		s.unbook = nil
 	}
 	if s.reopen != nil {
 		s.reopen()

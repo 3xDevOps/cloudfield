@@ -15,7 +15,10 @@ const (
 	MethodAgentLoginAdd = "agent.login.add"
 	// MethodAgentLoginResult waits for a sign-in to end and returns the new
 	// login, or the reason it was not added.
-	MethodAgentLoginResult    = "agent.login.result"
+	MethodAgentLoginResult = "agent.login.result"
+	// MethodAgentLoginCancel ends the caller's running sign-in and removes
+	// what it made, waiting up to AgentLoginCancelWait for it to end.
+	MethodAgentLoginCancel    = "agent.login.cancel"
 	MethodAgentLoginRename    = "agent.login.rename"
 	MethodAgentLoginRemove    = "agent.login.remove"
 	MethodAgentLoginOrder     = "agent.login.order"
@@ -33,6 +36,7 @@ const (
 	AgentLoginSignInOpenWithin = 10 * time.Minute
 	AgentLoginSignInProvision  = 5 * time.Minute
 	AgentLoginSignInTimeout    = 15 * time.Minute
+	AgentLoginCancelWait       = AgentLoginSignInProvision + time.Minute
 )
 
 // AgentLoginShareParams sets a login's use-for-shares switch; Shared is
@@ -82,10 +86,21 @@ type AgentLoginAutomaticParams struct {
 	Automatic *bool  `json:"automatic"`
 }
 
-// AgentLoginListResult lists the logins in the order Cloudfield tries them.
+// AgentLoginListResult lists the logins in the order Cloudfield tries them,
+// and the caller's running sign-in of a new login, if any.
 type AgentLoginListResult struct {
-	Agent  string       `json:"agent"`
-	Logins []AgentLogin `json:"logins"`
+	Agent  string            `json:"agent"`
+	Logins []AgentLogin      `json:"logins"`
+	SignIn *AgentLoginSignIn `json:"sign_in,omitempty"`
+}
+
+// AgentLoginSignIn is a running sign-in: the login id its terminal opens
+// with, the name the login gets, and when the server ends it if it has not
+// ended by then.
+type AgentLoginSignIn struct {
+	LoginID string    `json:"login_id"`
+	Name    string    `json:"name"`
+	EndsAt  time.Time `json:"ends_at"`
 }
 
 // AgentLogin is one login. Kind is "subscription", "console" (a keyless
@@ -93,7 +108,9 @@ type AgentLoginListResult struct {
 // empty when Cloudfield finds none. Plan, Email and the organisation are
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
-// Shared is whether the caller's account shares reach the login.
+// Shared is whether the caller's account shares reach the login. Problem is
+// why an added login cannot sign its agent in, the words a launch on it is
+// refused with; empty when it can.
 type AgentLogin struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -106,4 +123,5 @@ type AgentLogin struct {
 	Automatic        bool   `json:"automatic"`
 	Shared           bool   `json:"shared"`
 	Position         int    `json:"position"`
+	Problem          string `json:"problem,omitempty"`
 }

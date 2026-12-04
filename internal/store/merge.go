@@ -438,7 +438,7 @@ func refuseLiveWork(ctx context.Context, tx *sql.Tx, a, b domain.MemberID) error
 		stop = append(stop, "handoffs "+strings.Join(handoffs, ", ")+" (they finish publishing on their own; retry in a minute)")
 	}
 	if len(runs) > 0 {
-		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id>)")
+		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
 	}
 	for _, m := range terminals {
 		stop = append(stop, "the Environment terminal of member "+m+" (cloudfield terminal stop on that sign-in)")

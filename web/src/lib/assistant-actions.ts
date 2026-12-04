@@ -55,7 +55,6 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_save_environment: 'env.save',
   aether_pr_merge: 'run.pr.merge',
   aether_pr_create: 'run.pr.create',
-  aether_relaunch_session: 'run.relaunch',
   // The question the answer_id names decides: an agent's or a teammate's.
   aether_answer: ['run.input.respond', 'run.room.post'],
   aether_decide_approval: 'run.input.respond',
@@ -634,7 +633,6 @@ function alreadyGone(action: AssistantAction): boolean {
 
 const phrases: Record<string, { verb: Verb | ((action: AssistantAction) => Verb); object: (action: AssistantAction, names: ActionNames) => string }> = {
   aether_launch_session: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') },
-  aether_relaunch_session: runVerb(['Relaunch', 'Relaunched', 'Relaunching']),
   aether_message_session: runVerb(['Message', 'Messaged', 'Messaging']),
   aether_stop_session: {
     verb: (a) => (text(a.input.outcome) ? ['Close', 'Closed', 'Closing'] : ['Stop', 'Stopped', 'Stopping']),

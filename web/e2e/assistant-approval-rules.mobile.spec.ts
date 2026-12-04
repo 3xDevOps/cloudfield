@@ -1,7 +1,8 @@
 // An approval card on a 390px phone against a real gateway and server, with
 // the assistant scripted as in assistant-approval-rules.spec.ts: the sheet
-// fits the screen, and every row of what a launch starts sits above, and
-// scrolls into view before, the button that saves a rule covering it.
+// fits the screen, its title keeps a workspace name holding `: "` whole, and
+// every row of what a launch starts sits above, and scrolls into view before,
+// the button that saves a rule covering it.
 
 import { expect, test } from './fixtures'
 
@@ -9,13 +10,13 @@ test.use({ viewport: { width: 390, height: 844 } })
 
 const wording = 'Always approve launches of Claude Code (Enhanced, model "claude-opus-5-5", effort "high") in api on your account, permission isolated, no fallback, for any task'
 
-test('a launch card shows every row it covers before Always approve, inside the screen', async ({ page, aether }) => {
+test('a launch card shows its whole title and every row it covers before Always approve, inside the screen', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
   const card = {
     id: 'conf-1',
     method: 'run.launch',
-    summary: 'Launch claude (acp, model claude-opus-5-5, effort high) in api, no fallback, permission isolated: "Reconcile the ledger export with the settlement report"',
+    summary: 'Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", no fallback, permission isolated: "Reconcile the ledger export with the settlement report and add a regression test for the rounding bug". The assistant\'s reason: "The export and the report disagree by one cent on 14 invoices."',
     params: { workspace_id: 'ws-scripted', harness: 'claude', mode: 'acp', model: 'claude-opus-5-5', effort: 'high', permission: 'isolated', no_fallback: true, task: 'Reconcile the ledger export with the settlement report and add a regression test for the rounding bug' },
     reason: 'The export and the report disagree by one cent on 14 invoices.',
     created_at: new Date().toISOString(),
@@ -33,6 +34,7 @@ test('a launch card shows every row it covers before Always approve, inside the 
   const sheet = page.getByRole('dialog', { name: 'Assistant' })
   const always = sheet.getByRole('button', { name: wording })
   await expect(always).toBeVisible()
+  await expect(sheet.getByText('Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", no fallback, permission isolated', { exact: true })).toBeVisible()
   // Only the sheet's own slide moves its box; the card's expiry bar inside it re-transitions every second.
   await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
 

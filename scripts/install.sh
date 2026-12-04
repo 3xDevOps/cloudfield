@@ -309,6 +309,11 @@ fi
 # identical to releaseKeys in internal/selfupdate/keys.go; install-test.sh
 # fails when they differ.
 RELEASE_KEYS="J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8="
+# The keys nightly manifests are signed with. A nightly key verifies only a
+# manifest that signs channel nightly for the -nightly.N tag the person
+# named with --version or CLOUDFIELD_VERSION, never on the default path.
+# Keep this list identical to nightlyKeys in internal/selfupdate/keys.go.
+NIGHTLY_KEYS="Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc="
 
 # Every release from this tag on is signed. Two missing manifest files say
 # nothing about a release's age: a release being published, or one whose
@@ -401,8 +406,120 @@ openssl_major() {
 	openssl version 2>/dev/null | awk '$1 == "OpenSSL" { split($2, v, "."); print v[1] + 0; exit }'
 }
 
+# nightly_refusal FILE TAG prints why the manifest FILE, signed by a nightly
+# key, is not a nightly release of TAG, and fails; it succeeds silently when
+# it is. It applies VerifyManifest's rule for a nightly-key signature to the
+# signed bytes: a repeated top-level key, a top-level key that is not plain
+# lowercase ASCII (so no escape or case variant can alias channel or
+# version), malformed JSON and control bytes outside strings are refused.
+nightly_refusal() {
+	if [ "$(tr -d '\000-\010\013\014\016-\037' <"$1" | wc -c)" -ne "$(wc -c <"$1")" ]; then
+		echo "it contains control characters"
+		return 1
+	fi
+	LC_ALL=C awk -v tag="$2" '
+		BEGIN { RS = "\001" }
+		{ doc = doc $0 }
+		function fail(why) { print why; exit 1 }
+		function str(    j, c, e) {
+			j = i + 1
+			for (;;) {
+				c = substr(doc, j, 1)
+				if (c == "") fail("it is not valid JSON: a string does not end")
+				if (c == "\"") break
+				if (c != "\\") { j++; continue }
+				e = substr(doc, j + 1, 1)
+				if (e != "" && index("\"\\/bfnrt", e)) j += 2
+				else if (e == "u" && substr(doc, j + 2, 4) ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) j += 6
+				else fail("it is not valid JSON: a string has a bad escape")
+			}
+			s = substr(doc, i + 1, j - i - 1)
+			i = j + 1
+		}
+		function close_() {
+			depth--
+			i++
+			state = depth == 0 ? "end" : "next"
+		}
+		function show(v) {
+			if (v == "") return "missing"
+			if (v ~ /^string /) return "\"" substr(v, 8) "\""
+			if (v ~ /^literal /) return substr(v, 9)
+			return "an object or array"
+		}
+		function whole(v, min) {
+			return v ~ /^literal (0|[1-9][0-9]*)$/ && length(v) <= 26 && substr(v, 9) + 0 >= min
+		}
+		END {
+			n = length(doc)
+			i = 1
+			depth = 0
+			state = "value"
+			bad = "it is not valid JSON"
+			while (i <= n) {
+				c = substr(doc, i, 1)
+				if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+				if (state == "end") fail("it is not valid JSON: text follows the object")
+				if (state == "colon") {
+					if (c != ":") fail(bad)
+					i++
+					state = "value"
+					continue
+				}
+				if (state == "key" || state == "key or end") {
+					if (c == "}" && state == "key or end") { close_(); continue }
+					if (c != "\"") fail(bad)
+					str()
+					if (depth == 1) {
+						if (s !~ /^[a-z0-9_]+$/) fail("its top-level key \"" s "\" is not lowercase ASCII")
+						if (s in val) fail("its top-level key \"" s "\" repeats")
+						key = s
+					}
+					state = "colon"
+					continue
+				}
+				if (state == "next") {
+					if (c == ",") { i++; state = type[depth] == "o" ? "key" : "value"; continue }
+					if ((c == "}" && type[depth] == "o") || (c == "]" && type[depth] == "a")) { close_(); continue }
+					fail(bad)
+				}
+				if (c == "]" && state == "value or end") { close_(); continue }
+				if (depth == 0 && c != "{") fail("it is not a JSON object")
+				if (c == "{" || c == "[") {
+					if (depth == 1) val[key] = "composite"
+					depth++
+					type[depth] = c == "{" ? "o" : "a"
+					state = c == "{" ? "key or end" : "value or end"
+					i++
+					continue
+				}
+				if (c == "\"") {
+					str()
+					v = "string " s
+				} else if (match(substr(doc, i, 64), /^(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null)/)) {
+					v = "literal " substr(doc, i, RLENGTH)
+					i += RLENGTH
+				} else fail(bad)
+				if (depth == 1) val[key] = v
+				state = "next"
+			}
+			if (state != "end") fail(depth == 0 ? "it is not a JSON object" : "it is not valid JSON: the object does not end")
+			if (val["schema"] != "literal 1") fail("its schema is " show(val["schema"]) "; this installer reads schema 1")
+			if (val["version"] != "string " tag) fail("it describes " show(val["version"]) ", not " tag)
+			if (val["channel"] != "string nightly") fail("its channel is " show(val["channel"]) ", not nightly")
+			split(tag, part, /[.-]/)
+			if (tag !~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-nightly\.[1-9][0-9]*$/ ||
+				length(part[1]) > 19 || length(part[2]) > 18 || length(part[3]) > 18)
+				fail(tag " is not a nightly tag (vX.Y.Z-nightly.N)")
+			if (!whole(val["build"], 1)) fail("its build is " show(val["build"]) ", not a positive whole number")
+			if (("hotfix" in val) && !whole(val["hotfix"], 0)) fail("its hotfix is " show(val["hotfix"]) ", not a whole number")
+		}
+	' "$1"
+}
+
 # verify_signature DIR TAG checks DIR/aether-release.json.sig against
-# RELEASE_KEYS. It returns 1, having said why, when this machine has no
+# RELEASE_KEYS, then, only when TAG is the tag the person named, against
+# NIGHTLY_KEYS. It returns 1, having said why, when this machine has no
 # OpenSSL 3 to check it with; a signature that does not verify is fatal.
 verify_signature() {
 	major="$(openssl_major)" || major=""
@@ -417,18 +534,35 @@ verify_signature() {
 		die "aether-release.json.sig for $2 is not a base64 ed25519 signature; not installing it"
 	fi
 	for key in $RELEASE_KEYS; do
-		printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$key" >"$1/key.pem"
-		if err="$(openssl pkeyutl -verify -pubin -inkey "$1/key.pem" -rawin \
-			-in "$1/aether-release.json" -sigfile "$1/sig.bin" 2>&1)"; then
+		if signed_with "$key" "$1" "$2"; then
 			say "verified aether-release.json.sig for $2 against release key ${key}"
 			return 0
 		fi
-		case "$err" in
-		*"Signature Verification Failure"*) ;;
-		*) die "cannot check aether-release.json.sig for $2 with $(openssl version): ${err}" ;;
-		esac
+	done
+	nightly=""
+	[ "$2" != "$named" ] || nightly="$NIGHTLY_KEYS"
+	for key in $nightly; do
+		signed_with "$key" "$1" "$2" || continue
+		why="$(nightly_refusal "$1/aether-release.json" "$2")" ||
+			die "aether-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
+		say "verified aether-release.json.sig for $2 against nightly key ${key}"
+		return 0
 	done
 	die "aether-release.json for $2 is not signed by a trusted release key; not installing it"
+}
+
+# signed_with KEY DIR TAG is true when KEY signed DIR/aether-release.json.
+# Any failure other than a signature that does not verify is fatal.
+signed_with() {
+	printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$1" >"$2/key.pem"
+	if err="$(openssl pkeyutl -verify -pubin -inkey "$2/key.pem" -rawin \
+		-in "$2/aether-release.json" -sigfile "$2/sig.bin" 2>&1)"; then
+		return 0
+	fi
+	case "$err" in
+	*"Signature Verification Failure"*) return 1 ;;
+	esac
+	die "cannot check aether-release.json.sig for $3 with $(openssl version): ${err}"
 }
 
 # prepare TAG downloads and verifies every asset this install needs from TAG
@@ -649,6 +783,7 @@ list_releases() {
 	die "GET ${API_URL}: HTTP ${api_status}${message:+: $message}"
 }
 
+named="$VERSION"
 if [ -n "$VERSION" ]; then
 	valid_tag "$VERSION" || die "invalid release tag ${VERSION}"
 	say "installing ${VERSION} for ${os}/${arch}"
