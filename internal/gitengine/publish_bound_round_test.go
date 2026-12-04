@@ -220,6 +220,37 @@ func TestRestartedWatchPublishesARefusedHead(t *testing.T) {
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
 }
 
+// A watch started after a restart leaves alone a branch a member pushed
+// past the session's published HEAD.
+func TestRestartedWatchKeepsAMembersPushPastTheHead(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "shared", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "agent.bin", 100)
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	runCheckoutGit(t, work, "clone", "--quiet", "--branch", branch, repo, work)
+	member := commitRandom(t, work, "member.bin", 100)
+	runCheckoutGit(t, work, "push", "--quiet", "origin", branch)
+	restarted, err := New(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if err = restarted.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != member {
+		t.Fatalf("%s = %s after the restart, want the member's %s", branch, tip, member)
+	}
+}
+
 // A refusal remembered for a HEAD does not outlive its publish: lowering the
 // bound again does not refuse a HEAD the branch already holds.
 func TestAPublishedHeadIsNotRefusedFromMemory(t *testing.T) {

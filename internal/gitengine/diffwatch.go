@@ -149,11 +149,13 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	}
 	// What the branch holds, not the checkout's HEAD, is what was published:
 	// a HEAD whose publish failed before a restart, such as one refused at
-	// the workspace's bound, is published again.
+	// the workspace's bound, is published again. A HEAD the branch holds, as
+	// when a member pushed past it, or a branch a member deleted, counts as
+	// published.
 	published := head
-	if _, ref, refErr := publishRefs(run, meta); refErr == nil && e.cfg.Relay == nil {
-		if repo, repoErr := e.existingRepoPath(meta.Workspace); repoErr == nil {
-			published, _ = e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	if e.cfg.Relay == nil {
+		if repo, tip, tipErr := e.publishedTip(ctx, run, meta); tipErr == nil && tip != "" && !e.isAncestor(ctx, repo, head, tip) {
+			published = tip
 		}
 	}
 	refDir := filepath.Dir(filepath.Join(checkout, ".git", "refs", "heads", meta.Branch))
