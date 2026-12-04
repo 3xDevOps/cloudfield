@@ -3,6 +3,7 @@ package relay
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -48,6 +49,17 @@ type registration struct {
 	// agentVersion the release its hello named.
 	version      int
 	agentVersion string
+	// key is the edge key Ready names. With signs set, every message from
+	// Ready on goes in a SignFrame envelope signed with key for the
+	// server's nonce, numbered seq. writing holds the one write in
+	// progress, so seq order is wire order; after a failed write, failed
+	// refuses the rest, since the server may have read that number.
+	key     ed25519.PrivateKey
+	signs   bool
+	nonce   []byte
+	writing chan struct{}
+	seq     uint64
+	failed  error
 	// turn holds the one throttled read this server's connections may
 	// have waiting.
 	turn chan struct{}
@@ -98,9 +110,31 @@ func (g *registration) write(m edgeproto.Message) error {
 func (g *registration) writeWithin(ctx context.Context, m edgeproto.Message) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	if err := writeControl(ctx, g.ws, m); err != nil {
+	select {
+	case g.writing <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("relay: send to server %s: %w", g.id, context.Cause(ctx))
+	}
+	defer func() { <-g.writing }()
+	if g.failed != nil {
+		return fmt.Errorf("relay: send to server %s: an earlier signed message failed: %w", g.id, g.failed)
+	}
+	data, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		return err
+	}
+	if g.signs {
+		if data, err = edgeproto.SignFrame(g.key, g.id, g.origin, g.nonce, g.version, g.seq, data); err != nil {
+			return err
+		}
+	}
+	if err := g.ws.Write(ctx, websocket.MessageText, data); err != nil {
+		if g.signs {
+			g.failed = err
+		}
 		return fmt.Errorf("relay: send to server %s: %w", g.id, err)
 	}
+	g.seq++
 	return nil
 }
 
@@ -216,7 +250,8 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	}
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
-		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{})}
+		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{}), writing: make(chan struct{}, 1),
+		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize, nonce: hello.NoticeNonce}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
 	r.mu.Lock()
 	if r.closing {
@@ -263,7 +298,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		state = edgeproto.StateClaimed
 	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
-	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub, RelayOrigins: r.announced,
+	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: reg.key.Public().(ed25519.PublicKey), RelayOrigins: r.announced,
 		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
@@ -286,7 +321,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		}
 	}
 	close(reg.ready)
-	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "agent_version", hello.AgentVersion, "origin", origin)
+	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "signed", reg.signs, "agent_version", hello.AgentVersion, "origin", origin)
 	return reg, nil
 }
 
