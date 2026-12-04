@@ -578,7 +578,7 @@ func TestEvidenceSnapshotBoundsRejectsOversizedTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); !errors.Is(err, ErrEvidenceStorageLimit) {
+	if err := e.checkTreeBounds(t.Context(), store, nil, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); !errors.Is(err, ErrEvidenceStorageLimit) {
 		t.Fatalf("snapshot bounds error = %v, want ErrEvidenceStorageLimit", err)
 	}
 }

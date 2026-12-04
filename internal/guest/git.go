@@ -107,13 +107,17 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 }
 
 // WatchEvent is one event of a checkout's diff watch. Exactly one of Diff,
-// Head and Changed is set; Seq is nonzero for the first two, which need an
-// acknowledgement.
+// Head, Held and Changed is set; Seq is nonzero for all but Changed, which
+// needs no acknowledgement. Held asks which of its blob ids the workspace
+// repository lacks, HeldStart marking a count's first question; Answer
+// acknowledges it.
 type WatchEvent struct {
-	Seq     uint64
-	Diff    []byte
-	Head    string
-	Changed bool
+	Seq       uint64
+	Diff      []byte
+	Head      string
+	Held      []string
+	HeldStart bool
+	Changed   bool
 }
 
 // Watch is one checkout's open diff watch.
@@ -128,7 +132,7 @@ func (g *Git) Watch(ctx context.Context, key string) (*Watch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("guest: watch %s: %w", key, err)
 	}
-	if err := stream.Send(&guestpb.WatchAck{Key: key}); err != nil {
+	if err := stream.Send(&guestpb.WatchAck{Key: key, Counts: true}); err != nil {
 		return nil, fmt.Errorf("guest: watch %s: %w", key, err)
 	}
 	return &Watch{stream: stream}, nil
@@ -148,6 +152,11 @@ func (w *Watch) Next() (WatchEvent, error) {
 		out.Head = truncate(kind.Head)
 	case *guestpb.WatchEvent_Changed:
 		out.Changed = true
+	case *guestpb.WatchEvent_Held:
+		out.Held, out.HeldStart = kind.Held.GetIds(), kind.Held.GetStart()
+		if len(out.Held) == 0 || len(out.Held) > MaxHeldQuery {
+			return WatchEvent{}, fmt.Errorf("guest: watch asked about %d blobs at once, not 1 to %d", len(out.Held), MaxHeldQuery)
+		}
 	default:
 		return WatchEvent{}, errors.New("guest: watch event of unknown kind")
 	}
@@ -157,13 +166,20 @@ func (w *Watch) Next() (WatchEvent, error) {
 	return out, nil
 }
 
-// Ack acknowledges event seq; a non-nil failure refuses it.
-func (w *Watch) Ack(seq uint64, failure error) error {
+// Ack acknowledges event seq; a non-nil failure refuses it, for reason
+// when the server has a name for it.
+func (w *Watch) Ack(seq uint64, failure error, reason GitReason) error {
 	ack := &guestpb.WatchAck{Seq: seq}
 	if failure != nil {
-		ack.Error = truncate(failure.Error())
+		ack.Error, ack.Reason = truncate(failure.Error()), string(reason)
 	}
 	return w.stream.Send(ack)
+}
+
+// Answer acknowledges held event seq with the ids the workspace repository
+// lacks.
+func (w *Watch) Answer(seq uint64, missing []string) error {
+	return w.stream.Send(&guestpb.WatchAck{Seq: seq, Missing: missing})
 }
 
 // Flush takes the checkout's last snapshot, returns once its Watch
@@ -222,7 +238,9 @@ type Patch struct {
 }
 
 // Patch renders the checkout's live diff from the snapshot tree from, or
-// from its effective base when from is empty.
+// from its effective base when from is empty, within the snapshot bound,
+// which counts every blob. It is the call a guest older than Counted
+// answers.
 func (g *Git) Patch(ctx context.Context, key, from string, maxBytes int) (Patch, error) {
 	maxBytes = min(max(maxBytes, 0), MaxPatchBytes)
 	reply, err := g.api.Patch(ctx, &guestpb.PatchRequest{Key: key, From: from, MaxBytes: uint32(maxBytes)},
@@ -230,15 +248,31 @@ func (g *Git) Patch(ctx context.Context, key, from string, maxBytes int) (Patch,
 	if err != nil {
 		return Patch{}, gitErr("patch", key, err)
 	}
+	return checkedPatch("patch", key, reply, maxBytes)
+}
+
+// CountedPatch is Patch whose snapshot bound counts only the blobs held
+// says the workspace repository lacks.
+func (g *Git) CountedPatch(ctx context.Context, key, from string, maxBytes int, held Held) (Patch, error) {
+	maxBytes = min(max(maxBytes, 0), MaxPatchBytes)
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Patch{Patch: &guestpb.PatchRequest{Key: key, From: from, MaxBytes: uint32(maxBytes)}}}
+	reply, err := g.countedPatch(ctx, "patch", key, call, held)
+	if err != nil {
+		return Patch{}, err
+	}
+	return checkedPatch("patch", key, reply, maxBytes)
+}
+
+func checkedPatch(op, key string, reply *guestpb.PatchReply, maxBytes int) (Patch, error) {
 	if maxBytes > 0 && len(reply.GetText()) > maxBytes {
-		return Patch{}, fmt.Errorf("guest: patch %s: helper sent %d bytes for a %d-byte limit", key, len(reply.GetText()), maxBytes)
+		return Patch{}, fmt.Errorf("guest: %s %s: helper sent %d bytes for a %d-byte limit", op, key, len(reply.GetText()), maxBytes)
 	}
 	return Patch{Base: truncate(reply.GetBase()), Text: reply.GetText(), Truncated: reply.GetTruncated(), ForkTree: truncate(reply.GetForkTree())}, nil
 }
 
-// Stage writes a tree of the whole checkout for the server's final commit,
-// or within the evidence bound when evidence is set, and returns it with
-// the commit HEAD names.
+// Stage writes a tree of the whole checkout and returns it with the commit
+// HEAD names: for the server's final commit, or for evidence within the
+// evidence bound, which then counts every blob.
 func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head string, err error) {
 	purpose := guestpb.StageRequest_PURPOSE_COMMIT
 	if evidence {
@@ -249,6 +283,47 @@ func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head 
 		return "", "", gitErr("stage", key, err)
 	}
 	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
+}
+
+// StageEvidence writes a tree of the whole checkout within the evidence
+// bound, which counts only the blobs held says the workspace repository
+// lacks, and returns it with the commit HEAD names.
+func (g *Git) StageEvidence(ctx context.Context, key string, held Held) (tree, head string, err error) {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Stage{Stage: &guestpb.StageRequest{Key: key, Purpose: guestpb.StageRequest_PURPOSE_EVIDENCE}}}
+	var reply *guestpb.StageReply
+	err = g.counted(ctx, "stage", key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		if reply = out.GetStage(); reply == nil {
+			return false, fmt.Errorf("guest: stage %s: helper sent %T, not a tree", key, out.GetKind())
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if reply == nil {
+		return "", "", fmt.Errorf("guest: stage %s: the call ended without a tree", key)
+	}
+	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
+}
+
+// CountedObjects is Objects for a snapshot or evidence tree: the pack holds
+// of the blobs only those held says the workspace repository lacks.
+func (g *Git) CountedObjects(ctx context.Context, key string, wants, haves []string, held Held, w io.Writer, limit int64) error {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Objects{Objects: &guestpb.ObjectsRequest{Key: key, Wants: wants, Haves: haves}}}
+	var written int64
+	return g.counted(ctx, "objects", key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		data := out.GetChunk().GetData()
+		if len(data) == 0 {
+			return false, fmt.Errorf("guest: objects %s: helper sent %T, not pack bytes", key, out.GetKind())
+		}
+		if written += int64(len(data)); written > limit {
+			return false, fmt.Errorf("guest: objects %s: %w (%d bytes)", key, ErrPackTooLarge, limit)
+		}
+		if _, err := w.Write(data); err != nil {
+			return false, fmt.Errorf("guest: objects %s: %w", key, err)
+		}
+		return false, nil
+	})
 }
 
 // RefUpdate moves Ref to New, only from Old when Old is set.
@@ -372,13 +447,107 @@ func (g *Git) WriteFile(ctx context.Context, key, path string, content []byte, r
 	return nil
 }
 
-// FileDiff renders path in the checkout against the checkout's base.
+// FileDiff renders path in the checkout against the checkout's base, within
+// the snapshot bound, which counts every blob.
 func (g *Git) FileDiff(ctx context.Context, key, path string) (Patch, error) {
 	reply, err := g.api.FileDiff(ctx, &guestpb.FileDiffRequest{Key: key, Path: path}, grpc.MaxCallRecvMsgSize(MaxPatchBytes+64<<10))
 	if err != nil {
 		return Patch{}, gitErr("file diff", key, err)
 	}
-	return Patch{Base: truncate(reply.GetBase()), Text: reply.GetText(), Truncated: reply.GetTruncated(), ForkTree: truncate(reply.GetForkTree())}, nil
+	return checkedPatch("file diff", key, reply, 0)
+}
+
+// CountedFileDiff is FileDiff whose snapshot bound counts only the blobs
+// held says the workspace repository lacks.
+func (g *Git) CountedFileDiff(ctx context.Context, key, path string, held Held) (Patch, error) {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_FileDiff{FileDiff: &guestpb.FileDiffRequest{Key: key, Path: path}}}
+	reply, err := g.countedPatch(ctx, "file diff", key, call, held)
+	if err != nil {
+		return Patch{}, err
+	}
+	return checkedPatch("file diff", key, reply, 0)
+}
+
+func (g *Git) countedPatch(ctx context.Context, op, key string, call *guestpb.CountedCall, held Held) (*guestpb.PatchReply, error) {
+	var reply *guestpb.PatchReply
+	err := g.counted(ctx, op, key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		if reply = out.GetPatch(); reply == nil {
+			return false, fmt.Errorf("guest: %s %s: helper sent %T, not a diff", op, key, out.GetKind())
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil {
+		return nil, fmt.Errorf("guest: %s %s: the call ended without a diff", op, key)
+	}
+	return reply, nil
+}
+
+// Held answers a held query: of ids, the blobs the workspace repository's
+// own object store lacks.
+type Held func(ctx context.Context, ids []string) ([]string, error)
+
+// MaxHeldQuery bounds the ids of one held query.
+const MaxHeldQuery = 4096
+
+// ErrGuestOutdated reports a VM whose guest predates the Counted call: the
+// server then uses the calls that guest answers, which count every blob.
+var ErrGuestOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which counts every file of the checkout, " +
+	"not only the content the workspace repository lacks. The work is not lost: close the session and relaunch it, " +
+	"so its VM boots the current guest")
+
+// counted runs call through Counted, answering each held query with held
+// and handing every other message to reply until reply says it was the
+// last or the guest ends the call.
+func (g *Git) counted(ctx context.Context, op, key string, call *guestpb.CountedCall, held Held, reply func(*guestpb.CountedOut) (bool, error)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := g.api.Counted(ctx, grpc.MaxCallRecvMsgSize(MaxPatchBytes+64<<10))
+	if err != nil {
+		return countedErr(op, key, err)
+	}
+	// A failed send means the call ended; its status comes from Recv.
+	_ = stream.Send(&guestpb.CountedIn{Kind: &guestpb.CountedIn_Call{Call: call}})
+	for {
+		out, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return countedErr(op, key, err)
+		}
+		query := out.GetQuery()
+		if query == nil {
+			done, replyErr := reply(out)
+			if replyErr != nil || done {
+				return replyErr
+			}
+			continue
+		}
+		ids := query.GetIds()
+		if len(ids) == 0 || len(ids) > MaxHeldQuery {
+			return fmt.Errorf("guest: %s %s: helper asked about %d blobs at once, not 1 to %d", op, key, len(ids), MaxHeldQuery)
+		}
+		missing, err := held(ctx, ids)
+		if err != nil {
+			return err
+		}
+		if err = stream.Send(&guestpb.CountedIn{Kind: &guestpb.CountedIn_Answer{Answer: &guestpb.HeldAnswer{Missing: missing}}}); err != nil {
+			if _, recvErr := stream.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
+				return countedErr(op, key, recvErr)
+			}
+			return fmt.Errorf("guest: %s %s: %w", op, key, err)
+		}
+	}
+}
+
+func countedErr(op, key string, err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("guest: %s %s: %w", op, key, ErrGuestOutdated)
+	}
+	return gitErr(op, key, err)
 }
 
 // Sync opens a live overlay's endpoint at the checkout. The stream it
