@@ -417,19 +417,31 @@ func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.M
 
 // mayActivate is nil when actor may make rule item active (decision 1 of
 // the knowledge layer plan): an admin of its workspace for any scope, its
-// member for a member scope, its session's owner for a run scope.
+// member for a member scope, its session's owner for a run scope. Its
+// refusal names what method does to item and the call that does it.
 func (s *Service) mayActivate(ctx context.Context, method string, actor *domain.Member, item *store.KnowledgeItem) error {
 	if adminIn(actor, item.WorkspaceID) {
 		return nil
 	}
-	cmd := "knowledge.activate " + item.ID + " at the version reviewed, docs/knowledge.md"
+	does, done, cmd := "makes it active", "made active", "knowledge.activate "+item.ID+" at the version reviewed"
+	switch {
+	case method == protocol.MethodKnowledgeSupersede:
+		does, done, cmd = "supersedes it", "superseded", "knowledge.supersede "+item.ID
+	case method == protocol.MethodKnowledgeInvalidate && item.State == store.KnowledgeProposed:
+		does, done, cmd = "rejects it", "rejected", "knowledge.invalidate "+item.ID
+	case method == protocol.MethodKnowledgeInvalidate:
+		does, done, cmd = "withdraws it", "withdrawn", "knowledge.invalidate "+item.ID
+	case method == protocol.MethodKnowledgeRestore:
+		does, done, cmd = "restores it", "restored", "knowledge.restore "+item.ID
+	}
+	cmd += ", docs/knowledge.md"
 	switch item.ScopeKind {
 	case store.KnowledgeScopeMember:
 		if item.ScopeRef == string(actor.ID) {
 			return nil
 		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: permission denied: a member-scope rule is for %s; they or a workspace admin make it active (%s)", method, item.ScopeRef, cmd)}
+			"%s: permission denied: a member-scope rule for %s is %s by them or a workspace admin (%s)", method, item.ScopeRef, done, cmd)}
 	case store.KnowledgeScopeRun:
 		r, err := s.cfg.Store.GetRun(ctx, domain.RunID(item.ScopeRef))
 		if err == nil && r.MemberID == actor.ID {
@@ -439,11 +451,11 @@ func (s *Service) mayActivate(ctx context.Context, method string, actor *domain.
 			return fail(method, err)
 		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: permission denied: a rule for session %s is made active by its owner or a workspace admin (%s)", method, item.ScopeRef, cmd)}
+			"%s: permission denied: a rule for session %s is %s by its owner or a workspace admin (%s)", method, item.ScopeRef, done, cmd)}
 	}
 	role, _ := permissions.ActorOf(actor).RoleIn(item.WorkspaceID)
 	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-		"%s: permission denied: a %s may propose a %s rule; a workspace admin makes it active (%s)", method, role, item.ScopeKind, cmd)}
+		"%s: permission denied: a %s may propose a %s rule; a workspace admin %s (%s)", method, role, item.ScopeKind, does, cmd)}
 }
 
 // changeRule reads rule id for member with push permission and lets may
