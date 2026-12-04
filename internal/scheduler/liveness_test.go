@@ -92,7 +92,7 @@ func TestPossibleStallHoldsAgainstItsTurnsLateStartNotice(t *testing.T) {
 	turnAt := e.sched.acp.session(run.ID).State().TurnStartedAt
 	// An earlier turn's notice, queued as long, says no more than the parked turn's own.
 	for _, started := range []time.Time{turnAt.Add(-time.Second), turnAt} {
-		e.sched.acp.turnState(entry, false, acphost.TurnState{Working: true, TurnStartedAt: started})
+		e.sched.acp.turnState(entry, e.sched.acp.current(run.ID), false, acphost.TurnState{Working: true, TurnStartedAt: started})
 	}
 	time.Sleep(10 * 20 * time.Millisecond)
 	r, err := e.db.GetRun(t.Context(), run.ID)
