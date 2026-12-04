@@ -253,7 +253,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                         <span className="flex flex-col items-start gap-1 sm:pl-11">
                           {canAddLogin && <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>}
                           {logins.addedRefused && (
-                            <span id={addedRefusedID} className="text-ui-sm text-muted">Cannot add or sign in added logins here: <span className="font-code break-words">{logins.addedRefused}</span></span>
+                            <span id={addedRefusedID} className="text-ui-sm text-muted">Added logins cannot run on this server: <span className="font-code break-words">{logins.addedRefused}</span></span>
                           )}
                         </span>
                       )}
