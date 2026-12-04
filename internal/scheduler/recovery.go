@@ -1090,7 +1090,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			}
 			if captureErr := s.captureFinishEvidence(ctx, r.ID, r.Status, identity); captureErr != nil {
 				logEvidenceFailure(r.ID, captureErr)
-				s.persistEvidencePending(r.ID, identity)
+				s.persistEvidencePending(r.ID, identity, captureErr)
 				owner.lifecycleMu.Unlock()
 				continue
 			}
@@ -1313,9 +1313,11 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
-	if err := s.awaitCaptureJob(ctx, run); err != nil {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
 		return err
 	}
+	defer release()
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: load run before recovery snapshot", "run", run, "error", err)
@@ -1379,7 +1381,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 		logEvidenceFailure(run, err)
 	}
 	if err != nil {
-		s.persistEvidencePending(run, identity)
+		s.persistEvidencePending(run, identity, err)
 	}
 	return err
 }

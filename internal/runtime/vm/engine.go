@@ -115,8 +115,10 @@ type engine struct {
 	booting map[string]bool
 	fresh   map[string]bool
 	capture map[string]bool
-	events  map[string]runtime.MemoryEvents
-	relays  map[string]*relay
+	// captured holds each VM from BootForCapture until EndCapture.
+	captured map[string]bool
+	events   map[string]runtime.MemoryEvents
+	relays   map[string]*relay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 
@@ -136,7 +138,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
 		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -21,154 +21,161 @@ import (
 const captureAnswerWait = 20 * time.Second
 
 // captureJob is one boot of a stopped VM to commit its work. It runs on the
-// server's context, so a caller that stops waiting leaves it to finish, and
-// each caller for the run while it runs waits for the same job.
+// server's context and holds its run (runHold) until it is done, so a
+// caller that stops waiting leaves it to finish, and no other path acts on
+// the run meanwhile.
 type captureJob struct {
 	done chan struct{}
-	// answerBy is when its callers answer, whether or not it is done.
+	// answerBy is when its callers answer, whether or not it is done, and
+	// bootBy when its boot gives up, zero for no limit.
 	answerBy time.Time
+	bootBy   time.Time
 	// Guarded by Scheduler.mu: deadline is when the boot, or the commit
-	// after it, gives up, zero while neither runs or the boot has no limit;
-	// booted is set once it booted.
+	// after it, gives up, zero while the boot has no limit; booted is set
+	// once it booted, and left once the path that started it stopped
+	// waiting for it.
 	booting  bool
 	booted   bool
+	left     bool
 	deadline time.Time
 	// Set before done closes: memory is set when it did not boot for want
-	// of host memory, as reserveBoot measures it.
+	// of host memory, as reserveBoot measures it, and queued when it gave
+	// up waiting for another session's capture boot.
 	err    error
 	memory bool
+	queued bool
 }
 
 // outcome is the error of a capture that took job once it was done.
 func (job *captureJob) outcome(cause error) error {
-	if job.memory {
+	switch {
+	case job.memory:
 		return fmt.Errorf("%w; Cloudfield boots the VM to commit it once the host has memory: %w", cause, job.err)
+	case job.queued:
+		return fmt.Errorf("%w; Cloudfield boots the VM to commit it once another session's capture boot ends: %w", cause, job.err)
 	}
 	return job.err
 }
 
 // bootToCapture boots run's stopped VM without its main command, makes the
 // session's final commit, publishes its branch as a close does, stops the
-// VM, and captures it. The boot runs as a captureJob, one per run at a time
-// and one on the server at a time; the caller waits for it until its
-// answerBy. A boot that fails backs off; one a shutdown cut short does not.
-// A failed boot no caller waited for is the outcome of the next capture of
-// the run (captureJobPending).
+// VM, and captures it. The caller's ctx holds run (holdRun), and the boot
+// runs as a captureJob that holds it on, one on the server at a time; the
+// caller waits for it until answerBy. A boot that fails backs off; one a
+// shutdown cut short does not. A failed boot its starter stopped waiting
+// for is the outcome of the next capture of the run (takeFailedCapture).
 func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID, cause error, capture func(context.Context) (protocol.EvidencePacket, error)) (protocol.EvidencePacket, error) {
 	s.mu.Lock()
-	job := s.captureJobs[r.ID]
-	if job == nil {
-		if pending := s.captureBootPendingLocked(r, cause); pending != nil {
-			s.mu.Unlock()
-			return protocol.EvidencePacket{}, pending
-		}
-		if err := s.superCtx.Err(); err != nil {
-			s.mu.Unlock()
-			return protocol.EvidencePacket{}, fmt.Errorf("%w; the server is stopping: %w", cause, err)
-		}
-		job = s.startCaptureJobLocked(booter, r, cid)
+	tok := heldToken(ctx, r.ID)
+	if tok == nil || tok.released {
+		s.mu.Unlock()
+		return protocol.EvidencePacket{}, fmt.Errorf("%w; scheduler: boot session %s to commit its work without holding it", cause, r.ID)
 	}
+	if pending := s.captureBootPendingLocked(r, cause); pending != nil {
+		s.mu.Unlock()
+		return protocol.EvidencePacket{}, pending
+	}
+	if err := s.superCtx.Err(); err != nil {
+		s.mu.Unlock()
+		return protocol.EvidencePacket{}, fmt.Errorf("%w; the server is stopping: %w", cause, err)
+	}
+	job := s.startCaptureJobLocked(tok.hold, booter, r, cid)
 	s.mu.Unlock()
 	if err := s.waitCaptureJob(ctx, job, cause); err != nil {
 		return protocol.EvidencePacket{}, err
 	}
-	s.mu.Lock()
-	if s.captureJobs[r.ID] == job {
-		delete(s.captureJobs, r.ID)
-	}
-	s.mu.Unlock()
 	if err := job.outcome(cause); err != nil {
 		return protocol.EvidencePacket{}, err
 	}
 	return capture(ctx)
 }
 
-// waitCaptureJob waits for job until it is done, its answerBy passes or ctx
-// ends. Past answerBy it is the error that says what job does; nil once job
-// is done.
+// waitCaptureJob waits for job until it is done, the caller's answerBy
+// passes or ctx ends. Past answerBy it is the error that says what job
+// does; nil once job is done.
 func (s *Scheduler) waitCaptureJob(ctx context.Context, job *captureJob, cause error) error {
-	answer := time.NewTimer(time.Until(job.answerBy))
+	answer := time.NewTimer(time.Until(answerBy(ctx, job)))
 	defer answer.Stop()
+	var ended error
 	select {
 	case <-job.done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("%w; waiting for the boot that commits it: %w", cause, ctx.Err())
+		ended = ctx.Err()
 	case <-answer.C:
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.captureJobWaitLocked(job, cause)
-}
-
-// awaitCaptureJob waits for run's capture job, if one runs, as
-// waitCaptureJob does. Every path that would read run's guest git, or
-// remove its VM, checkout, sidecar or history, calls it first: none touches
-// the run while its job does.
-func (s *Scheduler) awaitCaptureJob(ctx context.Context, run domain.RunID) error {
-	s.mu.Lock()
-	job := s.captureJobs[run]
-	s.mu.Unlock()
-	if job == nil {
+	err := s.captureJobWaitLocked(job, cause)
+	if err == nil {
 		return nil
 	}
-	return s.waitCaptureJob(ctx, job, fmt.Errorf("scheduler: session %s: %w", run, guest.ErrVMNotRunning))
+	job.left = true
+	if ended != nil {
+		return fmt.Errorf("%w; waiting for the boot that commits it: %w", cause, ended)
+	}
+	return err
 }
 
-// captureJobPending is the error a capture of run gives before it reads
-// anything: that of awaitCaptureJob, then the outcome of a capture job
-// that failed with no caller waiting, which it takes, then that of a boot
-// backing off.
-func (s *Scheduler) captureJobPending(ctx context.Context, r *domain.Run, cause error) error {
-	s.mu.Lock()
-	job := s.captureJobs[r.ID]
-	s.mu.Unlock()
-	if job != nil {
-		if err := s.waitCaptureJob(ctx, job, cause); err != nil {
-			return err
-		}
-	}
+// takeFailedCapture is the outcome of run's last capture job when it
+// failed after its starter stopped waiting, which it takes. Caller holds
+// run.
+func (s *Scheduler) takeFailedCapture(run domain.RunID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if job := s.captureJobs[r.ID]; job != nil {
-		delete(s.captureJobs, r.ID)
-		return job.outcome(cause)
-	}
-	return s.captureBootPendingLocked(r, cause)
+	err := s.captureFailed[run]
+	delete(s.captureFailed, run)
+	return err
 }
 
-// startCaptureJobLocked starts run's capture boot. Caller holds s.mu, with
-// s.superCtx not ended.
-func (s *Scheduler) startCaptureJobLocked(booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID) *captureJob {
+// startCaptureJobLocked starts run's capture boot, which takes a reference
+// to h, run's hold. Caller holds s.mu, with s.superCtx not ended.
+func (s *Scheduler) startCaptureJobLocked(h *runHold, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID) *captureJob {
 	job := &captureJob{done: make(chan struct{}), answerBy: time.Now().Add(s.cfg.captureAnswer)}
-	if s.captureJobs == nil {
-		s.captureJobs = make(map[domain.RunID]*captureJob)
+	if limit := s.cfg.CaptureBootLimit; limit > 0 {
+		job.bootBy, job.deadline = time.Now().Add(limit), s.cfg.Now().Add(limit)
 	}
-	s.captureJobs[r.ID] = job
+	h.refs++
+	h.job = job
+	close(h.changed)
+	h.changed = make(chan struct{})
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		s.endCaptureJob(job, r, s.runCaptureJob(job, booter, r, cid))
+		s.endCaptureJob(h, job, r, s.runCaptureJob(job, booter, r, cid))
 	}()
 	return job
 }
 
+// runCaptureJob's boot, from its wait for another capture boot to its
+// helper's answer, ends at CaptureBootLimit, the commit and publication
+// after it at finalizeTimeout, and the stop after them at
+// terminalCleanupTimeout.
 func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID) error {
 	ctx := s.superCtx
+	bootCtx, cancel := ctx, context.CancelFunc(func() {})
+	if !job.bootBy.IsZero() {
+		bootCtx, cancel = context.WithDeadline(ctx, job.bootBy)
+	}
+	defer cancel()
 	select {
 	case s.captureBootGate <- struct{}{}:
-	case <-ctx.Done():
-		return fmt.Errorf("scheduler: wait for another capture boot: %w", ctx.Err())
+	case <-bootCtx.Done():
+		if ctx.Err() == nil {
+			job.queued = true
+		}
+		return fmt.Errorf("scheduler: wait for another capture boot: %w", bootCtx.Err())
 	}
 	defer func() { <-s.captureBootGate }()
 	s.setCaptureBooting(job)
 	defer s.setCaptureBooting(nil)
-	release, err := s.reserveBoot(ctx, r.ID, cid)
+	release, err := s.reserveBoot(bootCtx, r.ID, cid)
 	if err != nil {
-		job.memory = true
+		job.memory = ctx.Err() == nil
 		return err
 	}
 	defer release()
+	defer s.needGuest(cid)()
 	msg := "wip: "
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
 		msg = "aether: "
@@ -181,20 +188,16 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 		if stopErr := s.cfg.Runtime.Stop(stopCtx, cid, s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
 			slog.Warn("scheduler: stop the VM booted to commit its work", "run", r.ID, "error", stopErr)
 		}
+		booter.EndCapture(cid)
 	}()
-	bootCtx, cancel := ctx, context.CancelFunc(func() {})
 	s.mu.Lock()
-	if limit := s.cfg.CaptureBootLimit; limit > 0 {
-		bootCtx, cancel = context.WithTimeout(ctx, limit)
-		job.deadline = s.cfg.Now().Add(limit)
-	}
 	job.booting = true
 	s.mu.Unlock()
 	bootErr := booter.BootForCapture(bootCtx, cid)
 	cancel()
 	// A guest can stop answering after its boot; the commit and publication
 	// get what a finishing session's do.
-	commitCtx, cancel := context.WithTimeout(ctx, finalizeTimeout)
+	commitCtx, cancel := context.WithTimeout(runtime.ForCapture(ctx), finalizeTimeout)
 	defer cancel()
 	s.mu.Lock()
 	job.booting, job.booted, job.deadline = false, bootErr == nil, s.cfg.Now().Add(finalizeTimeout)
@@ -221,34 +224,77 @@ func (s *Scheduler) setCaptureBooting(job *captureJob) {
 	s.mu.Unlock()
 }
 
-// endCaptureJob records job's outcome err. A boot that was tried and failed
-// backs off, becomes the cleanup error of a session whose capture is
-// pending, and stays for the next capture of the run to take.
-func (s *Scheduler) endCaptureJob(job *captureJob, r *domain.Run, err error) {
+// endCaptureJob records job's outcome err, then lets go of h, run's hold:
+// no path acts on the run before the outcome is recorded. A boot that was
+// tried and failed backs off and becomes the cleanup error of a session
+// whose capture is pending; one whose starter stopped waiting stays for
+// the next capture of the run to take. One that made the commit leaves no
+// boot error standing.
+func (s *Scheduler) endCaptureJob(h *runHold, job *captureJob, r *domain.Run, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	job.err = err
 	switch {
 	case err == nil:
 		delete(s.captureBoots, r.ID)
-		delete(s.captureJobs, r.ID)
-	case job.memory || s.superCtx.Err() != nil:
-		delete(s.captureJobs, r.ID)
+		s.recordCaptureCauseLocked(r.ID, func(was string) string {
+			if strings.HasPrefix(was, domain.WorkNotCapturedPrefix) {
+				return cleanupEvidenceError
+			}
+			return was
+		})
+	case job.memory || job.queued || s.superCtx.Err() != nil:
 	default:
 		slog.Warn("scheduler: the boot to commit a stopped VM's work failed", "run", r.ID, "error", err)
 		if s.captureBoots == nil {
 			s.captureBoots = make(map[domain.RunID]cleanupRetry)
 		}
 		s.captureBoots[r.ID] = s.captureBoots[r.ID].failed(finishedAt(r), s.cfg.Now())
-		if entry := s.runs[r.ID]; entry != nil && entry.evidencePending {
-			entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
-			if werr := s.writeSidecar(entry.sidecar()); werr != nil {
-				slog.Warn("scheduler: persist the capture boot's error", "run", r.ID, "error", werr)
+		if job.left {
+			if s.captureFailed == nil {
+				s.captureFailed = make(map[domain.RunID]error)
 			}
-			s.publishRetentionLocked(r.ID)
+			s.captureFailed[r.ID] = err
 		}
+		s.recordCaptureCauseLocked(r.ID, func(was string) string { return captureCause(err, was) })
 	}
+	h.job = nil
+	s.letGoLocked(r.ID, h)
 	close(job.done)
+}
+
+// recordCaptureCauseLocked sets the cleanup error of run's pending capture
+// to cause of the one it has, on its owner or, with none, on its sidecar.
+// Caller holds s.mu.
+func (s *Scheduler) recordCaptureCauseLocked(run domain.RunID, cause func(was string) string) {
+	if entry := s.runs[run]; entry != nil {
+		if !entry.evidencePending {
+			return
+		}
+		next := entry.evidenceCause(cause(entry.cleanupError))
+		if next == entry.cleanupError {
+			return
+		}
+		entry.cleanupError = next
+		if err := s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
+		}
+		s.publishRetentionLocked(run)
+		return
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil || sc.RunID != string(run) || !sc.EvidencePending {
+		return
+	}
+	next := publicCleanupError(cause(sc.CleanupError))
+	if next == sc.CleanupError {
+		return
+	}
+	sc.CleanupError = next
+	if err := s.writeSidecar(sc); err != nil {
+		slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
+	}
+	s.publishRetentionLocked(run)
 }
 
 // captureJobWaitLocked is the error of a capture that waits for job, nil
@@ -270,22 +316,10 @@ func (s *Scheduler) captureJobWaitLocked(job *captureJob, cause error) error {
 	case s.captureBooting != nil && s.captureBooting != job && !s.captureBooting.deadline.IsZero():
 		wait.at = s.captureBooting.deadline
 		wait.running = "Cloudfield boots the VM to commit its work after another session's capture boot, which gives up by " + wait.at.Format(time.RFC3339)
+	case !job.deadline.IsZero():
+		wait.running = "Cloudfield is about to boot the VM to commit its work, and gives up by " + job.deadline.Format(time.RFC3339)
 	default:
 		wait.running = "Cloudfield is about to boot the VM to commit its work"
 	}
 	return wait
-}
-
-// dropFailedCaptureLocked forgets run's failed capture boot that no caller
-// waited for. Caller holds s.mu.
-func (s *Scheduler) dropFailedCaptureLocked(run domain.RunID) {
-	job := s.captureJobs[run]
-	if job == nil {
-		return
-	}
-	select {
-	case <-job.done:
-		delete(s.captureJobs, run)
-	default:
-	}
 }

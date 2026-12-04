@@ -504,16 +504,18 @@ func (s *Scheduler) stopDevelopmentTerminals(ctx context.Context, id domain.RunI
 }
 
 func (s *Scheduler) destroyDevelopmentContainer(ctx context.Context, id domain.RunID, cid containerruntime.ID) error {
-	if err := s.awaitCaptureJob(ctx, id); err != nil {
+	ctx, release, err := s.holdRun(ctx, id)
+	if err != nil {
 		return err
 	}
+	defer release()
 	if err := s.closeDevelopmentAdmission(id, cid); err != nil {
 		return err
 	}
 	if err := s.pauseDevelopmentBrowser(ctx, id, cid); err != nil {
 		return err
 	}
-	err := s.cfg.Runtime.Destroy(ctx, cid)
+	err = s.cfg.Runtime.Destroy(ctx, cid)
 	s.spareVMEnded(id)
 	if err != nil && !errors.Is(err, containerruntime.ErrNotFound) {
 		return err

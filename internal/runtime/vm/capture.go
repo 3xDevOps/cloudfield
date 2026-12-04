@@ -34,6 +34,7 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	if !rec.session() {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", key)
 	}
+	r.vms.setFlag(r.vms.captured, key, true)
 	r.vms.setFlag(r.vms.capture, key, true)
 	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
@@ -63,4 +64,11 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		return nil
 	}
 	return r.vms.startLocked(ctx, key)
+}
+
+// EndCapture lets id's VM serve git to every caller again, and be frozen.
+func (r *Runtime) EndCapture(id runtime.ID) {
+	if key, ok := vmKey(id); ok {
+		r.vms.setFlag(r.vms.captured, key, false)
+	}
 }

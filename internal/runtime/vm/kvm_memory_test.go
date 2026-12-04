@@ -204,7 +204,7 @@ func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 	if booted == 0 || booted > start {
 		t.Errorf("a booted VM holds %d bytes of the host, want some and at most the %d a start is allowed", booted, start)
 	}
-	if saved, err := e.savedMemory(key); err != nil || saved != 0 {
+	if saved, err := e.savedMemory(context.Background(), key); err != nil || saved != 0 {
 		t.Errorf("a running VM has %d bytes of saved memory, %v", saved, err)
 	}
 
@@ -213,7 +213,7 @@ func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 	if err := e.save(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := e.savedMemory(key)
+	saved, err := e.savedMemory(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)
 	}

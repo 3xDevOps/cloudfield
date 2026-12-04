@@ -101,7 +101,8 @@ type MemoryUseRuntime interface {
 // Inspect reports it exited and Wait returns; Stop or Start discards the
 // saved state. Saves reports whether a container can be saved at all, and
 // SavedMemory the memory a Restore loads back, 0 for one not saved, once a
-// save or restore under way has finished; with an error, the most it may.
+// save or restore under way has finished, or an error once ctx ends first;
+// with an error, the most it may.
 // Restore of a container that holds no saved state fails with ErrNotSaved.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
@@ -110,7 +111,7 @@ type SaveRuntime interface {
 	Saves(ID) bool
 	Save(context.Context, ID) error
 	Restore(context.Context, ID) error
-	SavedMemory(ID) (uint64, error)
+	SavedMemory(context.Context, ID) (uint64, error)
 	SetCommand(context.Context, ID, []string) error
 }
 
@@ -151,9 +152,26 @@ var ErrNotSaved = errors.New("it has no saved state")
 // CaptureRuntime optionally starts a stopped session container with a main
 // process that does nothing in place of its command, and without its setup
 // script, so the server can make the session's final commit before the
-// container is removed. Stop ends it as any start.
+// container is removed. Stop ends it as any start. From BootForCapture
+// until EndCapture the container serves only a caller whose context
+// ForCapture marked, and is never frozen.
 type CaptureRuntime interface {
 	BootForCapture(context.Context, ID) error
+	EndCapture(ID)
+}
+
+type captureKey struct{}
+
+// ForCapture marks ctx as the capture's own, which a container booted for
+// capture serves.
+func ForCapture(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureKey{}, true)
+}
+
+// IsForCapture reports whether ForCapture marked ctx.
+func IsForCapture(ctx context.Context) bool {
+	marked, _ := ctx.Value(captureKey{}).(bool)
+	return marked
 }
 
 // Mount is one additional mount into a run container. Host paths are

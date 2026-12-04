@@ -363,10 +363,12 @@ type Scheduler struct {
 	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
 	captureBootGate chan struct{}
-	// captureJobs holds each run's capture boot that runs, or that failed
-	// with no caller waiting for it (captureJob). captureBooting is the job
-	// that holds captureBootGate. Guarded by mu.
-	captureJobs    map[domain.RunID]*captureJob
+	// holds holds each run some path holds (runHold). captureFailed holds
+	// the error of each run's capture job that failed after its starter
+	// stopped waiting for it, for the run's next capture. captureBooting
+	// is the job that holds captureBootGate. Guarded by mu.
+	holds          map[domain.RunID]*runHold
+	captureFailed  map[domain.RunID]error
 	captureBooting *captureJob
 	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
 	// is retried before its backoff is recorded. A waiter can leave on its

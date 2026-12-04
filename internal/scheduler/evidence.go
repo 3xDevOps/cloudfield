@@ -217,6 +217,11 @@ func onlyCheckoutNotFound(err error) bool {
 }
 
 func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigger store.EvidenceTrigger, idempotency string, cleanup func(context.Context) error) error {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
+	defer release()
 	s.mu.Lock()
 	service := s.evidence
 	s.mu.Unlock()
@@ -242,9 +247,15 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		}
 		return nil
 	}
-	// A VM whose boot to commit is under way or backing off still holds the
-	// work; trying the capture again now would only fail the same way.
-	if err = s.captureJobPending(ctx, r, guest.ErrVMNotRunning); err != nil {
+	// A VM whose boot to commit failed or backs off still holds the work;
+	// trying the capture again now would only fail the same way.
+	if err = s.takeFailedCapture(run); err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
+	s.mu.Lock()
+	err = s.captureBootPendingLocked(r, guest.ErrVMNotRunning)
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("scheduler: capture evidence: %w", err)
 	}
 	related, unresolved, roomSource := s.roomEvidenceWithFact(ctx, r.WorkspaceID, run)
@@ -830,7 +841,7 @@ func (s *Scheduler) giveUpCapture(ctx context.Context, entry *supervised) error 
 	}
 	bootErr := strings.TrimPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix)
 	// The failed boot the person was shown is not the delete's try.
-	s.dropFailedCaptureLocked(entry.runID)
+	delete(s.captureFailed, entry.runID)
 	s.publishRetentionLocked(entry.runID)
 	s.mu.Unlock()
 	if !before.spent() {
@@ -919,10 +930,12 @@ func (s *Scheduler) persistEvidencePendingErr(run domain.RunID, identity, cause 
 	return nil
 }
 
-func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string) {
+// persistEvidencePending records run's capture that failed with err as
+// pending, keeping a failed boot's own words (captureCause).
+func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistEvidencePendingErr(run, identity, cleanupEvidenceError); err != nil {
+	if err := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); err != nil {
 		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", err)
 	}
 	s.publishRetentionLocked(run)
@@ -933,7 +946,10 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 		identity = "none"
 	}
 	if err := s.captureFinishEvidence(ctx, run, outcome, identity); err != nil {
-		s.recordRunCleanupError(run, cleanupEvidenceError)
+		s.mu.Lock()
+		cause := captureCause(err, s.cleanupErrorLocked(run))
+		s.mu.Unlock()
+		s.recordRunCleanupError(run, cause)
 		return err
 	}
 	s.mu.Lock()
@@ -977,4 +993,17 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 	}
 	s.publishRetention(run)
 	return nil
+}
+
+// cleanupErrorLocked is run's cleanup error: its owner's or, with none, its
+// sidecar's. Caller holds s.mu.
+func (s *Scheduler) cleanupErrorLocked(run domain.RunID) string {
+	if entry := s.runs[run]; entry != nil {
+		return entry.cleanupError
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil {
+		return ""
+	}
+	return sc.CleanupError
 }

@@ -197,7 +197,7 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 // the memory its restore loads back, and the disk needs startupDiskBytes
 // free that no write under way has booked, but not the reserve.
 func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
-	claim := s.wakeClaim(cid)
+	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run, claim.admitted = opWake, run, admitted
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
@@ -209,7 +209,7 @@ func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runti
 // alone, as a wake: disk reclaim runs that boot to free checkouts, so it
 // neither waits on disk nor saves idle VMs.
 func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (release func(), err error) {
-	claim := s.wakeClaim(cid)
+	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run = opBoot, run
 	defer func() { s.countRefusal(ctx, claim, err) }()
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
@@ -241,13 +241,13 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 // wakeClaim is the memory waking cid takes: what its saved state holds on
 // disk, or the most it may when that cannot be read, and no less than a
 // start.
-func (s *Scheduler) wakeClaim(cid runtime.ID) *memoryClaim {
+func (s *Scheduler) wakeClaim(ctx context.Context, cid runtime.ID) *memoryClaim {
 	claim := &memoryClaim{bytes: startupMemoryBytes, wake: true}
 	saver, ok := s.saver(cid)
 	if !ok {
 		return claim
 	}
-	saved, err := saver.SavedMemory(cid)
+	saved, err := saver.SavedMemory(ctx, cid)
 	if err != nil {
 		slog.Warn("scheduler: measure the saved memory of a session VM; counting the most it may load", "container", cid, "bytes", saved, "error", err)
 	}

@@ -1899,9 +1899,12 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one. The close or kill waits 20 seconds for that wake;
-  past that it fails with `Cloudfield is still waking its VM; try again
-  once it is awake`, and the wake goes on.
+  for a running one. A close or kill answers within 20 seconds of its
+  start, the wake and any capture boot after it included: a wake still
+  under way then fails it with `Cloudfield is still waking its VM; try
+  again once it is awake`, and the wake goes on. A later close joins that
+  wake. Once a wake has failed, a close or kill does not wake the session
+  again; it ends it asleep and boots its VM to commit its work.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser
@@ -2131,21 +2134,31 @@ without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
 hold writes its disks do not, and a VM the disk guard holds only has its
-vCPUs started. The boot runs on the server, not in the call that needs it:
-one per session at a time, and one on the server at a time. A close, kill,
-release or delete that needs it waits for it for 20 seconds from its start;
-past that, the call fails with `Cloudfield is booting the VM to commit its
-work, and gives up by <time>` (or that it is committing the work and
-gives up by `<time>`, or waits for another session's boot that gives up by
-`<time>`) and the boot goes on. A later call while it runs waits for the
-same boot, and once it ended takes its outcome, failure included. While it
-runs, nothing else reads the VM's checkout or removes its VM, checkout or
-history: a close, kill, release, delete, acknowledged close or periodic
-retry gets the same answer, and an acknowledged close gives nothing up.
-The boot gives up once the guest's helper has not answered in 90 seconds,
-the VM runtime's wait for a booting or restored guest, including any wait
-for the VM's lock; that timeout is a failed boot like any other. The commit
-and publication after it get 60 seconds, as a finishing session's do. A
+vCPUs started. The boot runs on the server, not in the call that needs it,
+one on the server at a time, and holds its session from its start until
+it has recorded its outcome and stopped the VM: no other close, kill,
+release, delete, acknowledged close, periodic retry or checkout cleanup
+acts on the session meanwhile. A call that needs the session waits until
+20 seconds after the boot started, or after the call started when that
+is earlier; past that, the call fails with `Cloudfield is booting the VM
+to commit its work, and gives up by <time>` (or that it is about to boot
+it, is committing the work, or waits for another session's boot, each
+with when that gives up) and the boot goes on. A call after the boot ended
+sees its outcome: a failure the caller did not wait for is the next
+capture's error. The checkout cleanup leaves a session whose boot runs for
+its next pass. Until the boot's VM is stopped, the VM serves its checkout
+only to the boot's own commit, so a `files.write` or file sync to it fails
+as for a stopped VM, and the memory guard does not freeze it. The boot
+gives up 90 seconds after it started, the VM runtime's wait for a booting
+or restored guest: that covers its wait for another session's boot, the
+memory check, the wait for the VM's lock and the guest's helper. A boot
+that timed out waiting for its guest is a failed boot like any other; one
+that timed out before it booted, waiting for another session's boot or
+for memory, waits for the next try. The commit and publication after the
+boot get 60 seconds, as a finishing session's do, and the stop after them
+30 seconds, its wait for the VM's lock and power-off included. A boot that
+committed the work leaves no boot error: the session shows `Evidence
+preservation failed; cleanup will retry` until a capture succeeds. A
 server shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
@@ -2233,7 +2246,8 @@ close after it while the boot fails. A guest whose helper never answers
 fails the boot after 90 seconds with `... did not answer: ... context
 deadline exceeded`; a close that waited 20 seconds for it fails first with
 `Cloudfield is booting the VM to commit its work, and gives up by <time>`,
-and the boot's error is stored when it fails. The session, and the `cleanup_pending`
+and the boot's error is stored when it fails, on the session's sidecar
+when no sandbox owner holds it. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
 first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.

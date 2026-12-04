@@ -118,6 +118,8 @@ func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	return nil
 }
 
+func (r *checkoutVMs) EndCapture(runtime.ID) {}
+
 func (r *checkoutVMs) Capacity(context.Context) (runtime.HostCapacity, error) {
 	if r.refuse.Load() {
 		return runtime.HostCapacity{}, errors.New("capacity probe failed")

@@ -1141,9 +1141,10 @@ is deleted
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 Any other value, or any value for a session whose sandbox removal is
 pending, closes as a close without it, which fails while the boot fails.
-A close that needs that boot waits for it at most 20 seconds from the
-boot's start, inside the gateway's 60-second call limit and the
-connector's 40-second tool limit; past that it fails with `Cloudfield is
+A close that needs that boot waits for it until 20 seconds after the
+boot or the close started, whichever was first, inside the gateway's
+60-second call limit and the connector's 40-second tool limit; past that
+it fails with `Cloudfield is
 booting the VM to commit its work, and gives up by <time>` while the boot
 goes on on the server
 ([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).

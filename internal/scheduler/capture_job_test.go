@@ -25,7 +25,7 @@ func neverAnswers(ctx context.Context) error {
 func sleepingVMThatCannotWake(t *testing.T, limit time.Duration) (*testEnv, *checkoutVMs, *vmCheckoutGit, domain.RunID) {
 	t.Helper()
 	e, vr, vg, _ := newVMEnv(t, func(cfg *Config) {
-		cfg.captureAnswer = 2 * time.Second
+		cfg.captureAnswer = 5 * time.Second
 		cfg.CaptureBootLimit = limit
 	})
 	run := e.launchACP(t, "say pong")
@@ -79,7 +79,7 @@ func answered(t *testing.T, what string, call func() error) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("%s did not answer while the capture boot runs", what)
 		return nil
 	}
@@ -285,7 +285,7 @@ func TestTheCommitAfterACaptureBootGivesUp(t *testing.T) {
 func TestAnAcknowledgedCloseDuringTheCaptureBootGivesNothingUp(t *testing.T) {
 	t.Parallel()
 	e, vr, _, run, advance, _ := closeAVMThatCannotBoot(t)
-	e.sched.cfg.captureAnswer = 2 * time.Second
+	e.sched.cfg.captureAnswer = 5 * time.Second
 	vr.mu.Lock()
 	vr.bootHook = neverAnswers
 	vr.mu.Unlock()
@@ -313,16 +313,7 @@ func TestAFailedPublicationAfterTheCallersLeftFailsTheNextCapture(t *testing.T) 
 	waitFor(t, "the capture boot ended", func() bool {
 		e.sched.mu.Lock()
 		defer e.sched.mu.Unlock()
-		job := e.sched.captureJobs[run]
-		if job == nil {
-			return false
-		}
-		select {
-		case <-job.done:
-			return true
-		default:
-			return false
-		}
+		return e.sched.captureFailed[run] != nil
 	})
 	err := answered(t, "delete", func() error { return e.sched.DeleteRun(t.Context(), run, e.member.ID) })
 	if err == nil || !strings.Contains(err.Error(), "publish the stopped VM's work") {

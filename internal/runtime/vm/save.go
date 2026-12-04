@@ -314,9 +314,16 @@ func syncSnapshot(dir string) error {
 // the host held for the guest, and a restore loads all of it back. A saved
 // state that cannot be read counts as the unit's cap, as memoryUse counts
 // a cgroup it cannot read; one that is gone counts nothing, since the wake
-// then starts the VM from its disks.
-func (e *engine) savedMemory(key string) (uint64, error) {
-	unlock := e.lock(key)
+// then starts the VM from its disks. One whose lock ctx ends waiting for
+// also counts as the cap.
+func (e *engine) savedMemory(ctx context.Context, key string) (uint64, error) {
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		if rec, loadErr := e.load(key); loadErr == nil {
+			return uint64(unitMemoryMiB(rec)) << 20, err
+		}
+		return 0, err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if errors.Is(err, runtime.ErrNotFound) {

@@ -475,12 +475,12 @@ func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
 	return ok && r.vms.halted(ctx, key)
 }
 
-func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *Runtime) SavedMemory(ctx context.Context, id runtime.ID) (uint64, error) {
 	key, ok := vmKey(id)
 	if !ok {
 		return 0, nil
 	}
-	return r.vms.savedMemory(key)
+	return r.vms.savedMemory(ctx, key)
 }
 
 func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {

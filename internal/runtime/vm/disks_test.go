@@ -270,6 +270,62 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 	}
 }
 
+// A VM booted for capture serves git only to the capture's own calls until
+// EndCapture: a write that reached it after the capture staged the tree
+// would be in no commit. Nor is it frozen meanwhile.
+func TestAVMBootedForCaptureServesOnlyTheCaptureUntilItEnds(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.stop(t.Context(), "run-a", 0); err != nil {
+		t.Fatal(err)
+	}
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	if err := rt.BootForCapture(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git for another caller of a VM booted for capture = %v, want %v", err, guest.ErrVMNotRunning)
+	}
+	if _, err := rt.Git(runtime.ForCapture(t.Context()), "run-a"); err != nil {
+		t.Errorf("git for the capture of a VM booted for it: %v", err)
+	}
+	if froze, err := h.engine.freeze("run-a"); froze || err == nil {
+		t.Errorf("freeze of a VM booted for capture = %t, %v; want it refused", froze, err)
+	}
+	rt.EndCapture(id)
+	if _, err := rt.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of a VM whose capture ended: %v", err)
+	}
+}
+
+// The saved memory of a VM whose lock is held is measured no longer than
+// its caller's context, as the most the VM may load.
+func TestSavedMemoryGivesUpWaitingForAHeldLock(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	unlock := h.engine.lock("run-a")
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	measured := make(chan error, 1)
+	go func() {
+		_, err := h.engine.savedMemory(ctx, "run-a")
+		measured <- err
+	}()
+	select {
+	case err := <-measured:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("saved memory behind a held lock = %v, want its context's deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the saved memory still waits for the lock after its context ended")
+	}
+}
+
 // A restore resumes its guest no longer than its caller's context: a
 // resume that hangs leaves the guest paused, and the saved state kept.
 func TestARestoreStopsResumingWithItsContext(t *testing.T) {

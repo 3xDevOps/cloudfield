@@ -266,6 +266,13 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	entry.lifecycleMu.Unlock()
 	// Before anything below can keep the run from its driver's Stop.
 	s.acp.ended(entry.runID)
+	ctx, release, holdErr := s.holdRun(ctx, entry.runID)
+	if holdErr != nil {
+		logEvidenceFailure(entry.runID, holdErr)
+		s.retainAfterEvidenceFailure(entry, holdErr)
+		return
+	}
+	defer release()
 	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
 		s.retainAfterEvidenceFailure(entry, captureErr)
@@ -354,7 +361,8 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, entry := range entries {
 		s.mu.Lock()
-		if s.captureWaitingLocked(entry) {
+		// A capture boot holds its run until it is done.
+		if s.captureWaitingLocked(entry) || s.captureJobRunningLocked(entry.runID) {
 			s.mu.Unlock()
 			continue
 		}
@@ -421,9 +429,11 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 	if entry == nil {
 		return nil
 	}
-	if err := s.awaitCaptureJob(ctx, entry.runID); err != nil {
+	ctx, release, err := s.holdRun(ctx, entry.runID)
+	if err != nil {
 		return err
 	}
+	defer release()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.destroyPending {
 		s.mu.Unlock()
@@ -510,9 +520,11 @@ func (s *Scheduler) waitAfterDestroyFailure(ctx context.Context, entry *supervis
 // expireRetainedLocked is called with entry.lifecycleMu held. actor is the
 // member whose close or kill expires the container, if any.
 func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised, actor domain.MemberID) error {
-	if err := s.awaitCaptureJob(ctx, entry.runID); err != nil {
+	ctx, release, err := s.holdRun(ctx, entry.runID)
+	if err != nil {
 		return &captureFailure{error: err}
 	}
+	defer release()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.retained {
 		s.mu.Unlock()
@@ -876,6 +888,15 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			if lifecycle == nil && s.RetainsContainer(ctx, r.ID) {
 				continue
 			}
+			// A run another path holds, as a capture boot does, waits for
+			// the next sweep.
+			held, release, ok := s.tryHoldRun(ctx, r.ID)
+			if !ok {
+				if lifecycle != nil {
+					lifecycle.lifecycleMu.Unlock()
+				}
+				continue
+			}
 
 			// Evidence capture must finish before the checkout is reclaimed.
 			// Recorded history remains owned by the run until explicit deletion.
@@ -901,7 +922,8 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				}
 				return nil
 			}
-			if gcErr := s.captureBeforeCleanupEvidence(ctx, r.ID, identity, cleanup); gcErr != nil {
+			if gcErr := s.captureBeforeCleanupEvidence(held, r.ID, identity, cleanup); gcErr != nil {
+				release()
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
@@ -919,6 +941,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				clearErr = s.cfg.Store.UpdateRun(ctx, fresh)
 			}
 			if clearErr != nil {
+				release()
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
@@ -926,6 +949,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				continue
 			}
 			s.removeSidecar(r.ID)
+			release()
 			if lifecycle != nil {
 				lifecycle.lifecycleMu.Unlock()
 			}
