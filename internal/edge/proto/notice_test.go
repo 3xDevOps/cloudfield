@@ -61,6 +61,12 @@ func TestNoticesSignature(t *testing.T) {
 		"no signature":              VerifyNotices(pub, noticeServer, noticeOrigin, nonce, list, nil),
 		"short signature":           VerifyNotices(pub, noticeServer, noticeOrigin, nonce, list, sig[:32]),
 		"short key":                 VerifyNotices(pub[:16], noticeServer, noticeOrigin, nonce, list, sig),
+		"fields shifted by a NUL byte": VerifyNotices(pub, noticeServer, noticeOrigin, nonce,
+			[]Notice{{State: list[0].State + "\x00" + list[0].Origin, Origin: list[0].Replacement, Replacement: list[0].Date + "\x00" + list[1].State + "\x00" + list[1].Origin + "\x00" + list[1].Replacement, Date: list[1].Date}}, sig),
+	}
+	later := append([]Notice{{State: "moved", Origin: "https://edge3.example", Replacement: "https://edge2.example"}}, list...)
+	if err := VerifyNotices(pub, noticeServer, noticeOrigin, nonce, later, SignNotices(key, noticeServer, noticeOrigin, nonce, later)); err != nil {
+		t.Errorf("VerifyNotices of a signed list with a state this build does not know: %v", err)
 	}
 	for name, err := range refused {
 		if err == nil {

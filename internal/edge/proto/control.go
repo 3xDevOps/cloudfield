@@ -81,7 +81,10 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // member ignores it. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
-// the members ignores them. RegionalRelays lists the regional relays of
+// the members ignores them. SignedNotices, filled by DecodeControl and
+// never sent, holds every entry of the notices as sent that decodes as a
+// Notice, those of a later edge included: the list NoticesSignature
+// covers. RegionalRelays lists the regional relays of
 // the edge, each written as CanonicalOrigin writes it, for the server to
 // choose from with Home; a server that does not know the member ignores
 // it.
@@ -92,6 +95,7 @@ type Ready struct {
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
 	Notices          Notices           `json:"notices,omitempty"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
+	SignedNotices    []Notice          `json:"-"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 }
 
@@ -532,6 +536,7 @@ func DecodeControl(data []byte) (Message, error) {
 		r := m.(Ready)
 		r.RelayOrigins = usableOrigins(r.RelayOrigins)
 		r.RegionalRelays = usableRegionalRelays(r.RegionalRelays)
+		r.SignedNotices = signedNotices(data)
 		return r, nil
 	case "open":
 		return decodeAs[Open](data)

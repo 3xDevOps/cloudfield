@@ -56,6 +56,9 @@ type fakeEdge struct {
 	// rawReady, when set, is sent instead of the ready.
 	readyKey ed25519.PublicKey
 	rawReady string
+	// unchecked writes the ready without the encoder's checks, as a later
+	// edge's ready with notices this build does not know.
+	unchecked bool
 	// afterReady is written right after the ready, on the same connection.
 	afterReady []edgeproto.Message
 
@@ -176,7 +179,16 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	if notices != nil {
 		ready.Notices, ready.NoticesSignature = notices(id, hello.NoticeNonce)
 	}
-	writeMsg(e.t, c, ready)
+	if e.unchecked {
+		body, err := json.Marshal(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		_ = c.Write(ctx, websocket.MessageText, append([]byte(`{"type":"ready",`), body[1:]...))
+	} else {
+		writeMsg(e.t, c, ready)
+	}
 	for _, m := range e.afterReady {
 		writeMsg(e.t, c, m)
 	}

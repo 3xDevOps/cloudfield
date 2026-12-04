@@ -379,7 +379,7 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 		})
 	}
 	refused := fmt.Sprintf("dial %s/v1/server/control: 410 Gone: retired; this edge is at %s; the edge at %s sends no notice signed with the pinned key "+
-		"that %s is retired, and a refusal alone does not show it, so nothing changed. If %s no longer answers for this edge: confirm %s and the edge key's fingerprint "+
+		"that %s is retired, and a refusal alone does not show it, so edge-url was not changed. If %s no longer answers for this edge: confirm %s and the edge key's fingerprint "+
 		"with whoever runs the edge, then run sudo cloudfield-server config set edge-url %s and sudo systemctl restart aether-server", from, relayA, relayA, from, from, relayA, relayA)
 
 	if _, err = moveHeld(t, s, from, relayA); err == nil || err.Error() != refused {
@@ -426,7 +426,7 @@ func TestEdgeMoveRefusesARetiringTarget(t *testing.T) {
 	s := h.newServer(edgeproto.PolicyAccount)
 	h.claimServer(h.login(alice)[0], s)
 	_, err := moveHeld(t, s, relayA, relayB)
-	if want := fmt.Sprintf("the edge says, signed with the pinned key, that %s is retiring on 2027-03-01 and names %s, where this server already is; nothing changed",
+	if want := fmt.Sprintf("the edge says, signed with the pinned key, that %s is retiring on 2027-03-01 and names %s, where this server already is; edge-url was not changed",
 		relayB, relayA); err == nil || err.Error() != want {
 		t.Errorf("move to a retiring address: %v\nwant: %s", err, want)
 	}

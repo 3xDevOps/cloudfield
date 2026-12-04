@@ -364,7 +364,7 @@ func manualSteps(from, to string) string {
 func noRetiredNotice(text string) func(from, to string) string {
 	return func(from, to string) string {
 		return fmt.Sprintf("dial %s/v1/server/control: 410 Gone: %s; the edge at %s sends no notice signed with the pinned key "+
-			"that %s is retired, and a refusal alone does not show it, so nothing changed. %s", from, text, to, from, manualSteps(from, to))
+			"that %s is retired, and a refusal alone does not show it, so edge-url was not changed. %s", from, text, to, from, manualSteps(from, to))
 	}
 }
 
@@ -614,7 +614,7 @@ func TestMoveReadsBothProbesNotices(t *testing.T) {
 			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retired; move there instead: sudo cloudfield-server edge move https://edge3.example.test"},
 		{name: "the target retiring in favour of the address in use", at: to,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: to.origin, Replacement: from.origin},
-			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retiring and names " + from.origin + ", where this server already is; nothing changed"},
+			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retiring and names " + from.origin + ", where this server already is; edge-url was not changed"},
 		{name: "the address in use signed retired while it still answers", at: from,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: from.origin, Replacement: to.origin}},
 		{name: "the address in use retiring", at: from,
@@ -671,7 +671,7 @@ func TestMoveIsBoundToThePinItStartedWith(t *testing.T) {
 	}
 	otherPub := otherKey.Public().(ed25519.PublicKey)
 	changed := "edgeagent: enroll at " + edge.origin + ": the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(edge.pub) +
-		" while this ran; nothing changed, run it again"
+		" while this ran; edge-url was not changed, run it again"
 	for _, tc := range []struct {
 		name   string
 		change func(s *State) error
@@ -746,7 +746,7 @@ func TestMoveDoesNotProbeATargetRuledOut(t *testing.T) {
 	})
 	_, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
 	if want := "the edge says, signed with the pinned key, that " + to.origin + " is retired and names " + from.origin +
-		", where this server already is; nothing changed"; err == nil || err.Error() != want {
+		", where this server already is; edge-url was not changed"; err == nil || err.Error() != want {
 		t.Fatalf("move: %v\nwant: %s", err, want)
 	}
 	if n := requests.Load(); n != 0 {

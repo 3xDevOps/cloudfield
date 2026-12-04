@@ -213,10 +213,10 @@ func TestApplyMoveFromARetiringOrRetiredAddress(t *testing.T) {
 				"it is retiring, so there is no moving back\n"},
 		{name: "another pin since", moved: edgeagent.Moved{To: to, Retired: true},
 			meanwhile: func(dir, _ string) error { return edgeagent.OpenState(dir).Pin(other) },
-			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; nothing changed, run it again"},
+			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; edge-url was not changed, run it again"},
 		{name: "the same key pinned again since", moved: edgeagent.Moved{To: to},
 			meanwhile: func(dir, _ string) error { return edgeagent.OpenState(dir).Pin(pub) },
-			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; nothing changed, run it again"},
+			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; edge-url was not changed, run it again"},
 		{name: "edge-url removed since", moved: edgeagent.Moved{To: to},
 			meanwhile: func(dir, path string) error {
 				return serversetup.WriteConfig(path, map[string]string{"data-dir": dir})

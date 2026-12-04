@@ -153,7 +153,95 @@ func TestConnectionWithoutKeyProofAfterOneWithItIsRefused(t *testing.T) {
 	}
 }
 
-// Only edge trust, through ClearSigned or Pin, makes the server accept a
+// trustPinned does what edge trust does after a yes for key, the pinned
+// key: it removes key's proof record.
+func trustPinned(state *State, key ed25519.PublicKey) error {
+	since, err := state.SignedSince(key)
+	return state.Trust(key, key, since, err)
+}
+
+// A later edge's notices verify as sent: after the edge proved its key, a
+// ready whose signed notices hold an entry this build does not know is
+// accepted, and only the entries it knows are kept.
+func TestLaterEdgeNoticesKeepTheConnection(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, edge.priv, nil)
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	state := OpenState(dir)
+	if since, err := state.SignedSince(edge.pub); err != nil || since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want the first proof recorded", since, err)
+	}
+
+	known := edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: "https://edge.example.test", Replacement: "https://edge2.example.test"}
+	later := edgeproto.Notice{State: "moved", Origin: "https://edge3.example.test", Replacement: "https://edge2.example.test"}
+	signedNotices(edge, edge.priv, edgeproto.Notices{later, known})
+	edge.unchecked = true
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	stored, err := state.Notices(edgeproto.ServerID(hostKey.PublicKey()))
+	if err != nil || len(stored.Notices) != 1 || stored.Notices[0] != known {
+		t.Fatalf("stored notices = %+v, %v; want only %+v", stored.Notices, err, known)
+	}
+}
+
+// A record that holds no time is unreadable: the server refuses every
+// connection, edge status and edge trust show the error, and edge trust
+// removes it.
+func TestKeyProofRecordWithoutATimeIsUnreadable(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, edge.priv, nil)
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	state := OpenState(dir)
+	if err := state.write(keyDirFile(edge.pub, signedFile), map[string]any{"ready": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.SignedSince(edge.pub); err == nil || !strings.Contains(err.Error(), "holds no time") {
+		t.Fatalf("signed since of a record without a time = %v, want an error", err)
+	}
+	a := serverWith(t, edge.srv.URL, dir, newFakeSSH(), hostKey)
+	stop, _ := run(t, a)
+	waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, "holds no time") })
+	stop()
+	for len(edge.controls) > 0 {
+		<-edge.controls
+	}
+	if err := trustPinned(state, edge.pub); err != nil {
+		t.Fatal(err)
+	}
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	if since, err := state.SignedSince(edge.pub); err != nil || since.IsZero() {
+		t.Fatalf("signed since after edge trust = %v, %v; want the proof recorded again", since, err)
+	}
+}
+
+// Trust changes nothing when the pin or the proof record is no longer
+// what edge trust showed.
+func TestTrustRefusesWhatChangedSinceItWasShown(t *testing.T) {
+	key, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := OpenState(t.TempDir())
+	if err := state.Pin(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.recordSigned(key, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	const changed = "changed since edge trust showed them"
+	if err := state.Trust(key, nil, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
+		t.Fatalf("trust shown no pin = %v, want refused", err)
+	}
+	if err := state.Trust(key, key, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
+		t.Fatalf("trust shown no record = %v, want refused", err)
+	}
+	if since, err := state.SignedSince(key); err != nil || since.IsZero() {
+		t.Fatalf("signed since after refused trusts = %v, %v; want kept", since, err)
+	}
+}
+
+// Only edge trust, through Trust or Pin, makes the server accept a
 // connection without the key proof from an edge that has proved it.
 func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 	edge := newFakeEdge(t)
@@ -170,7 +258,7 @@ func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 		<-edge.controls
 	}
 
-	if err := state.ClearSigned(edge.pub); err != nil {
+	if err := trustPinned(state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)

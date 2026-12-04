@@ -2,6 +2,7 @@ package edgeagent
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 // first proved it holds it on a connection of this server: the ready's
 // notices signature verified for this server, the origin it dialed and
 // the nonce it drew. Only `cloudfield-server edge trust` removes it,
-// through Pin or ClearSigned.
+// through Trust or Pin.
 const signedFile = "signs.json"
 
 type signedRecord struct {
@@ -20,11 +21,18 @@ type signedRecord struct {
 }
 
 // SignedSince is when the edge holding key first proved it holds it on a
-// connection of this server, zero when it never did.
+// connection of this server, zero when it never did. A record without a
+// time is an error, as one that does not parse is.
 func (s *State) SignedSince(key ed25519.PublicKey) (time.Time, error) {
 	var r signedRecord
-	_, err := s.read(keyDirFile(key, signedFile), &r)
-	return r.Ready, err
+	ok, err := s.read(keyDirFile(key, signedFile), &r)
+	if err == nil && ok && r.Ready.IsZero() {
+		err = fmt.Errorf("edgeagent: %s holds no time", s.path(keyDirFile(key, signedFile)))
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return r.Ready, nil
 }
 
 // recordSigned records that the edge holding key proved it at now, unless
@@ -35,32 +43,45 @@ func (s *State) recordSigned(key ed25519.PublicKey, now time.Time) error {
 		return err
 	}
 	defer unlock()
-	var r signedRecord
-	if ok, err := s.read(keyDirFile(key, signedFile), &r); err != nil || ok {
+	if since, err := s.SignedSince(key); err != nil || !since.IsZero() {
 		return err
 	}
 	return s.write(keyDirFile(key, signedFile), signedRecord{Ready: now.UTC()})
 }
 
-// ClearSigned removes the record that the edge holding key proved it, so
-// the server accepts connections without the proof again until the next
-// one with it.
-func (s *State) ClearSigned(key ed25519.PublicKey) error {
+// Trust is what `edge trust` does once its operator typed yes to what it
+// showed: was, the pinned key then (nil for none), and since and sinceErr,
+// what SignedSince returned for key then. With key pinned it removes key's
+// proof record, so the server accepts connections without the proof again
+// until the next one with it; otherwise it pins key, as Pin does. It
+// changes nothing when the pin or the record is no longer what was shown.
+func (s *State) Trust(key, was ed25519.PublicKey, since time.Time, sinceErr error) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return s.remove(keyDirFile(key, signedFile))
+	cur, err := s.pinned()
+	if err != nil {
+		return err
+	}
+	now, nowErr := s.SignedSince(key)
+	if !cur.Key.Equal(was) || !now.Equal(since) || (nowErr == nil) != (sinceErr == nil) {
+		return errors.New("the pinned edge key or the record of its proof changed since edge trust showed them; nothing changed, run it again")
+	}
+	if cur.Key.Equal(key) {
+		return s.remove(keyDirFile(key, signedFile))
+	}
+	return s.replacePin(cur, key)
 }
 
 // verifiedNotices checks ready's notices signature, made with key for this
-// server, the origin it dialed and nonce. It returns the notices when it
-// verifies, recording the first such proof, and nil when it does not,
-// unless the edge holding key has proved it before: then the connection
-// is refused.
+// server, the origin it dialed and nonce, over the notices as sent. It
+// returns the notices this build knows when it verifies, recording the
+// first such proof, and nil when it does not, unless the edge holding key
+// has proved it before: then the connection is refused.
 func (a *Agent) verifiedNotices(key ed25519.PublicKey, origin string, nonce []byte, ready edgeproto.Ready) ([]edgeproto.Notice, error) {
-	verr := edgeproto.VerifyNotices(key, a.serverID, origin, nonce, ready.Notices, ready.NoticesSignature)
+	verr := edgeproto.VerifyNotices(key, a.serverID, origin, nonce, ready.SignedNotices, ready.NoticesSignature)
 	since, err := a.state.SignedSince(key)
 	if err != nil {
 		return nil, err

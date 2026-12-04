@@ -178,9 +178,9 @@ server's `edge-access`, so the edge's record of the server stays as it was.
 | The edge speaks edge protocol 6 or later | `<url> speaks edge protocol <n>; a server moved to <address> would accept connector tokens only for that address, so connectors registered at <url> would stop working. Moving needs edge protocol 6 or later: the edge's operator upgrades it` |
 | The edge announces both addresses | `the edge at <url> announces the relay addresses <list>; moving needs both <url> and <address> among them: the edge's operator adds the address first` |
 | The new address presents the pinned key | `<address> presents edge key <fingerprint>, but this server pinned <fingerprint> for its edge at <url>, which announced it: another edge answers there. edge move only changes the address of one edge; changing edges is in docs/edge.md#turning-it-on` |
-| Neither enrollment's notices name the new address retiring or retired | `the edge says, signed with the pinned key, that <address> is retiring on <date>; move there instead: sudo cloudfield-server edge move <replacement>`, or `... that <address> is retired; ...`, or, when the replacement is `<url>`, `the edge says, signed with the pinned key, that <address> is retiring on <date> and names <url>, where this server already is; nothing changed` |
-| The pinned key stays the same while it runs | `the pinned edge key changed from <fingerprint> while this ran; nothing changed, run it again` |
-| After a `410` at `<url>`: the new address signs that `<url>` is retired | `dial <url>/v1/server/control: 410 Gone: <text>; the edge at <address> sends no notice signed with the pinned key that <url> is retired, and a refusal alone does not show it, so nothing changed. If <url> no longer answers for this edge: ...` and the manual steps below |
+| Neither enrollment's notices name the new address retiring or retired | `the edge says, signed with the pinned key, that <address> is retiring on <date>; move there instead: sudo cloudfield-server edge move <replacement>`, or `... that <address> is retired; ...`, or, when the replacement is `<url>`, `the edge says, signed with the pinned key, that <address> is retiring on <date> and names <url>, where this server already is; edge-url was not changed` |
+| The pinned key stays the same while it runs | `the pinned edge key changed from <fingerprint> while this ran; edge-url was not changed, run it again` |
+| After a `410` at `<url>`: the new address signs that `<url>` is retired | `dial <url>/v1/server/control: 410 Gone: <text>; the edge at <address> sends no notice signed with the pinned key that <url> is retired, and a refusal alone does not show it, so edge-url was not changed. If <url> no longer answers for this edge: ...` and the manual steps below |
 | After a `410`: the notice names the new address | `the edge at <address> says, signed with the pinned key, that <url> is retired in favour of <replacement>; move there instead: sudo cloudfield-server edge move <replacement>` |
 | After a `410`: the new address speaks edge protocol 6 or later | `<address> speaks edge protocol <n>; moving needs edge protocol 6 or later: the edge's operator upgrades it` |
 | After a `410`: the new address announces itself | `the edge at <address> announces the relay addresses <list>; moving needs <address> among them: the edge's operator adds the address first` |
@@ -299,7 +299,9 @@ and the write is outside this guarantee.
 With no key pinned, after a `410` without a signed `retired` notice, or when
 no connection to the old address could be made (an unknown host name, a host
 that cannot be reached, a refused connection, or no handshake within 10
-seconds), it changes nothing and its refusal ends with the manual steps: `If
+seconds), it leaves `edge-url` unchanged and its refusal ends with the manual
+steps. After a `410` the new address's enrollment can still record the first
+key proof, as above. The steps: `If
 <old> no longer answers for this edge: confirm <new> and the edge key's
 fingerprint with whoever runs the edge, then run sudo cloudfield-server config
 set edge-url <new> and sudo systemctl restart aether-server`, with `--config
@@ -399,8 +401,8 @@ The server has no owner under a key it was not claimed with, so it reports itsel
 ownerless as it reconnects. A super admin's **Connect my GitHub account**, or `edge
 claim-code --admin <member id>`, gives it an owner again.
 
-On each connection the edge proves it holds the pinned key: its first message,
-`ready`, carries [notices](#retiring-an-address-pair) signed with that key for
+On each connection the edge proves it holds the pinned key: its `ready`, which
+answers the server's `hello` after the edge's `challenge`, carries [notices](#retiring-an-address-pair) signed with that key for
 this server, the address the server dialed and a fresh nonce the server drew.
 The signature covers the notices and those three values. The server records the
 first connection with that proof per pinned key in
@@ -429,8 +431,12 @@ the edge key for this server, address and nonce)` instead. Run `edge trust` only
 after the edge's operator confirms the rollback. For the key already pinned it
 shows the date, or the error when `signs.json` cannot be read, asks for `yes`,
 and removes `signs.json`. Pinning a key with `edge trust` removes that key's
-record too, and the prompt says so when there is one. The next connection with
-the proof records it again.
+record too, and the prompt says so when there is one. When the pin or the
+record changes while it waits for `yes`, as when the running server pins the key
+first, it refuses with `the pinned edge key or the record of its proof changed
+since edge trust showed them; nothing changed, run it again`. A `signs.json`
+without a time counts as unreadable. The next connection with the proof records
+it again.
 
 A backup of the data directory taken after the key was pinned but before the
 first connection with the proof holds no `signs.json`. After restoring it, the
@@ -1337,7 +1343,9 @@ fix, when:
 
 Origins are compared in canonical form: case and a default `:443` do not
 matter. Remove the entry and restart the edge to undo it. An older edge image
-ignores the option and loses only the notices below.
+ignores the option and loses only the notices below; an image too old to sign
+them is refused by every server it has proved its key to, until `edge trust`
+there ([Checking the connection](#checking-the-connection)).
 
 Notices reach servers whether or not a pair is retiring, and this is the one
 addition to the wire with the option unset. A server's `hello` carries
@@ -1355,8 +1363,9 @@ an empty list included, so that a missing or unsigned list can never stand for
 The edge key signs `aether-edge-notices-v1`, the server id, the relay origin the
 server dialed, its nonce and every entry's state, origins and date, so the list
 is good for one server and one connection and never verifies as a grant or a
-connector assertion. The server keeps the list only when the signature verifies
-against the edge key it pinned. Until one list has verified under that key, it
+connector assertion. The server checks the signature over the list as sent,
+entries it does not know included, against the edge key it pinned, and keeps
+the entries it knows only when it verifies. Until one list has verified under that key, it
 otherwise keeps none and still accepts the `ready`; after that it refuses a
 `ready` whose list does not verify and keeps the stored notices
 ([Checking the connection](#checking-the-connection)). It stores the list with

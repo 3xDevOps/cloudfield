@@ -542,6 +542,59 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 	}
 }
 
+// answerAfter runs meanwhile when edge trust reads the answer, then types
+// answer.
+type answerAfter struct {
+	meanwhile func()
+	answer    io.Reader
+}
+
+func (a *answerAfter) Read(p []byte) (int, error) {
+	if a.meanwhile != nil {
+		a.meanwhile()
+		a.meanwhile = nil
+	}
+	return a.answer.Read(p)
+}
+
+// A key the running server pins, and proves, while edge trust waits for
+// the yes stays pinned with its record: edge trust changes nothing and
+// asks to run it again.
+func TestEdgeTrustRefusesAPinMadeWhileItAsked(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: "https://auth.example.test", Key: pub,
+			Fingerprint: edgeproto.EdgeKeyFingerprint(pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
+	}))
+	defer edge.Close()
+	dir := t.TempDir()
+	state := edgeagent.OpenState(dir)
+	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
+	record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
+	in := &answerAfter{answer: strings.NewReader("yes\n"), meanwhile: func() {
+		if err := state.Pin(pub); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record, []byte(`{"ready":"2026-11-30T10:00:00Z"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	var out bytes.Buffer
+	err := edgeTrust(&out, in, dir, edge.URL)
+	if want := "changed since edge trust showed them; nothing changed, run it again"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("trust = %v, want %q", err, want)
+	}
+	if !strings.Contains(out.String(), "pinned edge key:  none") {
+		t.Errorf("trust did not show that no key was pinned:\n%s", out.String())
+	}
+	if since, err := state.SignedSince(pub); err != nil || since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want the record kept", since, err)
+	}
+}
+
 // newDeviceStore returns a store with octo's github identity bound to a
 // member, and that member's devices of the given statuses.
 func newDeviceStore(t *testing.T, statuses ...domain.DeviceStatus) (*store.DB, []*domain.Device) {

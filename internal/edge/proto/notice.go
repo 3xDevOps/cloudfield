@@ -38,7 +38,8 @@ type Notice struct {
 // Notices decodes leniently, so a later edge's notices never refuse the
 // ready they came in: an entry that does not decode or validate is
 // dropped, and a list of more than MaxRelayOrigins entries is dropped
-// whole. A list that lost an entry no longer matches its signature.
+// whole. The signature is checked over Ready.SignedNotices, which keeps
+// such entries.
 type Notices []Notice
 
 // UnmarshalJSON keeps the valid entries of data and never fails. It
@@ -63,6 +64,26 @@ func (n *Notices) UnmarshalJSON(data []byte) error {
 	}
 	*n = out
 	return nil
+}
+
+// signedNotices returns every entry of the notices list of the ready
+// data that decodes as a Notice, valid or not, in the order sent; nil
+// when the list is not an array.
+func signedNotices(data []byte) []Notice {
+	var m struct {
+		Notices []json.RawMessage `json:"notices"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return nil
+	}
+	var out []Notice
+	for _, raw := range m.Notices {
+		var x Notice
+		if json.Unmarshal(raw, &x) == nil {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // OptionalBytes is a base64 field a peer may leave out: a value that is
@@ -121,8 +142,8 @@ func ValidDate(s string) bool {
 // noticesMessage is what the edge key signs for a notice list:
 // "aether-edge-notices-v1\x00" || server id || "\x00" || origin || "\x00"
 // || nonce, then for each notice state || "\x00" || origin || "\x00" ||
-// replacement || "\x00" || date || "\x00". The nonce has a fixed size and
-// no other field can hold a NUL byte.
+// replacement || "\x00" || date || "\x00". The nonce has a fixed size,
+// and VerifyNotices refuses a NUL byte in any other field.
 func noticesMessage(serverID, origin string, nonce []byte, notices []Notice) []byte {
 	msg := []byte(noticesContext)
 	msg = append(msg, serverID...)
@@ -147,7 +168,9 @@ func SignNotices(edgeKey ed25519.PrivateKey, serverID, origin string, nonce []by
 }
 
 // VerifyNotices checks that the edge key signed notices for the server
-// serverID, which dialed origin and drew nonce for this handshake.
+// serverID, which dialed origin and drew nonce for this handshake. It
+// does not validate the entries, so a list with entries a later edge
+// added verifies as sent.
 func VerifyNotices(edgeKey ed25519.PublicKey, serverID, origin string, nonce []byte, notices []Notice, signature []byte) error {
 	switch {
 	case len(edgeKey) != ed25519.PublicKeySize:
@@ -158,8 +181,10 @@ func VerifyNotices(edgeKey ed25519.PublicKey, serverID, origin string, nonce []b
 		return errors.New("edgeproto: the notices are not signed")
 	}
 	for _, n := range notices {
-		if err := n.validate(); err != nil {
-			return fmt.Errorf("edgeproto: %w", err)
+		for _, f := range []string{n.State, n.Origin, n.Replacement, n.Date} {
+			if strings.IndexByte(f, 0) >= 0 {
+				return fmt.Errorf("edgeproto: notice field %q holds a NUL byte", f)
+			}
 		}
 	}
 	if !ed25519.Verify(edgeKey, noticesMessage(serverID, origin, nonce, notices), signature) {
