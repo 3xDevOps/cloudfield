@@ -77,11 +77,12 @@ describe('signed-out login', () => {
   it("signs the added login the session runs on in again, for sessions started afterwards, without the default login's diagnosis", () => {
     useStore.setState({ info: serverInfo, agentList: { identity: null, agents: [agentInfo({ display_name: 'Claude Code', login_problem: problem, login_blocks_launch: true })] } })
     renderCallout(signedOutSession(), { account_login: 'lgn-work0000001', account_login_name: 'work' })
-    expect(screen.getByText('The agent is not signed in')).toBeDefined()
+    expect(screen.getByText("Claude Code's sign-in to work was refused")).toBeDefined()
     expect(screen.queryByText('Claude Code is signed out')).toBeNull()
     expect(screen.queryByText(problem)).toBeNull()
-    expect(screen.getByText(/^Sign in again is for sessions started afterwards: this session keeps the old sign-in's files until it ends, so start a new session on work to be sure of the new sign-in\. Or log in from a terminal in this session, then send your message again\.$/)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    expect(screen.getByText(/^This session keeps its old sign-in until it ends\. Sign in to work again, then start a new session on work, or log in from a terminal in this session and send your message again\.$/)).toBeDefined()
+    expect(primaries()).toEqual(['Sign in to work again'])
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to work again' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
   })
 

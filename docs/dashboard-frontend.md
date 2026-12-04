@@ -4725,9 +4725,10 @@ or else the default login). On the default login, when that agent's
 `agent.list` row has `login_problem` its title is the alert's ("Claude Code
 is signed out" or "Claude Code's sign-in was refused"); a login-file problem
 shows verbatim, while a refusal is already the failure quoted below. On an
-added login it says that Sign in again is for sessions started afterwards:
-the session keeps the old sign-in's files until it ends, so a new session on
-that login is the way to be sure of the new sign-in. On a run on another member's account it
+added login the title is "Claude Code's sign-in to <name> was refused", the
+button reads **Sign in to <name> again**, and the text says the session keeps
+its old sign-in until it ends, so the fix is that sign-in and then a new
+session on the login, or a login from a terminal in this session. On a run on another member's account it
 says that member signs in again on their Agents page or with
 `cloudfield agent login <agent>`.
 

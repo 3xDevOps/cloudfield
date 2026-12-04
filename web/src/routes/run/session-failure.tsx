@@ -1,4 +1,5 @@
 import { signedOutTitle } from '@/components/agents/agent-copy'
+import { agentLabel } from '@/components/launch/modes'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -172,6 +173,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const canSignIn = useCanSignIn()
   // The added login the session runs on; the default login otherwise.
   const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
+  const addedName = added && (run.account_login_name || added)
   // agent.list diagnoses only the default login.
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
   const failure = sessionFailure(session)
@@ -202,10 +204,10 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     return (
       <Callout
         tone="needs-you"
-        title={signedOut ? signedOutTitle(signedOut) : 'The agent is not signed in'}
+        title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         actions={
           <>
-            {own && canSignIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>Sign in again</Button>}
+            {own && canSignIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
             <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={own && canSignIn} />
             {stopped && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
@@ -218,7 +220,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
           </>
         ) : own && added && canSignIn ? (
-          <p>{label ? `${label}. ` : ''}Sign in again is for sessions started afterwards: this session keeps the old sign-in's files until it ends, so start a new session on {run.account_login_name || added} to be sure of the new sign-in. Or log in from a terminal in this session, {then}.</p>
+          <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? 'choose Retry Enhanced' : 'send your message again'}.</p>
         ) : own ? (
           <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
         ) : (
