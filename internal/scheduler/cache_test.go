@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -717,6 +718,7 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
 	e.rt.holdImage(busy, true)
+	writeImageRecord(t, e, old, busy)
 	e.sched.sweepCaches(t.Context(), false)
 	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
 		t.Fatal("sweep removed a current, in-use or unrelated image")
@@ -726,19 +728,183 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	}
 }
 
-func TestSweepRemovesUnusedBrowserImages(t *testing.T) {
+// Another server on the same Docker daemon may run any browser tag, and
+// this server does not record the ones it used.
+func TestSweepKeepsBrowserImagesInDocker(t *testing.T) {
 	e := newTestEnv(t, nil)
 	repo := "registry.example/aether-browser"
-	current, old, busy := repo+":v0.2.0", repo+":v0.1.0", repo+":v0.0.9"
+	current, old := repo+":v0.2.0", repo+":v0.1.0"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
-	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
-	e.rt.holdImage(busy, true)
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old)
 	e.sched.sweepCaches(t.Context(), false)
-	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
-		t.Fatal("sweep removed a current, in-use or unrelated browser image")
+	if !e.rt.hasImage(current) || !e.rt.hasImage(old) {
+		t.Fatalf("sweep removed a browser image from Docker: %v", e.rt.images)
 	}
-	if e.rt.hasImage(old) {
-		t.Fatal("sweep kept an unused browser image tag")
+}
+
+func writeImageRecord(t *testing.T, e *testEnv, tags ...string) {
+	t.Helper()
+	data := ""
+	for _, tag := range tags {
+		data += tag + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(e.sched.cfg.StateDir, "default-images"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readImageRecord(t *testing.T, e *testEnv) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.sched.cfg.StateDir, "default-images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Another server on the same Docker daemon runs tags of the same
+// repository; only the tags this server recorded are its to remove.
+func TestSweepKeepsStandardImagesThisServerNeverRan(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", other: "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(other) {
+		t.Fatal("first sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != current+"\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.rt.images[repo+":v3"] = "image"
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(current) {
+		t.Fatal("sweep kept the replaced image this server ran")
+	}
+	if !e.rt.hasImage(other) {
+		t.Fatal("sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
+	}
+}
+
+func TestSweepSeedsTheRecordFromThisServersReferences(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, previous := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's image seeded", got)
+	}
+}
+
+func TestCustomStandardImageServerSweepsNoDefaultImage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	def, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "busybox:1.36", def
+	e.rt.images = map[string]string{def: "image", other: "image", "busybox:1.36": "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if len(e.rt.images) != 3 {
+		t.Fatalf("a custom-image server removed default images: %v", e.rt.images)
+	}
+	if got := readImageRecord(t, e); got != "" {
+		t.Fatalf("record = %q, want nothing recorded", got)
+	}
+}
+
+func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, "not a tag")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record was unreadable")
+	}
+	if got := readImageRecord(t, e); got != old+"\nnot a tag\n" {
+		t.Fatalf("record = %q, want it left for a person to inspect", got)
+	}
+}
+
+func TestSweepRemovesNothingWithATruncatedRecordLine(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, repo+":")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record held a truncated line")
+	}
+}
+
+// vmTaggedRuntime keeps its own image store, as the VM runtime does under
+// the server's data directory; its embedded fakeRuntime is the shared
+// Docker daemon.
+type vmTaggedRuntime struct {
+	*fakeRuntime
+	tags []string
+}
+
+func (r *vmTaggedRuntime) VMImageTags(repo string) ([]string, error) {
+	var out []string
+	for _, tag := range r.tags {
+		if strings.HasPrefix(tag, repo+":") {
+			out = append(out, tag)
+		}
+	}
+	return out, nil
+}
+
+func (r *vmTaggedRuntime) UntagVMImage(tag string) error {
+	r.tags = slices.DeleteFunc(r.tags, func(t string) bool { return t == tag })
+	return nil
+}
+
+func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo, browserRepo := "registry.example/aether-standard", "registry.example/aether-browser"
+	digested := repo + ":v1@sha256:" + strings.Repeat("a", 64)
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v2", repo+":v2"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.2.0", browserRepo+":v0.2.0"
+	e.rt.images = map[string]string{repo + ":v1": "image", repo + ":v2": "image", browserRepo + ":v0.1.0": "image"}
+	vms := &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{repo + ":v1", digested, repo + ":v2", browserRepo + ":v0.1.0", browserRepo + ":v0.2.0", "registry.example/other:v1"}}
+	e.sched.cfg.Runtime = vms
+	e.sched.sweepCaches(t.Context(), false)
+	if want := []string{repo + ":v2", browserRepo + ":v0.2.0", "registry.example/other:v1"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags = %v, want %v", vms.tags, want)
+	}
+	if !e.rt.hasImage(repo+":v1") || !e.rt.hasImage(browserRepo+":v0.1.0") {
+		t.Fatal("sweep removed another server's Docker copy of a tag this server had only in its VM store")
+	}
+	if got := readImageRecord(t, e); got != repo+":v2\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.3.0", browserRepo+":v0.3.0"
+	vms.tags = append(vms.tags, repo+":v3", browserRepo+":v0.3.0")
+	e.sched.sweepCaches(t.Context(), false)
+	if want := []string{"registry.example/other:v1", repo + ":v3", browserRepo + ":v0.3.0"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags after an upgrade with a record = %v, want %v", vms.tags, want)
+	}
+	if e.rt.hasImage(repo + ":v2") {
+		t.Fatal("sweep kept the replaced Docker image this server recorded")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
 	}
 }
 

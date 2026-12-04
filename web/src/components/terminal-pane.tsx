@@ -269,6 +269,7 @@ export function TerminalPane({
   imageTargetKey,
   imageUploadEnabled,
   writable = true,
+  keys = true,
   replaying = false,
   scaled = false,
   surface,
@@ -290,6 +291,8 @@ export function TerminalPane({
   imageUploadEnabled?: boolean
   /** Whether what is typed here reaches the shell. A mirror shows no keys. */
   writable?: boolean
+  /** Whether a touch screen shows the key bar, which pads itself above the keyboard. */
+  keys?: boolean
   /** Whether replay is still parsing and the terminal surface must stay hidden. */
   replaying?: boolean
   /** Draws the grid at the text size that fits the pane's width: for a desktop mirror, whose grid is its controller's. */
@@ -406,7 +409,7 @@ export function TerminalPane({
       />
         {surface}
       </div>
-      {coarse && writable && !readingSurface && <TerminalKeys controller={controller} fit={phone ? fit : undefined} />}
+      {coarse && writable && keys && !readingSurface && <TerminalKeys controller={controller} fit={phone ? fit : undefined} />}
       {children}
       {replaying && !readingSurface && (
         <div

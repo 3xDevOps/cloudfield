@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/syncd"
 )
 
@@ -24,9 +25,9 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	exe, err := os.Executable()
+	exe, err := cli.SelfPath()
 	if err != nil {
-		return "", "", fmt.Errorf("resolve aether binary path: %w", err)
+		return "", "", err
 	}
 
 	runArgs := []string{"daemon", "run"}

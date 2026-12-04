@@ -43,6 +43,7 @@ var (
 	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
 	_ runtime.BrowserRuntime      = (*Runtime)(nil)
 	_ runtime.SaveRuntime         = (*Runtime)(nil)
+	_ runtime.HaltRuntime         = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -451,6 +452,27 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 		return errors.New("vm runtime: only a session VM can be saved; Docker containers cannot")
 	}
 	return r.vms.save(ctx, key)
+}
+
+func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
+	}
+	return r.vms.halt(ctx, key)
+}
+
+func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
+	}
+	return r.vms.unhalt(ctx, key)
+}
+
+func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
+	key, ok := vmKey(id)
+	return ok && r.vms.halted(ctx, key)
 }
 
 func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {

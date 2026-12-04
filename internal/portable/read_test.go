@@ -19,9 +19,9 @@ func TestReadIsStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, unknown, err := Read(append(b[:len(b)-2], []byte(`,"recipe":{},"files":[]}`)...))
+	got, unknown, err := Read(append(b[:len(b)-2], []byte(`,"recipe":{},"settings":[]}`)...))
 	if err != nil || !slices.Equal(got.Preferences, f.Preferences) || len(got.Notes) != 1 || got.Notes[0].Text != f.Notes[0].Text ||
-		!got.ExportedAt.Equal(f.ExportedAt) || !slices.Equal(unknown, []string{"files", "recipe"}) {
+		!got.ExportedAt.Equal(f.ExportedAt) || !slices.Equal(unknown, []string{"recipe", "settings"}) {
 		t.Fatalf("Read = %+v, %q, %v", got, unknown, err)
 	}
 	for file, want := range map[string]string{
@@ -38,6 +38,13 @@ func TestReadIsStrict(t *testing.T) {
 		`{"format":"cloudfield-export","version":1,"notes":[{"ſcope":"member"}]}`:                                                                 "the export file's notes: a key twice, or a key not written as cloudfield export writes it, before byte 10",
 		`{"format":"cloudfield-export","version":1,"scan":{"Scanner":"gitleaks"}}`:                                                                "the export file's scan: a key twice, or a key not written as cloudfield export writes it, before byte 10",
 		`{"format":"cloudfield-export","version":1,"preferences":[` + strings.TrimSuffix(strings.Repeat("{},", MaxPreferenceItems+1), ",") + `]}`: "the export file's preferences hold more than 53773 items, more than an export file can",
+		`{"format":"cloudfield-export","version":1,"files":[` + strings.TrimSuffix(strings.Repeat("{},", MaxFileItems+1), ",") + `]}`:             "the export file's files hold more than 22795 items, more than an export file can",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","sha256":"00","lines":[]}]}`:                     "the export file's files: entry 1 does not match its sha256",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"settings.json","sha256":"","lines":[]}]}`:                   "the export file's files: entry 1 names an agent or path that is not on the allow list",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","PATH":"settings.json"}]}`:                       "the export file's files: a key twice, or a key not written as cloudfield export writes it, before byte 44",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","path":"settings.json"}]}`:                       "the export file's files: a key twice, or a key not written as cloudfield export writes it, before byte 44",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"commands/\ud800.md"}]}`:                                     "not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte 86",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","mode":"755"}]}`:                                 "the export file's files: a key it does not have, or a value it cannot read, before byte 52",
 	} {
 		if _, _, err := Read([]byte(file)); err == nil || err.Error() != want {
 			t.Errorf("Read(%.80s) = %v, want %q", file, err, want)

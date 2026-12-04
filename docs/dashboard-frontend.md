@@ -6547,12 +6547,15 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short - and a view reads from
-  the cursor again when the stream reconnects. A failed or cut-short read is
-  retried on the next event applied (a failed opening read reopens the
-  window), so one bad response does not pin the error until the user changes a
-  filter. A read that reaches the log head clears the cut-short notice. "Load
-  older" reads the new stretch only, up to where the previous window began,
+  is whole - no read in flight, failed or cut short. A view reads again when
+  the stream reconnects, and retries a failed or cut-short read on the next
+  event applied, so one bad response does not pin the error until the user
+  changes a filter. Either read goes on from the cursor only once a forward
+  page has landed after the current open's probe found the head, since only
+  then do the rows on screen run up to it; otherwise it probes the head
+  again. "Load older" stays disabled until then, so it never reads under a
+  floor the current filters did not find. A read that reaches the log head
+  clears the cut-short notice. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,
@@ -7279,7 +7282,12 @@ server reports one,
 one button by state: **Set up** while not installed, **Log in** while
 installed with no login found or signed out, and **Run** once ready, with **Set up again**
 in the row's **More** menu; closing a setup returns focus to that row's
-button. On the Agents page only, where the gateway serves `agent.remove`, the
+button. On the Agents page, where the gateway serves the terminal socket, an
+installed agent whose `agent.list` row carries `login_command` has **Sign in**
+in place of **Log in** (primary on the first such row while no sign-in runs),
+and a signed-out one **Sign in again**, beside **Run** when another login can
+run it; both open the sign-in dialog on its default
+login. On the Agents page only, where the gateway serves `agent.remove`, the
 **More** menu of a member agent or an installed agent also has **Remove…**.
 It opens `RemoveAgent` (`remove-agent.tsx`), a confirmation that says what is
 deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
@@ -7302,7 +7310,8 @@ signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
 **Several logins.** Where `server.info` lists the `logins` feature, the
-installed Claude Code row adds **Add login**. A member with only the default
+installed Claude Code row adds **Add login** under its logins, which opens the
+sign-in dialog. A member with only the default
 login sees nothing else new, unless a switch of that login is off: the server
 keeps its row then, and the list below shows it with its switches, so they can
 be turned back on. With Automatic off there, the list's lead says that a
@@ -7313,9 +7322,8 @@ it, and the focus on its switch, until the member leaves the page. With more, th
 logins" ("Installed · 3 logins · default login signed out" while
 `login_problem` names the default one and `login_blocks_launch` is set,
 "… · default login sign-in refused" while it is not), the row offers **Run** while any
-login is found (an added login whose kind the list reads counts as
-`login_found` does; the list does not say whether a login can still sign
-in), and the row lists `agent.login.list` in priority order
+login can sign it in (an added login counts when the list reads its kind
+and names no `problem`), and the row lists `agent.login.list` in priority order
 (`agent-logins.tsx`). Everything owner-only there, the list and its reads,
 whom the account is shared with, **Add login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
@@ -7375,76 +7383,143 @@ above it says "Use for shares is off, so no teammate's session starts or
 moves onto this login now; one already on it holds it until it ends." It links each of the caller's sessions it
 lists after "your sessions", and, when it names `cloudfield account revoke`, links
 Members, where a share is revoked. The default login has neither button and
-says why: it is the one `cloudfield agent login claude` signs in. Below
+says "Your default login, kept in your home. It cannot be renamed or
+removed." A login that cannot sign Claude Code in shows why verbatim (the
+default login's `login_problem` from `agent.list`, an added login's `problem`).
+The default login then has **Sign in again** under it, or **Sign in** with
+none found. Every added login has **Sign in again** under its facts,
+whether or not it shows a problem, as the vendor can reject a login whose
+files look fine. Each opens the sign-in dialog on that login. Below
 1024px the switches sit under the facts and above the usage bars, and the
 share line and the Automatic line each sit under the switch they explain.
 
-**Add login** (`add-login.tsx`) asks for a name (placeholder "e.g.
-team-max", which no login can be named), and a line under the field says
-three things on a server with the `logins-per-use-unshared` feature (an
-older one adds every login shared, and the line says both switches start on
-and that a Console account's organisation is charged for those sessions, the
-member's and theirs). Automatic starts on, so Cloudfield may start or move
-the member's sessions onto it. Use for shares lets sessions of the teammates
-`account.list` names ("teammates you share your account with" until it
-answers) run on it, and starts off for a Console account, which charges its
-organisation per use. The line says nothing of a subscription login: the
-form sends no `shared`, so a server with the `logins-share-choice` feature
-follows the member's last choice (`share_new` in `agent.login.list`) and
-an older one adds it shared. The form shows no switch of its own; the live
-switches appear once the sign-in has added the login. It calls
-`agent.login.add`,
-and runs the sign-in under the heading "Sign in to <name>" in the
-assistant's sign-in terminal on `/ws/terminal?agent_login=<id>`, then shows
-how it ended. A login added retitles the panel "Added <name>", drops the
-sign-in instructions, and shows a callout with its kind and plan, email and
-organisation (with the **Billed per use** badge for a login billed per use),
-once the page has read the list again its place, "Added as number <n> in
-your order", adding ", after <name>, billed per use" when an automatic login
-billed per use is above it (the server puts a subscription before the first
-login billed per use, and one billed per use last), and the login's live
-**Automatic** and **Use for shares** switches, the same calls, pending state
-and verbatim refusal as on its row, each with a line on what it does for
-this login: "Sessions can move here when the automatic logins above it run
-out.", adding ", charged per use to <organisation>" for a login billed per
-use, and "Sessions of <teammates> can run here too", with the same addition
-("No new teammate session starts or moves onto it while Automatic is off;
-one already on it keeps running." once Automatic is off). A login billed
-per use arrives with **Use for shares** off, and while it is off its line
-reads "Off, because sessions of <teammates> here would be charged per use
-to <organisation>. Turn it on to let them run here."
-The callout is as wide as the form.
-The switches show the login as the page's read of the list holds it, which
-each change reads again. A refused sign-in shows the refusal with **Start
-again**. The
-running sign-in is kept in `store/login-sign-in.ts` while the member moves
-between pages, and the Agents page holds the one `agent.login.result` wait
-for it, which the panel reads; an answer the server did not give (the
-gateway's `server did not answer`, `server unreachable`, a failed fetch) is
-no outcome, and the page waits again. The panel's one way to end the
-sign-in is **Cancel sign-in**, which sends Ctrl-C; pressed while the
-terminal is still starting, the panel says it is cancelling and sends it as
-soon as the terminal is up, also when the member has left the panel by then. A dropped socket reconnects to the same sign-in
-("Reconnecting to the sign-in…") instead of ending it. A line under the
-buttons says how long the sign-in keeps running if the member leaves the
-page: "for about <n> more minutes" when this tab opened its terminal,
-else "until about 15 minutes after it started"; the server's 15 minutes run
-from the sign-in's container start, a little before its terminal opens. It
-says Add login offers **Return to the sign-in** for it, and after a reload
-only once **Start sign-in** is refused because it is still running: the
-page keeps the running sign-in in memory alone, and the server's refusal
-names it again. While a sign-in runs, the Claude Code row
-says "Sign-in for <name> is still running." with **Return to the sign-in**, which reattaches its terminal, and
-Add login leads with the same callout, its primary button and **Close**,
-which leaves the sign-in running, and hides the form until that sign-in ends. The server refuses another add
-while one runs, naming it; the refusal shows the same way, with the server's
-words verbatim, until that sign-in ends. Every other refusal shows verbatim under
-"Sign-in not started". Once the server has ended a sign-in the panel shows
-that outcome alone: a refused attach of its terminal adds no **Try again**.
-The terminal opens only the links the sign-in button would, https pages on
-the vendor's hosts; any other prints "Not opened, as it is not a <vendor>
-sign-in page:" and the link as text. A server that stops listing `logins`
-closes the panel and stops the wait and every `agent.login.*` call.
+**Sign-in dialog.** `SignInDialog` (`components/agents/sign-in-dialog.tsx`), mounted once by
+`AppShell`, is the one place a sign-in runs. A surface opens it with
+`openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
+signs a default login in, `add` adds a Claude Code login (with `login`, it
+returns to that running sign-in), `again` signs a login in again (with
+`login`, an added one). The store holds only that, never anything typed, and
+is not persisted. Below 768px the dialog is a full-height sheet whose
+actions stay at its bottom, above the keyboard, while the step's body
+scrolls; wider, it is 576px, and 768px on the Sign in step. A
+`StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
+`add`, Sign in and Done otherwise, each step checked once done; a sign-in
+that added nothing crosses out the last step and names it "Not added".
+
+Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
+are disabled; a failed read, a later one too, shows the error verbatim
+with **Retry** and **Cancel**. A refused **Start sign-in** shows the
+server's words verbatim whatever else the step shows.
+
+**Name** checks the name as it is typed against the server's rule
+(`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
+member has), showing the rule under the field and the server's words in its
+place once the name breaks it, the field bordered in the failed colour.
+**Use for shares** starts from `share_new` in `agent.login.list` and says
+"Sessions of the teammates you share your account with (<names from
+`account.list`>) can run on this login too.", the words its row and Done
+use; with nobody it is disabled, saying "Your account is not shared with
+anyone, so this has no effect until you share it.", and its value is still
+sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
+without the `logins-share-choice` feature adds a subscription login shared
+whatever it is sent: there the switch shows on and disabled, saying "This
+server always adds a subscription login for shares; turn sharing off on the
+last step.", and no `shared` is sent. A server without
+`logins-per-use-unshared` adds every login shared, a Console one too: there
+it says "This server adds every login, a Console one too, on for shares,
+and a teammate's session on a Console login is charged per use; turn
+sharing off on the last step." A line says Automatic is on and what it
+does.
+
+**Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
+`SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
+shown. Above it, the link the terminal printed, when it is an https page on
+the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
+**Paste code** field that types the code and Enter into the terminal and
+clears itself; the code stays in that field's state alone. Until the
+sign-in prints something, a spinner says "Starting the sign-in…" and the
+field is disabled. Once a code is sent, the panel keeps its height and
+shows "Finishing the sign-in…" with **Send another code**, and the footer
+drops the countdown and disables **Cancel sign-in** until the outcome. While
+the field has focus, a touch screen's terminal key
+bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
+last rows in view. A device code is
+read in the terminal, never picked out of its words. The terminal opens only
+the links the button would; any other prints "Not opened, as it is not a
+<vendor> sign-in page:" and the link as text. For an agent whose sign-in
+hosts Cloudfield does not know, every link prints "Not opened: Cloudfield
+opens only the sign-in pages it knows, and it knows none for <agent>. Copy
+the link from the terminal:" and the link. A link printed before the
+dialog attached arrives in the replayed screen, which drops terminal link
+targets: it is read from the drawn rows, joining the rows the terminal
+wrapped, and one ending at the right edge is left to the terminal, as the
+agent may have broken it across lines. From 768px the terminal starts at 12
+rows and grows with what it printed. The footer reads "Close keeps it
+running. If you do not finish, it stops in about <n> minutes and adds
+nothing.", <n>
+from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
+`agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
+sign-in running. The dialog waits on `agent.login.result`, waiting again on
+an answer the server did not give, such as a proxy's 502 or 504 without a
+protocol error code.
+
+**Done** shows the login's kind and plan, email and organisation, its place
+("Added second in your Claude Code login order") and its live **Automatic** and **Use
+for shares** switches, the same calls as on its row; a login billed per use
+says why it is off for shares. A sign-in that added nothing shows the
+server's words verbatim at once. **Start again** waits for an
+`agent.login.list` read made after the sign-in ended; a failed read shows
+its error verbatim under the refusal, which then carries the heading
+"Sign-in result", with **Read logins again** instead.
+A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
+to that guide on GitHub (`ui/server-text.tsx`).
+
+A running sign-in comes from `sign_in` in `agent.login.list`, so a reload or
+another device finds it: the Claude Code row and every dialog entry show
+"Sign-in for <name> is still running", the same "If you do not finish" line,
+**Return to the sign-in** and **Cancel sign-in**. While the page shows a
+filled Sign in or Return to the sign-in, it holds the header primary, so the
+phone tab bar's **New** is drawn unfilled. The page and the dialog's card
+wait on its result and read the list again when it ends, so one finished
+or cancelled on another device disappears; the dialog drops its card on
+the result itself, before that read; the page reads it again when
+the dialog closes. **Return to the sign-in** takes the listed sign-in as
+it is: an add ends as "Added", one with `sign_in.replaces` as "Signed in
+again", and **Start again** repeats that same kind. **Sign in again** of an
+added login sends `replace` with the login's id; a running sign-in whose
+`sign_in.replaces` names a login is one too, so returning to it from Agents
+titles it "Sign in to <name> again" and the card "Sign-in again for
+<name>". It ends as "Signed in again: <name>", the login kept in its place,
+or as "Not signed in again: <name>" with the server's words. **Sign in
+again** of a login the list no longer has, as one removed on another
+device, says "Login <name> is no longer in your logins." with **Close**.
+
+When `agent.login.list` carries `added_refused`, the server starts no
+added login of this agent (on a server whose sessions run in VMs, for
+one): **Add login** and each added login's **Sign in again** show
+disabled, and one line under **Add login**, "Added logins cannot run on
+this server:" and the reason verbatim, describes them all
+(`aria-describedby`). The dialog opened in add or again mode shows the
+title "Added logins cannot run on this server", the reason verbatim and
+**Close**, with no steps, and a sign-in that ended refused offers no
+**Start again**. The default login's
+**Sign in** stays. **Start again** of a **Sign in again** shows only while
+that read still lists the login.
+
+A default login signs in as `cloudfield agent login` does: the agent's
+`login_command` runs in a fresh Environment terminal tab
+(`login-<agent>-<6 characters>`) as `<login_command>; exit`, so nothing typed
+after the agent exits reaches a shell. **Paste code** shows for Claude Code
+only. **Cancel sign-in** is enabled once the terminal attached, as the
+command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
+later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
+shows the login it found, or why the agent is still signed out. For
+Claude Code, **Done** shows the default login's facts and switches only
+from the `agent.login.list` read after the exit: "Reading your logins…"
+until it lands, and a failed read verbatim with **Retry**. A default
+Console or API-key login's **Use for shares** says "A share cannot use this
+kind of login.", as on its row. A dropped
+connection leaves the tab running and says so.
 
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),
 mounted by `AppShell` under `StaleBanner`, shows while any installed agent in
@@ -9015,7 +9090,8 @@ from a nightly is not older than that nightly.
   (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
   carries `auto_update`: **Off**, **When idle** and **As soon as released**
   pills for a super admin, the current value as a badge for everyone else,
-  and under it what the current value does
+  and under it what the current value does, including how often the server
+  looks for a release: every 6 hours under Off, every 5 minutes otherwise
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
@@ -9037,9 +9113,12 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  on nightly, *at most about once an hour* published, of which the server's
-  6-hour check installs *up to about 4 a day, each a restart*, more when someone
-  checks for updates by hand or a release is rolled back. Once saved,
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -23,8 +24,10 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run     *domain.Run
-	paused  bool
+	run *domain.Run
+	// held is whether the scheduler holds the run's needs back: it is
+	// paused, or nobody can answer it until its row is written again.
+	held    bool
 	stalled domain.Stall
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
@@ -90,6 +93,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			r, err := s.attentionRun(ctx, run)
 			if err != nil {
 				return nil, rpcError(err)
+			}
+			if r == nil {
+				continue
 			}
 			if item, ok := attentionItem(r, viewer); ok {
 				items = append(items, item)
@@ -180,11 +186,29 @@ func compareSince(a, b string) int {
 }
 
 func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionRun, error) {
-	r := &attentionRun{run: run}
+	r := &attentionRun{}
+	for !run.Status.Terminal() {
+		inputs, held := s.cfg.Runs.InputState(run.ID)
+		// The scheduler writes a run's open requests and its row together
+		// under the lock InputState takes, so a row read after them is at
+		// least as new; an unchanged status_seq means the first read
+		// matched them.
+		again, err := s.cfg.Store.GetRun(ctx, run.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if again.StatusSeq == run.StatusSeq {
+			r.inputs, r.held = inputs, held
+			break
+		}
+		run = again
+	}
+	r.run = run
 	if !run.Status.Terminal() {
-		r.paused = s.cfg.Runs.Paused(run.ID)
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
-		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -507,7 +531,7 @@ var attentionRows = []attentionRow{
 
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
-	standing := r.live() && !r.paused || row.completed && run.Status == domain.RunCompleted
+	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
 	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r) {
 		return false
 	}

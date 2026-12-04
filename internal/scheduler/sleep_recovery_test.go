@@ -70,7 +70,7 @@ func TestRecoverySavesAVMAnOlderServerLeftPausedOnlyWhenItFitsOnDisk(t *testing.
 	// A 100 GiB disk has room for 1 GiB with 80 GiB free and none with 5.5,
 	// as in TestTheMemoryGuardSkipsSavesThatFailedOrWouldNotFitOnDisk.
 	const room, full = 80 << 30, 11 << 29
-	const restored, resumed = "had saved this session to disk and restored it", "had left this sleeping session's VM running, not saved to disk"
+	const restored, resumed = "had saved this session to disk and restored it", "had left this sleeping session's VM in memory, not saved to disk"
 	cases := map[string]struct {
 		free       uint64
 		guardSaves bool

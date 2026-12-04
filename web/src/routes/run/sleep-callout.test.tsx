@@ -59,6 +59,15 @@ describe('SleepCallout', () => {
     expect(row.textContent).not.toContain('processes stopped')
   })
 
+  it('says a session asleep in memory wakes from memory, not from disk', () => {
+    render(<SleepCallout run={record({ asleep_since: since, asleep_saved: true, asleep_in_memory: true })} />)
+    const row = screen.getByRole('button', { name: /Asleep since/ })
+    expect(row.textContent).not.toContain('processes stopped')
+    fireEvent.click(row)
+    expect(screen.getByText(/Cloudfield kept the idle session in memory, so it wakes at once\. If it sleeps much longer .*press Wake to wake it/).hidden).toBe(false)
+    expect(screen.queryByText(/saved the idle session to disk/)).toBeNull()
+  })
+
   it('says on the folded row that a stopped container lost its processes', () => {
     render(<SleepCallout run={record({ asleep_since: since })} />)
     const row = screen.getByRole('button', { name: /Asleep since .* · processes stopped/ })
