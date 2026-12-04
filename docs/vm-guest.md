@@ -340,28 +340,40 @@ mounted. It is package `internal/guest/home`, API
   `flock` and `fcntl` locks as host locks, which conflict across VMs and
   with containers, but no guest calls them yet, so the point on `flock`
   and `fcntl` below holds.
-  A lock call on a handle the service does not hold, as after the service
-  restarted, answers `EBADFD` and takes or drops no lock.
 - One run of the service serves lock calls to one boot of the guest: the
   boot id, as stamped by the caller in the operation id, of the first
   lock call that carries one. That call claims the service even if it
   then fails; while no boot has sent a lock call, the claim stays free for
   the next one. The service answers `ENOLCK` to a lock call stamped with
   another boot id or not stamped, before the call changes anything; other
-  calls run for every boot. Every stamped call of the lock boot is kept in
-  a table of its own, which no other boot's call resets, so another boot
-  cannot make the lock boot's lost lock call or append run twice; the
-  other boots share a second table, reset when the boot changes. The
-  service keeps at most 65,536 results in each table.
-- A guest that boots again gets no locks from that run of the service.
-  The server ends a VM whose guest restarted on its own, which ends the
-  service and frees the old boot's locks: Cloud Hypervisor's event log is
-  read each second while the server waits on the VM's main process, and
-  while a cold start waits for the helper and boots it. When the server
-  boots a guest whose VM is already running, as after the server
-  restarted, a restart during that boot is ended only by the next wait on
-  the main process; while the server is stopped nothing reads the log, and
-  the first wait after it starts ends the VM.
+  calls run for every boot. A lock call of the lock boot on a handle the
+  service does not hold, as after the service restarted, answers `EBADFD`
+  and takes or drops no lock.
+- From its first lock call on, the results of the lock boot's mutating
+  calls are kept in a table of their own, which no other boot's call
+  resets, so another boot cannot make such a lost call, a lock call or an
+  append, run twice. The results of other boots, and of the lock boot
+  before it claimed, are kept as before: in a second table that any call
+  of a different boot resets. Calls that only read, `Getlk` among them,
+  are not kept and run again on a repeat. The service keeps at most 65,536
+  results in each table.
+- A guest that boots again gets `ENOLCK` for its lock calls if the boot
+  before it claimed the service, and claims it if that boot sent no lock
+  call. The old boot's locks last until the VM ends, unless a call ends
+  them first: an `Open` that gives a handle id another file, or a
+  `Release` of it, ends that file's locks at once, from any boot, and
+  another VM can then take them.
+- The server ends a VM whose guest restarted on its own, which ends the
+  service and frees every lock it holds. It reads Cloud Hypervisor's event
+  log each second while it waits on the VM's main process; and during a
+  cold start, every 250 ms and when the helper answers while it waits for
+  the helper, then each second while it boots. A restart during the boot
+  of a VM that was already running, as after the server restarted, fails
+  that boot, and the VM is ended only by the next wait on its main
+  process. A VM whose session ended and that lingers for its checkouts is
+  not checked: its record says it exited, so no wait reads the log, and
+  the server powers it off within 10 minutes of the end, also across a
+  server restart. While the server is stopped nothing reads the log.
 - A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays

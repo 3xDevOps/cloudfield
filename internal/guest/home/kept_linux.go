@@ -75,8 +75,9 @@ func sameTwice(req any) bool {
 // One run of the service serves lock calls to one boot of the guest, the
 // boot of the first stamped lock call; it refuses every other lock call,
 // stamped by another boot or not stamped, with ENOLCK before anything else
-// sees it. Every stamped call of that boot is kept in a table of its own,
-// which a call of another boot never clears.
+// sees it. From that call on, the results of that boot's mutating calls are
+// kept in a table of their own, which a call of another boot never clears;
+// every other boot's results are kept as before.
 type kept struct {
 	seed maphash.Seed
 	// service names this run of the service to the guest.
@@ -85,7 +86,8 @@ type kept struct {
 	conns atomic.Uint64
 
 	mu sync.Mutex
-	// boot owns table; any boot but the lock boot takes it over.
+	// boot is the boot of the last stamped call, whose results table keeps
+	// unless it is the lock boot.
 	boot string
 	table
 	// lockBoot is the boot whose lock calls run, once claimed, and
@@ -273,14 +275,14 @@ func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 // follow drops what op's boot and done-below say is never asked for again,
 // and returns the table that keeps op. k.mu is held.
 func (k *kept) follow(op operation) *table {
-	t := &k.lockTable
-	if !k.claimed || bootKey(op.boot) != k.lockBoot {
-		t = &k.table
-		if op.boot != k.boot {
-			k.boot = op.boot
-			k.table = table{results: k.results}
-			clear(k.results)
-		}
+	if op.boot != k.boot {
+		k.boot = op.boot
+		k.table = table{results: k.results}
+		clear(k.results)
+	}
+	t := &k.table
+	if k.claimed && bootKey(op.boot) == k.lockBoot {
+		t = &k.lockTable
 	}
 	t.follow(op)
 	return t

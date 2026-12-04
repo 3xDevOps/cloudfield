@@ -2,6 +2,8 @@ package home
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -23,12 +25,13 @@ type bootCase struct {
 	f     lockFile
 	other *server
 	peer  lockFile
+	home  string
 }
 
 func newBootCase(t *testing.T) *bootCase {
 	t.Helper()
 	dir, _ := lockDir(t)
-	c := &bootCase{keptCall: &keptCall{t: t, s: lockVM(t, dir), k: newKept()}, f: lockFile{handle(1, unix.O_RDWR)}, other: lockVM(t, dir)}
+	c := &bootCase{keptCall: &keptCall{t: t, s: lockVM(t, dir), k: newKept()}, f: lockFile{handle(1, unix.O_RDWR)}, other: lockVM(t, dir), home: filepath.Join(dir, "home")}
 	c.peer = openToLock(t, c.other, 1, "0/a.txt", unix.O_RDWR)
 	return c
 }
@@ -129,6 +132,26 @@ func TestOtherBootsOtherCallsRunAsBefore(t *testing.T) {
 	c.want("00000000000000c3", 1, 1, &guestpb.HomeOpenRequest{Path: "0/c.txt", Handle: handle(2, unix.O_RDONLY)}, 0)
 	if _, err := c.do(otherBoot, 2, 1, 2, rename); !lost(err) {
 		t.Errorf("a repeat of another boot's Rename after a third boot's call = %v, want it refused as on main", err)
+	}
+}
+
+// The lock boot's calls reset the other boots' kept results as any other
+// boot's call does on main: another boot's lost Open, repeated after the
+// lock boot gave its handle id another file, opens its file again.
+func TestLockBootsCallsResetOtherBootsResults(t *testing.T) {
+	c := newBootCase(t)
+	c.heard = c.k.service
+	c.want(lockBoot, 1, 1, c.f.span(1, unix.F_WRLCK, 0, 0), unix.EBADFD)
+	h := handle(5, unix.O_RDWR)
+	open := &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}
+	c.want(otherBoot, 1, 1, open, 0)
+	c.want(lockBoot, 2, 1, &guestpb.HomeOpenRequest{Path: "0/dir/login.json", Handle: h}, 0)
+	c.want(otherBoot, 1, 2, open, 0)
+	c.want(otherBoot, 2, 1, &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("Z")}, 0)
+	a, _ := os.ReadFile(filepath.Join(c.home, "a.txt"))
+	login, _ := os.ReadFile(filepath.Join(c.home, "dir/login.json"))
+	if string(a) != "Zello" || string(login) != "token-1" {
+		t.Errorf("after the repeated Open and a Write: a.txt %q, login.json %q; want \"Zello\", \"token-1\"", a, login)
 	}
 }
 
