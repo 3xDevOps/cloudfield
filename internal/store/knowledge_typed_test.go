@@ -9,11 +9,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// TypedMemory returns the live notes a member typed, under their own id or
+// TypedKnowledge returns the live notes a member typed, under their own id or
 // one merged into it, and only in the workspaces they reach: not a note
 // someone else wrote and they pinned, an agent's, a replaced one, or one of
 // a deleted session.
-func TestTypedMemoryIsTheMembersOwnWithinReach(t *testing.T) {
+func TestTypedKnowledgeIsTheMembersOwnWithinReach(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	api := mustCreateWorkspace(t, db)
@@ -61,7 +61,7 @@ func TestTypedMemoryIsTheMembersOwnWithinReach(t *testing.T) {
 		{[]domain.WorkspaceID{api.ID}, []string{mine.ID, merged.ID}},
 		{[]domain.WorkspaceID{}, nil},
 	} {
-		notes, err := db.TypedMemory(ctx, ada.ID, tc.reach)
+		notes, err := db.TypedKnowledge(ctx, ada.ID, tc.reach)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +71,35 @@ func TestTypedMemoryIsTheMembersOwnWithinReach(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("Ada's notes reaching %v = %v, want %v", tc.reach, got, tc.want)
+		}
+	}
+}
+
+// Notes typed before the knowledge store read the same once migrated: a
+// replaced note, an agent's and one of a session reaching a workspace
+// outside the reader's are left out.
+func TestTypedKnowledgeAfterTheMigration(t *testing.T) {
+	t.Parallel()
+	db := seedKnowledgeV130(t, `
+		INSERT INTO memory (id, workspace_id, kind, scope, source, title, body, author_member_id, run_id, hash, superseded_by, invalid_at, created_at, updated_at) VALUES
+			('note-a', 'w1', 'gotcha', 'workspace', 'member', 'A', 'A', 'm-ada', '', 'h1', '', NULL, 1, 1),
+			('note-old', 'w1', 'gotcha', 'workspace', 'member', 'Old', 'Old', 'm-ada', '', 'h2', 'note-a', 2, 2, 2),
+			('note-agent', 'w1', 'gotcha', 'workspace', 'agent', 'B', 'B', 'm-ada', 'r1', 'h3', '', NULL, 3, 3),
+			('note-lib', 'w1', 'decision', 'member', 'member', 'C', 'C', 'm-ada', 'r2', 'h4', '', NULL, 4, 4);`)
+	for _, tc := range []struct {
+		reach []domain.WorkspaceID
+		want  []string
+	}{{[]domain.WorkspaceID{"w1"}, []string{"note-a"}}, {[]domain.WorkspaceID{"w1", "w2"}, []string{"note-a", "note-lib"}}} {
+		items, err := db.TypedKnowledge(context.Background(), "m-ada", tc.reach)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range items {
+			got = append(got, item.ID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("Ada's migrated notes reaching %v = %v, want %v", tc.reach, got, tc.want)
 		}
 	}
 }

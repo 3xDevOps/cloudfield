@@ -306,12 +306,18 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 			continue
 		}
 		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		var gone string
+		if err == nil && dup == "" {
+			gone, err = svc.Gone(ctx, member, id, text)
+		}
 		k := key{id, store.MemoryHash(text)}
 		switch {
 		case err != nil:
 			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
 		case dup != "" || planned[k]:
 			it.Outcome, it.Reason, it.ID = protocol.ImportSkip, "already a note", dup
+		case gone != "":
+			it.Outcome, it.Reason = protocol.ImportSkip, gone
 		default:
 			it.Outcome, planned[k] = protocol.ImportAdd, true
 		}
