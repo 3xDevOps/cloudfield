@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,8 +57,8 @@ var ErrACPNotRunning = errors.New("scheduler: the Enhanced agent is not running"
 // acpDriver hosts an enhanced run: the container's primary PTY is a login
 // shell, and the agent's ACP server runs beside it under a keeper, a managed
 // exec that owns the adapter's stdio and outlives this server process. The
-// acphost session speaks ACP through a bridge exec attached to the keeper; a
-// later server process attaches anew and adopts the session.
+// acphost session speaks ACP through an attachment to the keeper; a later
+// server process attaches anew and adopts the session.
 type acpDriver struct {
 	s *Scheduler
 
@@ -86,7 +87,8 @@ type waiter struct {
 
 type acpRun struct {
 	session *acphost.Session
-	// exec is the keeper's, bridge the exec keeper attaches through.
+	// exec is the keeper's, bridge the exec keeper attaches through, nil
+	// when the runtime carries the attachment itself.
 	exec     runtime.ManagedExec
 	keeper   *acpkeeper.Client
 	bridge   runtime.ManagedExec
@@ -528,11 +530,17 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	if profile.ACPEffortArgs {
 		adapter = append(slices.Clone(adapter), profile.EffortLaunchArgs(run.Effort)...)
 	}
-	var cli string
+	var cli, version string
 	if tui := argv[domain.LaunchTUI]; len(tui) > 0 {
 		cli = tui[0]
 	}
-	command := profile.ACPCommand(adapter, cli)
+	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
+		var readErr error
+		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
+		}
+	}
+	command := profile.ACPCommand(adapter, cli, version)
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)

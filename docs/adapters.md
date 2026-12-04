@@ -21,7 +21,7 @@ one entry to the `profiles` map:
 | `TUIArgs` | Argv for the interactive TUI. Use `TaskPlaceholder` (`{task}`) where the prompt goes. |
 | `HeadlessArgs` | Argv for the machine-readable mode. Same placeholder. |
 | `EnvPassthrough` | Environment variables copied from the server process into session sandboxes when set. Only API keys and the base URLs that point the CLI at a model gateway. |
-| `Env` | Fixed environment variables the CLI needs to start at all, applied after the workspace's own so a workspace cannot break the launch. Not for configuration - a variable belongs here only when the agent refuses to run without it. |
+| `Env` | Fixed environment variables the CLI needs to start at all or to run under Cloudfield, applied after the workspace's own so a workspace cannot break the launch: `claude` sets `IS_SANDBOX=1`, and `DISABLE_AUTOUPDATER=1` because the server updates the CLI. Not for configuration a member chooses. |
 | `ACPMode` | The session mode a new Enhanced session starts in: the adapter's mode that acts without asking (`bypassPermissions` for Claude Code). Empty keeps the agent's default. |
 | `PermissionEnv` | Variables that turn the agent's permission prompts off in every launch mode, for an agent with no flag for it. OpenCode's `OPENCODE_CONFIG_CONTENT` is merged key by key with the workspace's value. |
 | `CredentialPaths` | Home-relative files or directories holding native login state, strictly below the home. They persist in the member home like everything else there. An account share mounts exactly these paths, read-write, from the owner's home into a recipient's session, so name the login file itself, not its configuration directory. |

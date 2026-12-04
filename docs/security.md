@@ -308,7 +308,8 @@ member who may launch a session may pick any tier.
   that root maps to an unprivileged host user.
 - An Enhanced session's adapter runs under a
   [keeper](enhanced-sessions.md#restarts-and-failures) that outlives server
-  restarts. The keeper and the server's bridge to it run as root and cannot
+  restarts. The keeper and the server's bridge to it, which in a session VM
+  is the VM's helper (PID 1), run as root and cannot
   be traced, and their socket sits in a root-only directory under
   `/run/aether-acp`, so the agent's user cannot read the conversation's
   stream, inject into it or take it over. The adapter itself runs as the

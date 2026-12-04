@@ -689,8 +689,12 @@ retries a waiting prompt at least every 30 seconds.
 The agent's ACP server runs under a keeper: a process in the session sandbox,
 started from the staged server binary as `aether-internal acp-keeper`, that
 owns the adapter's stdin and stdout and serves them on a socket in
-`/run/aether-acp/`. The server attaches to the keeper with a short-lived
-`aether-internal acp-keeper attach` exec and a token only the server holds.
+`/run/aether-acp/`. The server attaches to the keeper with a token only the
+server holds. In a session VM it reaches the keeper's socket through the
+VM's helper ([vm-guest.md](vm-guest.md#sessions-and-processes)), so
+attaching after a launch, a server restart or a wake starts no process in
+the session; in a container, and in a VM booted by a server from before
+that, it runs a short-lived `aether-internal acp-keeper attach` exec.
 The keeper and that exec run as root, out of the agent's reach; the adapter
 runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
