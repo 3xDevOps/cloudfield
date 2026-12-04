@@ -174,7 +174,10 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         ) : (
           <>
             <StepBody>
-              <Callout tone={mismatch ? 'needs-you' : 'done'} title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
+              <Callout tone={mismatch ? 'needs-you' : 'done'} title={<span role="status">{login
+                // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
+                ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
+                : 'Login found'}</span>}>
                 {mismatch && <p role="alert" className="text-ui-sm text-text">{mismatch}</p>}
                 {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
                 {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}

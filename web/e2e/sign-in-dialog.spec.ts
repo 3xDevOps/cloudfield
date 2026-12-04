@@ -243,7 +243,7 @@ test('Switch account beside Run signs a signed-in default login in with the Cons
     await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 })
     if (code === 'console-ivy') {
       await expect(dialog.getByRole('alert')).toHaveText(/^You chose Anthropic Console, but ~\/\.claude\/\.credentials\.json still holds a Claude subscription\. /)
-      await expect(dialog.getByRole('status').first()).toContainText('Subscription · max · ivy@example.com')
+      await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max')
     } else {
       await expect(dialog.getByRole('status').first()).toHaveText('Console · ivy@example.com · Test OrgBilled per useBilled per use to Test Org')
       await expect(dialog.getByRole('alert')).toHaveCount(0)

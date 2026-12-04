@@ -7632,7 +7632,9 @@ from the `agent.login.list` read after the exit: "Reading your logins…"
 until it lands, and a failed read verbatim with **Retry**. When the kind
 read back is not the one chosen (a subscription after "Anthropic Console",
 or a Console profile or API key after "Claude subscription"), the callout
-turns needs-you and an alert says what Cloudfield found in which file
+turns needs-you, its heading shows the kind and plan without the email or
+organization (those come from Claude Code's configuration, which the new
+sign-in may have written), and an alert says what Cloudfield found in which file
 (`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
 `primaryApiKey`), then what Anthropic documents Claude Code uses;
 for a subscription read after the Console it also says Cloudfield cannot

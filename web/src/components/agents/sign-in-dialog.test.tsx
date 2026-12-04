@@ -862,7 +862,7 @@ describe('sign-in dialog: switching the default login', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
     expect(within(dialog).getByRole('alert').textContent).toBe('You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json), so Claude Code may still use it. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
-    expect(within(dialog).getByRole('status').textContent).toContain('Subscription · max')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
   })
 
   for (const [kind, words] of [
