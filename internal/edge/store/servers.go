@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -316,8 +315,7 @@ func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []ed
 		return false, err
 	}
 	defer rows.Close() //nolint:errcheck // read-only iteration
-	claimed := false
-	stored := make([]entryRow, 0, len(entries))
+	claimed, n := false, 0
 	for rows.Next() {
 		claimed = true
 		var kind, provider, subject, login, email, role sql.NullString
@@ -325,21 +323,18 @@ func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []ed
 		if err := rows.Scan(&kind, &provider, &subject, &login, &email, &role, &expires); err != nil {
 			return false, err
 		}
-		if kind.Valid {
-			stored = append(stored, entryRow{kind.String, provider.String, subject.String, login.String, email.String, role.String, expires.Int64})
+		if !kind.Valid {
+			continue
 		}
+		if n == len(entries) || storedEntry(entries[n]) != (entryRow{kind.String, provider.String, subject.String, login.String, email.String, role.String, expires.Int64}) {
+			return false, nil
+		}
+		n++
 	}
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	if !claimed || len(stored) != len(entries) {
-		return false, nil
-	}
-	pushed := make([]entryRow, len(entries))
-	for i, e := range entries {
-		pushed[i] = storedEntry(e)
-	}
-	return slices.Equal(stored, pushed), nil
+	return claimed && n == len(entries), nil
 }
 
 // Access is what the store holds about one account and one claimed server:

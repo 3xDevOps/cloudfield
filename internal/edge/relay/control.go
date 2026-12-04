@@ -200,19 +200,32 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	if err != nil {
 		return nil, err
 	}
-	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
-	var refusal edgeproto.Refusal
-	if errors.As(err, &refusal) {
-		return nil, refusal
-	}
-	if err != nil {
-		return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
+	var claimed bool
+	for {
+		claimed, err = r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
+		var refusal edgeproto.Refusal
+		if errors.As(err, &refusal) {
+			return nil, refusal
+		}
+		if err != nil {
+			return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
+		}
+		r.mu.Lock()
+		leaving := r.leaving[id]
+		if leaving == nil {
+			break
+		}
+		r.mu.Unlock()
+		select {
+		case <-leaving:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("relay: wait for %s to leave: %w", id, context.Cause(ctx))
+		}
 	}
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{})}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
-	r.mu.Lock()
 	if r.closing {
 		r.mu.Unlock()
 		return nil, errDraining
@@ -793,7 +806,20 @@ func (r *Relay) admitted(ctx context.Context, c *relayConn) (refusal, err error)
 
 func (r *Relay) leave(reg *registration) error {
 	r.CloseServer(reg.id)
-	if !r.claimed(reg) {
+	r.mu.Lock()
+	claimed := reg.claimed
+	if claimed && r.servers[reg.id] == reg {
+		left := make(chan struct{})
+		r.leaving[reg.id] = left
+		defer func() {
+			r.mu.Lock()
+			delete(r.leaving, reg.id)
+			r.mu.Unlock()
+			close(left)
+		}()
+	}
+	r.mu.Unlock()
+	if !claimed {
 		return errUnenrolled
 	}
 	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
