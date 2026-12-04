@@ -286,7 +286,11 @@ ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and 
 ```
 
 `~/.ssh/aether_config` holds one block that the command rewrites each time. It
-names the `aether` binary by path, so run it again after moving the binary. The
+names the binary by path: the `cloudfield` on your `PATH` when that file is
+this binary or a link to it, else the `aether` on your `PATH` when it is, else
+the path the binary started from. On Windows, where `cloudfield` is a
+`cloudfield.cmd` wrapper, that is `aether.exe`. Run it again after moving the
+binary. The
 only change to `~/.ssh/config` is an `Include` line at the top. The host name
 is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
 server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same
@@ -533,8 +537,10 @@ start`, survive a server restart or update too. Each runs under a keeper: an
 `aether-internal acp-keeper term` process in the session sandbox, started as
 root from the staged server binary, that owns the shell's PTY, starts the
 shell as the session's user and keeps the newest 1 MiB of its output. The server
-attaches to it through a short-lived `aether-internal acp-keeper attach` exec
-and a token only the server holds. When the next server process recovers the
+attaches to it with a token only the server holds, as it attaches to an
+agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)):
+through the VM's helper, or in a container through a short-lived
+`aether-internal acp-keeper attach` exec. When the next server process recovers the
 session, or, for a session paused during the restart, when it resumes, it
 reattaches and replays the kept output: the same process keeps
 running, typing, resize and Ctrl-C work, `terminal output` continues from a

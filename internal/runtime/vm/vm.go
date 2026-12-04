@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -34,15 +35,17 @@ type Runtime struct {
 }
 
 var (
-	_ runtime.Runtime             = (*Runtime)(nil)
-	_ runtime.ManagedExecRuntime  = (*Runtime)(nil)
-	_ runtime.SudoRuntime         = (*Runtime)(nil)
-	_ runtime.CapacityRuntime     = (*Runtime)(nil)
-	_ runtime.InitPIDRuntime      = (*Runtime)(nil)
-	_ runtime.MemoryEventsRuntime = (*Runtime)(nil)
-	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
-	_ runtime.BrowserRuntime      = (*Runtime)(nil)
-	_ runtime.SaveRuntime         = (*Runtime)(nil)
+	_ runtime.Runtime              = (*Runtime)(nil)
+	_ runtime.ManagedExecRuntime   = (*Runtime)(nil)
+	_ runtime.SudoRuntime          = (*Runtime)(nil)
+	_ runtime.CapacityRuntime      = (*Runtime)(nil)
+	_ runtime.InitPIDRuntime       = (*Runtime)(nil)
+	_ runtime.MemoryEventsRuntime  = (*Runtime)(nil)
+	_ runtime.MemoryUseRuntime     = (*Runtime)(nil)
+	_ runtime.BrowserRuntime       = (*Runtime)(nil)
+	_ runtime.SaveRuntime          = (*Runtime)(nil)
+	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
+	_ runtime.HaltRuntime          = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -391,6 +394,13 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 	return r.Docker.RecoverExec(ctx, identity)
 }
 
+func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if key, ok := vmKey(id); ok {
+		return r.vms.dialSocket(ctx, key, path)
+	}
+	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
+}
+
 func (r *Runtime) SettingUp(id runtime.ID) bool {
 	if key, ok := vmKey(id); ok {
 		return r.vms.settingUp(key)
@@ -451,6 +461,27 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 		return errors.New("vm runtime: only a session VM can be saved; Docker containers cannot")
 	}
 	return r.vms.save(ctx, key)
+}
+
+func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
+	}
+	return r.vms.halt(ctx, key)
+}
+
+func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
+	}
+	return r.vms.unhalt(ctx, key)
+}
+
+func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
+	key, ok := vmKey(id)
+	return ok && r.vms.halted(ctx, key)
 }
 
 func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {

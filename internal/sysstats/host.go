@@ -378,6 +378,13 @@ func HostMemoryStall(procRoot string) (*float64, error) {
 	return readPressure(filepath.Join(procRoot, "pressure", "memory"), "full", "avg10")
 }
 
+// HostCPUWait is the percentage of the last 10 seconds in which at least
+// one task on the host waited for a CPU (procRoot's pressure/cpu, "some
+// avg10"). It is nil when the kernel does not expose pressure.
+func HostCPUWait(procRoot string) (*float64, error) {
+	return readPressure(filepath.Join(procRoot, "pressure", "cpu"), "some", "avg10")
+}
+
 // readPressure returns the avg field (avg10, avg60, total) of the "some" or "full"
 // line, or nil when the kernel has no pressure file. A kernel booted with
 // psi=0 keeps the files but fails reads with EOPNOTSUPP.

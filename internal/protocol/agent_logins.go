@@ -57,11 +57,14 @@ type AgentLoginParams struct {
 // AgentLoginAddParams names the agent and the new login. Shared is whether
 // the login starts on for shares; the server remembers it as the caller's
 // ShareNew. Absent, the login follows ShareNew. A login billed per use
-// starts off either way.
+// starts off either way. Replace, an added login's id, signs that login in
+// again instead: Name and Shared are ignored, and on success the sign-in's
+// files replace the login's, which keeps its id, name, place and switches.
 type AgentLoginAddParams struct {
-	Agent  string `json:"agent"`
-	Name   string `json:"name"`
-	Shared *bool  `json:"shared,omitempty"`
+	Agent   string `json:"agent"`
+	Name    string `json:"name"`
+	Shared  *bool  `json:"shared,omitempty"`
+	Replace string `json:"replace,omitempty"`
 }
 
 // AgentLoginAddResult is the id the sign-in terminal opens with.
@@ -91,23 +94,27 @@ type AgentLoginAutomaticParams struct {
 }
 
 // AgentLoginListResult lists the logins in the order Cloudfield tries them,
-// and the caller's running sign-in of a new login, if any. ShareNew is the
-// shared choice of the caller's last agent.login.add that carried one, true
-// when none did.
+// and the caller's running sign-in, if any. ShareNew is the shared choice
+// of the caller's last agent.login.add that carried one, true when none
+// did. AddedRefused, when set, is why no added login of the agent can
+// start the caller's sessions on this server, the server's words verbatim;
+// a sign-in of a new login is refused with them.
 type AgentLoginListResult struct {
-	Agent    string            `json:"agent"`
-	Logins   []AgentLogin      `json:"logins"`
-	SignIn   *AgentLoginSignIn `json:"sign_in,omitempty"`
-	ShareNew bool              `json:"share_new"`
+	Agent        string            `json:"agent"`
+	Logins       []AgentLogin      `json:"logins"`
+	SignIn       *AgentLoginSignIn `json:"sign_in,omitempty"`
+	ShareNew     bool              `json:"share_new"`
+	AddedRefused string            `json:"added_refused,omitempty"`
 }
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens
-// with, the name the login gets, and when the server ends it if it has not
-// ended by then.
+// with, the name the login gets, the added login it signs in again when it
+// does, and when the server ends it if it has not ended by then.
 type AgentLoginSignIn struct {
-	LoginID string    `json:"login_id"`
-	Name    string    `json:"name"`
-	EndsAt  time.Time `json:"ends_at"`
+	LoginID  string    `json:"login_id"`
+	Name     string    `json:"name"`
+	Replaces string    `json:"replaces,omitempty"`
+	EndsAt   time.Time `json:"ends_at"`
 }
 
 // AgentLogin is one login. Kind is "subscription", "console" (a keyless

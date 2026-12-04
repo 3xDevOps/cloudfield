@@ -21,9 +21,9 @@ import (
 
 type quietRuns struct{}
 
-func (quietRuns) PendingInputs(domain.RunID) []domain.RunInputRequest { return nil }
-func (quietRuns) Paused(domain.RunID) bool                            { return false }
-func (quietRuns) ACPPending(domain.RunID) []acphost.Request           { return nil }
+func (quietRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }
+func (quietRuns) Paused(domain.RunID) bool                                 { return false }
+func (quietRuns) ACPPending(domain.RunID) []acphost.Request                { return nil }
 
 // pullRequest is a pull request source whose one pull request's checks are
 // running until done.

@@ -846,7 +846,7 @@ func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 		defer e.sched.mu.Unlock()
 		return e.sched.runs[run.ID] == nil
 	})
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: no-retention close" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: no-retention close" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -1051,14 +1051,15 @@ func TestMemberDismissalOpensAnAlreadyFinishedRun(t *testing.T) {
 
 func TestCloseRunRelabelsWhileExitCleanupFinalizes(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
 	barrier := &destroyBarrierRuntime{
-		Runtime: e.rt,
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	e := newTestEnv(t, func(cfg *Config) {
+		barrier.Runtime = cfg.Runtime
+		cfg.Runtime = barrier
+	})
 	t.Cleanup(barrier.releaseNow)
-	e.sched.cfg.Runtime = barrier
 
 	run, c := e.launchFake(t, "close during exit cleanup")
 	c.exitNow(0)

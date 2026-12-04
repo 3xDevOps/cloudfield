@@ -86,12 +86,16 @@ limits what a flaw in them reaches:
   disk, each checkout's directory, the home and shares the session mounts,
   and the directories of the sockets forwarded into it, those read-only. Its
   disks reach their base images through hard links inside those directories,
-  so the image store itself is never exposed; those links, the helper disk,
-  and the record and launch files the server trusts across a restart or
-  restore are bound read-only inside the writable directories, so the unit
-  cannot rewrite them to reach another VM's disks or the database on its next
-  boot. The server writes the record and launch files through a temporary
-  file outside every VM's directory. Only regular files with the names the server gives them,
+  so the image store itself is never exposed; those links, the helper disk
+  and the launch file (`launch.json`) are bound read-only inside the
+  writable directories, so the unit cannot rewrite them to reach another
+  VM's disks or the database on its next boot. The record the server reads
+  for each VM, its disks, mounts, user, command and resources, is
+  `<data dir>/vm/.records/<key>.json`, outside every VM's directory. The
+  `vm.json` in the VM's directory is a copy for an earlier release after a
+  downgrade, which this release writes and never reads. The server writes
+  the record and launch files through a temporary file outside every VM's
+  directory. Only regular files with the names the server gives them,
   `program-<n>.img` and `<disk>.<base id>.base`, are bound as such links. The
   server builds the list of bound paths from the VM's record, at a wake as at
   a boot, waits for the VM's last unit to be gone, and checks each path before
@@ -106,7 +110,7 @@ limits what a flaw in them reaches:
   unit id as its uid and gid, with no supplementary groups; Cloud
   Hypervisor gets the capabilities it keeps as ambient ones. `virtiofsd`
   stays root, in PID, mount and network namespaces of its own.
-- Each VM has its own unit id, kept as `unit_id` in its `vm.json` from its
+- Each VM has its own unit id, kept as `unit_id` in its record from its
   first launch, in the range `1879048192`-`2147352575`
   (`0x70000000`-`0x7FFDFFFF`): above systemd's container range and below
   its foreign range, which systemd gives to no user or service. The server
@@ -115,7 +119,8 @@ limits what a flaw in them reaches:
   skipped too; when every id is taken the launch fails naming the range.
   Each launch asks `getent` again, and a VM whose id a user or group has
   taken since gets a new one. A VM whose record an earlier release rewrote
-  without its id keeps the id its `launch.json` names from other VMs. A
+  without its id, or whose record was refused (below), keeps the id its
+  `launch.json` names from other VMs. A
   launch fails when the record's id is outside the range or another VM's
   record holds it too, naming the id, or when another VM's record cannot
   be read, naming that VM. A VM launched or woken by a server still
@@ -145,6 +150,24 @@ limits what a flaw in them reaches:
   every VM, not only earlier ones: the unit reads and writes them through
   `CAP_DAC_OVERRIDE`, and no other VM's unit can reach that directory, so
   their owner changes nothing and nothing is migrated.
+- After an update to this release, the server copies each VM's `vm.json`
+  to `.records/<key>.json` the first time it reads it. For a VM that
+  launched, it first checks the record against `launch.json`, which a unit
+  cannot change. A record that names a key, unit id, host path, disk, base
+  image, processor count, memory size or network that the VM's last launch
+  did not have is not copied, nor is a link, a pipe, a file over 16 MiB or
+  one that does not decode in its place. The VM is then listed as partial,
+  and its start and wake fail with the reason:
+
+  ```
+  vm runtime: VM <key>: the vm.json an earlier release kept in its directory is refused: it names <what>, which its last launch (launch.json) did not; delete its session (cloudfield delete <session-id>) to remove the VM: record refused
+  ```
+
+  A VM last launched by v0.8.7-beta.14 or earlier has no bound paths in its
+  `launch.json` and is refused the same way. The fields a launch does not
+  show are copied as they are: what runs in the guest and as whom, the
+  processor quota, process limit and lifetime, the cache pool and the
+  VM's own state.
 - It runs native system calls only (`SystemCallArchitectures=native`) and
   is refused, with `EPERM`, the calls none of its processes make:
   `open_by_handle_at`, `ptrace`, `process_vm_readv`, `process_vm_writev`,
@@ -285,7 +308,8 @@ member who may launch a session may pick any tier.
   that root maps to an unprivileged host user.
 - An Enhanced session's adapter runs under a
   [keeper](enhanced-sessions.md#restarts-and-failures) that outlives server
-  restarts. The keeper and the server's bridge to it run as root and cannot
+  restarts. The keeper and the server's bridge to it, which in a session VM
+  is the VM's helper (PID 1), run as root and cannot
   be traced, and their socket sits in a root-only directory under
   `/run/aether-acp`, so the agent's user cannot read the conversation's
   stream, inject into it or take it over. The adapter itself runs as the
@@ -618,8 +642,8 @@ removed when the sign-in ends, with the sign-in's container and, unless the
 login was added, its directory. A container that cannot be removed keeps both
 until the server's next start. `agent.login.cancel` ends a running sign-in
 that way, waits for the end, and fails naming what it could not remove. The
-[audit history](connectors.md#audit-history) records a login added, renamed or
-removed by its id.
+[audit history](connectors.md#audit-history) records a login added, signed
+in again, renamed or removed by its id.
 
 What the two switches stop is in [agents.md](agents.md#manage-logins). With
 **Use for shares** off, Cloudfield also hands a session on the login to no one
@@ -654,7 +678,25 @@ What they do not stop:
   it with another account's of the same kind. Cloudfield compares the kind of
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
-  added with; its owner removes it and adds it again`.
+  added with; its owner uses Sign in again on the Agents page, or removes it
+  and adds it again`.
+- **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
+  sign-in of another kind, or of another account than the email and
+  organisation the login recorded. That check guards against a mistake, not
+  an attacker: the recorded account comes from files the sign-in's container
+  wrote, which a `claude` planted in the home can forge (above). A login that
+  recorded no account takes any sign-in of its kind and is turned off for
+  shares. The new files are renamed into the login's directory, never written
+  into the old ones, so a session running on the login keeps the files it
+  mounted, and its refreshes go there, not to the new sign-in. The old
+  Anthropic profile directory is moved to
+  `<data-dir>/logins/<member-id>/claude/<login-id>.replaced/` and removed
+  once no session or kept container is on the login: at the server's next
+  start, when the login is signed in again or removed, or when another
+  sign-in adds a login. A session started afterwards mounts the new files;
+  a closed session reopened while still paused resumes with the old ones. The
+  [audit history](connectors.md#audit-history) records
+  `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's
@@ -665,7 +707,7 @@ What they do not stop:
 - A teammate's session and an Isolated session use another home than yours,
   as for a shared default login, so two sessions can refresh one login's
   token from different homes. Nothing here tests what Claude Code does then;
-  a login that ends up signed out is removed and added again
+  a login that ends up signed out is signed in again
   ([harnesses.md](harnesses.md#claude-code)).
 
 A usage-limit report comes from inside the container and can be forged. When
@@ -1067,6 +1109,19 @@ it. The lock keeps credential bytes out of the browser. It is not a boundary
 against you, since your terminal reads the same home, and a credential under
 another name is not recognized. Whatever you upload or edit is visible to your
 environment and every session you launch.
+
+`cloudfield export --agent-files` and `--agent-memory` copy files out of
+your home by an allow list, not this lock: agents' instruction, command,
+subagent, skill and memory markdown files, scanned for secrets, never a
+settings or login file. A subagent, command or skill whose frontmatter
+declares `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
+`initialPrompt`, or cannot be read, is left out on export and on import,
+since those keys run commands, allow tools or send a prompt for you without
+asking. `cloudfield import` writes such
+files back only with the same flags and only to those paths
+([privacy.md](privacy.md#portable-export)). Import cannot leave out
+shell commands in a file's text that an agent may run, so read the files
+before you import.
 
 ## SSH into a session
 
@@ -1612,7 +1667,7 @@ place as root after checking its SHA-256. Your password goes to macOS, never
 through Cloudfield. A same-user process can make the update fail or stall, not
 install other bytes: the digest is part of the command. A mismatch afterwards
 reports `installed <path> does not match the release checksum; do not run it`.
-Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
+Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo aether update` where no `cloudfield` runs this binary)
 ([local-gateway.md](local-gateway.md#localv1-verbs)).
 
 ## Vulnerability scanning

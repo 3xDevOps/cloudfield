@@ -80,9 +80,26 @@ var ErrIdleDowngrade = errors.New(`allow_downgrade applies now only: use --when 
 // another user, so such a server names the replace-and-restart pair.
 func ManualCommands() []string {
 	if os.Geteuid() != 0 {
-		return []string{"sudo aether update", "sudo systemctl restart aether-server"}
+		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart aether-server"}
 	}
 	return []string{"sudo cloudfield-server update"}
+}
+
+// cliUpdateName is the name of the update command on this host: the aether
+// beside this binary, or cloudfield where that name runs it.
+func cliUpdateName() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "aether"
+	}
+	cli, ok := selfupdate.Beside(self, "aether")
+	if !ok {
+		return "aether"
+	}
+	return selfupdate.CommandName(cli)
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;
@@ -220,9 +237,12 @@ type Service struct {
 	// reschedule asks the check loop, with a kick, to take the release the
 	// last check found again: the automatic-updates setting changed.
 	reschedule atomic.Bool
-	kick       chan struct{}
-	stop       context.CancelFunc
-	loop       sync.WaitGroup
+	// nextLook is when the check loop next looks at the channel pointer.
+	// Only the loop reads and writes it.
+	nextLook time.Time
+	kick     chan struct{}
+	stop     context.CancelFunc
+	loop     sync.WaitGroup
 }
 
 // New builds the service. It never fails on a deployment fact: self-update

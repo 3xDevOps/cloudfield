@@ -87,13 +87,11 @@ func TestKVMShutdownLetsGoOfAFrozenVMsKeeper(t *testing.T) {
 		t.Fatalf("the keeper answered %q", line)
 	}
 	_ = keeper.Detach()
-	bridge, err := e.startManagedExec(t.Context(), key, runtime.ExecSpec{
-		Argv: acpkeeper.AttachArgv(coordtransport.CLIPath, socket), User: "0", CreationKey: "acp-attach-frozen",
-	}, false)
+	conn, err := e.dialSocket(t.Context(), key, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := acpkeeper.Attach(t.Context(), execConn{bridge.Attachment()}, acpkeeper.Hello{Gen: 1, Token: "token"})
+	client, err := acpkeeper.Attach(t.Context(), conn, acpkeeper.Hello{Gen: 1, Token: "token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +109,6 @@ func TestKVMShutdownLetsGoOfAFrozenVMsKeeper(t *testing.T) {
 		detachErr := client.Detach(ctx)
 		_ = client.Close()
 		_ = client.Close()
-		_ = bridge.Detach()
 		detached <- detachErr
 	}()
 	select {
@@ -125,10 +122,62 @@ func TestKVMShutdownLetsGoOfAFrozenVMsKeeper(t *testing.T) {
 	t.Logf("let go of the frozen VM's keeper in %s", time.Since(start).Round(time.Millisecond))
 }
 
-// execConn is an exec's stdio as one stream, as the scheduler's bridge to a
-// keeper is.
-type execConn struct{ att runtime.Attachment }
-
-func (c execConn) Read(p []byte) (int, error)  { return c.att.Stdout().Read(p) }
-func (c execConn) Write(p []byte) (int, error) { return c.att.Stdin().Write(p) }
-func (c execConn) Close() error                { return c.att.Stdin().Close() }
+// TestKVMWakeReachesTheKeeperWithoutStartingAProcess saves and restores a VM
+// whose agent runs under a keeper, then does what a wake does: it proves
+// that the keeper's exec is the one it started and attaches to the keeper
+// as the next generation. The staged binary is made unusable first, so
+// neither step can have started a process of it.
+func TestKVMWakeReachesTheKeeperWithoutStartingAProcess(t *testing.T) {
+	e := kvmEngine(t)
+	const key = "run-keeper-wake"
+	kvmSession(t, e, key, runtime.Mount{HostPath: e.cfg.Helper, ContainerPath: coordtransport.CLIPath, ReadOnly: true, Kind: runtime.MountServerBinary})
+	socket := path.Join(acpkeeper.SocketRoot, "wake", "keeper.sock")
+	keeper, err := e.startManagedExec(t.Context(), key, runtime.ExecSpec{
+		Argv: acpkeeper.ServeArgv(coordtransport.CLIPath, socket, "", []string{"sleep", "infinity"}),
+		User: "0", CreationKey: "acp-wake",
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(keeper.Attachment().Stdin(), "token\n"); err != nil {
+		t.Fatal(err)
+	}
+	if line, _ := bufio.NewReader(keeper.Attachment().Stdout()).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("the keeper answered %q", line)
+	}
+	_ = keeper.Detach()
+	attach := func(gen uint64) *acpkeeper.Client {
+		t.Helper()
+		conn, dialErr := e.dialSocket(t.Context(), key, socket)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		client, attachErr := acpkeeper.Attach(t.Context(), conn, acpkeeper.Hello{Gen: gen, Token: "token"})
+		if attachErr != nil {
+			t.Fatal(attachErr)
+		}
+		return client
+	}
+	first := attach(1)
+	if err = first.Detach(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	if code, _, stderr, execErr := e.exec(t.Context(), key, []string{"mount", "--bind", "/dev/null", coordtransport.CLIPath}, ""); execErr != nil || code != 0 {
+		t.Fatalf("hide the staged binary: exit %d, %v: %s", code, execErr, stderr)
+	}
+	if err = e.save(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.restore(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err = e.recoverExec(t.Context(), key, keeper.Identity()); err != nil {
+		t.Fatalf("prove the keeper's exec after the restore: %v", err)
+	}
+	recovered := time.Since(start)
+	second := attach(2)
+	t.Logf("after the restore: keeper exec proved in %s, attached %s later", recovered.Round(100*time.Microsecond), (time.Since(start) - recovered).Round(100*time.Microsecond))
+	_ = second.Close()
+}

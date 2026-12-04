@@ -90,6 +90,15 @@ func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save 
 	if err != nil {
 		t.Fatal(err)
 	}
+	login, err := e.runSignIn(t, id, save)
+	return id, login, err
+}
+
+// runSignIn runs the reserved sign-in id as signIn does and returns its
+// result.
+func (e *signInEnv) runSignIn(t *testing.T, id domain.LoginID, save func(spec runtime.Spec)) (domain.AgentLogin, error) {
+	t.Helper()
+	ctx := t.Context()
 	att := newSignInAttachment()
 	e.rt.mu.Lock()
 	e.rt.execTTYHook = func(_ context.Context, cid runtime.ID, argv []string, _ string, _, _ uint) (runtime.Attachment, error) {
@@ -107,13 +116,12 @@ func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save 
 		return att, nil
 	}
 	e.rt.mu.Unlock()
-	if _, err = e.sched.StartLoginSignIn(ctx, e.member.ID, id, 80, 24); err != nil {
+	if _, err := e.sched.StartLoginSignIn(ctx, e.member.ID, id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	login, err := e.sched.LoginSignInResult(waitCtx, e.member.ID, "claude", id)
-	return id, login, err
+	return e.sched.LoginSignInResult(waitCtx, e.member.ID, "claude", id)
 }
 
 // hostPathAt is the host path mounted at the home-relative rel.
@@ -355,6 +363,42 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	}
 	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", true, nil); !errors.Is(err, ErrNoAddedLogins) {
 		t.Fatalf("an added Codex login: %v; want ErrNoAddedLogins", err)
+	}
+}
+
+// A server that runs sessions as VMs says no added login can start one,
+// and refuses a sign-in, new or again, with those words before it reserves
+// one or makes a login's directory; Docker sessions say nothing.
+func TestSessionVMsRefuseASignInBeforeReservingIt(t *testing.T) {
+	e := newSignInEnv(t)
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
+		t.Fatalf("refusal on Docker sessions = %q; want none", refusal)
+	}
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
+		t.Fatalf("refusal of an added Codex login = %q; want %q", refusal, ErrNoAddedLogins)
+	}
+	work := e.addWork(t, false)
+	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
+	want := "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one"
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
+		t.Fatalf("refusal on session VMs = %q; want %q", refusal, want)
+	}
+	if _, err = e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "team", true, nil); !errors.Is(err, ErrVMAddedLogins) || err.Error() != want {
+		t.Fatalf("a sign-in on session VMs: %v; want %q", err, want)
+	}
+	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrVMAddedLogins) {
+		t.Fatalf("a sign-in again on session VMs: %v; want %q", err, want)
+	}
+	if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running != nil {
+		t.Fatalf("a refused sign-in is running: %+v", running)
+	}
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(dir) {
+		t.Fatalf("login directories after the refusals = %v, %v; want only %s", entries, err, work.ID)
 	}
 }
 

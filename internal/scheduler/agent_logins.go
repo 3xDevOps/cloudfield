@@ -36,6 +36,10 @@ const (
 // keeps none.
 var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
+// ErrVMAddedLogins refuses an added login on a server that runs sessions
+// as VMs.
+var ErrVMAddedLogins = errors.New("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
+
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.
 var ErrNoStartLogin = errors.New("none of your logins starts a session unless you name it")
@@ -49,6 +53,9 @@ type loginSignIn struct {
 	name   string
 	// shared: the add chose the login on for shares.
 	shared bool
+	// replaces is the added login this sign-in signs in again, read only
+	// when it succeeds: everything the sign-in makes and removes is id's.
+	replaces domain.LoginID
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -94,13 +101,34 @@ func carriesAddedLogin(profile harness.Profile) error {
 	return nil
 }
 
+// AddedLoginsRefusal is why no added login of agent can start member's own
+// sessions on this server, in words a person reads; empty when one can.
+func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// refuseAddedLogins refuses a sign-in no added login of agent could start
+// member's own sessions after.
+func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberID, agent string) error {
+	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
+		return err
+	}
+	if s.sessionVMs() {
+		return ErrVMAddedLogins
+	}
+	return nil
+}
+
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
 // member runs one sign-in at a time. The login is added on for shares when
 // shared is true, unless it is billed per use. added, when set, is called
 // with the login once the sign-in adds it.
 func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
-	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
 	if err := domain.ValidateLoginName(name); err != nil {
@@ -115,12 +143,36 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 			return "", fmt.Errorf("%w: you already have a login named %q", store.ErrConflict, name)
 		}
 	}
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, added: added})
+}
+
+// BeginLoginReplace reserves a sign-in that signs member's added login
+// replaces of agent in again, as BeginLoginSignIn does a new one. The
+// sign-in runs under an id of its own; when it succeeds its files replace
+// the login's, which keeps its id, name, place and switches. replaced, when
+// set, is called with the login once that happened.
+func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return "", err
+	}
+	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == replaces && l.ID.Added() })
+	if i < 0 {
+		return "", fmt.Errorf("%w: you have no login %q", store.ErrNotFound, replaces)
+	}
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: logins[i].Name, replaces: replaces, added: replaced})
+}
+
+func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) {
 	id, err := store.NewLoginID()
 	if err != nil {
 		return "", err
 	}
-	sign := &loginSignIn{member: member, agent: agent, id: id, name: name, shared: shared, done: make(chan struct{}),
-		endsAt: time.Now().Add(loginSignInOpenWithin), added: added}
+	member := sign.member
+	sign.id, sign.done, sign.endsAt = id, make(chan struct{}), time.Now().Add(loginSignInOpenWithin)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, other := range s.loginSignIns {
@@ -474,6 +526,8 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
+	case sign.err == nil && sign.replaces != "":
+		return fmt.Errorf("%w: the sign-in of login %s finished first and signed your login %q in again", store.ErrConflict, id, sign.login.Name)
 	case sign.err == nil:
 		return fmt.Errorf("%w: the sign-in of login %s finished first and added login %q; remove that login to undo it", store.ErrConflict, id, sign.name)
 	case sign.left != nil:
@@ -482,22 +536,22 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	return nil
 }
 
-// RunningLoginSignIn is member's running sign-in of a new login of agent,
+// RunningLoginSignIn is member's running sign-in of a login of agent,
 // nil when there is none.
 func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *protocol.AgentLoginSignIn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sign := range s.loginSignIns {
 		if sign.member == member && sign.agent == agent && !sign.ended {
-			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, EndsAt: sign.endsAt}
+			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, Replaces: string(sign.replaces), EndsAt: sign.endsAt}
 		}
 	}
 	return nil
 }
 
-// settleLoginSignIn adds the login the sign-in saved. It refuses a Console
-// API key, a login that never signed in and one of an account the member
-// already has a login of.
+// settleLoginSignIn adds the login the sign-in saved, or replaces the login
+// it signs in again. It refuses a Console API key, a login that never
+// signed in and one of an account the member already has another login of.
 func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (domain.AgentLogin, error) {
 	identity, err := s.cfg.Logins.Inspect(sign.member, sign.agent, sign.id)
 	if err != nil {
@@ -509,14 +563,22 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	case memberhome.LoginAPIKey:
 		return domain.AgentLogin{}, errors.New("the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Keep the key as your default login or as a workspace secret (docs/harnesses.md#use-an-api-key); nothing was added")
 	}
-	lock := s.memberLock(&s.loginLocks, sign.member)
-	lock.Lock()
-	defer lock.Unlock()
+	defer s.LockLogins(sign.member)()
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, sign.member, sign.agent)
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
+	var replaced domain.AgentLogin
+	var recorded memberhome.LoginIdentity
+	if sign.replaces != "" {
+		if replaced, recorded, err = s.replaceable(sign, identity, logins); err != nil {
+			return domain.AgentLogin{}, err
+		}
+	}
 	same := func(name string) error {
+		if sign.replaces != "" {
+			return fmt.Errorf("this sign-in is the account and organisation your login %q is signed in to, so your login %q was not signed in again; sign in to the account it holds", name, replaced.Name)
+		}
 		return fmt.Errorf("this sign-in is the account and organisation your login %q is signed in to, so it was not added; sign in to another account to add a login", name)
 	}
 	unread := func(name string, err error) error {
@@ -530,7 +592,7 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		return domain.AgentLogin{}, same(string(domain.DefaultLogin))
 	}
 	for _, l := range logins {
-		if !l.ID.Added() {
+		if !l.ID.Added() || l.ID == sign.replaces {
 			continue
 		}
 		other, otherErr := s.cfg.Logins.Identity(sign.member, sign.agent, l.ID)
@@ -544,6 +606,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		if identity.SameAccount(other) {
 			return domain.AgentLogin{}, same(l.Name)
 		}
+	}
+	if sign.replaces != "" {
+		return s.replaceLogin(ctx, sign, identity, recorded, replaced)
 	}
 	if err = s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
@@ -643,7 +708,8 @@ func (r endingReader) Read(p []byte) (int, error) {
 // a merge gave another member moves to them, and one with no row, a
 // sign-in that ended or that the server stopped during, goes with its
 // container, transcript and volume. A directory stays while any of them
-// may, so a later reconcile finds them again.
+// may, so a later reconcile finds them again. What a sign-in again kept
+// beside a login goes once no container may mount it.
 func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID) error {
 	if s.cfg.Logins == nil {
 		return nil
@@ -677,6 +743,8 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 				continue
 			}
 			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
+		default:
+			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
 		}
 	}
 	return errors.Join(errs...)
