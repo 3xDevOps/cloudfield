@@ -461,7 +461,7 @@ and asserts what the release does there today:
 | --- | --- |
 | `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
 | `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
-| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): calls by the old name work and `enable` by it is refused; the journal and `ps` name `cloudfield-serv`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
+| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
 | `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
 | `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
 | `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds only links; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
@@ -475,8 +475,11 @@ PR 4, are skipped with the row they wait for: `migrate-names` (SH-3), the
 start guards (SH-1) and the restore steps (SH-5) turn theirs on, each
 failing first; the cases that need session containers, session VMs
 (`vm-guest-restored`), a real disk or a reboot need a machine, as the
-trial had, and `update-and-trial-rollback-after-move` a release the
-container can fetch. `go test -v` lists each with what it waits for. It needs Docker that can run privileged
+trial had. `update-through-alias-released`, `v0.9.0`'s own updater to
+`v0.10.0` on the swapped names, needs no new code but fetches both
+releases from the network; SH-1 turns it on first.
+`close-by-hand-old-binary` updates to `CLOUDFIELD_SYSTEMD_UPDATE_TO`, a
+later release with a schema step, and skips without it. `go test -v` lists each with what it waits for. It needs Docker that can run privileged
 containers with a private cgroup namespace, on cgroup v2, and network
 access for the image builds. Download the release, its client and the
 release before, check them, and run it:

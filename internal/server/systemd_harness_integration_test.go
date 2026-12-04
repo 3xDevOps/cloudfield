@@ -23,6 +23,7 @@ const (
 	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
 	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
 	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
+	systemdUpdateToEnv = "CLOUDFIELD_SYSTEMD_UPDATE_TO"
 )
 
 type systemdRelease struct {
@@ -39,7 +40,7 @@ var systemdReleases = []systemdRelease{
 const systemdHostDockerfile = `ARG BASE
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /etc/docker && printf '{"storage-driver":"vfs"}\n' > /etc/docker/daemon.json
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
