@@ -1,10 +1,14 @@
 package home
 
 import (
+	"context"
+	"strconv"
 	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -110,8 +114,8 @@ func TestLockBootsOtherCallsRunAsBefore(t *testing.T) {
 	}
 }
 
-// Another boot's other calls run as on main, for any handle id, and reset
-// the kept results of the calls other than lock calls.
+// Other boots' other calls run as on main, for any handle id, and share
+// main's kept results, which a call of a third boot resets.
 func TestOtherBootsOtherCallsRunAsBefore(t *testing.T) {
 	c := newBootCase(t)
 	c.open(lockBoot, 1)
@@ -121,10 +125,77 @@ func TestOtherBootsOtherCallsRunAsBefore(t *testing.T) {
 		t.Error("another boot's Open of the lock boot's handle id left the old file's lock held")
 	}
 	rename := &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/c.txt"}
-	c.want(lockBoot, 3, 1, rename, 0)
-	c.want(otherBoot, 2, 1, &guestpb.HomeOpenRequest{Path: "0/c.txt", Handle: handle(2, unix.O_RDONLY)}, 0)
-	if _, err := c.do(lockBoot, 3, 1, 2, rename); !lost(err) {
-		t.Errorf("a repeat of the lock boot's Rename after another boot's call = %v, want it refused as on main", err)
+	c.want(otherBoot, 2, 1, rename, 0)
+	c.want("00000000000000c3", 1, 1, &guestpb.HomeOpenRequest{Path: "0/c.txt", Handle: handle(2, unix.O_RDONLY)}, 0)
+	if _, err := c.do(otherBoot, 2, 1, 2, rename); !lost(err) {
+		t.Errorf("a repeat of another boot's Rename after a third boot's call = %v, want it refused as on main", err)
+	}
+}
+
+// Another boot's call does not let the lock boot's lost append run again.
+func TestLockBootsAppendRunsOnce(t *testing.T) {
+	c := newBootCase(t)
+	c.heard = c.k.service
+	c.want(lockBoot, 1, 1, c.f.span(1, unix.F_WRLCK, 0, 0), unix.EBADFD)
+	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
+	c.want(lockBoot, 2, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}, 0)
+	write := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("X")}
+	c.want(lockBoot, 3, 1, write, 0)
+	c.want(otherBoot, 1, 1, &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/a.txt"}, 0)
+	runs := c.runs
+	c.want(lockBoot, 3, 2, write, 0)
+	if c.runs != runs {
+		t.Error("the lock boot's lost append ran again after another boot's call")
+	}
+}
+
+// The lock boot keeps one history for all its calls: a first Lock read late
+// from a connection older than one its other calls came on is stale, as on
+// main.
+func TestLockBootsDelayedFirstLockIsStale(t *testing.T) {
+	c := newBootCase(t)
+	c.conn = 2
+	c.open(lockBoot, 1)
+	c.conn = 1
+	if _, err := c.do(lockBoot, 2, 1, 1, c.f.span(1, unix.F_WRLCK, 0, 0)); !lost(err) || c.held() {
+		t.Errorf("a first Lock from an older connection = %v, byte 0 held %v; want it refused", err, c.held())
+	}
+}
+
+// A call repeating the id of a kept lock call with another request is
+// refused, as on main.
+func TestLockBootsChangedRepeatIsRefused(t *testing.T) {
+	c := newBootCase(t)
+	c.heard = c.k.service
+	c.open(lockBoot, 1)
+	c.want(lockBoot, 2, 1, c.f.span(1, unix.F_WRLCK, 0, 0), 0)
+	write := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte("X")}
+	if _, err := c.do(lockBoot, 2, 1, 2, write); !lost(err) {
+		t.Errorf("a Write repeating a Lock's id = %v, want it refused", err)
+	}
+}
+
+// The lock boot's lock calls and other calls share one bound of kept
+// results, as on main.
+func TestLockBootsCallsShareOneBound(t *testing.T) {
+	c := newBootCase(t)
+	c.heard = c.k.service
+	c.want(lockBoot, 1, 1, c.f.span(1, unix.F_WRLCK, 0, 0), unix.EBADFD)
+	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
+	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
+	call := func(n, attempt int) error {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, lockBoot+"-"+strconv.Itoa(n),
+			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, "1", ServiceKey, c.k.service))
+		_, err := c.k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler)
+		return err
+	}
+	for n := 2; n <= maxKept+1; n++ {
+		if err := call(n, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := call(maxKept+1, 2); !lost(err) {
+		t.Errorf("the repeat of the call past the bound = %v, want its result lost", err)
 	}
 }
 

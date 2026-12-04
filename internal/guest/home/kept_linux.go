@@ -75,8 +75,8 @@ func sameTwice(req any) bool {
 // One run of the service serves lock calls to one boot of the guest, the
 // boot of the first stamped lock call; it refuses every other lock call,
 // stamped by another boot or not stamped, with ENOLCK before anything else
-// sees it. That boot's lock results live in a table of their own, which a
-// call of another boot never clears.
+// sees it. Every stamped call of that boot is kept in a table of its own,
+// which a call of another boot never clears.
 type kept struct {
 	seed maphash.Seed
 	// service names this run of the service to the guest.
@@ -84,14 +84,15 @@ type kept struct {
 	// conns numbers the connections in the order the service starts serving them.
 	conns atomic.Uint64
 
-	mu   sync.Mutex
+	mu sync.Mutex
+	// boot owns table; any boot but the lock boot takes it over.
 	boot string
-	// table holds the results of boot's calls other than lock calls.
 	table
-	// lockBoot is the boot whose lock calls run, once claimed.
-	lockBoot [8]byte
-	claimed  bool
-	locks    table
+	// lockBoot is the boot whose lock calls run, once claimed, and
+	// lockTable keeps its calls.
+	lockBoot  [8]byte
+	claimed   bool
+	lockTable table
 }
 
 // table holds one boot's kept results.
@@ -138,7 +139,7 @@ func (k *kept) HandleRPC(context.Context, stats.RPCStats) {}
 func newKept() *kept {
 	return &kept{
 		seed: maphash.MakeSeed(), service: rand.Text(),
-		table: table{results: map[uint64]*result{}}, locks: table{results: map[uint64]*result{}},
+		table: table{results: map[uint64]*result{}}, lockTable: table{results: map[uint64]*result{}},
 	}
 }
 
@@ -194,7 +195,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		k.mu.Unlock()
 		return handler(ctx, req)
 	}
-	r, run := k.admit(op, k.sum(method, req), sameTwice(req), lockCalls[method])
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req))
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
@@ -215,29 +216,32 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 }
 
 // claim reports whether boot's lock calls run, making boot the lock boot
-// when none is yet.
+// when none is yet. The lock boot takes the table along if it owns it.
 func (k *kept) claim(boot string) bool {
-	var b [8]byte
-	_, _ = hex.Decode(b[:], []byte(boot))
+	b := bootKey(boot)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if !k.claimed {
 		k.lockBoot, k.claimed = b, true
+		if k.boot == boot {
+			k.lockTable, k.table, k.boot = k.table, table{results: map[uint64]*result{}}, ""
+		}
 	}
 	return k.lockBoot == b
 }
 
+func bootKey(boot string) [8]byte {
+	var b [8]byte
+	_, _ = hex.Decode(b[:], []byte(boot))
+	return b
+}
+
 // admit returns the result to answer op from and whether op runs to fill
-// it; no result and no run refuses op. A lock call is kept in the lock
-// boot's own table.
-func (k *kept) admit(op operation, sum uint64, same, lock bool) (*result, bool) {
+// it; no result and no run refuses op.
+func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.follow(op)
-	t := &k.table
-	if lock {
-		t = &k.locks
-	}
+	t := k.follow(op)
 	// The guest never repeats an operation below done-below, so the stamp
 	// of such a repeat proves nothing.
 	again := same || op.heard == k.service && op.n >= t.below
@@ -266,19 +270,20 @@ func (k *kept) admit(op operation, sum uint64, same, lock bool) (*result, bool) 
 	return r, true
 }
 
-// follow drops what op's boot and done-below say is never asked for again.
-// k.mu is held.
-func (k *kept) follow(op operation) {
-	if op.boot != k.boot {
-		k.boot = op.boot
-		k.table = table{results: k.results}
-		clear(k.results)
+// follow drops what op's boot and done-below say is never asked for again,
+// and returns the table that keeps op. k.mu is held.
+func (k *kept) follow(op operation) *table {
+	t := &k.lockTable
+	if !k.claimed || bootKey(op.boot) != k.lockBoot {
+		t = &k.table
+		if op.boot != k.boot {
+			k.boot = op.boot
+			k.table = table{results: k.results}
+			clear(k.results)
+		}
 	}
-	k.table.follow(op)
-	var b [8]byte
-	if _, _ = hex.Decode(b[:], []byte(op.boot)); k.claimed && b == k.lockBoot {
-		k.locks.follow(op)
-	}
+	t.follow(op)
+	return t
 }
 
 func (t *table) follow(op operation) {

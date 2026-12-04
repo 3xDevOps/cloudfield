@@ -30,6 +30,7 @@ type keptCall struct {
 	s     *server
 	k     *kept
 	heard string
+	conn  uint64
 	runs  int
 }
 
@@ -41,7 +42,7 @@ type (
 )
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
-	ctx := c.t.Context()
+	ctx := context.WithValue(c.t.Context(), connKey{}, c.conn)
 	if n != 0 {
 		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
 			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard))

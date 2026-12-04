@@ -329,8 +329,8 @@ mounted. It is package `internal/guest/home`, API
 
   A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
-  past the 65,536 results it keeps. For each such failure the helper logs
-  `its result is lost, so it is not run again` on the console. A program
+  past the 65,536 results it keeps for a boot. For each such failure the
+  helper logs `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
 - A signal does not cut an operation short, since the service may already
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
@@ -338,23 +338,36 @@ mounted. It is package `internal/guest/home`, API
   process killed while the service stalls exits only then.
 - The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
   `flock` and `fcntl` locks as host locks, which conflict across VMs and
-  with containers, but no guest calls them yet, so the next point holds.
+  with containers, but no guest calls them yet, so the point on `flock`
+  and `fcntl` below holds.
   A lock call on a handle the service does not hold, as after the service
-  restarted, answers `EBADFD` and changes nothing. One run of the service serves lock calls to one boot of the guest: the
-  boot whose lock call, stamped with an operation id, arrives first. It
-  answers `ENOLCK` to a lock call stamped by any other boot or not
-  stamped, before the call changes anything; other calls run for every
-  boot. A guest that boots again gets no locks from that run of the
-  service. The server ends a VM whose guest restarted on its own, which
-  ends the service and frees the old boot's locks, but only while it
-  waits on the VM's main process: it reads Cloud Hypervisor's event log
-  each second then, and not while the VM boots or the server is stopped.
-  A program in the VM that sends the first lock call with a made-up boot
+  restarted, answers `EBADFD` and takes or drops no lock.
+- One run of the service serves lock calls to one boot of the guest: the
+  boot id, as stamped by the caller in the operation id, of the first
+  lock call that carries one. That call claims the service even if it
+  then fails; while no boot has sent a lock call, the claim stays free for
+  the next one. The service answers `ENOLCK` to a lock call stamped with
+  another boot id or not stamped, before the call changes anything; other
+  calls run for every boot. Every stamped call of the lock boot is kept in
+  a table of its own, which no other boot's call resets, so another boot
+  cannot make the lock boot's lost lock call or append run twice; the
+  other boots share a second table, reset when the boot changes. The
+  service keeps at most 65,536 results in each table.
+- A guest that boots again gets no locks from that run of the service.
+  The server ends a VM whose guest restarted on its own, which ends the
+  service and frees the old boot's locks: Cloud Hypervisor's event log is
+  read each second while the server waits on the VM's main process, and
+  while a cold start waits for the helper and boots it. When the server
+  boots a guest whose VM is already running, as after the server
+  restarted, a restart during that boot is ended only by the next wait on
+  the main process; while the server is stopped nothing reads the log, and
+  the first wait after it starts ends the VM.
+- A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays
-  mounted and other VMs are not affected.
-  The kept results of the lock boot's lock calls are kept apart, so
-  another boot's call does not let a repeat of a lock call run twice.
+  mounted. That denial is the VM's own, but the claiming call is a lock
+  call like any other: on a writable share it can take a host lock that
+  containers and other VMs meet.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
