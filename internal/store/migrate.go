@@ -2934,6 +2934,9 @@ ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
 	// with its id, and the memory triggers keep each copy in step while
 	// memory is the store sessions and members write. knowledge_purges keeps
 	// the id and reason of each item a purge erased, never its text.
+	// cite_blobs is the JSON array of the blob each cited file had at the
+	// version's commit, "" for a citation not resolved, NULL until the
+	// server has looked them up.
 	`
 CREATE TABLE knowledge_items (
 	rowid           INTEGER PRIMARY KEY,
@@ -2973,10 +2976,12 @@ CREATE TABLE knowledge_versions (
 	commit_sha       TEXT NOT NULL DEFAULT '',
 	approved_by      TEXT NOT NULL DEFAULT '',
 	approved_at      INTEGER,
+	cite_blobs       TEXT,
 	created_at       INTEGER NOT NULL,
 	PRIMARY KEY (item_id, version)
 );
 CREATE INDEX idx_knowledge_versions_run ON knowledge_versions(run_id, version);
+CREATE INDEX idx_knowledge_versions_cites ON knowledge_versions(item_id) WHERE files <> '' AND cite_blobs IS NULL;
 CREATE TABLE knowledge_purges (
 	item_id      TEXT PRIMARY KEY,
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -3052,7 +3057,9 @@ BEGIN
 	SELECT new.id, version + 1, new.title, new.body, new.files, new.source, new.source_ref, new.hash, new.author_member_id,
 		new.run_id, new.harness, new.commit_sha, new.updated_at
 	FROM knowledge_items WHERE id = new.id;
-	UPDATE knowledge_items SET version = version + 1 WHERE id = new.id;
+	UPDATE knowledge_items SET version = version + 1,
+		owner_member_id = COALESCE((SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id)
+	WHERE id = new.id;
 END;
 CREATE TRIGGER knowledge_memory_delete AFTER DELETE ON memory BEGIN
 	DELETE FROM knowledge_items WHERE id = old.id;

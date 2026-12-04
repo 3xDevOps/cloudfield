@@ -97,7 +97,9 @@ type KnowledgeItem struct {
 }
 
 // KnowledgeVersion is one immutable version of an item's text with its
-// provenance. ApprovedBy is the person who activated it.
+// provenance. ApprovedBy is the person who made this text active. Blobs
+// holds the blob of each cited file at Commit, "" for a citation not
+// resolved, and is nil until the server has looked them up.
 type KnowledgeVersion struct {
 	Version    int
 	Title      string
@@ -111,13 +113,14 @@ type KnowledgeVersion struct {
 	Harness    string
 	Model      string
 	Commit     string
+	Blobs      []string
 	ApprovedBy domain.MemberID
 	ApprovedAt *time.Time
 	CreatedAt  time.Time
 }
 
 const knowledgeVersionCols = `v.version, v.title, v.body, v.files, v.source, v.source_ref, v.hash, v.author_member_id, v.run_id,
-	v.harness, v.model, v.commit_sha, v.approved_by, v.approved_at, v.created_at`
+	v.harness, v.model, v.commit_sha, v.cite_blobs, v.approved_by, v.approved_at, v.created_at`
 
 const knowledgeCols = `i.id, i.type, i.directive, i.workspace_id, i.scope_kind, i.scope_ref, i.state, i.trust, i.version,
 	i.superseded_by, i.owner_member_id, i.pinned_by, i.pinned_at, i.expires_at, i.note_kind, i.created_at, i.updated_at, ` + knowledgeVersionCols
@@ -140,13 +143,19 @@ func scanKnowledgeVersion(row interface{ Scan(...any) error }, extra ...any) (*K
 	var (
 		v        KnowledgeVersion
 		files    string
+		blobs    *string
 		approved *int64
 		created  int64
 	)
 	dest := append(extra, &v.Version, &v.Title, &v.Body, &files, &v.Source, &v.SourceRef, &v.Hash, &v.AuthorID, &v.RunID,
-		&v.Harness, &v.Model, &v.Commit, &v.ApprovedBy, &approved, &created)
+		&v.Harness, &v.Model, &v.Commit, &blobs, &v.ApprovedBy, &approved, &created)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
+	}
+	if blobs != nil {
+		if err := json.Unmarshal([]byte(*blobs), &v.Blobs); err != nil {
+			return nil, fmt.Errorf("decode the cited blobs of version %d: %w", v.Version, err)
+		}
 	}
 	if files != "" {
 		v.Files = strings.Split(files, "\n")
@@ -183,6 +192,16 @@ func readKnowledge(ctx context.Context, q memoryQuerier, workspace domain.Worksp
 		where, args = where+` AND `+knowledgeReached, append(args, reach[0])
 	}
 	item, err := scanKnowledge(q.QueryRowContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+` WHERE `+where, args...))
+	if err == nil && workspaces != nil && item.SupersededBy != "" {
+		var seen bool
+		if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_items i WHERE i.id = ? AND `+knowledgeReached+`)`,
+			item.SupersededBy, args[len(args)-1]).Scan(&seen); err != nil {
+			return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
+		}
+		if !seen {
+			item.SupersededBy = ""
+		}
+	}
 	if err == nil {
 		return item, nil
 	}
@@ -329,10 +348,13 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 }
 
 // ReviseKnowledge stores v as the next version of a proposed or active
-// item, refusing it unless the item is still at version from. The item's
-// reach widens to the reviser's session, so it never reaches a reader the
-// new text could not.
-func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, from int, v KnowledgeVersion) (*KnowledgeItem, error) {
+// item, refusing it unless the item is still at version from. Approval
+// never carries over to new text: an item with authority takes a new
+// version only from a person, with approvedBy the person who makes that
+// text active, recorded on it; any other revision passes no approver. The
+// item's reach widens to the reviser's session, so it never reaches a
+// reader the new text could not.
+func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, from int, v KnowledgeVersion, approvedBy domain.MemberID) (*KnowledgeItem, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: revise knowledge item %s: begin: %w", id, err)
@@ -349,6 +371,13 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 		return nil, fmt.Errorf("%w: %s %s changed since you opened it (now v%d); review v%d and save again",
 			ErrConflict, item.Type, id, item.Version, item.Version)
 	}
+	authority := item.Trust == KnowledgeTrustAuthority
+	switch {
+	case authority && (v.Source != MemoryFromMember || approvedBy == ""):
+		return nil, fmt.Errorf("%w: %s %s has authority; only a person who approves the new text may change it", ErrConflict, item.Type, id)
+	case !authority && approvedBy != "":
+		return nil, fmt.Errorf("store: revise knowledge item %s: only a change to an item with authority is approved", id)
+	}
 	if err = checkKnowledgeVersion(item.Type, knowledgePolicies[item.Type], &v); err != nil {
 		return nil, err
 	}
@@ -362,6 +391,11 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 	}
 	if err = insertKnowledgeVersion(ctx, tx, id, from+1, &v, now); err != nil {
 		return nil, err
+	}
+	if authority {
+		if err = approveKnowledge(ctx, tx, id, from+1, approvedBy, now); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET version = ?1, updated_at = ?2,
 			reach = CASE WHEN reach IS NULL OR ?3 IS NULL THEN NULL ELSE (SELECT json_group_array(value) FROM (
@@ -378,9 +412,23 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 	return item, nil
 }
 
-// ActivateKnowledge makes a proposal active, recording by as the approver
-// of its current version. An authority type gains authority.
-func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID) (*KnowledgeItem, error) {
+// approveKnowledge records by as the person who made version active and
+// as the owner who answers for the item.
+func approveKnowledge(ctx context.Context, tx *sql.Tx, id string, version int, by domain.MemberID, now int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_versions SET approved_by = ?, approved_at = ? WHERE item_id = ? AND version = ?`,
+		by, now, id, version); err != nil {
+		return fmt.Errorf("store: approve version %d of knowledge item %s: %w", version, id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_items SET owner_member_id = ? WHERE id = ?`, by, id); err != nil {
+		return fmt.Errorf("store: approve knowledge item %s: %w", id, err)
+	}
+	return nil
+}
+
+// ActivateKnowledge makes a proposal active at version, the one the
+// person by reviewed, recording by as its approver and the item's owner.
+// A proposal revised since is refused. An authority type gains authority.
+func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, version int, by domain.MemberID) (*KnowledgeItem, error) {
 	if by == "" {
 		return nil, errors.New("store: activate knowledge: member is required")
 	}
@@ -396,6 +444,10 @@ func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID
 	if item.State != KnowledgeProposed {
 		return nil, fmt.Errorf("%w: %s %s is %s; only a proposal can be activated", ErrConflict, item.Type, id, item.State)
 	}
+	if item.Version != version {
+		return nil, fmt.Errorf("%w: %s %s changed since you reviewed it (now v%d); review v%d and activate it again",
+			ErrConflict, item.Type, id, item.Version, item.Version)
+	}
 	trust := item.Trust
 	if knowledgePolicies[item.Type].authority {
 		trust = KnowledgeTrustAuthority
@@ -407,9 +459,8 @@ func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID
 	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET state = 'active', trust = ?, updated_at = ? WHERE id = ?`, trust, now, id); err != nil {
 		return nil, fmt.Errorf("store: activate knowledge item %s: %w", id, err)
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_versions SET approved_by = ?, approved_at = ? WHERE item_id = ? AND version = ?`,
-		by, now, id, item.Version); err != nil {
-		return nil, fmt.Errorf("store: activate knowledge item %s: %w", id, err)
+	if err = approveKnowledge(ctx, tx, id, version, by, now); err != nil {
+		return nil, err
 	}
 	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {
 		return nil, err
@@ -420,15 +471,23 @@ func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID
 	return item, nil
 }
 
-// GetKnowledge returns an item and all its versions, oldest first. A
-// non-nil workspaces leaves out an item whose stored reach lies outside
-// it. A purged item reads as missing, with the purge's reason.
+// GetKnowledge returns an item and its versions up to the current one,
+// oldest first, read together. A non-nil workspaces leaves out an item
+// whose stored reach lies outside it, and the replacement it names when
+// that lies outside. A purged item reads as missing, with the purge's
+// reason.
 func (d *DB) GetKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*KnowledgeItem, []*KnowledgeVersion, error) {
-	item, err := readKnowledge(ctx, d.db, workspace, id, workspaces)
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: read knowledge item %s: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	item, err := readKnowledge(ctx, tx, workspace, id, workspaces)
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT `+knowledgeVersionCols+` FROM knowledge_versions v WHERE v.item_id = ? ORDER BY v.version`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT `+knowledgeVersionCols+` FROM knowledge_versions v
+		WHERE v.item_id = ? AND v.version <= ? ORDER BY v.version`, id, item.Version)
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: read versions of knowledge item %s: %w", id, err)
 	}
@@ -439,6 +498,74 @@ func (d *DB) GetKnowledge(ctx context.Context, workspace domain.WorkspaceID, id 
 		return nil, nil, fmt.Errorf("store: read versions of knowledge item %s: %w", id, err)
 	}
 	return item, versions, nil
+}
+
+// KnowledgeCiteCheck is a version whose cited files the server has not
+// looked up yet. Seq orders the checks.
+type KnowledgeCiteCheck struct {
+	Seq         int64
+	ItemID      string
+	Version     int
+	WorkspaceID domain.WorkspaceID
+	Commit      string
+	Files       []string
+}
+
+// PendingKnowledgeCites returns up to limit versions after seq whose
+// cited files have not been looked up, in order.
+func (d *DB) PendingKnowledgeCites(ctx context.Context, after int64, limit int) ([]*KnowledgeCiteCheck, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT v.rowid, v.item_id, v.version, i.workspace_id, v.commit_sha, v.files
+		FROM knowledge_versions v JOIN knowledge_items i ON i.id = v.item_id
+		WHERE v.rowid > ? AND v.files <> '' AND v.cite_blobs IS NULL ORDER BY v.rowid LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: list knowledge citations to look up: %w", err)
+	}
+	return collect(rows, func(row interface{ Scan(...any) error }) (*KnowledgeCiteCheck, error) {
+		var c KnowledgeCiteCheck
+		var files string
+		if err := row.Scan(&c.Seq, &c.ItemID, &c.Version, &c.WorkspaceID, &c.Commit, &files); err != nil {
+			return nil, err
+		}
+		c.Files = strings.Split(files, "\n")
+		return &c, nil
+	})
+}
+
+// RecordKnowledgeCites stores the blob of each cited file of a version,
+// in the order of its files, "" for a citation not resolved. A version
+// already looked up keeps its blobs.
+func (d *DB) RecordKnowledgeCites(ctx context.Context, id string, version int, blobs []string) error {
+	encoded, err := json.Marshal(blobs)
+	if err != nil {
+		return fmt.Errorf("store: record the citations of knowledge item %s: %w", id, err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: record the citations of knowledge item %s: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var files string
+	var recorded bool
+	err = tx.QueryRowContext(ctx, `SELECT files, cite_blobs IS NOT NULL FROM knowledge_versions WHERE item_id = ? AND version = ?`,
+		id, version).Scan(&files, &recorded)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: version %d of knowledge item %s", ErrNotFound, version, id)
+	case err != nil:
+		return fmt.Errorf("store: record the citations of knowledge item %s: %w", id, err)
+	case recorded:
+		return nil
+	case len(blobs) != len(strings.Split(files, "\n")):
+		return fmt.Errorf("store: record the citations of knowledge item %s: %d blobs for %d files", id, len(blobs), len(strings.Split(files, "\n")))
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_versions SET cite_blobs = ? WHERE item_id = ? AND version = ?`,
+		string(encoded), id, version); err != nil {
+		return fmt.Errorf("store: record the citations of knowledge item %s: %w", id, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: record the citations of knowledge item %s: commit: %w", id, err)
+	}
+	return nil
 }
 
 // KnowledgeQuery selects active items. Words match any word in the

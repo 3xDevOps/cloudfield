@@ -504,7 +504,11 @@ Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
 `memory_fts`). The server keeps a copy of every note, with the same id,
 in the knowledge store (`knowledge_items`, `knowledge_versions` and the
-index `knowledge_fts`), and changes or deletes the copy with the note. A note holds its text, its kind (decision, convention,
+index `knowledge_fts`). Removing the note removes its copy and every
+version of it; a change to the note's text adds a version and keeps the
+earlier text. After each start the server also records, for each cited
+file, the git blob it had at the note's commit, or none where the commit
+or file is missing. A note holds its text, its kind (decision, convention,
 gotcha, preference or outcome), up to 20 file paths it cites, the member it
 is attributed to, the session, agent and commit it came from, and who pinned
 it and when. Notes reach the store two ways:
@@ -514,7 +518,8 @@ it and when. Notes reach the store two ways:
 - When a session's agent reports success or failure, the server writes one
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
-  rewrites it and clears its pin. Nothing is written while the session's
+  rewrites it and clears its pin; the copy in `knowledge_versions` keeps
+  each earlier report's text until the note is removed. Nothing is written while the session's
   owner is a viewer.
 
 Every member who reaches the workspace, viewers included, can read its

@@ -1,0 +1,64 @@
+package gitengine
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func TestCitedBlobsLeavesMissingCitationsUnresolved(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := context.Background()
+	repo, err := e.InitWorkspaceRepo(ctx, domain.WorkspaceID("ws1"))
+	if err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	source := t.TempDir()
+	gitFileTest(t, source, "init", "-q", "-b", "main")
+	gitFileTest(t, source, "config", "user.name", "Cites Test")
+	gitFileTest(t, source, "config", "user.email", "cites@example.test")
+	if err = os.MkdirAll(filepath.Join(source, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(source, "docs", "a.md"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, source, "add", "-A")
+	gitFileTest(t, source, "commit", "-q", "-m", "a")
+	gitFileTest(t, source, "push", "-q", repo, "main")
+	revParse := func(rev string) string {
+		out, revErr := exec.Command("git", "-C", source, "rev-parse", rev).Output()
+		if revErr != nil {
+			t.Fatalf("rev-parse %s: %v", rev, revErr)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit, blob := revParse("HEAD"), revParse("HEAD:docs/a.md")
+
+	got, err := e.CitedBlobs(ctx, "ws1", commit, []string{"docs/a.md", "docs/gone.md", "docs", "../x"})
+	if err != nil {
+		t.Fatalf("CitedBlobs: %v", err)
+	}
+	if want := []string{blob, "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("CitedBlobs = %q; want the file's blob and the rest unresolved %q", got, want)
+	}
+	for name, c := range map[string]struct {
+		ws     domain.WorkspaceID
+		commit string
+	}{
+		"missing commit": {"ws1", strings.Repeat("ab", 20)},
+		"short commit":   {"ws1", commit[:7]},
+		"missing repo":   {"ws2", commit},
+	} {
+		got, err := e.CitedBlobs(ctx, c.ws, c.commit, []string{"docs/a.md"})
+		if err != nil || !slices.Equal(got, []string{""}) {
+			t.Errorf("%s: CitedBlobs = %q, %v; want unresolved without an error", name, got, err)
+		}
+	}
+}

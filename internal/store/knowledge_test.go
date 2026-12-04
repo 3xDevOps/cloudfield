@@ -100,7 +100,7 @@ func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	}
 	rule := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
 		Current: fromRun("Run make lint before pushing gnuwhistle")})
-	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, "m-root"); err != nil {
+	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, 1, "m-root"); err != nil {
 		t.Fatalf("ActivateKnowledge: %v", err)
 	}
 	proposal := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
@@ -363,35 +363,62 @@ func TestKnowledgeWritesFollowPolicy(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	w := mustCreateWorkspace(t, db)
-	ada := mustCreateMember(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	byAgent := func(body string) KnowledgeVersion {
+		return KnowledgeVersion{Body: body, Source: MemoryFromAgent, AuthorID: ada.ID}
+	}
 	rule := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
-		Current: KnowledgeVersion{Body: "Never force-push main\n\n1. Rebase\n\t2. Push", Source: MemoryFromAgent}})
+		Current: byAgent("Never force-push main\n\n1. Rebase\n\t2. Push")})
 	if rule.State != KnowledgeProposed || rule.Trust != KnowledgeTrustAgent || !strings.HasPrefix(rule.ID, "kn-") || rule.Current.Title != "Never force-push main" {
 		t.Fatalf("agent rule = %s %s %s %q; want a kn- proposal at agent titled by its first line", rule.ID, rule.State, rule.Trust, rule.Current.Title)
 	}
 	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "force"}); len(ids) != 0 {
 		t.Errorf("default search found the proposal %v; want active items only", ids)
 	}
-	activated, err := db.ActivateKnowledge(ctx, w.ID, rule.ID, ada.ID)
+	if _, err := db.ReviseKnowledge(ctx, w.ID, rule.ID, 1, byAgent("Never force-push main or release"), ""); err != nil {
+		t.Fatalf("agent revision of its proposal: %v", err)
+	}
+	stale, err := db.ActivateKnowledge(ctx, w.ID, rule.ID, 1, bob.ID)
+	if !errors.Is(err, ErrConflict) || stale != nil ||
+		err.Error() != "store: conflict: rule "+rule.ID+" changed since you reviewed it (now v2); review v2 and activate it again" {
+		t.Errorf("activation of the version Bob reviewed after the author revised it = %v; want the changed-since conflict", err)
+	}
+	if got, _, _ := db.GetKnowledge(ctx, w.ID, rule.ID, nil); got.State != KnowledgeProposed || got.Trust != KnowledgeTrustAgent {
+		t.Errorf("rule after the refused activation = %s %s; want still a proposal at agent", got.State, got.Trust)
+	}
+	activated, err := db.ActivateKnowledge(ctx, w.ID, rule.ID, 2, bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if activated.State != KnowledgeActive || activated.Trust != KnowledgeTrustAuthority || activated.Current.ApprovedBy != ada.ID || activated.Current.ApprovedAt == nil {
-		t.Errorf("activated rule = %+v; want active authority approved by Ada", activated)
+	if activated.State != KnowledgeActive || activated.Trust != KnowledgeTrustAuthority || activated.Current.ApprovedBy != bob.ID ||
+		activated.Current.ApprovedAt == nil || activated.OwnerID != bob.ID || activated.Current.AuthorID != ada.ID {
+		t.Errorf("activated rule = %+v; want active authority approved and owned by Bob, written by Ada", activated)
 	}
-	if _, err = db.ActivateKnowledge(ctx, w.ID, rule.ID, ada.ID); !errors.Is(err, ErrConflict) {
+	if _, err = db.ActivateKnowledge(ctx, w.ID, rule.ID, 2, bob.ID); !errors.Is(err, ErrConflict) {
 		t.Errorf("second activation = %v; want conflict", err)
 	}
-	if _, err = db.ReviseKnowledge(ctx, w.ID, rule.ID, 2, KnowledgeVersion{Body: "Never push main", Source: MemoryFromMember, AuthorID: ada.ID}); !errors.Is(err, ErrConflict) ||
-		err.Error() != "store: conflict: rule "+rule.ID+" changed since you opened it (now v1); review v1 and save again" {
+	byMember := KnowledgeVersion{Body: "Never push main", Source: MemoryFromMember, AuthorID: ada.ID}
+	if _, err = db.ReviseKnowledge(ctx, w.ID, rule.ID, 3, byMember, bob.ID); !errors.Is(err, ErrConflict) ||
+		err.Error() != "store: conflict: rule "+rule.ID+" changed since you opened it (now v2); review v2 and save again" {
 		t.Errorf("revision from a version that does not exist = %v; want the changed-since conflict", err)
 	}
-	revised, err := db.ReviseKnowledge(ctx, w.ID, rule.ID, 1, KnowledgeVersion{Body: "Never push main", Source: MemoryFromMember, AuthorID: ada.ID})
+	for name, c := range map[string]struct {
+		v  KnowledgeVersion
+		by domain.MemberID
+	}{
+		"agent's change, approved":      {byAgent("Push main freely"), bob.ID},
+		"person's change, not approved": {byMember, ""},
+	} {
+		if _, err = db.ReviseKnowledge(ctx, w.ID, rule.ID, 2, c.v, c.by); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s to an active rule = %v; want conflict", name, err)
+		}
+	}
+	revised, err := db.ReviseKnowledge(ctx, w.ID, rule.ID, 2, byMember, bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revised.Version != 2 || revised.Current.Body != "Never push main" || revised.State != KnowledgeActive {
-		t.Errorf("revised rule = v%d %q %s; want v2 with the new body, still active", revised.Version, revised.Current.Body, revised.State)
+	if revised.Version != 3 || revised.Current.Body != "Never push main" || revised.State != KnowledgeActive || revised.Current.ApprovedBy != bob.ID {
+		t.Errorf("revised rule = v%d %q %s approved by %q; want v3 with the new body, active, approved by Bob", revised.Version, revised.Current.Body, revised.State, revised.Current.ApprovedBy)
 	}
 	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "force"}); len(ids) != 0 {
 		t.Errorf("search for the old version's word = %v; want only the current version indexed", ids)
@@ -405,8 +432,11 @@ func TestKnowledgeWritesFollowPolicy(t *testing.T) {
 	if fact.State != KnowledgeActive || fact.Trust != KnowledgeTrustConfirmed || fact.OwnerID != ada.ID {
 		t.Errorf("member knowledge = %s %s owner %q; want active confirmed owned by Ada", fact.State, fact.Trust, fact.OwnerID)
 	}
-	if _, err := db.ActivateKnowledge(ctx, w.ID, fact.ID, ada.ID); !errors.Is(err, ErrConflict) {
+	if _, err = db.ActivateKnowledge(ctx, w.ID, fact.ID, 1, ada.ID); !errors.Is(err, ErrConflict) {
 		t.Errorf("activating active knowledge = %v; want conflict", err)
+	}
+	if _, err = db.ReviseKnowledge(ctx, w.ID, fact.ID, 1, byAgent("The scheduler owns VMs."), bob.ID); err == nil {
+		t.Error("approved revision of knowledge without authority succeeded; want refused")
 	}
 
 	soon, late := time.Now().Add(time.Hour), time.Now().Add(25*time.Hour)
@@ -435,5 +465,71 @@ func TestKnowledgeWritesFollowPolicy(t *testing.T) {
 		ScopeKind: KnowledgeScopeWorkspace, Current: KnowledgeVersion{Body: strings.Repeat("Hold merges. ", 150), Source: MemoryFromMember}})
 	if !directive.Directive || directive.ExpiresAt == nil || directive.State != KnowledgeProposed {
 		t.Errorf("directive = %+v; want a proposed directive with its expiry", directive)
+	}
+}
+
+// An outcome note rewritten after a handoff belongs to the new owner, as
+// it would had the server upgraded after the handoff; version 1 keeps the
+// first owner as its author.
+func TestKnowledgeOutcomeOwnerFollowsHandoff(t *testing.T) {
+	db := seedKnowledgeV130(t, "")
+	ctx := context.Background()
+	report := func(ref, body string) OutcomeNote {
+		t.Helper()
+		tx, err := db.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		note, err := upsertReportMemory(ctx, tx, &Memory{WorkspaceID: "w1", Kind: MemoryOutcome, Scope: MemoryScopeWorkspace,
+			Source: MemoryFromReport, SourceRef: ref, Title: "failure: " + body, Body: body, RunID: "r1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return note
+	}
+	note := report("rep-1", "first")
+	// The owner change TransferRunWithHandoff makes.
+	if _, err := db.db.ExecContext(ctx, `UPDATE runs SET member_id = 'm-root' WHERE id = 'r1'`); err != nil {
+		t.Fatal(err)
+	}
+	report("rep-2", "second")
+	item, versions, err := db.GetKnowledge(ctx, "w1", note.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.OwnerID != "m-root" || len(versions) != 2 || versions[0].AuthorID != "m-ada" || versions[1].AuthorID != "m-root" {
+		t.Errorf("outcome after a handoff: owner %q, versions %+v; want owner m-root, v1 by m-ada, v2 by m-root", item.OwnerID, versions)
+	}
+}
+
+// A reader who reaches the replaced note but not its replacement does not
+// learn the replacement's id; one who reaches both does.
+func TestKnowledgeHidesReplacementOutOfReach(t *testing.T) {
+	db := seedKnowledgeV130(t, "")
+	ctx := context.Background()
+	old := mustAddNote(t, db, &Memory{WorkspaceID: "w1", RunID: "r1", AuthorID: "m-ada", Body: "Only w1 saw this."})
+	replacement := &Memory{WorkspaceID: "w1", Kind: MemoryGotcha, Source: MemoryFromAgent, RunID: "r2", AuthorID: "m-ada", Body: "w2 shaped this."}
+	if _, _, err := db.SupersedeMemory(ctx, old.ID, replacement, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		reach []domain.WorkspaceID
+		want  string
+	}{
+		{[]domain.WorkspaceID{"w1"}, ""},
+		{[]domain.WorkspaceID{"w1", "w2"}, replacement.ID},
+		{nil, replacement.ID},
+	} {
+		got, _, err := db.GetKnowledge(ctx, "w1", old.ID, c.reach)
+		if err != nil {
+			t.Fatalf("GetKnowledge(%v): %v", c.reach, err)
+		}
+		if got.SupersededBy != c.want {
+			t.Errorf("replaced note read by a member reaching %v names %q; want %q", c.reach, got.SupersededBy, c.want)
+		}
 	}
 }
