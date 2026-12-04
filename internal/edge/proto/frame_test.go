@@ -95,7 +95,6 @@ func TestVerifyFrameRefusals(t *testing.T) {
 		{"short nonce", key, noticeServer, noticeOrigin, nonce[1:], frameProtocol, frameSeq, env},
 		{"another protocol", key, noticeServer, noticeOrigin, nonce, frameProtocol + 1, frameSeq, env},
 		{"protocol 0", key, noticeServer, noticeOrigin, nonce, 0, frameSeq, env},
-		{"protocol past 32 bits", key, noticeServer, noticeOrigin, nonce, math.MaxUint32 + frameProtocol + 1, frameSeq, env},
 		{"expects another seq", key, noticeServer, noticeOrigin, nonce, frameProtocol, frameSeq + 1, env},
 		{"another seq in the envelope", key, noticeServer, noticeOrigin, nonce, frameProtocol, frameSeq, envelopeOf(frameSeq+1, b64(testFrame), sig)},
 		{"origin with a NUL byte", key, noticeServer, noticeOrigin + "\x00", nonce, frameProtocol, frameSeq, env},
@@ -109,6 +108,13 @@ func TestVerifyFrameRefusals(t *testing.T) {
 	} {
 		if got, err := VerifyFrame(tt.key, tt.server, tt.origin, tt.nonce, tt.protocol, tt.seq, tt.env); err == nil {
 			t.Errorf("%s: VerifyFrame accepts and returns %s", tt.name, got)
+		}
+	}
+	if strconv.IntSize == 64 {
+		wraps := uint64(math.MaxUint32)
+		wraps += frameProtocol + 1
+		if got, err := VerifyFrame(key, noticeServer, noticeOrigin, nonce, int(wraps), frameSeq, env); err == nil {
+			t.Errorf("protocol past 32 bits: VerifyFrame accepts and returns %s", got)
 		}
 	}
 	for name, sign := range map[string]func() ([]byte, error){
@@ -153,7 +159,7 @@ func TestSignedFrameOneSpelling(t *testing.T) {
 		"URL alphabet":             strings.Replace(strings.Replace(env, sig, urlSig, 1), frame, urlFrame, 1),
 		"newline in the frame":     strings.Replace(env, frame, frame[:8]+`\n`+frame[8:], 1),
 		"CR LF in the signature":   strings.Replace(env, sig, sig[:8]+`\r\n`+sig[8:], 1),
-		"escaped slash or plus":    strings.NewReplacer("/", `\/`, "+", `+`).Replace(env),
+		"escaped slash or plus":    strings.NewReplacer("/", `\/`, "+", `\u002b`).Replace(env),
 		"space after a colon":      strings.Replace(env, `"seq":`, `"seq": `, 1),
 		"trailing newline":         env + "\n",
 		"unknown field":            strings.Replace(env, `"seq":`, `"extra":1,"seq":`, 1),

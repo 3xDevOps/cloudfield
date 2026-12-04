@@ -58,7 +58,7 @@ func checkFrame(serverID, origin string, nonce []byte, protocol int, frame []byt
 		return errors.New("edgeproto: a frame is signed for a server id and the nonce it drew")
 	case strings.Contains(origin, "\x00"):
 		return errors.New("edgeproto: a frame's origin holds a NUL byte")
-	case protocol < 1 || protocol > math.MaxUint32:
+	case protocol < 1 || uint64(protocol) > math.MaxUint32:
 		return fmt.Errorf("edgeproto: a frame's protocol %d is out of range", protocol)
 	case len(frame) == 0:
 		return errors.New("edgeproto: the frame is empty")
