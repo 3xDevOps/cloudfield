@@ -749,39 +749,63 @@ func TestImportReplyCutAtTotalLimitIsTruncated(t *testing.T) {
 	}
 }
 
-// Over HTTP/2 a reader that keeps granting credit at about one TLS record
-// per idle limit keeps its reply: the stream deadline covers one piece.
-func TestImportReplyKeepsASlowReaderOverHTTP2(t *testing.T) {
-	size := 80 << 10
-	server := importTestUnstarted(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
-		return json.RawMessage(`"` + strings.Repeat("x", size-2) + `"`), nil
-	}}, 3*time.Second, time.Minute)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	framer := importTestH2Conn(t, server, 0)
-	importTestH2Request(t, server, framer, 1, "config.import", "{}")
-	done := make(chan struct{})
-	granted := make(chan struct{})
-	go func() {
-		defer close(granted)
-		// 16 KiB a second: a 16 KiB piece takes one, a 64 KiB piece four.
-		for tick := time.NewTicker(250 * time.Millisecond); ; {
-			select {
-			case <-done:
-				tick.Stop()
-				return
-			case <-tick.C:
-				if framer.WriteWindowUpdate(1, 4<<10) != nil {
-					return
-				}
-			}
+// pieceRecorder records an import reply's writes and the write deadlines
+// set through http.ResponseController, in order.
+type pieceRecorder struct {
+	header http.Header
+	events []pieceEvent
+}
+
+type pieceEvent struct {
+	deadline time.Time
+	write    []byte
+}
+
+func (p *pieceRecorder) Header() http.Header { return p.header }
+
+func (p *pieceRecorder) WriteHeader(int) {}
+
+func (p *pieceRecorder) Write(b []byte) (int, error) {
+	p.events = append(p.events, pieceEvent{write: bytes.Clone(b)})
+	return len(b), nil
+}
+
+func (p *pieceRecorder) SetWriteDeadline(deadline time.Time) error {
+	p.events = append(p.events, pieceEvent{deadline: deadline})
+	return nil
+}
+
+func (p *pieceRecorder) FlushError() error { return nil }
+
+// Over HTTP/2 an import reply goes out in pieces of at most one TLS record,
+// each after a fresh stream write deadline, so a reader granting about a
+// record per idle limit keeps its reply.
+func TestImportReplyPiecesOverHTTP2(t *testing.T) {
+	reply := []byte(`"` + strings.Repeat("x", 80<<10-2) + `"`)
+	g := &Gateway{configImportIdle: time.Minute, configImportDuration: time.Hour}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/config.import", nil)
+	r.ProtoMajor, r.ProtoMinor = 2, 0
+	w := &pieceRecorder{header: http.Header{}}
+	start := time.Now()
+	g.writeImportReply(w, r, http.StatusOK, reply)
+	if got := w.header.Get("Content-Length"); got != strconv.Itoa(len(reply)) {
+		t.Fatalf("Content-Length = %q, want %d", got, len(reply))
+	}
+	var sent []byte
+	for i, e := range w.events {
+		if e.write == nil {
+			continue
 		}
-	}()
-	n := importTestH2Read(t, framer, 1)
-	close(done)
-	<-granted
-	if n != size {
-		t.Fatalf("a reader granting 16 KiB a second got %d of %d bytes", n, size)
+		if len(e.write) > 16<<10 {
+			t.Fatalf("piece of %d bytes is larger than a TLS record", len(e.write))
+		}
+		if i == 0 || w.events[i-1].write != nil || w.events[i-1].deadline.Before(start) {
+			t.Fatalf("piece %d bytes into the reply was written without a fresh write deadline", len(sent))
+		}
+		sent = append(sent, e.write...)
+	}
+	if !bytes.Equal(sent, reply) {
+		t.Fatalf("pieces carry %d bytes that differ from the %d-byte reply", len(sent), len(reply))
 	}
 }
 
