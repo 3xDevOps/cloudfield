@@ -2139,7 +2139,11 @@ deletion recorded while the store waits for the database is seen too. The edge
 logs `relay: directory not stored; closing the control channel` with the server
 id and an error ending `relay: an account deletion owed to the server came after
 this push`, and closes the control connection. The server connects again, receives
-the deletion, and pushes its whole directory, which the edge stores.
+the deletion, and pushes its whole directory, which the edge stores. The edge
+stores no member entry from a server's directory for an account while that
+server has a deletion pending for the account. The edge forgets a pending
+deletion when the server reports it applied it, or, as the oldest of more than
+1000 pending for that server, when another is recorded.
 
 A directory that is wrong, rather than unstorable, shows in one of five ways:
 
