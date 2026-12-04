@@ -41,7 +41,7 @@ func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 	}
 
 	// The same mount rewrites nothing and still succeeds.
-	if err := h.engine.setCacheMount("run-x", want); err != nil {
+	if err = h.engine.setCacheMount("run-x", want); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,11 +49,11 @@ func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 	// mount it is given.
 	plain := sessionSpec("run-y")
 	plain.Mounts = []runtime.Mount{home}
-	if _, err := h.engine.create(t.Context(), plain.CreationKey, plain, options{}); err != nil {
+	if _, err = h.engine.create(t.Context(), plain.CreationKey, plain, options{}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	added := cacheRunMount("/data/cache/m3/runs")
-	if err := h.engine.setCacheMount("run-y", added); err != nil {
+	if err = h.engine.setCacheMount("run-y", added); err != nil {
 		t.Fatal(err)
 	}
 	rec, err = h.engine.load("run-y")
