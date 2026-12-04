@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -334,6 +335,11 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 // container, and only the standard image can differ for a given container
 // otherwise. Env values are hashed, never stored.
 func terminalFingerprint(spec runtime.Spec, standardImage string) string {
+	// A release publishes cloudfield-* and aether-* at one digest, and a
+	// server may pick either name at each start.
+	if twin := twinImage(standardImage); twin != "" && strings.HasPrefix(path.Base(imageRepo(standardImage)), "cloudfield-") {
+		standardImage = twin
+	}
 	spec.Image, spec.Name, spec.CreationKey, spec.Fingerprint = standardImage, "", "", ""
 	data, err := json.Marshal(spec)
 	if err != nil {

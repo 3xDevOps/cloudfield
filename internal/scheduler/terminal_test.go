@@ -653,6 +653,30 @@ func TestEnsureTerminalRecreatesWhenSettingsChange(t *testing.T) {
 	}
 }
 
+// A server that names the same release's image cloudfield-* on one start and
+// aether-* on the next keeps the member's container and its unsaved changes.
+func TestEnsureTerminalKeepsContainerAcrossTheImagesTwoNames(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0" })
+	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	for _, image := range []string{"ghcr.io/3xdevops/aether-standard:v1.4.0", "ghcr.io/3xdevops/cloudfield-standard:v1.4.0"} {
+		if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+			t.Fatalf("StopTerminal: %v", err)
+		}
+		e.sched.cfg.StandardImage = image
+		next, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+		if err != nil {
+			t.Fatalf("EnsureTerminal on %s: %v", image, err)
+		}
+		if next.ContainerID != first.ContainerID {
+			t.Fatalf("a server on %s replaced the kept container created from the other name of the same release", image)
+		}
+	}
+}
+
 func TestEnsureTerminalAfterSaveKeepsContainer(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "standard:latest" })

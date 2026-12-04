@@ -57,16 +57,21 @@ func TestUseReleaseImageNamesKeepsTheOldNamesWithoutAManifest(t *testing.T) {
 }
 
 func TestUseReleaseImageNamesLeavesADevelopmentBuildAlone(t *testing.T) {
-	defer restoreImageDefaults()()
-	version.Version = "dev"
-	DefaultStandardImage = standardImageRepo + ":latest"
-	host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
-	host.SetImages(map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "aether-browser": digestOf("b"), "aether-standard": digestOf("5")})
-	if err := UseReleaseImageNames(t.Context(), host.URL); err != nil {
-		t.Fatal(err)
-	}
-	if DefaultStandardImage != standardImageRepo+":latest" {
-		t.Fatalf("a development build changed its image to %s", DefaultStandardImage)
+	for _, build := range []string{"dev", "v1.4.0-2-gabc1234", "v1.4.0-dirty"} {
+		t.Run(build, func(t *testing.T) {
+			defer restoreImageDefaults()()
+			version.Version = build
+			before := standardImageRepo + ":" + releaseImageTag(build)
+			DefaultStandardImage = before
+			host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
+			host.SetImages(map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "aether-browser": digestOf("b"), "aether-standard": digestOf("5")})
+			if err := UseReleaseImageNames(t.Context(), host.URL); err != nil {
+				t.Fatal(err)
+			}
+			if DefaultStandardImage != before {
+				t.Fatalf("a development build changed its image to %s", DefaultStandardImage)
+			}
+		})
 	}
 }
 

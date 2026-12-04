@@ -17,7 +17,7 @@ import (
 // every release publishes.
 func UseReleaseImageNames(ctx context.Context, baseURL string) error {
 	tag := releaseImageTag(version.Version)
-	if tag == "latest" {
+	if tag == "latest" || tag != version.Version {
 		return nil
 	}
 	m, err := selfupdate.FetchManifestFrom(ctx, baseURL, tag)
