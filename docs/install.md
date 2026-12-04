@@ -44,7 +44,7 @@ flowchart LR
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
-| `aether-internal` | `cloudfield-internal` | Inside a session. Containers created before the rename have only `/usr/local/bin/aether-internal`, and micro VM sessions are told the old name. |
+| `aether-internal` | `cloudfield-internal` | Inside a session. Containers and micro VMs created before the rename have only `/usr/local/bin/aether-internal`, and are told the old name. |
 | `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
 
 The old names keep working, with no end date.
@@ -112,6 +112,26 @@ nested virtualization. It needs Linux 6.8 or newer: Cloud Hypervisor v55.0
 exits on a kernel whose KVM lacks `KVM_CAP_USER_MEMORY2`, which 6.8 added.
 `uname -r` prints the version. Ubuntu 24.04 ships 6.8; the 6.1 Debian 12
 ships is too old.
+
+Every start of a server with `session-runtime vm` writes two of the host's
+huge page settings and logs each one it changes, so the host backs a booting
+guest's memory with 2 MiB pages
+([vm-guest.md](vm-guest.md#memory-the-guest-returns)):
+
+```sh
+cat /sys/kernel/mm/transparent_hugepage/shmem_enabled               # never becomes advise
+cat /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none    # becomes 0
+```
+
+Under `advise` only shared memory that asks for huge pages gets them, as
+Cloud Hypervisor asks for a guest's. With `max_ptes_none` at 0 the kernel
+merges 4 KiB pages into a huge page only where all 512 are in use, for
+every process on the host, so it does not refill memory a guest returned.
+Any other value of `shmem_enabled` is left as it is. To keep guest memory on
+4 KiB pages write `deny` there before the server starts, after each boot of
+the host: the server then writes neither file. `deny` is the kernel's
+emergency setting and also turns huge pages off on every tmpfs mount of the
+host. Both settings last until the host reboots.
 
 On a cloud VM, a session that has just woken from sleep runs slower until
 it has used its memory again: the guest reads each page from its saved
@@ -786,7 +806,8 @@ after the key and value of `config set`.
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
 | `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A relaunched session's clock restarts at its next close. |
-| `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before Cloudfield saves it to disk ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
+| `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
+| `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 
@@ -968,8 +989,12 @@ systemctl --user daemon-reload && systemctl --user enable --now aether-daemon
 ```
 
 `daemon install` writes a user service (a systemd unit, a launchd agent
-`com.aether.daemon`, or the Scheduled Task `aether-daemon`) and prints the
-command that starts it; the second line is for Linux. `--server` and
+`com.aether.daemon`, or the Scheduled Task `aether-daemon`) that runs the
+binary by path, and prints the command that starts it; the second line is for
+Linux. The path is the `cloudfield` on your `PATH` when that file is this
+binary or a link to it, else the `aether` on your `PATH` when it is, else the
+path the binary started from; on Windows, where `cloudfield` is a
+`cloudfield.cmd` wrapper, `aether.exe`. `--server` and
 `--server-id` default to the linked server, with its key. Pass
 `--server-id <id> --edge-url <edge>` (through the edge) or `--server` only for a
 different server. `cloudfield daemon run` runs in the foreground.
@@ -1157,7 +1182,7 @@ The
 [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
 no longer write rows with the `op` `paused`; stored ones stay for their 90
 days. Timeline rows of past sleeps that only paused a VM now read
-`Fell asleep: saved to disk with every process`.
+`Asleep: saved to disk with every process`.
 
 `cloudfield server update --when idle` waits until no session is working, no terminal
 is attached and no SSH connection into a session is open; `--cancel` clears that
@@ -1466,6 +1491,13 @@ instead. `--allow-downgrade` never crosses a database schema: a release whose
 schema is below the database's fails with `this database is at schema <n> and
 <tag> only knows schema <m>; it could not open it`.
 
+A release from before the VM records moved out of each VM's directory
+([security](security.md#the-agent-container)) reads `vm.json`
+there, which this release keeps current. After updating forward again, a VM
+that existed before the downgrade keeps the record this release last wrote,
+so what the earlier release changed is lost: a VM it put to sleep starts
+from its disks, and a VM it booted is seen as it was before the downgrade.
+
 ### Update a client
 
 ```sh
@@ -1510,8 +1542,9 @@ pointer mark is in `update.json` beside `config.json`.
 ### What an update does not change
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
-  pin, the server removes `aether-browser` tags from earlier releases that no
-  container uses.
+  pin, a server with `session-runtime vm` removes from its own image store the
+  `aether-browser` tags of earlier releases that it no longer uses; tags in
+  Docker stay until you run `docker rmi <tag>`.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
   `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.

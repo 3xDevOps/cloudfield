@@ -110,7 +110,7 @@ func (s *Scheduler) superviseWait(entry *supervised) {
 		entry.finalizing = true
 	}
 	if live && alreadyFinalizing && entry.moving {
-		entry.waitYielded = true
+		entry.waitYielded, entry.exitYielded = true, true
 	}
 	s.mu.Unlock()
 	if !live || alreadyFinalizing {

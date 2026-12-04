@@ -768,6 +768,65 @@ func (coordConflictBus) Subscribe(context.Context, events.SubscribeOptions) (eve
 
 func (coordConflictBus) Close() error { return nil }
 
+// stalledEvidenceCapture runs until its context ends.
+type stalledEvidenceCapture struct{}
+
+func (stalledEvidenceCapture) Capture(ctx context.Context, _ evidence.Request) (protocol.EvidencePacket, error) {
+	<-ctx.Done()
+	return protocol.EvidencePacket{}, ctx.Err()
+}
+
+func TestCoordReportSaysACaptureRanOutOfTime(t *testing.T) {
+	budget := reportCaptureTimeout
+	reportCaptureTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { reportCaptureTimeout = budget })
+	h := newHarness(t, 1, func(c *Config) { c.Evidence = stalledEvidenceCapture{} })
+	_, err := h.svc.CoordReport(context.Background(), h.run(0), protocol.CoordReportParams{
+		Outcome: protocol.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "stalled-capture",
+	})
+	if err == nil || !strings.Contains(err.Message, "ran out of time (the limit is 50ms)") {
+		t.Fatalf("CoordReport with a stalled capture = %v, want an out-of-time refusal", err)
+	}
+}
+
+// expiringContext is a caller's context whose own deadline passes once
+// expire is closed.
+type expiringContext struct {
+	context.Context
+	expire chan struct{}
+}
+
+func (c *expiringContext) Done() <-chan struct{} { return c.expire }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.expire:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// expiringEvidenceCapture lets the caller's deadline pass while it runs.
+type expiringEvidenceCapture struct{ ctx *expiringContext }
+
+func (c expiringEvidenceCapture) Capture(ctx context.Context, _ evidence.Request) (protocol.EvidencePacket, error) {
+	close(c.ctx.expire)
+	<-ctx.Done()
+	return protocol.EvidencePacket{}, ctx.Err()
+}
+
+func TestCoordReportBlamesOnlyItsOwnTimeLimit(t *testing.T) {
+	ctx := &expiringContext{Context: context.Background(), expire: make(chan struct{})}
+	h := newHarness(t, 1, func(c *Config) { c.Evidence = expiringEvidenceCapture{ctx} })
+	_, err := h.svc.CoordReport(ctx, h.run(0), protocol.CoordReportParams{
+		Outcome: protocol.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "caller-deadline",
+	})
+	if err == nil || strings.Contains(err.Message, "ran out of time") {
+		t.Fatalf("CoordReport past the caller's own deadline = %v, want an error that does not blame the capture limit", err)
+	}
+}
+
 func TestCoordReportRejectsEmptyEvidencePacket(t *testing.T) {
 	capture := &coordReportEvidenceCapture{}
 	h := newHarness(t, 1, func(c *Config) { c.Evidence = capture })
