@@ -447,7 +447,15 @@ published `checksums.txt`, the signed manifest (`aether-release.json` and
 still uploading or has failed, it takes the one before and says why.
 `--version <tag>` installs exactly that tag, prereleases included, or stops.
 With OpenSSL 3 on `PATH` the script verifies the signature; without it (macOS
-ships LibreSSL) it warns and checks SHA-256 and size only. Any failure stops
+ships LibreSSL) it warns and checks SHA-256 and size only. Beta and stable
+releases are signed with the release key, nightlies with the nightly key
+([Verify a release by hand](#verify-a-release-by-hand) shows both). The script
+trusts the nightly key only for the `-nightly.N` tag you name with
+`--version` or `CLOUDFIELD_VERSION`, and only when the signed manifest's
+`channel` is `nightly`, so a nightly can be a first install only by naming its
+tag. The server it installs then follows the channel any new server chooses;
+to keep taking nightlies, switch it to `nightly` ([Release
+channel](#release-channel)). Any failure stops
 the install before an installed binary is replaced, so rerunning is safe.
 
 ## Windows install script
@@ -1558,7 +1566,8 @@ The manifest also signs image digests ([edge.md](edge.md#verifying-an-image)).
 #### Verify a release by hand
 
 You need OpenSSL 3 and `jq`. In a directory holding the downloaded asset and
-the same release's `aether-release.json` and `aether-release.json.sig`:
+the same release's `aether-release.json` and `aether-release.json.sig`, for a
+beta or stable release:
 
 ```sh
 cat > aether-release.pub <<'EOF'
@@ -1573,8 +1582,22 @@ jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
 sha256sum aether-linux-amd64
 ```
 
+For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
+into `aether-release.pub` instead, and check that the manifest signs
+`"channel": "nightly"`:
+
+```sh
+cat > aether-release.pub <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
+-----END PUBLIC KEY-----
+EOF
+jq -r .channel aether-release.json
+```
+
 `openssl` must print `Signature Verified Successfully`, and the two digests
-must match. On macOS use `shasum -a 256` in place of `sha256sum`.
+must match. On macOS use `shasum -a 256` in place of `sha256sum`. Both keys
+are the ones built into `internal/selfupdate/keys.go`.
 
 ## What lives in the data directory
 
