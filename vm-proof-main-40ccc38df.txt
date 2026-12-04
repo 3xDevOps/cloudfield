@@ -1,0 +1,128 @@
+== preflight
+commit-dir: /home/proof/main
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.TiQkKs/bin/ ./cmd/aether-server ./cmd/aether
+$ go build -o /var/lib/cloudfield-proof/run.TiQkKs/bin/acp-mock ./internal/acphost/acpmock/agent
+$ /var/lib/cloudfield-proof/run.TiQkKs/bin/cloudfield version
+aether dev (unknown)
+== guest kernel
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+== data directory on XFS with reflink
+$ truncate -s 64G /var/lib/cloudfield-proof/run.TiQkKs/data.xfs
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.TiQkKs/data.xfs
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.TiQkKs/data.xfs -> /dev/loop0
+$ mount -o discard /dev/loop0 /var/lib/cloudfield-proof/run.TiQkKs/mnt
+== session VM host files
+$ /var/lib/cloudfield-proof/run.TiQkKs/bin/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.TiQkKs/server-options --data-dir /var/lib/cloudfield-proof/run.TiQkKs/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.TiQkKs/mnt/cloudfield is on XFS with reflink ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+== server
+$ /var/lib/cloudfield-proof/run.TiQkKs/bin/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.TiQkKs/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.TiQkKs/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} \&
+server pid 40194, log /var/lib/cloudfield-proof/run.TiQkKs/server.log
+== member alice, workspace proof
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.TiQkKs/alice/home/.ssh/id_ed25519
+$ cloudfield link 127.0.0.1:22222 --name alice
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:GdsIylph+aJRXH2Mp29BnaAqLCiKG0pI+q3y9Sy0hTU) - added to /var/lib/cloudfield-proof/run.TiQkKs/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+$ cloudfield workspace add proof --base main
+workspace ws-fg7ja6fnjp proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.TiQkKs/repo
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-fg7ja6fnjp.git
+$ git -C /var/lib/cloudfield-proof/run.TiQkKs/repo push aether main
+To ssh://127.0.0.1:22222/ws-fg7ja6fnjp.git
+ * [new branch]      main -> main
+$ cloudfield status
+client      dev (unknown)
+config      /var/lib/cloudfield-proof/run.TiQkKs/alice/config/aether/config.json
+edge        not signed in
+link        127.0.0.1:22222
+server      dev
+member      admin (mem-j7hrw7sjcn), super_admin
+workspace   proof (ws-fg7ja6fnjp)
+repo        /var/lib/cloudfield-proof/run.TiQkKs/repo -> workspace proof (ws-fg7ja6fnjp)
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        cloudfield agent add <name>
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.TiQkKs/mnt/cloudfield/homes/mem-j7hrw7sjcn/.local/bin
+total 16912
+-rwxr-xr-x 1 1000 1000 17311815 Dec  4 10:15 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  4 10:15 codex
+== launch the Background session
+$ cloudfield session run\ sh\ /workspace/agent.sh\ \"ticks\ 20\" --agent codex --mode background
+session run-fh8325pa7v running
+session run-fh8325pa7v
+== probe: who an exec runs as, and PID 1 of the VM (diagnostic only)
+$ cloudfield ssh run-fh8325pa7v \<probe\>
+exec: uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu)
+exec NoNewPrivs:	1
+pid1 Name:	init
+pid1 Uid:	0	0	0	0
+bash: line 1: kill: (1) - Operation not permitted
+kill -0 1 exit=1
+== wait for the turn to end (up to 600 s)
+turn ended: 2026-12-04T10:16:28+00:00 ('agent done after 20 ticks' in cloudfield logs run-fh8325pa7v)
+== status for up to 120 s
++  0s status Working state running
++  5s status Working state running
++ 10s status Working state running
++ 15s status Working state running
++ 20s status Working state running
++ 25s status Working state running
++ 30s status Working state running
++ 35s status Working state running
++ 40s status Working state running
++ 45s status Working state running
++ 50s status Working state running
++ 55s status Working state running
++ 60s status Working state running
++ 65s status Working state running
++ 70s status Working state running
++ 75s status Working state running
++ 80s status Working state running
++ 85s status Working state running
++ 90s status Working state running
++ 95s status Working state running
++100s status Working state running
++105s status Working state running
++110s status Working state running
++115s status Working state running
++120s status Working state running
+$ cloudfield sessions run-fh8325pa7v
+run        run-fh8325pa7v
+status     Working
+workspace  proof (ws-fg7ja6fnjp)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-fh8325pa7v
+state      running
+agent      codex
+mode       background
+== server log: lines matching 'end the background run' or 'signal'
+2026/12/04 10:16:28 WARN scheduler: end the background run's container run=run-fh8325pa7v code=1 stderr="/bin/sh: 1: kill: Operation not permitted\n\n" error=<nil>
+RESULT: still 'running' after 120 s (exit 1)
+transcript: /var/lib/cloudfield-proof/run.TiQkKs/transcript.txt
+== teardown
+$ kill -TERM 40194
+$ systemctl stop aether-vm-run-fh8325pa7v.service
+$ umount /var/lib/cloudfield-proof/run.TiQkKs/mnt
+$ losetup -d /dev/loop0
+data directory removed; kept: /var/lib/cloudfield-proof/run.TiQkKs/transcript.txt /var/lib/cloudfield-proof/run.TiQkKs/server.log
+
+== server.log: WARN/ERROR lines and lines naming the background run
+2026/12/04 10:15:21 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+2026/12/04 10:16:05 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+2026/12/04 10:16:05 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+2026/12/04 10:16:28 WARN scheduler: end the background run's container run=run-fh8325pa7v code=1 stderr="/bin/sh: 1: kill: Operation not permitted\n\n" error=<nil>

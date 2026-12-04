@@ -1,0 +1,104 @@
+== preflight
+commit-dir: /home/proof/fix
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.SyXD4g/bin/ ./cmd/aether-server ./cmd/aether
+$ go build -o /var/lib/cloudfield-proof/run.SyXD4g/bin/acp-mock ./internal/acphost/acpmock/agent
+$ /var/lib/cloudfield-proof/run.SyXD4g/bin/cloudfield version
+aether dev (unknown)
+== guest kernel
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+== data directory on XFS with reflink
+$ truncate -s 64G /var/lib/cloudfield-proof/run.SyXD4g/data.xfs
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.SyXD4g/data.xfs
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.SyXD4g/data.xfs -> /dev/loop0
+$ mount -o discard /dev/loop0 /var/lib/cloudfield-proof/run.SyXD4g/mnt
+== session VM host files
+$ /var/lib/cloudfield-proof/run.SyXD4g/bin/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.SyXD4g/server-options --data-dir /var/lib/cloudfield-proof/run.SyXD4g/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.SyXD4g/mnt/cloudfield is on XFS with reflink ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+== server
+$ /var/lib/cloudfield-proof/run.SyXD4g/bin/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.SyXD4g/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.SyXD4g/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} \&
+server pid 43706, log /var/lib/cloudfield-proof/run.SyXD4g/server.log
+== member alice, workspace proof
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.SyXD4g/alice/home/.ssh/id_ed25519
+$ cloudfield link 127.0.0.1:22222 --name alice
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:jjNTmpbXr6LHqXsZne4u8vQToXKa4ScnUW/kZV5Ab0Q) - added to /var/lib/cloudfield-proof/run.SyXD4g/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+$ cloudfield workspace add proof --base main
+workspace ws-j4rxvk4fk3 proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.SyXD4g/repo
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-j4rxvk4fk3.git
+$ git -C /var/lib/cloudfield-proof/run.SyXD4g/repo push aether main
+To ssh://127.0.0.1:22222/ws-j4rxvk4fk3.git
+ * [new branch]      main -> main
+$ cloudfield status
+client      dev (unknown)
+config      /var/lib/cloudfield-proof/run.SyXD4g/alice/config/aether/config.json
+edge        not signed in
+link        127.0.0.1:22222
+server      dev
+member      admin (mem-tcpt0ry020), super_admin
+workspace   proof (ws-j4rxvk4fk3)
+repo        /var/lib/cloudfield-proof/run.SyXD4g/repo -> workspace proof (ws-j4rxvk4fk3)
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        cloudfield agent add <name>
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.SyXD4g/mnt/cloudfield/homes/mem-tcpt0ry020/.local/bin
+total 16912
+-rwxr-xr-x 1 1000 1000 17311815 Dec  4 10:18 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  4 10:18 codex
+== launch the Background session
+$ cloudfield session run\ sh\ /workspace/agent.sh\ \"ticks\ 20\" --agent codex --mode background
+session run-rvcme46v4f running
+session run-rvcme46v4f
+== probe: who an exec runs as, and PID 1 of the VM (diagnostic only)
+$ cloudfield ssh run-rvcme46v4f \<probe\>
+exec: uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu)
+exec NoNewPrivs:	1
+pid1 Name:	init
+pid1 Uid:	0	0	0	0
+kill -0 1 exit=1
+bash: line 1: kill: (1) - Operation not permitted
+== wait for the turn to end (up to 600 s)
+turn ended: 2026-12-04T10:20:06+00:00 ('agent done after 20 ticks' in cloudfield logs run-rvcme46v4f)
+== status for up to 120 s
++  0s status Working state running
++  5s status Completed state completed
+$ cloudfield sessions run-rvcme46v4f
+run        run-rvcme46v4f
+status     Completed
+reason     agent exited; results committed
+workspace  proof (ws-j4rxvk4fk3)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-rvcme46v4f
+state      completed
+agent      codex
+mode       background
+== server log: lines matching 'end the background run' or 'signal'
+(none)
+RESULT: the session reached state 'completed' (exit 0)
+transcript: /var/lib/cloudfield-proof/run.SyXD4g/transcript.txt
+== teardown
+$ kill -TERM 43706
+$ umount /var/lib/cloudfield-proof/run.SyXD4g/mnt
+$ losetup -d /dev/loop0
+data directory removed; kept: /var/lib/cloudfield-proof/run.SyXD4g/transcript.txt /var/lib/cloudfield-proof/run.SyXD4g/server.log
+
+== server.log: WARN/ERROR lines and lines naming the background run
+2026/12/04 10:18:52 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+2026/12/04 10:19:44 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+2026/12/04 10:19:44 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
