@@ -1136,7 +1136,8 @@ for a close made while that warning shows, never after a check that failed;
 the connector's close tools never send it, and the Assistant's calls are
 refused with it. When it equals the session's stored boot error at the
 close, the close gives the capture up without booting the VM and succeeds;
-the VM and its disk stay until the session is deleted
+the VM and its disk stay until a later try captures the work or the session
+is deleted
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 Any other value closes as a close without it, which fails while the boot
 fails.

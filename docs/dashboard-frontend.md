@@ -3027,8 +3027,8 @@ merged**; with any warning abandoning is `danger` and merging `secondary`,
 without one merging is the primary. A choice made while the session's own
 `cleanup_pending` warning shows its `boot_error` (`closeAcknowledges`), never
 after a check that failed, sends `run.close` with that text as `acknowledged`
-and says closing does not capture the VM's work, which stays until a delete
-tries once more; that lets a session whose VM cannot boot close
+and says closing does not capture the VM's work, which stays until a later
+try captures it or the session is deleted; that lets a session whose VM cannot boot close
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the

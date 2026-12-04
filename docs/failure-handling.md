@@ -2226,10 +2226,12 @@ the capture up without booting the VM, as the sixth failed try does above,
 and the close succeeds: `cloudfield close` prints `work in the VM was not
 captured: <error>`, and the timeline notes `Kept this session's sandbox: its
 VM did not boot to commit its work, and the session was closed without it.
-... Boot error: <error>`. The VM and its disk stay as a kept VM does, past
-the session's deadline and disk reclaim, until **Delete run**, which tries
-the capture once more. Either outcome gives the capture up; the outcome only
-labels the session. Only a stored boot failure closes this way: a commit or
+... Boot error: <error>`. The VM and its disk stay as a kept VM does: no
+periodic try boots it, and disk reclaim leaves it. **Free sandbox…**, or a
+server restart after the session's retention ended, tries the capture once
+more and removes the VM only when that try works; **Delete run** makes that
+try too and removes the VM whether it works or fails. Either outcome gives
+the capture up; the outcome only labels the session. Only a stored boot failure closes this way: a commit or
 publish that failed in the booted VM stores no boot error, the warning
 carries none, and the close fails as before.
 
