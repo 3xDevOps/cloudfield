@@ -44,7 +44,14 @@ func TestKVMCheckHomeBinds(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			// Private, as the guest's root is (enterRoot): under shared
+			// propagation a bind over a mount point is copied to its peers and
+			// what the target shows depends on the host's mount tree.
 			dir := t.TempDir()
+			mount(t, "tmpfs", dir, "tmpfs", 0)
+			if err := unix.Mount("", dir, "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
+				t.Fatal(err)
+			}
 			root, home := filepath.Join(dir, "root"), filepath.Join(dir, "home")
 			writeFile(t, filepath.Join(root, "0", ".claude/.credentials.json"), "home's own")
 			writeFile(t, filepath.Join(root, "0", "other"), "other")
