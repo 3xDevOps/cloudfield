@@ -483,8 +483,11 @@ Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
 and in this order, until it is at most 80% full:
 
-- What nobody loses: unused standard and browser images, caches over their
-  budget or unused for long, and leftover scratch directories.
+- What nobody loses: unused standard images this server recorded in
+  Docker, unused standard and browser images in a VM runtime's own image
+  store, caches over their budget or unused for long, and leftover
+  scratch directories. Browser images in Docker stay until
+  `docker rmi <tag>`.
 - The prepared checkout disks kept for the next launch
   ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
 - Containers and VM disks of closed sessions, the soonest to expire first. A
