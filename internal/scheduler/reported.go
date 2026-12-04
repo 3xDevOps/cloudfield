@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,37 +42,28 @@ var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, 
 
 // withoutCleanupNote strips the notes checkout cleanup or a refused publish
 // appended, returning them, so the retention reasons below still match
-// exactly.
+// exactly. Only notes in the server's exact words count: a failure reason
+// that merely contains one stays the reason, redacted and capped as one.
 func withoutCleanupNote(reason string) (string, string) {
-	at := -1
-	for _, note := range append(slices.Clip(cleanupNotes), gitengine.PublishRefusedNotePrefix) {
-		i := 0
-		if !strings.HasPrefix(reason, note) {
-			if i = strings.Index(reason, "; "+note); i < 0 {
-				continue
-			}
-			i += len("; ")
+	base, notes := withoutPublishRefusedNote(reason), publishRefusedNote(reason)
+	for _, note := range cleanupNotes {
+		if base == note {
+			return "", withCleanupNote(note, notes)
 		}
-		if at < 0 || i < at {
-			at = i
+		if rest, ok := strings.CutSuffix(base, "; "+note); ok {
+			return rest, withCleanupNote(note, notes)
 		}
 	}
-	switch {
-	case at < 0:
-		return reason, ""
-	case at == 0:
-		return "", reason
-	}
-	return reason[:at-len("; ")], reason[at:]
+	return base, notes
 }
 
 // publishRefusedNote is the note a publish the workspace's bound refused
 // added to reason, always its last, or "".
 func publishRefusedNote(reason string) string {
-	if strings.HasPrefix(reason, gitengine.PublishRefusedNotePrefix) {
+	if gitengine.IsPublishRefusedNote(reason) {
 		return reason
 	}
-	if i := strings.LastIndex(reason, "; "+gitengine.PublishRefusedNotePrefix); i >= 0 {
+	if i := strings.LastIndex(reason, "; "+gitengine.PublishRefusedNotePrefix); i >= 0 && gitengine.IsPublishRefusedNote(reason[i+len("; "):]) {
 		return reason[i+len("; "):]
 	}
 	return ""

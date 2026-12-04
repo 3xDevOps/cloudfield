@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,6 +172,19 @@ func PublishRefusedNote(err error) (string, bool) {
 	}
 	return fmt.Sprintf("%s%s: its new commits are %s, over %s, this workspace's bound. The commits are kept with the session's checkout and are published at the next cleanup retry after the bound is raised. To raise it, an operator runs on the server: %s",
 		PublishRefusedNotePrefix, p.branch, describeSize(p.pack.size, p.pack.whole), describeBound(p.bound), raiseBoundCommand(p.repo)), true
+}
+
+// publishRefusedNoteWords matches PublishRefusedNote's words exactly, with
+// the branch and repository path free of spaces and semicolons.
+var publishRefusedNoteWords = regexp.MustCompile(`^` + regexp.QuoteMeta(PublishRefusedNotePrefix) +
+	`[^\s;]{1,255}: its new commits are (at least )?[0-9]{1,19} bytes, over [0-9]{1,19} bytes( \([0-9]{1,10} [GM]iB\))?, this workspace's bound\. ` +
+	regexp.QuoteMeta("The commits are kept with the session's checkout and are published at the next cleanup retry after the bound is raised. To raise it, an operator runs on the server: git -C ") +
+	`/[^\s;]{1,1000} config ` + regexp.QuoteMeta(boundKey+" <bytes>") + `$`)
+
+// IsPublishRefusedNote reports whether note is in PublishRefusedNote's words,
+// so a reason that only ends like one is not taken for it.
+func IsPublishRefusedNote(note string) bool {
+	return publishRefusedNoteWords.MatchString(note)
 }
 
 // packRefusal is the head a publish was refused for, at bound, and whether

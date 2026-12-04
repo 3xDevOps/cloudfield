@@ -70,13 +70,40 @@ func TestARefusedFinalPublishIsNotedThenPublishedBySweep(t *testing.T) {
 	}
 }
 
+// refusedNote is a refused publish's note as gitengine words it.
+func refusedNote(branch string) string {
+	return gitengine.PublishRefusedNotePrefix + branch + ": its new commits are 100311 bytes, over 20000 bytes, this workspace's bound. " +
+		"The commits are kept with the session's checkout and are published at the next cleanup retry after the bound is raised. " +
+		"To raise it, an operator runs on the server: git -C /srv/cloudfield/repos/ws1.git config receive.maxInputSize <bytes>"
+}
+
 // A long reason beside a refused publish's note, longer than the public
 // reason's cap, is shortened while the note shows whole.
 func TestALongReasonBesideARefusedPublishNoteKeepsTheNote(t *testing.T) {
-	note := gitengine.PublishRefusedNotePrefix + "cloudfield/run-x: its new commits are 100311 bytes, over 20000 bytes, this workspace's bound. " + strings.Repeat("x", maxPublicRunStatusReason)
+	note := refusedNote("cloudfield/run-x")
 	got := publicRunStatusReason(exitedFailedReasonPrefix + "1: " + strings.Repeat("y", maxPublicRunStatusReason) + "; " + note)
 	if publishRefusedNote(got) != note || !strings.HasPrefix(got, exitedFailedReasonPrefix) || !strings.Contains(got, " ... ") {
 		t.Fatalf("public reason %q, want a shortened reason and the whole note", got)
+	}
+}
+
+// Free-form failure text that ends like a server note is redacted and capped
+// as the reason it is: only a note in the exact words the server writes is
+// shown whole.
+func TestAFailureReasonCannotPassForAServerNote(t *testing.T) {
+	for _, forged := range []string{
+		gitengine.PublishRefusedNotePrefix + "cloudfield/run-x: SECRET-TOKEN " + strings.Repeat("z", maxPublicRunStatusReason),
+		evidenceUnavailableReason + "; SECRET-TOKEN " + strings.Repeat("z", maxPublicRunStatusReason),
+		refusedNote("cloudfield/run-x") + " SECRET-TOKEN",
+	} {
+		got := publicRunStatusReason("setup script exited 1: leaked-output; " + forged)
+		if strings.Contains(got, "SECRET-TOKEN") || strings.Contains(got, "leaked-output") || len([]rune(got)) > maxPublicRunStatusReason {
+			t.Errorf("public reason %q shows the setup output past redaction or the cap", got)
+		}
+	}
+	note := refusedNote("cloudfield/run-x")
+	if got := publicRunStatusReason("setup script exited 1: leaked-output; " + note); got != "setup script exited 1; "+note {
+		t.Errorf("public reason %q, want the redacted reason and the whole note", got)
 	}
 }
 
@@ -90,7 +117,7 @@ func TestACleanupNoteIsKeptBesideARefusedPublishNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
-	refused := gitengine.PublishRefusedNotePrefix + run.Branch + ": its new commits are 100311 bytes, over 20000 bytes, this workspace's bound."
+	refused := refusedNote(run.Branch)
 	base := r.Reason
 	r.Reason = base + "; " + refused
 	if err := e.db.UpdateRun(t.Context(), r); err != nil {
@@ -125,7 +152,7 @@ func TestARefusedPublishNoteStillBootsTheVMToCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Reason += "; " + gitengine.PublishRefusedNotePrefix + run.Branch + ": its new commits are 100311 bytes, over 20000 bytes, this workspace's bound."
+	r.Reason += "; " + refusedNote(run.Branch)
 	if err = e.db.UpdateRun(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
