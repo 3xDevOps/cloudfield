@@ -526,8 +526,10 @@ What changes:
   started on them), if another session's went back after this one started,
   if the stop had to kill the VM, or if the start or a server restart came
   before the write finished. Nor did they if writing them could leave
-  the data filesystem with less free than its reserve (`--min-free-disk`)
-  plus 4 GiB, the level below which the server starts deleting stopped
+  the data filesystem, after every write the server has under way, with less
+  free than its growth line plus 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)),
+  the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
   server log gives the sizes. Nor did they while the server was writing
   another session's, of any member: nothing waits for that write, so

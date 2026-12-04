@@ -1,9 +1,10 @@
 name: Nightly
 
-# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N, at
-# most every 4 hours or at once by an admin's "build now", signs it with the
-# nightly key in the nightly environment, moves nightly.json and
-# aether-edge:nightly, and once a day prunes nightlies older than 14 days.
+# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N,
+# 50 minutes or more after the last one was published, or at once
+# by an admin's "build now", signs it with the nightly key in the nightly
+# environment, moves nightly.json and
+# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
 # Nothing runs until an admin sets the repository variable NIGHTLY_ENABLED
 # to true; pruning also needs NIGHTLY_PRUNE_ENABLED. CONTRIBUTING.md,
 # Releases, says what must exist first.
@@ -11,9 +12,20 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && 'Nightly, build now' |
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    # Off the start of the hour, when GitHub delays and drops the most
+    # scheduled runs.
+    - cron: '13,43 * * * *'
     # The daily prune.
     - cron: '7 4 * * *'
+  # A push CI on main that passed starts a plan at once, since GitHub fires
+  # the schedule only a few times a day; the plan's wait still keeps two
+  # nightlies at least about an hour apart. workflow_run always runs this
+  # file as it is on main, and the policy job skips any run but a push to
+  # this repository's main.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -23,14 +35,26 @@ defaults:
     shell: bash
 
 # One run at a time, never cancelled: a cancelled signer can leave a tag
-# without its release, which the next run then resumes.
+# without its release, which the next run then resumes. A workflow_run
+# start that policy skips takes its own group: a run joins its group before
+# any job's if, and GitHub's newest pending run cancels the one before, so
+# in nightly it would replace a waiting build now and then do nothing.
 concurrency:
-  group: nightly
+  group: >-
+    ${{ (github.event_name != 'workflow_run' ||
+    (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository)) &&
+    'nightly' || format('nightly-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   policy:
-    if: vars.NIGHTLY_ENABLED == 'true'
+    if: >-
+      vars.NIGHTLY_ENABLED == 'true' && (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -44,6 +68,19 @@ jobs:
         run: |
           if [ "$NIGHTLY_ENABLED" != true ]; then
             echo "::error::NIGHTLY_ENABLED is '$NIGHTLY_ENABLED', not true; set it with gh variable set NIGHTLY_ENABLED --body true, and check gh variable list --org for one of that name"
+            exit 1
+          fi
+      # The job's if compares without case; this compares exactly.
+      - name: Require a passed push CI on this repository's main
+        if: github.event_name == 'workflow_run'
+        env:
+          EVENT: ${{ github.event.workflow_run.event }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          if [ "$EVENT" != push ] || [ "$CONCLUSION" != success ] || [ "$HEAD_BRANCH" != main ] || [ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::a nightly starts only after a passed push CI on $GITHUB_REPOSITORY's main, not a $CONCLUSION $EVENT run of $HEAD_REPOSITORY's $HEAD_BRANCH"
             exit 1
           fi
       - name: Require main
@@ -217,7 +254,7 @@ jobs:
           cache: false
       - name: Build main's nightly-plan
         run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
-      - name: Prune nightlies older than 14 days
+      - name: Prune nightlies older than 3 days
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_PLAN: ${{ runner.temp }}/nightly-plan

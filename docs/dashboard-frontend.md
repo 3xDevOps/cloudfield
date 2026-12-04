@@ -2261,9 +2261,14 @@ outline covers Starting (queued and provisioning); then each span takes the
 state `run.status` history gives it. History knows only the server's
 needs-attention, so a past span reads **Needed attention**; the span since
 the last change shows the viewer's own state (`presentRun`), which alone
-knows Needs you, Paused and Finished: review. Once a session ends, its working
-spans take its outcome's colour, so only live work reads Working. Time
-before the history read is a dotted outline that says "History not loaded";
+knows Needs you, Paused and Finished: review. A request opened in a running
+turn changes no status, so a Needs you dated by its request (a permission,
+a question, a queued message) starts when the request opened, the time the
+card and sidebar show, and runs to now as one segment. Before it, the last
+history point holds until the request; only a session with no history point
+takes the server's state, or Running when that state is the request itself.
+Once a session ends, its working spans take its outcome's colour, so only
+live work reads Working. Time before the history read is a dotted outline that says "History not loaded";
 if the read fails, bars fall back to the current state and a **Session history**
 callout shows the server's error with **Retry**. A working bar has a 2px end
 cap and its activity text shimmers; a Needs you bar ends in a **Needs you**
@@ -3877,7 +3882,8 @@ not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window.
+those three link shapes out of its window, with the host ending `.aether` or
+`.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
 to Standard…**, shown only for a live session of an agent `agent.list` reports
@@ -5273,7 +5279,11 @@ and the Environment keep native xterm scrollback.
   An interactive attach remains open as a read-only mirror, with no replay or
   reconnect. Input carries the current `control_generation`; stale input is
   fenced. Take and release do not reconnect or replay, and the UI changes its
-  writable state only from acknowledged metadata.
+  writable state only from acknowledged metadata. Closing or reloading the
+  tab sends that release on `pagehide` for a lease the tab holds
+  (`routes/terminal/session.ts`), so a reload's write attach takes it
+  straight back. A tab that never gets `pagehide`, such as one that crashed
+  or a phone discarded, leaves the lease to its reconnect window.
 - **A missing session is not a dead terminal.** `-32004` means the session has
   no PTY, and `internal/sshd/attach.go` refuses rather than waits
   for one, so the client is what has to tell a container that is still
@@ -8309,9 +8319,15 @@ Categories:
     memory stall could not be read, and why: what could not be
     measured, memory or a disk under its launch line (what the server keeps
     free plus the least a launch needs), or the server's memory stall at
-    its limit.
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
   - **Memory** and each **Disk** show free against total as a meter marked
-    at the launch line. **Memory stall** shows the server's figure over 60
+    at the launch line. A disk's line counts what is booked by the server's writes
+    under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -9121,8 +9137,11 @@ that runs a newer release than a client refuses that client
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
-      and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). Who
+      and names only the sessions still starting. After the server took
+      an attempt back, for a session that was starting or for room that
+      writes under way have booked, a scheduled row under either rule
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the

@@ -440,7 +440,12 @@ function Wait-Retired([string]$App, [int]$TimeoutSec) {
     $retired = Join-Path (Split-Path -Parent $App) ('.aether-retired-' + (Split-Path -Leaf $App))
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     while ($true) {
-        $left = @($App, $retired, $legacyShortcut | Where-Object { Test-Path -LiteralPath $_ })
+        # Test-Path throws access denied on a file whose delete is still
+        # pending; that file is still there.
+        $left = @(foreach ($path in $App, $retired, $legacyShortcut) {
+            try { if (Test-Path -LiteralPath $path) { $path } }
+            catch { "$path ($($_.Exception.Message))" }
+        })
         if ($left.Count -eq 0) { return $true }
         if ([DateTime]::UtcNow -gt $deadline) { break }
         Start-Sleep -Milliseconds 500

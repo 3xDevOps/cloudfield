@@ -297,32 +297,32 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
 	}
-	if rule == protocol.AutoUpdateAvailable {
-		switch {
-		case w.Starting > 0:
-			return "waiting: " + plural(w.Starting, "session") + " still starting"
-		case w.RetryAt != "":
-			return "waiting: a session was starting when the release had downloaded; the next attempt is at " + shortTime(w.RetryAt)
-		}
-		return "waiting: the server could not tell whether a session is starting"
-	}
-	parts := make([]string, 0, 4)
+	available := rule == protocol.AutoUpdateAvailable
+	parts := make([]string, 0, 5)
 	if w.Starting > 0 {
 		parts = append(parts, plural(w.Starting, "session")+" still starting")
 	}
-	// A session that is starting is one of the runs too.
-	if working := w.Runs - w.Starting; working > 0 {
-		parts = append(parts, plural(working, "session")+" still working")
+	if !available {
+		// A session that is starting is one of the runs too.
+		if working := w.Runs - w.Starting; working > 0 {
+			parts = append(parts, plural(working, "session")+" still working")
+		}
+		if w.Shells > 0 {
+			parts = append(parts, plural(w.Shells, "attached terminal")+" open")
+		}
+		if w.Paused > 0 {
+			// Named because a paused run shows as running in `aether sessions`;
+			// leaving it out would make the count look wrong.
+			parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+		}
 	}
-	if w.Shells > 0 {
-		parts = append(parts, plural(w.Shells, "attached terminal")+" open")
-	}
-	if w.Paused > 0 {
-		// Named because a paused run shows as running in `aether sessions`;
-		// leaving it out would make the count look wrong.
-		parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+	if w.RetryAt != "" {
+		parts = append(parts, "the server took the last attempt back and tries again no earlier than "+shortTime(w.RetryAt))
 	}
 	if len(parts) == 0 {
+		if available {
+			return "waiting: the server could not tell whether a session is starting"
+		}
 		// The server reported busy without naming anything this client
 		// understands, which means it is running a newer protocol.
 		return "waiting: the server did not say what for"

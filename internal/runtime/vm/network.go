@@ -261,7 +261,7 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 		return fmt.Errorf("vm runtime: %w", err)
 	}
 	path := filepath.Join(e.root, firewallFile)
-	if err = writeFileAtomic(path, []byte(rules.String())); err != nil {
+	if err = writeFileAtomic(e.root, path, []byte(rules.String())); err != nil {
 		return err
 	}
 	if err = e.run(ctx, "nft", "-f", path); err != nil {
@@ -321,7 +321,7 @@ func (e *engine) blockNewConnections(ctx context.Context, block bool) error {
 		return fmt.Errorf("vm runtime: %w", err)
 	}
 	path := filepath.Join(e.root, linkFile)
-	if err := writeFileAtomic(path, []byte(rules)); err != nil {
+	if err := writeFileAtomic(e.root, path, []byte(rules)); err != nil {
 		return err
 	}
 	return e.run(ctx, "nft", "-f", path)

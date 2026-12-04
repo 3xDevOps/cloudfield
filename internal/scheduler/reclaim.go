@@ -9,7 +9,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -25,7 +24,7 @@ const (
 	reclaimSweepEvery = 5 * time.Minute
 )
 
-// reclaimRun is what the ladder below the floor reads of one session: its
+// reclaimRun is what the ladder below the reclaim line reads of one session: its
 // sandbox, and whether a pass may free that sandbox, its saved memory or
 // its checkout.
 type reclaimRun struct {
@@ -54,14 +53,14 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 }
 
 // reclaimDiskLocked starts once a measured filesystem is reclaimStartUsed
-// full or below its floor plus disk.ReclaimHeadroom. Its tight sweep frees
-// what nobody loses, unused images, caches past their budget or age and
-// scratch, then the checkout disks kept for the next launch, then closed
-// sessions' sandboxes, until every filesystem is down to reclaimTargetUsed.
-// Below the floor's headroom it then frees what open sessions and members
-// would lose, and every cache, until that headroom is back. It stops as soon
-// as it is. The tight sweep only removes: it saves, boots and captures
-// nothing, so freeing space there needs none. The caller holds reclaimMu.
+// full or below its reclaim line (disk.Lines). Its tight sweep frees what
+// nobody loses, unused images, caches past their budget or age and scratch,
+// then the checkout disks kept for the next launch, then closed sessions'
+// sandboxes, until every filesystem is down to reclaimTargetUsed. Below the
+// reclaim line it then frees what open sessions and members would lose, and
+// every cache, and stops as soon as the filesystem is back at that line. The
+// tight sweep only removes: it saves, boots and captures nothing, so freeing
+// space there needs none. The caller holds reclaimMu.
 //
 // A pass that reached the end of that ladder with the filesystem still short
 // is spent: a request that reads what it read returns at once, so refused
@@ -85,7 +84,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	if !level.low {
 		because = fmt.Sprintf("the server's disk was over %d%% full", reclaimStartUsed)
 	}
-	// Short of the floor, spares go before anything a member's session
+	// Short of the reclaim line, spares go before anything a member's session
 	// holds, a closed session's sandbox included.
 	if level.low && s.dropSpares(ctx, true, nil) && recovered("spare sessions", 100) {
 		return
@@ -123,7 +122,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		maps.Equal(spent.runs, pass.runs) && maps.Equal(spent.terminals, pass.terminals) {
 		return
 	}
-	// A used share of 100 leaves only the floor plus disk.ReclaimHeadroom.
+	// A used share of 100 leaves only the reclaim line.
 	floor := func(step string) bool { return recovered(step, 100) }
 	// The tight sweep of this pass has just taken them otherwise.
 	if !swept {
@@ -146,6 +145,19 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		pass.at = s.cfg.Now()
 		s.reclaimSpent = pass
 	}
+}
+
+// reclaimState is what a disk refusal says disk reclaim is doing about it.
+func (s *Scheduler) reclaimState() string {
+	if !s.reclaimMu.TryLock() {
+		return "disk cleanup is running now"
+	}
+	defer s.reclaimMu.Unlock()
+	if at := s.reclaimSpent.at; !at.IsZero() && s.cfg.Now().Sub(at) < reclaimSweepEvery {
+		return fmt.Sprintf("disk cleanup found nothing more to free at %s, and runs again when a session closes, sleeps, wakes or is deleted, or %s after that",
+			at.UTC().Format(time.RFC3339), reclaimSweepEvery)
+	}
+	return fmt.Sprintf("disk cleanup runs again within %s", s.cfg.PollInterval)
 }
 
 // reclaimClosed frees the checkout disks kept for the next launch, which
@@ -261,8 +273,8 @@ func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func
 }
 
 // diskLevel is one measurement of the filesystems against a used share.
-// short reports one more than that share full or below its floor plus
-// disk.ReclaimHeadroom, low one below that floor's headroom. free is the
+// short reports one more than that share full or below its reclaim line
+// (disk.Lines), low one below that line. free is the
 // lowest free bytes among the short ones, or among all when none is. vms
 // and containers report a short one that holds such a sandbox's disks.
 type diskLevel struct {
@@ -276,7 +288,7 @@ type diskLevel struct {
 func (s *Scheduler) reclaimLevel(ctx context.Context, used uint64) (level diskLevel, ok bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
 	defer cancel()
-	filesystems, _, err := s.measureCapacity(probeCtx)
+	filesystems, err := s.measureCapacity(probeCtx)
 	if err != nil {
 		slog.Warn("scheduler: disk reclaim: measure filesystems", "error", err)
 		return diskLevel{}, false
@@ -288,7 +300,7 @@ func (s *Scheduler) reclaimLevel(ctx context.Context, used uint64) (level diskLe
 		target := fs.TotalBytes / 100 * (100 - used)
 		// A floor the filesystem cannot hold is never met, so evicting
 		// toward it would only destroy reopenable runs and unsaved state.
-		if floor := disk.Reserve(fs.TotalBytes, s.cfg.MinFreeBytes) + disk.ReclaimHeadroom; floor < fs.TotalBytes {
+		if floor := s.cfg.Ledger.Lines(fs.Name, fs.TotalBytes).Reclaim; floor < fs.TotalBytes {
 			target = max(target, floor)
 			level.low = level.low || fs.FreeBytes < floor
 		}
