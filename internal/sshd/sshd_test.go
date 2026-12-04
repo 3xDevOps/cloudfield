@@ -962,6 +962,8 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 
 func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
 
+func (f *fakeRuns) SpareAhead(domain.MemberID, domain.WorkspaceID) {}
+
 func (f *fakeRuns) DropSpares(_ context.Context, member domain.MemberID, wait bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

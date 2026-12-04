@@ -27,6 +27,17 @@ type Runs interface {
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
+	// ReserveSpare returns the session ID of the spare session that waits
+	// for a subsession of parent, for the subsession to be reserved
+	// under, or "". DropReservedSpare removes one no subsession starts as.
+	ReserveSpare(member domain.MemberID, parent domain.RunID, harness string, account domain.MemberID) domain.RunID
+	DropReservedSpare(member domain.MemberID, run domain.RunID)
+	// SpareMissed reports whether a launch failed only because the spare
+	// session the subsession was reserved under differs from it and is
+	// being removed. AwaitSpare returns once it is gone, or after a
+	// minute, and the launch is tried again.
+	SpareMissed(err error) bool
+	AwaitSpare(ctx context.Context, run domain.RunID)
 	// ChildLogin is the login a subsession of owner starts from on its
 	// parent's account.
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
