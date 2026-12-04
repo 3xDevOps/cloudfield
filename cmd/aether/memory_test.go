@@ -86,6 +86,17 @@ func TestMemoryAddSendsEveryFlag(t *testing.T) {
 	}
 }
 
+func TestMemoryAddPrintsWarnings(t *testing.T) {
+	c, _ := memoryControl(t, protocol.MethodMemoryAdd, protocol.MemoryAddResult{Item: protocol.MemoryItem{ID: "note-new0000001"},
+		Warnings: []string{"Activity does not show that note-new0000001 was added: bus down"}})
+	got := runMemoryCall(t, c, "add", "--kind", "gotcha", "CI needs Docker.")
+	want := "added note-new0000001; searchable now, in briefs once pinned: cloudfield memory pin note-new0000001\n" +
+		"warning: Activity does not show that note-new0000001 was added: bus down\n"
+	if got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
 func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

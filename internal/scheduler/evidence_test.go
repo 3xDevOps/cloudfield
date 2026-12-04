@@ -198,9 +198,10 @@ func (h *recordingSlogHandler) hasMessage(want string) bool {
 }
 
 func TestFinalizeKeepsOwnerAfterCleanupPersistenceFailure(t *testing.T) {
-	e := newTestEnv(t, nil)
 	destroyErr := errors.New("test: destroy unavailable")
-	e.sched.cfg.Runtime = &destroyFailureRuntime{Runtime: e.rt, destroyErr: destroyErr}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = &destroyFailureRuntime{Runtime: cfg.Runtime, destroyErr: destroyErr}
+	})
 	run, container := e.launchFake(t, "retained sidecar diagnostics")
 	// Development cleanup creates its state subdirectories. Block the actual
 	// sidecar destination so those writes cannot repair the injected failure.

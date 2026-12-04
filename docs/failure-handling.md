@@ -30,7 +30,7 @@ shown beside the status says why it is there.
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
 | An agent update fails, or the vendor is unreachable | Timeline note `could not update <agent> from <version>: the updater exited <code>: <output>`. | Launches whatever is installed without waiting for the update. Tries again from that home after 15 minutes. | Usually nothing. `sudo cloudfield-server config set agent-update false` turns updates off. |
 | An agent update an older Cloudfield interrupted left the agent's npm package missing | The launch that starts the repair may not find the agent. | Restores the copy in `~/.local/lib/.<agent>-update.*/previous` in the background, before contacting npm. | Launch again. The next launch finds the agent. |
-| An SSH connection drops during an attach | The CLI or dashboard disconnects. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
+| An SSH connection drops during an attach | The dashboard's terminal reconnects. `cloudfield attach` and `cloudfield terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cloudfield forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cloudfield forward <run-id|terminal> <port>` again. |
 | An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume, close, kill, release, mode switch or **Relaunch** of that session waits for it. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps, including the one a close or kill of a sleeping VM runs first, waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. A waiting **Relaunch** holds up every launch until its caller gives up. These waits for a stuck session have no limit: deleting the workspace of a closed one, which holds up every launch; the disk reclaim of a closed one's container ([Recover from disk pressure](#recover-from-disk-pressure)), which holds up each launch, wake, **Relaunch** and environment terminal start that needs disk freed, and every launch behind such a **Relaunch** or terminal start; the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting; and the periodic check (`--poll-interval`) that finds a closed one's retention over, which stops the stall, retention and disk checks of every session. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a **Relaunch**, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
@@ -1438,7 +1438,7 @@ sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake) steps'
 
 ```
 INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... helper_boot_ms=... agent_ms=...
-INFO scheduler: wake steps run=<run id> total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=...
+INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=... vm_resume_ms=... attach_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=... terminals_ms=... terminals=...
 ```
 
 Steps are in the order they ended, and each covers everything since the step
@@ -1476,6 +1476,17 @@ launch retried on an older image, is on the line twice.
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
+A wake that fails logs what its line would hold, and `error=`, on its
+failure line instead: at INFO for the first failure, and at DEBUG for each
+after it until a wake succeeds, as an owed wake is tried again every 30
+seconds. `attempt` counts the wakes this server process tried since the
+session fell asleep, failed ones included.
+
+```
+INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=<run id> attempt=1 ... error=... total_ms=... wait_for_save_ms=... admission_ms=...
+DEBUG scheduler: wake a sleeping session run=<run id> attempt=2 ... error=... total_ms=... wait_for_save_ms=... admission_ms=...
+```
+
 An Enhanced session's launch returns before its agent has started. The start
 logs its own line when it ends, also when it failed, in which case
 `scheduler: enhanced session failed` with the error comes before it.
@@ -1489,8 +1500,61 @@ sudo journalctl -u aether-server | grep 'scheduler: agent start'
 ```
 
 ```
-INFO scheduler: agent start run=<run id> total_ms=... admission_ms=... ... agent_ms=... agent_start_ms=...
+INFO scheduler: agent start run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... admission_ms=... ... agent_ms=... agent_start_ms=... agent_prep_ms=... keeper_exec_ms=... keeper_ready_ms=... bridge_ms=... initialize_ms=... session_new_ms=... mode_ms=... prompt_ms=... prompt_accepted=agent
 ```
+
+The agent start and wake lines split `agent_start_ms` and `reattach_ms` into
+parts, after the steps. A part covers everything since the later of the step
+before it and the part before it, also when it failed; the step keeps its
+whole time. A part that did not run is absent, and one that ran twice, as
+when a wake cannot reattach to the keeper and starts the agent again, is on
+the line twice.
+
+| Part | What it covers |
+| --- | --- |
+| `vm_resume_ms` | Wake: resuming the restored VM and giving its unit back its memory limit. |
+| `attach_ms` | Wake: attaching to the session's main process. In a Docker container, also starting the container. |
+| `agent_prep_ms` | Loading the session and the agent's profile and writing the agent's instructions. On a wake, also waiting for another operation on the session. |
+| `keeper_exec_ms` | Starting the agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)), a root exec in the session. |
+| `keeper_ready_ms` | Recording the keeper, then the keeper starting the agent's ACP server and saying it listens. |
+| `keeper_recover_ms` | Wake: finding the keeper the sleep left running. |
+| `bridge_ms` | Starting the exec that connects the server to the keeper, and its greeting. |
+| `initialize_ms` | The agent's ACP `initialize`: the agent's programs starting, then its answer. |
+| `session_new_ms`, `session_resume_ms`, `session_load_ms` | Opening or restoring the conversation. A restore that fails over to the next way has one part for each. |
+| `adopt_ms` | Wake: taking over the conversation the keeper kept. |
+| `mode_ms` | Setting the session's permission mode, when the agent opened in another. |
+| `model_effort_ms` | Setting the model and effort the session names. |
+| `prompt_ms` | Sending the task, until the agent takes it or 1.5 seconds pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the prompt failed. |
+| `diff_watch_ms` | Wake: starting the watch that keeps the session's diff current. |
+| `terminals_ms` | Wake: taking up the session's terminals; `terminals` is how many run again. |
+
+Both lines say whether the time went on work or on waiting for a CPU.
+`host_cpu_some_avg10` is the share of the last 10 seconds in which a task on
+the host waited for a CPU (`/proc/pressure/cpu`), and `running_vms` the VMs
+running then, frozen ones not counted. `vm_cpu_ms` is the CPU time the
+session's VM used,
+and `vm_cpu_wait_ms` the time it waited for a CPU, from its unit's `cpu.stat`
+and `cpu.pressure`, over the agent start or the wake. A figure that cannot be
+read is absent, as both VM figures are when the VM was frozen for memory
+([Recover from memory pressure](#recover-from-memory-pressure)) as the wake
+began. A session in a Docker container has neither VM figure.
+
+Claude Code's adapter times its own phases of opening a conversation on its
+stderr. The keeper passes those lines on and the server logs them, at most
+64 for each time it connects to the keeper, each cut to 4 KiB:
+
+```sh
+sudo journalctl -u aether-server | grep 'scheduler: agent timing'
+```
+
+```
+INFO scheduler: agent timing run=<run id> line="[session/create] sessionId=<id> phase=settings durationMs=... totalMs=..."
+```
+
+A new conversation's phases are `validate-cwd`, `settings`,
+`prepare-query`, `sdk-initialize` (waiting for the Claude Code program the
+adapter started to answer), `models`, `modes`, `agents` and `register`; a
+restored one's include `resume-transcript`, `session-ready` and `replay`.
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
 logs neither line. It logs one of these, a claim with how long it took from

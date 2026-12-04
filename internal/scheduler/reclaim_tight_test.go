@@ -34,14 +34,14 @@ func sandboxDisk(e *testEnv, total, free, held uint64, holders ...*domain.Run) {
 // and no further, and never drives an evidence capture.
 func TestATightDiskReleasesClosedSandboxesSoonestToExpireFirst(t *testing.T) {
 	clock, advance := movableClock()
+	// Each sweep drops the kept checkout disks once.
+	sweeps := 0
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.RunContainerTTL = 720 * time.Hour
 		cfg.Now = clock
 		cfg.Git = vmDiskGit{cfg.Git.(*fakeGit)}
+		cfg.Runtime = &keptDiskRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), dropped: func() { sweeps++ }}
 	})
-	// Each sweep drops the kept checkout disks once.
-	sweeps := 0
-	e.sched.cfg.Runtime = &keptDiskRuntime{fakeRuntime: e.rt, dropped: func() { sweeps++ }}
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	e.sched.UseEvidence(capture)
 	uncaptured, _ := e.launchFake(t, "guest disk went read-only")

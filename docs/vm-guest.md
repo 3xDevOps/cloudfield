@@ -349,7 +349,8 @@ mounted. It is package `internal/guest/home`, API
 - The helper repeats an operation whose connection dropped under it, with
   the operation's id and attempt number. The service keeps the result of
   every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
-  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`,
+  `LockRelease`) until the
   helper reports the operation finished, and answers a repeat from it, so
   an exclusive create, an append or a rename runs once. A repeat it holds
   no result for is decided by one rule:
@@ -368,21 +369,65 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
-  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`, `LockRelease` |
 
   A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
-  past the 65,536 results it keeps. For each such failure the helper logs
-  `its result is lost, so it is not run again` on the console. A program
+  past the 65,536 results it keeps for a boot. For each such failure the
+  helper logs `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
 - A signal does not cut an operation short, since the service may already
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
   `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
   process killed while the service stalls exits only then.
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+  `flock` and `fcntl` locks as host locks, which conflict across VMs and
+  with containers, but no guest calls them yet, so the point on `flock`
+  and `fcntl` below holds.
+- One run of the service serves lock calls to one boot of the guest: the
+  boot id, as stamped by the caller in the operation id, of the first
+  lock call that carries one. That call claims the service even if it
+  then fails; while no boot has sent a lock call, the claim stays free for
+  the next one. The service answers `ENOLCK` to a lock call stamped with
+  another boot id or not stamped, before the call changes anything; other
+  calls run for every boot. A lock call of the lock boot on a handle the
+  service does not hold, as after the service restarted, answers `EBADFD`
+  and takes or drops no lock.
+- From its first lock call on, the results of the lock boot's mutating
+  calls are kept in a table of their own, which no other boot's call
+  resets, so another boot cannot make such a lost call, a lock call or an
+  append, run twice. The results of other boots, and of the lock boot
+  before it claimed, are kept as before: in a second table that any call
+  of a different boot resets. Calls that only read, `Getlk` among them,
+  are not kept and run again on a repeat. The service keeps at most 65,536
+  results in each table.
+- A guest that boots again gets `ENOLCK` for its lock calls if the boot
+  before it claimed the service, and claims it if that boot sent no lock
+  call. The old boot's locks last until the VM ends, unless a call ends
+  them first: an `Open` that gives a handle id another file, or a
+  `Release` of it, ends that file's locks at once, from any boot, and
+  another VM can then take them.
+- The server ends a VM whose guest restarted on its own, which ends the
+  service and frees every lock it holds. It reads Cloud Hypervisor's event
+  log each second while it waits on the VM's main process; and during a
+  cold start, every 250 ms and when the helper answers while it waits for
+  the helper, then each second while it boots. A restart during the boot
+  of a VM that was already running, as after the server restarted, fails
+  that boot, and the VM is ended only by the next wait on its main
+  process. A VM whose session ended and that lingers for its checkouts is
+  not checked: its record says it exited, so no wait reads the log, and
+  the server powers it off within 10 minutes of the end, also across a
+  server restart. While the server is stopped nothing reads the log.
+- A program in the VM that sends the first lock call with a made-up boot
+  id denies locks to its VM's helper for that run of the service, as it
+  can already by using up the VM's 1,024 lock descriptors; the home stays
+  mounted. That denial is the VM's own, but the claiming call is a lock
+  call like any other: on a writable share it can take a host lock that
+  containers and other VMs meet.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
@@ -524,7 +569,21 @@ kills out of the session's.
 `Boot` starts the session the way Docker starts a container, each step only
 after the one before succeeded:
 
-1. With `nested_docker`, and when the image has `dockerd` and `docker` on
+1. Checks every `home` mount except an `overlay`: its target must be a mount
+   point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
+   show its share's own file by device and inode, as Docker checks a
+   subpath mount ([security.md](security.md#several-logins)). A mount that
+   was never made, or that a later mount covers on its target or on a
+   directory above it, would show the session what lies beneath: for an
+   added login, the home's own sign-in under the added login's name. `Boot`
+   then fails with `FailedPrecondition`, naming the target, and nothing of
+   the session runs. A `home` mount at or beneath a later `state` mount is
+   not checked: the state mount covers a login on purpose, once it seeded its
+   copy. Which file each share holds is the host's to decide; the check
+   proves only that the guest shows it when the session starts.
+   It runs once per boot: a woken VM keeps its mounts, and root in the
+   session can unmount them afterwards.
+2. With `nested_docker`, and when the image has `dockerd` and `docker` on
    Docker's default `PATH`, `dockerd -H fd:// --cgroup-parent /session` as
    root, logging to `/var/log/aether-dockerd.log`, which the main process's
    group can read. It gets the main process's environment with that `PATH`,
@@ -536,11 +595,11 @@ after the one before succeeded:
    A `docker` command run before dockerd serves waits for its answer. When dockerd exits before the main process does, the helper
    logs its exit code and the end of its log on the serial console, and
    `docker` commands fail with `Cannot connect to the Docker daemon`.
-2. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
+3. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
    process's user, environment and directory, and no input. A nonzero exit returns its code
    and the last 16 KiB of its output, followed by dockerd's exit code and the
    end of its log when dockerd has exited, and the main process never starts.
-3. The main process, under the ID `main`.
+4. The main process, under the ID `main`.
 
 A later `Boot` call, also from a restarted server, returns the first call's
 result. The server sends the setup script until a boot that ran it started

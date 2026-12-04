@@ -311,13 +311,12 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	if image == "" {
 		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"))
 	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e.sched.cfg.Runtime = docker
+	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
 	e.sched.cfg.StandardImage = image
 	assistantDir := filepath.Join(t.TempDir(), "assistant")
 	e.sched.cfg.AssistantDir = assistantDir
@@ -468,13 +467,15 @@ func TestIntegrationAssistantIssuerMatchesTheBundledCLIs(t *testing.T) {
 	if image == "" {
 		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	e := newTestEnv(t, func(c *Config) { c.AssistantDir = filepath.Join(t.TempDir(), "assistant") })
 	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e.sched.cfg.Runtime = docker
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantDir = filepath.Join(t.TempDir(), "assistant")
+		c.Runtime = docker
+	})
 	e.sched.cfg.StandardImage = image
 	for agent, want := range map[string]struct {
 		binary  string

@@ -438,7 +438,7 @@ func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) 
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	e.sched.harnesses["claude"] = HarnessSpec{Executable: "claude", TUIArgs: []string{"claude", "{task}"}, CredentialPaths: []string{".claude/.credentials.json"}}
 	const reason = "from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry"
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", nil); err == nil || !strings.Contains(err.Error(), reason) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, nil); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("a sign-in under the definition: %v; want refused", err)
 	}
 	if _, err := e.launchOn(t, work, ""); err == nil || !strings.Contains(err.Error(), reason) {
@@ -783,7 +783,7 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 
 // An agent's refusal for want of a sign-in in a session on an added login
 // is remembered for that login, not the default one, and a turn that works
-// there forgets it. Its advice names the login and how to add it again.
+// there forgets it. Its advice names the login and how to sign it in again.
 func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
 	e := newLoginShareEnv(t)
 	ctx := t.Context()
@@ -797,9 +797,9 @@ func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
 		t.Fatal("the session's login is unknown")
 	}
 	advice := e.sched.loginRefusedAdvice(login, acp.NewAuthRequired(nil), refusedUnrestarted)
-	if !strings.Contains(advice, "Claude Code login work may be signed out") || !strings.Contains(advice, "cloudfield agent logins remove work, then cloudfield agent login claude --as work") ||
-		strings.Contains(advice, "Agents page") {
-		t.Fatalf("advice = %q; want it to name work and how to add it again, not the default login's sign-in", advice)
+	if !strings.Contains(advice, "Claude Code login work may be signed out. Sign in: its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove work, then cloudfield agent login claude --as work") ||
+		strings.Contains(advice, "dashboard Agents page") {
+		t.Fatalf("advice = %q; want it to name work and how to sign it in again, not the default login's sign-in", advice)
 	}
 	profile, _ := harness.Lookup("claude")
 	if problem, _, err := e.sched.LoginProblem(e.member.ID, e.member.ID, "claude", profile); err != nil || problem != "" {
