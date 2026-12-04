@@ -1912,7 +1912,8 @@ What applies to both steps:
   the server publishes the session branch and records the commit, the guest
   writes its disks and is paused, and the wake thaws the processes. A
   session with uncommitted work, or whose guest cannot freeze it, is thawed
-  at once, saved as before and woken to end. So is one whose guest did not
+  at once, saved as before and woken to end; its uncommitted content is
+  staged in the guest and not copied to the server. So is one whose guest did not
   write its disks before the pause, and one the memory guard saved frozen
   or a server restart found asleep in memory, which are saved without
   being asked. A process that root in the VM moved out of the

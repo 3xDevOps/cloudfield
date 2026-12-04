@@ -32,11 +32,25 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", err
 	}
-	store, tree, head, clean, err := e.stageVM(ctx, g, run, meta)
+	tree, head, err := g.Stage(ctx, string(run), false)
+	if err != nil {
+		return "", vmErr(err)
+	}
+	store, err := e.vmStore(ctx, run, meta)
 	if err != nil {
 		return "", err
 	}
-	if clean {
+	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
+		return "", err
+	}
+	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
+		return "", fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
+	}
+	headTree, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", head+"^{tree}")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(headTree) == tree {
 		return "", e.recordFinal(run, tree, head)
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, head, message, author, signingKey)
@@ -53,31 +67,6 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		return "", vmErr(err)
 	}
 	return commit, e.recordFinal(run, tree, commit)
-}
-
-// stageVM has the VM stage run's checkout for a commit and copies the staged
-// tree and the checkout's HEAD into the run's store. clean reports that the
-// tree is HEAD's own, so a commit would add nothing.
-func (e *Engine) stageVM(ctx context.Context, g *guest.Git, run domain.RunID, meta runMeta) (store, tree, head string, clean bool, err error) {
-	tree, head, err = g.Stage(ctx, string(run), false)
-	if err != nil {
-		return "", "", "", false, vmErr(err)
-	}
-	store, err = e.vmStore(ctx, run, meta)
-	if err != nil {
-		return "", "", "", false, err
-	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
-		return "", "", "", false, err
-	}
-	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
-		return "", "", "", false, fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
-	}
-	headTree, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", head+"^{tree}")
-	if err != nil {
-		return "", "", "", false, err
-	}
-	return store, tree, head, strings.TrimSpace(headTree) == tree, nil
 }
 
 // recordFinal records tree, committed into the checkout as head, as what a
@@ -125,11 +114,21 @@ func (e *Engine) sealVM(ctx context.Context, run domain.RunID) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, tree, head, clean, err := e.stageVM(ctx, g, run, meta)
-	if err != nil || !clean {
+	tree, head, err := g.Stage(ctx, string(run), false)
+	if err != nil {
+		return false, vmErr(err)
+	}
+	// Only HEAD's commit is copied from the VM: a staged tree that is not
+	// HEAD's holds uncommitted content, which stays there.
+	if err = e.publishVMHead(ctx, run, meta, head); err != nil {
 		return false, err
 	}
-	if err = e.publishVMHead(ctx, run, meta, head, true); err != nil {
+	store, err := e.vmStore(ctx, run, meta)
+	if err != nil {
+		return false, err
+	}
+	headTree, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", head+"^{tree}")
+	if err != nil || strings.TrimSpace(headTree) != tree {
 		return false, err
 	}
 	return true, e.recordFinal(run, tree, head)

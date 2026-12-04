@@ -51,6 +51,9 @@ type kvmEnded struct {
 	// evidence is the tree of the one evidence packet's retained revision,
 	// with the packet's base, its changed files and its sources.
 	evidence string
+	// changes is the patch the Changes view shows: of the last diff
+	// snapshot once the VM is down.
+	changes string
 	// took is from the kill or close to the evidence being captured, and
 	// cpu what every session VM on the host used meanwhile.
 	took, cpu time.Duration
@@ -80,8 +83,8 @@ func kvmVMCPU(t *testing.T) time.Duration {
 // live on the VMs' disks, each after its agent committed the same work: one
 // awake, one saved to disk, and one saved to disk with an uncommitted file
 // besides. Ending the saved session must not restore or boot its VM, and
-// must leave the same status, reason, branch, last commit and evidence as
-// ending the awake one. The session with the uncommitted file is woken, and
+// must leave the same status, reason, branch, last commit, evidence and
+// Changes view as ending the awake one. The session with the uncommitted file is woken, and
 // its file is in the commit the end makes. After a close the saved session
 // is relaunched from its disks, which must hold the agent's commit. A
 // fourth session, saved like the second, is woken by a prompt instead, and
@@ -196,6 +199,11 @@ GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git
 		for _, src := range p.Sources {
 			ended.evidence += "\nsource " + src.Name + " " + strconv.FormatBool(src.Available)
 		}
+		patch, patchErr := engine.RunPatch(t.Context(), run, gitengine.PatchRequest{})
+		if patchErr != nil {
+			t.Fatalf("the Changes view of %s: %v", run, patchErr)
+		}
+		ended.changes = patch.Text
 		return ended
 	}
 
@@ -205,6 +213,9 @@ GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git
 	t.Logf("%s of the awake session: %s, %s of VM CPU", how, awake.took.Round(time.Millisecond), awake.cpu.Round(time.Millisecond))
 	if awake.tipSubject != "agent work" || awake.lastCommit != awake.tip {
 		t.Fatalf("the awake session ended with branch tip %q and last commit %s, tip %s; want the agent's commit as both", awake.tipSubject, awake.lastCommit, awake.tip)
+	}
+	if !strings.Contains(awake.changes, "+++ b/result.txt") {
+		t.Fatalf("the Changes view of the awake session reads %q; want result.txt in it", awake.changes)
 	}
 
 	run, cid = e.kvmLaunch(t)

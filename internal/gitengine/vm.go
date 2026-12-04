@@ -276,7 +276,7 @@ func ChownCheckout(dir string, uid, gid int) error {
 func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
 	g, err := e.vmGit(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) && meta.FinalHead != "" {
-		return meta.FinalHead, e.publishVMHead(ctx, run, meta, meta.FinalHead, true)
+		return meta.FinalHead, e.publishVMHead(ctx, run, meta, meta.FinalHead)
 	}
 	if err != nil {
 		return "", err
@@ -285,7 +285,7 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return head, e.publishVMHead(ctx, run, meta, head, false)
+	return head, e.publishVMHead(ctx, run, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot

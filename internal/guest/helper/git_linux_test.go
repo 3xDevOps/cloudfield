@@ -956,7 +956,8 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 	}
 }
 
-// A checkout with uncommitted work is not sealed. One the agent committed
+// A checkout with uncommitted work is not sealed, and none of that work is
+// copied to the server. One the agent committed
 // is: its branch is published, and with the VM down a commit adds nothing,
 // the branch is published again and evidence is captured, each as with the
 // VM up. Unsealed, the commit needs the VM again.
@@ -968,6 +969,11 @@ func TestSealedCheckoutEndsWithoutItsVM(t *testing.T) {
 	}
 	if sealed, err := p.host.SealCheckout(ctx, testRun); err != nil || sealed || p.host.CheckoutSealed(testRun) {
 		t.Fatalf("seal of a checkout with uncommitted work = %v, %v, then sealed %v; want it left unsealed", sealed, err, p.host.CheckoutSealed(testRun))
+	}
+	store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
+	blob := runGit(t, p.checkout, "hash-object", "work.txt")
+	if out, err := exec.Command("git", "-C", store, "cat-file", "-t", blob).CombinedOutput(); err == nil {
+		t.Fatalf("the seal copied the uncommitted work.txt to the server's store as a %s; want it left in the VM", out)
 	}
 	runGit(t, p.checkout, "add", "-A")
 	runGit(t, p.checkout, "commit", "--quiet", "-m", "agent work")
