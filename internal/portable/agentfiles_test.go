@@ -90,6 +90,7 @@ func TestAgentFileFrontmatter(t *testing.T) {
 		{"commands/ship.md", "---\ndescription: Ship it.\nallowed-tools: Bash(git push *)\n---\nPush.\n", "its frontmatter declares allowed-tools"},
 		{"skills/deploy/SKILL.md", "---\nname: deploy\nhooks: {}\nallowed-tools: Bash\n---\n", "its frontmatter declares hooks, allowed-tools"},
 		{"skills/deploy/reference.md", "---\nhooks: {}\n---\n", ""},
+		{"skills/deploy/skill.md", "---\nhooks: {}\n---\n", "its frontmatter declares hooks"},
 		{"commands/blank.md", "\n---\nReview the diff.\n", ""},
 		{"agents/blankfirst.md", "\n---\nhooks: {}\n---\n", ""},
 		{"agents/starter.md", "---\nname: starter\ninitialPrompt: /review\n---\n", "its frontmatter declares initialPrompt"},

@@ -32,9 +32,9 @@ type AgentFile struct {
 // Slot is an allow-list entry: Pattern is a path relative to the agent's
 // directory in which "*" stands for one name and "*.md" for one name
 // ending in .md. Memory marks what the agent wrote itself; Frontmatter
-// is the file name pattern of the files whose frontmatter the agent reads
-// as settings. Only paths that match a slot are opened on export and
-// written on import.
+// is the file name pattern, ignoring case as a case-insensitive home
+// would, of the files whose frontmatter the agent reads as settings. Only
+// paths that match a slot are opened on export and written on import.
 type Slot struct {
 	Agent, Pattern string
 	Memory         bool
@@ -159,7 +159,7 @@ func foldKey(key string) string {
 // a key, or a plain key at column 0 that is none of grantKeys. A lone CR
 // ends a line, as it does for the YAML parser Claude Code uses.
 func (a AgentFile) Frontmatter() string {
-	if s, _ := SlotOf(a.Agent, a.Path); s.Frontmatter == "" || !MatchName(s.Frontmatter, a.Path[strings.LastIndex(a.Path, "/")+1:]) {
+	if s, _ := SlotOf(a.Agent, a.Path); s.Frontmatter == "" || !MatchName(strings.ToLower(s.Frontmatter), strings.ToLower(a.Path[strings.LastIndex(a.Path, "/")+1:])) {
 		return ""
 	}
 	text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.TrimPrefix(string(a.Content()), "\ufeff"))
