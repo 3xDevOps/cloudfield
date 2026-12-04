@@ -599,7 +599,10 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
   holds for today's preferences in R2 and for the knowledge layer's in R3K;
   the answer row stores the ids it applied as `applied_refs`, a list of
   `{id, version}` of at most 16, a field agreed with the knowledge layer,
-  which owns `knowledge.signal` and `knowledge.stop`.
+  which owns `knowledge.signal` and `knowledge.stop`. Versions and those two
+  methods arrive with the knowledge layer's P1 and P2; an R2 that ships
+  before them stores today's preference ids without a version, and **Stop
+  applying this** disables the preference with `preference.update`.
 - **Activity** is the audit list filtered to delegates, with new fields:
   `origin`, `need_key`, `approval` (`grant`, `rule`, `auto`, `card`),
   `grant_id`, `grant_version`, `card_id`. Grant, ceiling, Pause and Resume
