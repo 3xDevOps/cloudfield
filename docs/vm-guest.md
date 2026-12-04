@@ -821,6 +821,21 @@ its saved state holds its page cache too.
 
 ## Save and restore
 
+An idle session's VM is first only paused, with Cloud Hypervisor's
+`vm.pause`, and resumed with `vm.resume`
+([failure-handling.md](failure-handling.md#sessions-in-vms)). The monitor
+process keeps running, so the guest's memory, the helper's connection and
+every stream through it stay as they are, and nothing below applies until
+the VM is saved. `vm.pause` is used instead of the unit's cgroup freezer,
+which the memory brake uses, because it tells the guest kernel that it was
+stopped: on a test host the guest logged RCU stall warnings after 3 of 5
+cgroup freezes of 2 minutes or more and after none of 4 pauses. The guest's
+clock source keeps counting while it is paused, so its clocks are right
+after the resume; the server sets the wall clock once more all the same. A
+paused VM that the server saves because the host is short of memory is
+saved as it stands, without the `Sync` steps below, so its saved state
+holds its page cache too.
+
 A save is Cloud Hypervisor's `vm.snapshot` of the paused VM: its
 configuration, its device state and `memory-ranges`, a file of the guest's
 memory. A restore starts Cloud Hypervisor with `--restore

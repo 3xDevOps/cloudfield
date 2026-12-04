@@ -12,10 +12,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// The server names the new command only in a container whose mounts
-// include its path: one an older server created gets the old name, and so
-// do a container it cannot inspect and a VM session, whose mounts are its
-// spec rather than what its guest bound.
+// The server names the new command only in a container or session VM whose
+// mounts include its path: one an older server created gets the old name,
+// and so does one it cannot inspect.
 func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	t.Parallel()
 	rt := newFakeRuntime()
@@ -31,18 +30,15 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 		return id
 	}
 	both, old := created(coordtransport.CLIPath, coordtransport.CloudfieldCLIPath), created(coordtransport.CLIPath)
-	s := &Scheduler{cfg: Config{Runtime: rt}}
-	for cid, want := range map[runtime.ID]string{both: coordhooks.NewCLI, old: coordhooks.OldCLI, "": coordhooks.OldCLI, "gone": coordhooks.OldCLI} {
-		if got := s.containerCLI(t.Context(), cid); got != want {
-			t.Errorf("containerCLI(%q) = %s, want %s", cid, got, want)
+	for name, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
+		for cid, want := range map[runtime.ID]string{both: coordhooks.NewCLI, old: coordhooks.OldCLI, "": coordhooks.OldCLI, "gone": coordhooks.OldCLI} {
+			if got := s.containerCLI(t.Context(), cid); got != want {
+				t.Errorf("%s: containerCLI(%q) = %s, want %s", name, cid, got, want)
+			}
 		}
-	}
-	if s.createdCLI() != coordhooks.NewCLI {
-		t.Error("a container this server creates is not told the new name")
-	}
-	vm := &Scheduler{cfg: Config{Runtime: vmFakeRuntime{rt}}}
-	if got := vm.containerCLI(t.Context(), both); got != coordhooks.OldCLI || vm.createdCLI() != coordhooks.OldCLI {
-		t.Errorf("a VM session is told %s", got)
+		if s.createdCLI() != coordhooks.NewCLI {
+			t.Errorf("a %s this server creates is not told the new name", name)
+		}
 	}
 }
 

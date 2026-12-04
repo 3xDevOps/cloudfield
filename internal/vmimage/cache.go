@@ -47,7 +47,7 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	s.mu.Lock()
 	newest, err := s.readNewest(filepath.Join(s.cachesDir(), pool))
 	if err == nil {
-		err = s.pinLocked(newest.Path, rootPin(path, newest.ID))
+		err = s.pinLocked(newest.Path, RootPin(path, newest.ID))
 	}
 	if err == nil {
 		now := time.Now()
@@ -57,7 +57,7 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	if err == nil {
 		disk, rootErr := s.NewRootDisk(ctx, newest, path)
 		if rootErr != nil {
-			return Disk{}, errors.Join(rootErr, removeIfExists(rootPin(path, newest.ID)))
+			return Disk{}, errors.Join(rootErr, removeIfExists(RootPin(path, newest.ID)))
 		}
 		return disk, nil
 	}

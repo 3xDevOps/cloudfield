@@ -128,10 +128,12 @@ type Config struct {
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
-	// the same for any Standard or Enhanced session VM, which a sleep saves
-	// with every process.
+	// the same for any Standard or Enhanced session VM, which a sleep keeps
+	// with every process: halted in memory for VMUnloadAfter, then saved to
+	// disk. Zero saves it as it falls asleep.
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
+	VMUnloadAfter time.Duration
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -254,7 +256,9 @@ type Scheduler struct {
 	reclaimSpent reclaimPass
 	// reclaimSweptAt is when reclaim last swept caches, images and scratch
 	// above the low watermark. Guarded by reclaimMu.
-	reclaimSweptAt  time.Time
+	reclaimSweptAt time.Time
+	// imageRecordMu serializes reads and writes of imageRecordFile.
+	imageRecordMu   sync.Mutex
 	idleCloseMu     sync.Mutex
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
@@ -715,8 +719,12 @@ type supervised struct {
 	wakeWaits  bool
 	// asleepSaved is set while a sleeping VM holds its saved memory, which
 	// a wake restores with every process. asleepRunning is set while a
-	// sleeping VM recovery did not save still runs, so a wake only resumes
-	// it. saveFailedAt is the last failed save, which the sleep sweep waits
+	// sleeping VM is not saved and still holds its memory, halted or as
+	// recovery left it, so a wake only resumes it. asleepHeld is set while
+	// this server is still attached to the agent of a VM it halted, so a
+	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
+	// is set while that VM's CPUs are known to be stopped, so the memory
+	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
 	// a full sleep delay after. saveRefusedAt is the last save bookSave did
 	// not let start, which the sleep sweep waits saveRefusedRetry after and
 	// the memory guard does not wait for.
@@ -725,6 +733,8 @@ type supervised struct {
 	// waiting for it, and the save again after a failed wake.
 	asleepSaved   bool
 	asleepRunning bool
+	asleepHeld    bool
+	asleepHalted  bool
 	saveFailedAt  time.Time
 	saveRefusedAt time.Time
 	memorySaving  int

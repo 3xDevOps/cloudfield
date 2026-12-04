@@ -160,6 +160,14 @@ go test ./internal/scheduler -run '^TestAFullDiskRecoversWithNobodyActing$' -v
 against real Docker and real git, in the packages that have them. It fails
 when Docker is unreachable; it does not skip.
 
+Do not run the Docker suites (`make test-integration`, `make test-e2e`) on a
+Docker daemon that a Cloudfield server with sessions uses.
+`internal/egress`'s integration test binds port 3128 on the `aether-egress`
+gateway, where that server's sessions with
+[egress control](environments.md#egress-control) send their traffic, and the
+test servers share the daemon's image tags with it
+([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
+
 | Variable | Effect |
 | --- | --- |
 | `INTEGRATION_PKGS` | Packages to run (default: every package with integration tests) |
