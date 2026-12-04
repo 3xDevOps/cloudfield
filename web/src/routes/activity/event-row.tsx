@@ -94,9 +94,14 @@ export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {
   )
 })
 
+/** Agent-message rows name both runs in their words and carry no session link unless shown raw. */
+export function isAgentMessage(type: string): boolean {
+  return type === 'coord.message' || type === 'coord.message.acked'
+}
+
 export const EventRow = memo(function EventRow({ event, raw }: { event: Event; raw: boolean }) {
   const status = event.type === 'run.status' ? statusTone((event.payload ?? {}) as Partial<RunStatusPayload>) : undefined
-  const message = event.type === 'coord.message' || event.type === 'coord.message.acked'
+  const message = isAgentMessage(event.type)
   const kind = message ? ((event.payload as Partial<CoordMessagePayload>)?.kind ?? 'message') : ''
   // The server writes a held mail wake as the session's owner, who did nothing.
   const mailWake = event.type === 'workspace.room_message' && (event.payload as { via?: string } | undefined)?.via === agentMailVia
