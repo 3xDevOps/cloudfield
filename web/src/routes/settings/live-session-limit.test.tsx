@@ -52,24 +52,32 @@ describe('Live sessions per member row', () => {
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  test('refuses a number the browser could not read instead of saving no limit', async () => {
+  test('refuses any text but digits, saves an empty field as no limit and digits as that limit', async () => {
     seed('super_admin')
     const call = await open({ max_live_sessions_per_member: 8, most_live: 3 })
 
     const input = screen.getByLabelText('Live sessions per member') as HTMLInputElement
-    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } })
-    fireEvent.change(input, { target: { value: '' } })
-    expect(screen.getByRole('alert').textContent).toBe('The limit must be a whole number, 0 or more.')
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
-    expect(save.disabled).toBe(true)
+    for (const text of ['-', 'e', '.', '1e']) {
+      fireEvent.change(input, { target: { value: text } })
+      expect(screen.getByRole('alert').textContent).toBe('The limit must be a whole number, 0 or more.')
+      expect(save.disabled).toBe(true)
+    }
 
-    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } })
-    fireEvent.change(input, { target: { value: '0' } })
     fireEvent.change(input, { target: { value: '' } })
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(input.placeholder).toBe('No limit')
+    expect(save.disabled).toBe(false)
     fireEvent.click(save)
     await act(async () => {})
     expect(call).toHaveBeenLastCalledWith({ max_live_sessions_per_member: 0 })
+    expect(screen.getByText(/Now: no limit\./)).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: '12' } })
+    fireEvent.click(save)
+    await act(async () => {})
+    expect(call).toHaveBeenLastCalledWith({ max_live_sessions_per_member: 12 })
+    expect(screen.getByText(/Now: 12\./)).toBeTruthy()
   })
 
   test('is not shown to an admin who is not a super admin', async () => {
