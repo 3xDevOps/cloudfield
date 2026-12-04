@@ -32,12 +32,13 @@ type AgentFile struct {
 // Slot is an allow-list entry: Pattern is a path relative to the agent's
 // directory in which "*" stands for one name and "*.md" for one name
 // ending in .md. Memory marks what the agent wrote itself; Frontmatter
-// marks files whose frontmatter the agent reads as settings. Only paths
-// that match a slot are opened on export and written on import.
+// is the file name pattern of the files whose frontmatter the agent reads
+// as settings. Only paths that match a slot are opened on export and
+// written on import.
 type Slot struct {
 	Agent, Pattern string
 	Memory         bool
-	Frontmatter    bool
+	Frontmatter    string
 }
 
 // Slots is the allow list, from each agent's own documentation:
@@ -47,9 +48,9 @@ type Slot struct {
 var Slots = []Slot{
 	{Agent: "claude", Pattern: "CLAUDE.md"},
 	{Agent: "claude", Pattern: "rules/*.md"},
-	{Agent: "claude", Pattern: "commands/*.md", Frontmatter: true},
-	{Agent: "claude", Pattern: "agents/*.md", Frontmatter: true},
-	{Agent: "claude", Pattern: "skills/*/*.md", Frontmatter: true},
+	{Agent: "claude", Pattern: "commands/*.md", Frontmatter: "*.md"},
+	{Agent: "claude", Pattern: "agents/*.md", Frontmatter: "*.md"},
+	{Agent: "claude", Pattern: "skills/*/*.md", Frontmatter: "SKILL.md"},
 	{Agent: "claude", Pattern: "projects/*/memory/*.md", Memory: true},
 	{Agent: "codex", Pattern: "AGENTS.md"},
 	{Agent: "codex", Pattern: "AGENTS.override.md"},
@@ -142,31 +143,28 @@ func pathSecret(path string) string {
 	return Secret(path + "\n" + strings.ReplaceAll(path, "/", "\n"))
 }
 
-// grantKeys are the frontmatter keys with which Claude Code runs a command
-// or allows a tool without asking. They match by foldKey, so that no
-// variant of one passes.
-var grantKeys = []string{"hooks", "mcpServers", "permissionMode", "allowed-tools"}
+// grantKeys are the frontmatter keys with which Claude Code runs a command,
+// allows a tool or sends a prompt as the person without asking. They match
+// by foldKey, so that no variant of one passes.
+var grantKeys = []string{"hooks", "mcpServers", "permissionMode", "allowed-tools", "initialPrompt"}
 
 func foldKey(key string) string {
 	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(key))
 }
 
 // Frontmatter is why a is left out for its frontmatter, empty when it is
-// kept: on a Frontmatter slot, a file whose first non-blank line starts
+// kept: a file matching its slot's Frontmatter whose first line starts
 // with "---" must close that block with a "---" line, and each other line
 // in it must be blank, a comment, indented by spaces or a "- " item under
 // a key, or a plain key at column 0 that is none of grantKeys. A lone CR
 // ends a line, as it does for the YAML parser Claude Code uses.
 func (a AgentFile) Frontmatter() string {
-	if s, _ := SlotOf(a.Agent, a.Path); !s.Frontmatter {
+	if s, _ := SlotOf(a.Agent, a.Path); s.Frontmatter == "" || !MatchName(s.Frontmatter, a.Path[strings.LastIndex(a.Path, "/")+1:]) {
 		return ""
 	}
 	text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.TrimPrefix(string(a.Content()), "\ufeff"))
 	lines := strings.Split(text, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
-		lines = lines[1:]
-	}
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "---") || strings.Trim(lines[0], "- \t") == "" && strings.TrimRight(lines[0], " \t") != "---" {
+	if !strings.HasPrefix(lines[0], "---") || strings.Trim(lines[0], "- \t") == "" && strings.TrimRight(lines[0], " \t") != "---" {
 		return ""
 	}
 	if strings.TrimRight(lines[0], " \t") != "---" {
@@ -178,7 +176,7 @@ func (a AgentFile) Frontmatter() string {
 		switch {
 		case line == "---":
 			if len(declared) > 0 {
-				return "its frontmatter declares " + strings.Join(declared, ", ") + ", with which Claude Code runs commands or allows tools without asking"
+				return "its frontmatter declares " + strings.Join(declared, ", ") + ", with which Claude Code runs commands, allows tools or sends a prompt for you without asking"
 			}
 			return ""
 		case line == "" || line[0] == '#':

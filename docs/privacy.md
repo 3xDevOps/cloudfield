@@ -630,10 +630,12 @@ directories in your home, from this allow list and nothing else:
 
 No name may start with a dot. No settings, MCP, hook, workflow, login or
 transcript file is on the list, and no other agent has files on it yet.
-A subagent, command or skill file can carry those settings in its YAML
-frontmatter, the block between `---` lines at its top: `hooks` runs shell
-commands, `mcpServers` starts MCP servers, `permissionMode` can skip
-permission prompts, and `allowed-tools` lets tools run without asking
+A subagent, command or skill (`SKILL.md`) file can carry those settings in
+its YAML frontmatter, the block between `---` lines that starts on its
+first line: `hooks` runs shell commands, `mcpServers` starts MCP servers,
+`permissionMode` can skip permission prompts, `allowed-tools` lets tools
+run without asking, and `initialPrompt` sends a prompt as you when the
+subagent starts a session
 ([sub-agents](https://code.claude.com/docs/en/sub-agents),
 [skills](https://code.claude.com/docs/en/skills)). Such a file is left out
 and listed under `left_out` with the key, never its value, and so is one

@@ -140,7 +140,7 @@ func TestImportPreviewShowsAgentFiles(t *testing.T) {
 		"file 2         would write                        \"~/.claude/commands/re\\u202eview.md\" (40 bytes)\n" +
 		"file 3         would write                        \"~/.claude/projects/-workspace/memory/MEMORY.md\" (21 bytes), agent memory\n" +
 		"file 4         would skip: already there          \"~/.codex/AGENTS.md\" (15 bytes)\n" +
-		"Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import. A subagent, skill or command whose frontmatter declares hooks, mcpServers, permissionMode or allowed-tools is left out.\n" +
+		"Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import. A subagent, skill or command whose frontmatter declares hooks, mcpServers, permissionMode, allowed-tools or initialPrompt is left out.\n" +
 		"Agent memory is notes an agent wrote, perhaps another person's agent; yours can read them and act on them in later sessions.\n"
 	if out != want || adds != 3 {
 		t.Fatalf("preview =\n%s\nwant\n%s", out, want)
