@@ -61,23 +61,6 @@ func sessionHistory(t *testing.T, e *Engine, run domain.RunID) (string, string) 
 	return trees[0], trees[1]
 }
 
-func objectBytes(t *testing.T, store string) int64 {
-	t.Helper()
-	var total int64
-	err := filepath.WalkDir(filepath.Join(store, "objects"), func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		total += info.Size()
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return total
-}
-
 // orphanForkPoint leaves the workspace repository with no branch or reflog
 // that reaches the fork point, then prunes what nothing reaches.
 func orphanForkPoint(t *testing.T, e *Engine, repo string) {

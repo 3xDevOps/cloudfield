@@ -2044,6 +2044,34 @@ so that no boot can make the commit, the reason gains `work could not be
 captured: ...` and cleanup goes ahead: the checkout's changes since the
 branch's last published commit are lost.
 
+In a container session, an evidence capture may add at most 64 MiB of file
+content the workspace repository does not already hold; a diff snapshot, a
+live patch and a Files diff may stage at most 128 MiB of it. Content the
+workspace repository holds counts nothing, whoever put it there: the base
+branch, a branch a session published, anything pushed to the workspace. A
+file that is only touched counts nothing either. A report over the limit is
+refused with:
+
+```
+coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: the checkout holds at least <n> bytes, counting only files changed since the last snapshot, the workspace repository does not have, over the limit of 67108864 bytes. Largest new files: "<path>" (<n> bytes), ... The work is not lost: the checkout and its branch are unchanged. Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. If they came from upstream, the workspace repository does not have them yet: push <base> into it from a linked clone (`git push aether <base>`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch (`cloudfield workspace mirror configure --workspace <workspace> --source <upstream-url> --branch <base> --auth github`)
+```
+
+The count stops once it passes the limit, so `<n>` can be lower than the
+total; a refusal that counted the whole staged tree says `holds <n> bytes`
+instead.
+
+A session in a VM is still bounded by the total size of its files, held or
+not: 64 MiB for evidence and 128 MiB for a snapshot, refused with
+`retained Git input exceeds 67108864 bytes`.
+
+A newer base branch merged into the checkout counts only what the workspace
+repository has not seen. A workspace with a mirror sees upstream at each
+launch; one without sees only what is pushed to it, so merging an upstream
+that moved by more than the limit since the last push is refused until the
+branch is pushed with `git push aether <base>`. A capture that runs past the
+two-minute report budget is refused with `capture evidence: ran out of time
+(the limit is 2m0s); the work is not lost, report again`.
+
 A checkout over the evidence storage limit cannot be captured, so the session
 gets no evidence packet. Cloudfield commits the checkout's files as a `wip:`
 commit, publishes the session branch, adds `evidence unavailable: evidence
