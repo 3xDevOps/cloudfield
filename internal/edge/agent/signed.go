@@ -85,14 +85,14 @@ func (s *State) recordFrames(key ed25519.PublicKey, now time.Time) error {
 }
 
 // Trust is what `edge trust` does once its operator typed yes to what it
-// showed: was, the pinned key then (nil for none), and since and sinceErr,
-// what SignedSince returned for key then. With key pinned it removes key's
+// showed: was, the pinned key then (nil for none), and since, frames and
+// sinceErr, what Signs returned for key then. With key pinned it removes key's
 // proof record, so the server accepts connections without the proof again
 // until the next one with it; otherwise it pins key, deleting the notices
 // stored for the key it replaces and for key, so none survives a change
 // of pin, and key's proof record. It changes nothing when the pin or the
 // record is no longer what was shown.
-func (s *State) Trust(key, was ed25519.PublicKey, since time.Time, sinceErr error) error {
+func (s *State) Trust(key, was ed25519.PublicKey, since, frames time.Time, sinceErr error) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -102,8 +102,8 @@ func (s *State) Trust(key, was ed25519.PublicKey, since time.Time, sinceErr erro
 	if err != nil {
 		return err
 	}
-	now, nowErr := s.SignedSince(key)
-	if !cur.Key.Equal(was) || !now.Equal(since) || (nowErr == nil) != (sinceErr == nil) {
+	now, nowFrames, nowErr := s.Signs(key)
+	if !cur.Key.Equal(was) || !now.Equal(since) || !nowFrames.Equal(frames) || (nowErr == nil) != (sinceErr == nil) {
 		return errors.New("the pinned edge key or the record of its proof changed since edge trust showed them; nothing changed, run it again")
 	}
 	if cur.Key.Equal(key) {
