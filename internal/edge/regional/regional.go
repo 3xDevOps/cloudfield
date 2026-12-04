@@ -1,8 +1,9 @@
 // Package regional is a regional relay. It takes the two sides of one
 // relayed connection, the client's socket and the server's, each with a
 // pass the edge signed, pairs them by connection id and copies bytes
-// between them without decrypting them. It holds the edge's public key and
-// nothing else: no database, no account and no token. docs/edge.md,
+// between them without decrypting them. It holds the edge's public key, or
+// two while the edge changes its key, and nothing else: no database, no
+// account and no token. docs/edge.md,
 // "Regional relays", describes running one.
 package regional
 
@@ -10,12 +11,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,8 +36,10 @@ type Config struct {
 	// Origin is the relay's own origin, written as
 	// edgeproto.CanonicalOrigin writes it, as every pass names it.
 	Origin string
-	// EdgeKey is the public key of the edge that signs the passes.
-	EdgeKey ed25519.PublicKey
+	// EdgeKeys are the public keys a pass may be signed with: the edge's,
+	// and while it changes its key the other. The relay reports them in
+	// this order.
+	EdgeKeys []ed25519.PublicKey
 }
 
 const (
@@ -58,11 +63,11 @@ var acceptOptions = &websocket.AcceptOptions{CompressionMode: websocket.Compress
 
 // Relay is a regional relay. Serve Handler on Listener.
 type Relay struct {
-	origin      string
-	host        string
-	key         ed25519.PublicKey
-	fingerprint string
-	addrs       *addrlimit.Limiter
+	origin       string
+	host         string
+	keys         []ed25519.PublicKey
+	fingerprints []string
+	addrs        *addrlimit.Limiter
 	// attachDeadline is how long one side waits for the other.
 	attachDeadline time.Duration
 
@@ -115,12 +120,19 @@ var refusalDraining = refusal{http.StatusServiceUnavailable, "draining", stoppin
 
 // New returns a regional relay for cfg.
 func New(cfg Config) *Relay {
+	if len(cfg.EdgeKeys) == 0 {
+		panic("regional: a relay with no edge key would take every pass")
+	}
 	ctx, stop := context.WithCancel(context.Background())
+	var fingerprints []string
+	for _, k := range cfg.EdgeKeys {
+		fingerprints = append(fingerprints, edgeproto.EdgeKeyFingerprint(k))
+	}
 	return &Relay{
 		origin:         cfg.Origin,
 		host:           edgeproto.OriginHost(cfg.Origin),
-		key:            cfg.EdgeKey,
-		fingerprint:    edgeproto.EdgeKeyFingerprint(cfg.EdgeKey),
+		keys:           slices.Clone(cfg.EdgeKeys),
+		fingerprints:   fingerprints,
 		addrs:          addrlimit.New(addrlimit.MaxOpen),
 		attachDeadline: edgeproto.AttachDeadline,
 		draining:       make(chan struct{}),
@@ -162,7 +174,7 @@ func (r *Relay) serveInfo(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(edgeproto.RegionalInfo{
-		Release: version.Version, Origin: r.origin, Fingerprint: r.fingerprint,
+		Release: version.Version, Origin: r.origin, Fingerprint: r.fingerprints[0], Fingerprints: r.fingerprints,
 		Time: time.Now().UTC(), Draining: r.isDraining(), RelayedBytes: r.bytes.Load(),
 	})
 }
@@ -175,7 +187,7 @@ func (r *Relay) serveConn(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, refusal{http.StatusForbidden, "pass refused", "pass refused: send the pass as Authorization: Bearer <pass>"})
 		return
 	}
-	pass, err := edgeproto.VerifyRegionalPass(r.key, signed, edgeproto.RegionalPassScope{Relay: r.origin, ConnID: id}, time.Now())
+	pass, err := r.verify(signed, id)
 	if err != nil {
 		r.notePassRefused(req.RemoteAddr, err)
 		r.refuse(w, refusal{http.StatusForbidden, "pass refused", "pass refused: " + err.Error()})
@@ -192,6 +204,21 @@ func (r *Relay) serveConn(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.pair(w, req, l)
+}
+
+// verify checks signed as a pass for this relay and the connection id
+// under each key the relay holds. A pass whose signature verifies under a
+// key is judged by that key's answer alone.
+func (r *Relay) verify(signed, id string) (edgeproto.RegionalPass, error) {
+	var pass edgeproto.RegionalPass
+	var err error
+	for _, key := range r.keys {
+		pass, err = edgeproto.VerifyRegionalPass(key, signed, edgeproto.RegionalPassScope{Relay: r.origin, ConnID: id}, time.Now())
+		if !errors.Is(err, edgeproto.ErrGrantSignature) {
+			break
+		}
+	}
+	return pass, err
 }
 
 // hold takes side of the connection id for one socket.

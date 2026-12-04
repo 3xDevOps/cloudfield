@@ -27,6 +27,7 @@ func TestRegionalProbeReasons(t *testing.T) {
 	e := newEnv(t)
 	var mu sync.Mutex
 	var info edgeproto.RegionalInfo
+	var offset time.Duration
 	status := http.StatusOK
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -35,8 +36,10 @@ func TestRegionalProbeReasons(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		answer := info
+		answer.Time = time.Now().Add(offset)
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(info)
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	defer srv.Close()
 	tr := srv.Client().Transport.(*http.Transport).Clone()
@@ -47,7 +50,7 @@ func TestRegionalProbeReasons(t *testing.T) {
 
 	fingerprint := edgeproto.EdgeKeyFingerprint(e.r.pub)
 	good := func(f func(*edgeproto.RegionalInfo)) edgeproto.RegionalInfo {
-		i := edgeproto.RegionalInfo{Origin: "https://example.com", Fingerprint: fingerprint, Time: time.Now()}
+		i := edgeproto.RegionalInfo{Origin: "https://example.com", Fingerprint: fingerprint}
 		if f != nil {
 			f(&i)
 		}
@@ -66,10 +69,20 @@ func TestRegionalProbeReasons(t *testing.T) {
 		{"another relay's origin", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Origin = "https://relay2.example.com" }), http.StatusOK, "other origin"},
 		{"another edge's key", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Fingerprint = "SHA256:other" }), http.StatusOK,
 			`other edge key: the relay holds "SHA256:other", this edge's is ` + fingerprint},
-		{"clock ahead", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Time = time.Now().Add(edgeproto.ClockSkew + 15*time.Second) }), http.StatusOK, "clock off by 45s"},
-		{"clock behind", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Time = time.Now().Add(-edgeproto.ClockSkew - 15*time.Second) }), http.StatusOK, "clock off by -45s"},
 		{"draining", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Draining = true }), http.StatusOK, "draining"},
 		{"refusing", "https://example.com", good(nil), http.StatusServiceUnavailable, "GET https://example.com/v1/relay answered 503 Service Unavailable"},
+		{"up, the relay holding this edge's key second", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) {
+				i.Fingerprint, i.Fingerprints = "SHA256:other", []string{"SHA256:other", fingerprint}
+			}), http.StatusOK, ""},
+		{"two keys, neither this edge's", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) {
+				i.Fingerprint, i.Fingerprints = "SHA256:other", []string{"SHA256:other", "SHA256:third"}
+			}), http.StatusOK,
+			`other edge key: the relay holds "SHA256:other" and "SHA256:third", this edge's is ` + fingerprint},
+		{"two keys, this edge's only in the field older relays fill", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) { i.Fingerprints = []string{"SHA256:other", "SHA256:third"} }), http.StatusOK,
+			`other edge key: the relay holds "SHA256:other" and "SHA256:third", this edge's is ` + fingerprint},
 	} {
 		mu.Lock()
 		info, status = tt.info, tt.status
@@ -77,6 +90,27 @@ func TestRegionalProbeReasons(t *testing.T) {
 		_, err := e.r.probeRegional(t.Context(), tt.listed)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: probe = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		offset time.Duration
+	}{
+		{"clock ahead", edgeproto.ClockSkew + 15*time.Second},
+		{"clock behind", -edgeproto.ClockSkew - 15*time.Second},
+	} {
+		mu.Lock()
+		info, status, offset = good(nil), http.StatusOK, tt.offset
+		mu.Unlock()
+		_, err := e.r.probeRegional(t.Context(), "https://example.com")
+		var skew time.Duration
+		if err != nil {
+			reported, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), "clock off by "), ",")
+			skew, _ = time.ParseDuration(reported)
+		}
+		if skew.Abs() <= edgeproto.ClockSkew || (skew > 0) != (tt.offset > 0) ||
+			!strings.HasSuffix(err.Error(), ", more than "+edgeproto.ClockSkew.String()+": set the clocks of the relay and the edge") {
+			t.Errorf("%s: probe = %v, want the clock off by more than %s, in the direction of %s", tt.name, err, edgeproto.ClockSkew, tt.offset)
 		}
 	}
 }

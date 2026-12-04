@@ -32,8 +32,12 @@
   only the CLI.  CLOUDFIELD_ROLE supplies the default.
 
 .NOTES
+  CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
+  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  the release assets (default https://github.com/<repo>/releases/download).
   The AETHER_ form of each variable (AETHER_VERSION, AETHER_BIN_DIR,
-  AETHER_ROLE) is still read when the CLOUDFIELD_ one is empty.
+  AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL) is still read when the
+  CLOUDFIELD_ one is empty.
 #>
 [CmdletBinding()]
 param(
