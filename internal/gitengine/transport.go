@@ -156,7 +156,18 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		case <-ctx.Done():
 		}
 		timer.Stop()
-		_, _ = io.WriteString(stderr, pushRefusal(repo, bound, pushed.size.Load(), whole))
+		// A client that grants the channel no window blocks the write; the
+		// transfer, and the workspace its caller holds, must not wait on it.
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			_, _ = io.WriteString(stderr, pushRefusal(repo, bound, pushed.size.Load(), whole))
+		}()
+		select {
+		case <-told:
+		case <-time.After(packWaitDelay):
+		case <-ctx.Done():
+		}
 	}
 	if err != nil {
 		if errors.Is(err, exec.ErrWaitDelay) {
