@@ -43,6 +43,14 @@ service Guest {
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
   rpc Browser(BrowserRequest) returns (BrowserReply);
+  // Connect connects the helper to a Unix socket in the VM and keeps the
+  // connection under the caller's ID as it keeps a process with pipes, in
+  // place of a process started to dial the socket: Read returns what the
+  // socket sends as stdout, Write sends to it, closing the input closes the
+  // connection's write side, and Status reports exit code 0 once the
+  // socket's peer closed the connection. NOT_FOUND reports a socket nobody
+  // listens on.
+  rpc Connect(ConnectRequest) returns (ConnectReply);
 }
 
 message InfoRequest {}
@@ -257,3 +265,10 @@ message BrowserRequest {
 }
 
 message BrowserReply {}
+
+message ConnectRequest {
+  string id = 1;
+  string path = 2;
+}
+
+message ConnectReply {}

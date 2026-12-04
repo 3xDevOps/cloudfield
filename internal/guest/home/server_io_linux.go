@@ -126,6 +126,7 @@ func (s *server) keep(id uint64, f *openFile) syscall.Errno {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old := s.handles[id]; old != nil {
+		s.locks.released(old)
 		_ = old.Close()
 	} else if len(s.handles) >= maxHandles {
 		_ = f.Close()
@@ -250,11 +251,16 @@ func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*gu
 	s.mu.Lock()
 	f := s.handles[req.GetHandle().GetId()]
 	delete(s.handles, req.GetHandle().GetId())
+	if f != nil {
+		s.locks.released(f)
+	}
+	s.lockSeq++
+	seq := s.lockSeq
 	s.mu.Unlock()
 	if f != nil {
 		_ = f.Close()
 	}
-	return &guestpb.HomeErrnoReply{}, nil
+	return &guestpb.HomeErrnoReply{LockSeq: seq}, nil
 }
 
 func (s *server) Statfs(_ context.Context, req *guestpb.HomeNodeRequest) (*guestpb.HomeStatfsReply, error) {

@@ -60,7 +60,8 @@ func (e *engine) attach(ctx context.Context, key string) (runtime.Attachment, er
 	return h.Process(guest.MainID).Attach(fromStart), nil
 }
 
-func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
+// reach returns the helper of a VM that answers an exec now.
+func (e *engine) reach(ctx context.Context, key string) (helper, *record, error) {
 	rec, err := e.requireRunning(ctx, key, "exec in")
 	if err != nil {
 		return nil, nil, err
@@ -70,6 +71,47 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		return nil, nil, fmt.Errorf("vm runtime: exec in VM %s: it is paused", key)
 	}
 	h, err := e.helper(key)
+	return h, rec, err
+}
+
+// dialSocket connects to a Unix socket in the VM through its helper, in
+// place of an exec that would dial it.
+func (e *engine) dialSocket(ctx context.Context, key, path string) (io.ReadWriteCloser, error) {
+	h, _, err := e.reach(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return connect(ctx, h, path)
+}
+
+func connect(ctx context.Context, h helper, path string) (io.ReadWriteCloser, error) {
+	p, err := h.Connect(ctx, processID("socket"), path)
+	if err != nil {
+		return nil, err
+	}
+	return socketConn{newPipeAttachment(p, p.Attach(true), true)}, nil
+}
+
+// socketConn is a connection the helper holds, as one stream. Closing it
+// closes the connection's write side, which the socket's peer answers by
+// closing its own; a guest that does not answer is waited for only
+// stdinCloseTimeout.
+type socketConn struct{ att *pipeAttachment }
+
+func (c socketConn) Read(p []byte) (int, error)  { return c.att.Stdout().Read(p) }
+func (c socketConn) Write(p []byte) (int, error) { return c.att.Stdin().Write(p) }
+
+func (c socketConn) WriteContext(ctx context.Context, p []byte) (int, error) {
+	return c.att.stdin.WriteContext(ctx, p)
+}
+
+func (c socketConn) Close() error {
+	err := c.att.Stdin().Close()
+	return errors.Join(err, c.att.Close())
+}
+
+func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
+	h, rec, err := e.reach(ctx, key)
 	if err != nil {
 		return nil, nil, err
 	}

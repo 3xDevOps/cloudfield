@@ -154,7 +154,7 @@ func newVMEnv(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *vmCh
 			mutate(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.gitErr = vg.evidenceErr
 	e.sched.UseEvidence(capture)
@@ -286,7 +286,7 @@ func TestAFinishAfterTheLingerBootsTheVMToCommit(t *testing.T) {
 	startScheduler(t, restarted)
 	<-restarted.RecoveryReady()
 	waitFor(t, "the session's VM removed", func() bool { return e.rt.byName(string(run.ID)) == nil })
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "aether: ") || vr.boots.Load() != 1 || capture.packetCount() != 1 {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "cloudfield: ") || vr.boots.Load() != 1 || capture.packetCount() != 1 {
 		t.Fatalf("commits %q, %d capture boots, %d packets; want the completed work committed by one boot and captured", got, vr.boots.Load(), capture.packetCount())
 	}
 }

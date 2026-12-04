@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -128,11 +129,36 @@ type FreezeRuntime interface {
 	Thaw(ID) error
 }
 
+// StartPriorityRuntime optionally runs a session's container ahead of the
+// others for the host's CPUs from the moment a Start or Restore runs it, so
+// the session is not slow to start on a busy host. EndStartPriority says
+// whoever waited for the session has it; the runtime ends the priority by
+// itself for a start nobody reports, and for one a server that stopped left.
+type StartPriorityRuntime interface {
+	EndStartPriority(ID)
+}
+
+// HaltRuntime optionally stops a running container's CPUs and lets them run
+// on later. A halted container keeps its memory, its processes and every
+// connection the server holds into it, and answers nothing until Unhalt,
+// which also sets its clock. Halted reports one whose CPUs are stopped.
+// Save writes a halted container as it stands.
+type HaltRuntime interface {
+	Halt(context.Context, ID) error
+	Unhalt(context.Context, ID) error
+	Halted(context.Context, ID) bool
+}
+
 // CacheRuntime optionally starts a container whose cache disk is never
 // published to its member's pool of caches (Spec.CacheUnpublished), which
-// PublishCache lifts for a container some member now owns.
+// PublishCache lifts for a container some member now owns. SetCacheMount sets a
+// stopped container's cache mount, which names the pool its next start builds
+// and promotes a disk over, so a resume uses the mount the scheduler derives
+// rather than the one stored at creation; it adds the mount when the record has
+// none and overwrites one already present.
 type CacheRuntime interface {
 	PublishCache(context.Context, ID) error
+	SetCacheMount(context.Context, ID, Mount) error
 }
 
 var ErrNotSaved = errors.New("it has no saved state")
@@ -503,6 +529,9 @@ type Runtime interface {
 	// all - including a command whose output passes the 1 MiB the two
 	// streams share, which is refused rather than buffered.
 	Exec(ctx context.Context, id ID, argv []string, workDir string) (exitCode int, stdout, stderr string, err error)
+	// Signal sends sig to the main process from outside the container, as
+	// a process Exec starts runs as the configured user and may not.
+	Signal(ctx context.Context, id ID, sig syscall.Signal) error
 	// Wait blocks until the main process exits and reports its exit code.
 	Wait(ctx context.Context, id ID) (ExitStatus, error)
 	// Inspect returns immutable container configuration metadata without

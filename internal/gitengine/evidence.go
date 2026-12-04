@@ -61,8 +61,8 @@ type EvidenceRevision struct {
 // CaptureEvidence freezes run's current checkout into packetID's private,
 // workspace-scoped evidence ref. The snapshot tree is first written to the
 // run's existing sidecar object store, then a commit that points at that tree
-// is fetched into the workspace repository. Fetching the commit recursively
-// copies every tree and blob, so removing the checkout and sidecar cannot
+// is copied into the workspace repository with every tree and blob it names
+// that the repository lacks (a VM session's commit is fetched whole), so removing the checkout and sidecar cannot
 // remove the evidence.
 //
 // packetID is the idempotency key: a second capture for an existing packet
@@ -126,6 +126,17 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
 		}
 		checkout = ""
+	} else {
+		// Staging reads the whole checkout, so it holds only this run's
+		// snapshot lock, which every writer of the checkout's files and
+		// every remover of the checkout or its store also takes.
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		lock.Unlock()
+		if err != nil {
+			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
+		}
 	}
 
 	e.fileWriteMu.Lock()
@@ -143,20 +154,11 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		return e.readEvidenceRevision(ctx, repo, meta.Workspace, commit)
 	}
 
-	if !meta.VM {
-		// writeSnapshotTreeLocked stages the server's own checkout, so its
-		// per-run lock is safe to hold under the engine-wide mutexes.
-		lock := e.snapshotLock(run)
-		lock.Lock()
-		defer lock.Unlock()
-		if boundsErr := e.checkEvidenceCaptureBounds(ctx, run, checkout); boundsErr != nil {
-			return EvidenceRevision{}, boundsErr
-		}
-		if tree, err = e.writeSnapshotTreeLocked(ctx, run, checkout); err != nil {
-			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
-		}
-		if boundsErr := e.checkEvidenceSnapshotBounds(ctx, run, checkout, tree); boundsErr != nil {
-			return EvidenceRevision{}, boundsErr
+	if checkout != "" {
+		// The checkout may have been removed since it was staged; its store
+		// then holds the tree on its own.
+		if _, statErr := os.Stat(checkout); statErr != nil {
+			checkout = ""
 		}
 	}
 	staging, err := os.MkdirTemp("", "aether-evidence-")
@@ -176,15 +178,18 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	if err != nil {
 		return EvidenceRevision{}, err
 	}
-	if _, err := e.git(ctx, staging, "update-ref", ref, commit); err != nil {
-		return EvidenceRevision{}, fmt.Errorf("gitengine: stage evidence ref: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return EvidenceRevision{}, err
 	}
-	// The staged tree came from the VM, so the fetch that copies it into the
-	// workspace repo carries the guest-receive limits too.
-	if err := e.gitReceive(ctx, repo, "fetch", "--quiet", "--no-tags", staging, ref+":"+ref); err != nil {
+	if meta.VM {
+		err = e.retainVMEvidence(ctx, staging, repo, commit, ref)
+	} else {
+		var held heldContent
+		if held, err = e.heldRepo(run); err == nil {
+			err = e.retainNewObjects(ctx, staging, held, commit, base, ref)
+		}
+	}
+	if err != nil {
 		// A concurrent server process may have won the same idempotency key.
 		if existing, found, refErr := e.evidenceRefCommit(ctx, repo, ref); refErr == nil && found {
 			return e.readEvidenceRevision(ctx, repo, meta.Workspace, existing)
@@ -366,10 +371,36 @@ func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
-	e.fileWriteMu.Lock()
+	// The prune never waits for the workspace's clones while it holds an
+	// engine-wide lock, nor for an engine-wide lock while it holds back the
+	// workspace's launches. It waits for each kind holding nothing, only
+	// tries the other, and goes round again until one try succeeds: a
+	// stream of launches leaves the engine locks to try, and a busy engine
+	// lock leaves the moments the workspace has no clone running.
+	lock := e.repoLock(ws)
+	for {
+		lock.Lock()
+		if e.fileWriteMu.TryLock() {
+			if e.repoMaintenanceMu.TryLock() {
+				break
+			}
+			e.fileWriteMu.Unlock()
+		}
+		lock.Unlock()
+		e.fileWriteMu.Lock()
+		e.repoMaintenanceMu.Lock()
+		if lock.TryLock() {
+			break
+		}
+		e.repoMaintenanceMu.Unlock()
+		e.fileWriteMu.Unlock()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+	}
 	defer e.fileWriteMu.Unlock()
-	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
+	defer lock.Unlock()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -377,6 +408,11 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer
@@ -541,6 +577,16 @@ func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) err
 	return nil
 }
 
+// retainVMEvidence fetches commit, with every tree and blob it names, into
+// the workspace repository. The staged tree came from the VM, so the fetch
+// carries the guest-receive limits too.
+func (e *Engine) retainVMEvidence(ctx context.Context, staging, repo, commit, ref string) error {
+	if _, err := e.git(ctx, staging, "update-ref", ref, commit); err != nil {
+		return fmt.Errorf("gitengine: stage evidence ref: %w", err)
+	}
+	return e.gitReceive(ctx, repo, "fetch", "--quiet", "--no-tags", staging, ref+":"+ref)
+}
+
 func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, run domain.RunID, packetID string) (string, error) {
 	env := append(e.gitEnv(),
 		"GIT_AUTHOR_NAME="+committerName,
@@ -549,7 +595,7 @@ func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, ru
 		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
-		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))
+		"-m", fmt.Sprintf("cloudfield evidence %s for session %s", packetID, run))
 	if err != nil {
 		return "", fmt.Errorf("gitengine: create evidence commit: %w", err)
 	}

@@ -180,7 +180,7 @@ func TestRebootRecoveryResumesSupervision(t *testing.T) {
 	if p := ev.Payload.(events.RunStatusPayload); p.Reason != "agent exited; results committed" {
 		t.Fatalf("reason = %q", p.Reason)
 	}
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: survive the reboot" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: survive the reboot" {
 		t.Fatalf("commits = %v", got)
 	}
 }
@@ -257,7 +257,7 @@ func TestRecoveryRetriesPendingSnapshotWithSameAttachment(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: pending recovery snapshot" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: pending recovery snapshot" {
 		t.Fatalf("commits = %v", got)
 	}
 }
@@ -640,8 +640,7 @@ func TestRecoveryUnstartedDestroyFailureRetainsPendingOwner(t *testing.T) {
 	}
 
 	retry := &destroyRetryRuntime{Runtime: e.rt}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	if recoverErr := s2.recoverRuns(ctx); recoverErr != nil {
 		t.Fatalf("recoverRuns: %v", recoverErr)
 	}
@@ -718,8 +717,7 @@ func TestRecoveryUnstartedLookupFailureKeepsSyntheticOwner(t *testing.T) {
 	retry := &creationKeyFailureRuntime{
 		Runtime: e.rt, findErr: errors.New("runtime API unavailable"),
 	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -761,8 +759,7 @@ func TestTerminalCreationKeyFailureInstallsSyntheticRetryOwner(t *testing.T) {
 
 	findErr := errors.New("runtime API unavailable")
 	retry := &creationKeyFailureRuntime{Runtime: e.rt, findErr: findErr}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -786,8 +783,7 @@ func TestTerminalCreationKeyFailureInstallsSyntheticRetryOwner(t *testing.T) {
 		t.Fatalf("Close synthetic owner scheduler: %v", err)
 	}
 	retry.clearFindErr()
-	s3 := e.newScheduler(t, e.rt, newFakePTY())
-	s3.cfg.Runtime = retry
+	s3 := e.newScheduler(t, retry, newFakePTY())
 	if err := s3.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns after synthetic-owner reboot: %v", err)
 	}
@@ -1039,7 +1035,7 @@ func TestCrashExitBeforeMarker(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: crash before marker" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: crash before marker" {
 		t.Fatalf("commits = %v", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
@@ -1090,7 +1086,7 @@ func TestCrashExitAfterMarkerBeforeStatus(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: crash after marker" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: crash after marker" {
 		t.Fatalf("commits = %v", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
@@ -1612,8 +1608,7 @@ func TestBootRetainedDestroyFailureRetriesOnSweep(t *testing.T) {
 
 	e.cfg.RunContainerTTL = -time.Second
 	retry := &destroyRetryRuntime{Runtime: e.rt, hold: make(chan struct{})}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	startScheduler(t, s2)
 
 	waitFor(t, "boot destroy failure", func() bool {
@@ -1688,8 +1683,7 @@ func TestBootExitedRetainedDestroyFailureAdoptsDueOwner(t *testing.T) {
 	container.exitNow(0)
 
 	retry := &destroyRetryRuntime{Runtime: e.rt}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -1760,8 +1754,7 @@ func TestFailedTerminalDestroyRebootsWithRetryOwnership(t *testing.T) {
 	}
 
 	retry := &destroyRetryRuntime{Runtime: e.rt}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	s2.UseCoordination(coord, binDir)
 	t.Cleanup(func() { _ = s2.Close() })
 	if !s2.RetainsContainer(ctx, run.ID) {
@@ -1866,8 +1859,7 @@ func TestRelaunchRestoresTerminalRowWhenResumeFails(t *testing.T) {
 	}
 
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	t.Cleanup(func() { _ = s2.Close() })
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
@@ -1925,8 +1917,7 @@ func TestFailedRelaunchKeepsAnOpenMadeWhileItPromotes(t *testing.T) {
 	}
 
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	t.Cleanup(func() { _ = s2.Close() })
 	seen := make(chan error, 1)
 	s2.cfg.Store = &promotionHookStore{Store: e.db, promote: func() {
@@ -1990,8 +1981,7 @@ func TestRelaunchRollbackStoreUpdateFailureKeepsActiveOwner(t *testing.T) {
 
 	attachErr := errors.New("relaunch attach unavailable")
 	rowErr := errors.New("terminal row restore unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &relaunchRollbackRuntime{Runtime: e.rt, attachErr: attachErr}
+	s2 := e.newScheduler(t, &relaunchRollbackRuntime{Runtime: e.rt, attachErr: attachErr}, newFakePTY())
 	s2.cfg.Store = &failingRunUpdateStore{Store: e.db, failAt: 2, err: rowErr}
 	t.Cleanup(func() { _ = s2.Close() })
 
@@ -2041,15 +2031,15 @@ func TestRelaunchRollbackSidecarFailureKeepsActiveOwnerAcrossReboot(t *testing.T
 	}
 
 	attachErr := errors.New("relaunch attach unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	stateDir := s2.cfg.StateDir
-	s2.cfg.Runtime = &relaunchRollbackRuntime{
+	stateDir := e.cfg.StateDir
+	var s2 *Scheduler
+	s2 = e.newScheduler(t, &relaunchRollbackRuntime{
 		Runtime:   e.rt,
 		attachErr: attachErr,
 		onAttach: func() {
 			s2.cfg.StateDir = filepath.Join(stateDir, "missing")
 		},
-	}
+	}, newFakePTY())
 	t.Cleanup(func() {
 		s2.cfg.StateDir = stateDir
 		_ = s2.Close()
@@ -2124,10 +2114,9 @@ func TestRelaunchPauseFailureKeepsPromotedRunningOwner(t *testing.T) {
 
 	attachErr := errors.New("relaunch attach unavailable")
 	pauseErr := errors.New("rollback pause unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &relaunchRollbackRuntime{
+	s2 := e.newScheduler(t, &relaunchRollbackRuntime{
 		Runtime: e.rt, attachErr: attachErr, pauseErr: pauseErr,
-	}
+	}, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -2180,8 +2169,7 @@ func TestRecoveryAttachDoesNotReplaceCloseOwner(t *testing.T) {
 		Runtime: e.rt, started: make(chan struct{}), release: make(chan struct{}),
 	}
 	beforeAttach := e.rt.attachCount()
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = barrier
+	s2 := e.newScheduler(t, barrier, newFakePTY())
 	recoveryDone := make(chan struct{})
 	go func() {
 		s2.recoverSupervised(ctx, stored)
@@ -2262,8 +2250,7 @@ func TestRecoveryPTYFailureKeepsOwnerForDelete(t *testing.T) {
 		fakePTY: newFakePTY(), err: errors.New("recovery PTY unavailable"),
 		started: make(chan struct{}),
 	}
-	s2 := e.newScheduler(t, e.rt, pty.fakePTY)
-	s2.cfg.Runtime = destroy
+	s2 := e.newScheduler(t, destroy, pty.fakePTY)
 	s2.cfg.PTY = pty
 	t.Cleanup(func() {
 		destroy.releaseNow()
@@ -2664,9 +2651,8 @@ func TestMigratedExpiryRetriesEvidenceBeforeDestroyAndKeepsFailureVisible(t *tes
 	e.cfg.RunContainerTTL = time.Hour
 	clock, advance := movableClock()
 	e.cfg.Now = clock
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
 	retry := &destroyRetryRuntime{Runtime: e.rt}
-	s2.cfg.Runtime = retry
+	s2 := e.newScheduler(t, retry, newFakePTY())
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.failures = 2
 	s2.UseEvidence(capture)
@@ -2702,8 +2688,7 @@ func TestMigratedExpiryRetriesEvidenceBeforeDestroyAndKeepsFailureVisible(t *tes
 		t.Fatal(err)
 	}
 	// Inspect the sidecar fallback before a second boot retries destruction.
-	s3 := e.newScheduler(t, e.rt, newFakePTY())
-	s3.cfg.Runtime = retry
+	s3 := e.newScheduler(t, retry, newFakePTY())
 	s3.UseEvidence(capture)
 	info, err = s3.Retention(row)
 	if err != nil || !info.CleanupPending || info.CleanupError != cleanupRuntimeError {
@@ -2732,8 +2717,7 @@ func TestRecoveryAttachesRunningContainerWithoutWaiting(t *testing.T) {
 	}
 	probe := &recoveryInspectBarrierRuntime{Runtime: e.rt, started: make(chan struct{}), release: make(chan struct{})}
 	close(probe.release)
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = probe
+	s2 := e.newScheduler(t, probe, newFakePTY())
 	beforeAttach := e.rt.attachCount()
 	s2.recoverSupervised(t.Context(), stored)
 	if got := e.rt.attachCount(); got != beforeAttach+1 {

@@ -158,7 +158,7 @@ func (e *Engine) preparedCheckout(ws domain.WorkspaceID, repo, base string, uid,
 	key = "checkout-" + string(ws) + "-" + base + "-" + preparedSlot(uid, gid)
 	need = func(ctx context.Context) (uint64, error) { return e.preparedCheckoutBytes(ctx, repo, base) }
 	fill = func(ctx context.Context, dir string) error {
-		return e.fillPreparedCheckout(ctx, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
+		return e.fillPreparedCheckout(ctx, ws, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
 	}
 	return key, need, fill
 }
@@ -249,8 +249,8 @@ func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
 // self-contained clone at base on PreparedBranch, owned by uid:gid. The
 // clone copies the objects, so the ownership change never reaches the
 // workspace repository.
-func (e *Engine) fillPreparedCheckout(ctx context.Context, repo, base, dir string, uid, gid int) error {
-	if _, err := e.git(ctx, "", "clone", "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
+func (e *Engine) fillPreparedCheckout(ctx context.Context, ws domain.WorkspaceID, repo, base, dir string, uid, gid int) error {
+	if err := e.cloneRepo(ctx, ws, dir, "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
 		return err
 	}
 	if _, err := e.git(ctx, dir, "checkout", "--quiet", "-b", PreparedBranch, base); err != nil {
@@ -302,6 +302,7 @@ func (e *Engine) removeVMCheckout(ctx context.Context, run domain.RunID, checkou
 	if err := os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, err)
 	}
+	e.forgetHeldPin(run)
 	return nil
 }
 

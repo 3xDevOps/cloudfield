@@ -59,7 +59,9 @@ type Store interface {
 
 // Runs is what the scheduler knows about a live run that its row does not.
 type Runs interface {
-	PendingInputs(run domain.RunID) []domain.RunInputRequest
+	// InputState is the run's open requests and whether its needs are
+	// held back, read together.
+	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Paused(run domain.RunID) bool
 	ACPPending(run domain.RunID) []acphost.Request
 }

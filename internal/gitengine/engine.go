@@ -83,10 +83,12 @@ type Config struct {
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
-// checkout's key.
+// checkout's key, and asks the server which of a capture's blob ids the
+// workspace repository lacks; start marks a count's first question.
 type Relay interface {
 	Snapshot(ctx context.Context, key domain.RunID, payload events.RunDiffPayload) error
 	BranchMoved(ctx context.Context, key domain.RunID, head string) error
+	Missing(ctx context.Context, key domain.RunID, ids []string, start bool) ([]string, error)
 }
 
 // runInfo is a watch-registry entry. Entries are created by StartDiffWatch
@@ -125,9 +127,29 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// captureIDs keeps, under mu, the blob ids of files of at least
+	// hashChunk each run's last snapshot preflight read, by path, with the
+	// stat they were read at.
+	captureIDs map[domain.RunID]map[string]treeEntry
 	// repoMaintenanceMu prevents internal repository writers from racing
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
+	// repoLocks holds one lock per workspace repository. A clone of the
+	// repository, which links or copies each object file it lists, holds it
+	// shared; the evidence gc, which deletes object files, holds it alone.
+	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
+	// mu, and nothing holding it waits for those: the gc only tries it under
+	// the engine locks (pruneEvidence). mu guards the map.
+	repoLocks map[domain.WorkspaceID]*sync.RWMutex
+	// repoFences holds, under mu, one fence per workspace repository by
+	// directory name: its evidence prune, and the pins and removals of held
+	// content in it, take it in turn, after repoMaintenanceMu when they take
+	// both. A held pin takes only the fence, so a prune in one workspace
+	// delays no other.
+	repoFences map[string]chan struct{}
+	// heldPins caches, under mu, the objects each session's held pin keeps;
+	// a session's set changes only under its repository's fence.
+	heldPins map[domain.RunID]map[string]bool
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
 	alternatesMu sync.Mutex
@@ -138,8 +160,9 @@ type Engine struct {
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
 	// evidencePrunes holds each workspace's debounced object prune. mu
-	// guards it and may be taken under fileWriteMu and repoMaintenanceMu,
-	// never the reverse. Close cancels pruneCtx and waits for prunesRunning.
+	// guards it and may be taken under repoLocks, fileWriteMu and
+	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
+	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
 	pruneCtx           context.Context
@@ -190,7 +213,11 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
+		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
+		heldPins:           make(map[domain.RunID]map[string]bool),
+		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
@@ -426,6 +453,17 @@ func (e *Engine) existingRepoPath(ws domain.WorkspaceID) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRepoNotFound, ws)
 	}
 	return path, nil
+}
+
+func (e *Engine) repoLock(ws domain.WorkspaceID) *sync.RWMutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lock := e.repoLocks[ws]
+	if lock == nil {
+		lock = &sync.RWMutex{}
+		e.repoLocks[ws] = lock
+	}
+	return lock
 }
 
 // checkoutPath validates run and returns the checkout path without checking

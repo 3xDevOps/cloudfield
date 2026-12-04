@@ -32,23 +32,32 @@ export interface TimelineSlice {
   /** History remains before the floor. */
   feedOlder: boolean
   /**
-   * Another filter's rows left the list since the window last opened. A
-   * failed read is retried as it was while those rows still stood there.
+   * How far the current opening read got: `head` once its probe found the
+   * log head, `page` once a forward data page landed after that. Only at
+   * `page` do rows on screen run up to `feedCursor`; before it the cursor is
+   * an earlier read's or the bare floor, so "Load older" waits for `page`.
    */
-  feedCleared: boolean
+  feedReached: 'nothing' | 'head' | 'page'
   /** Bumped per open; a read with a stale stamp writes nothing, so old-filter pages never land in the new feed. */
   feedRequest: number
   feedLoading: boolean
+  /**
+   * The forward read's failure. With `feedTruncated` it marks the stretch from
+   * `feedCursor` to the head unread, so "Load older" leaves both standing and
+   * only a read that reaches the head clears them.
+   */
   feedError: string | null
   /** The read stopped on its page budget with history still unread. */
   feedTruncated: boolean
+  /** The last "Load older" read's failure; its floor was put back. */
+  feedOlderError: string | null
   /** Live events are added only while a feed view is mounted. */
   feedViews: number
   holdFeed: () => () => void
   /** Adds a live event the filters select, as the server's reader would page it. */
   appendLiveEvent: (event: Event) => void
   setFeedFilters: (filters: Partial<FeedFilters>) => void
-  beginFeed: () => void
+  beginFeed: (open?: boolean) => void
   resetFeed: (floor: number, older: boolean) => void
   /** Empties the list for new filters and keeps the read position. */
   clearFeed: () => void
@@ -56,6 +65,7 @@ export interface TimelineSlice {
   appendFeed: (events: Event[], cursor: number) => void
   setFeedLoading: (loading: boolean, error?: string | null) => void
   setFeedTruncated: (truncated: boolean) => void
+  settleOlderFeed: (error: string | null) => void
 }
 
 export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
@@ -65,11 +75,12 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   feedFloor: 0,
   feedCursor: 0,
   feedOlder: false,
-  feedCleared: false,
+  feedReached: 'nothing',
   feedRequest: 0,
   feedLoading: false,
   feedError: null,
   feedTruncated: false,
+  feedOlderError: null,
   feedViews: 0,
   holdFeed: () => {
     set((s) => ({ feedViews: s.feedViews + 1 }))
@@ -96,17 +107,19 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   },
   setFeedFilters: (filters) =>
     set((s) => ({ feedFilters: { ...s.feedFilters, ...filters } })),
-  beginFeed: () =>
+  beginFeed: (open = false) =>
     set((s) => ({
       feedRequest: s.feedRequest + 1,
       feedLoading: true,
-      feedError: null,
-      feedTruncated: false,
+      feedError: open ? null : s.feedError,
+      feedTruncated: open ? false : s.feedTruncated,
+      feedOlderError: null,
+      feedReached: open ? 'nothing' : s.feedReached,
     })),
   resetFeed: (floor, older) =>
-    set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older, feedCleared: false })),
+    set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older, feedReached: 'head' })),
   clearFeed: () =>
-    set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedCleared: s.feedCleared || s.feed.length > 0 })),
+    set((s) => ({ feed: [], feedReadFor: s.feedFilters })),
   extendFeed: (floor, older) => set({ feedFloor: floor, feedOlder: older }),
   appendFeed: (events, cursor) =>
     set((s) => {
@@ -118,11 +131,13 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
           ? [...s.feed, ...fresh].sort((a, b) => a.seq - b.seq)
           : s.feed,
         feedCursor: Math.max(s.feedCursor, cursor),
+        feedReached: 'page',
       }
     }),
   setFeedLoading: (feedLoading, feedError = null) =>
     set({ feedLoading, feedError }),
   setFeedTruncated: (feedTruncated) => set({ feedTruncated }),
+  settleOlderFeed: (feedOlderError) => set({ feedLoading: false, feedOlderError }),
 })
 
 /** Firehoses the server's reader leaves out unless asked for by type. */

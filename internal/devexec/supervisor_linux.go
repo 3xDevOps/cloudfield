@@ -22,6 +22,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A repeated hang-up waits long enough for a shell's exit work, which a
+// second SIGHUP cuts short, and then comes every hangUpRepeat.
+const (
+	firstHangUpRepeat = 2 * time.Second
+	hangUpRepeat      = 500 * time.Millisecond
+)
+
 type controlCall struct {
 	request   Request
 	response  chan State
@@ -70,7 +77,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	if err = os.Mkdir(stateDir(key), 0o700); err != nil {
 		return 125, fmt.Errorf("reserve single-use execution identity: %w", err)
 	}
-	socket := filepath.Join(stateDir(key), "control.sock")
+	socket := ControlSocket(key)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return 125, err
@@ -100,6 +107,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	var killing bool
 	var rootReaped bool
 	var rootCode int
+	var nextHangUp time.Time
 
 	finish := func(code int, cause error) (int, error) {
 		state.Running, state.Exited, state.ExitCode = false, true, &code
@@ -221,6 +229,9 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 							break
 						}
 					}
+					if tty && nextHangUp.IsZero() {
+						nextHangUp = time.Now().Add(firstHangUpRepeat)
+					}
 				}
 			default:
 				response.Error = "unknown execution control operation"
@@ -265,6 +276,14 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 						return 125, err
 					}
 				}
+			}
+			// Bash can lose a SIGHUP that lands just before it blocks on
+			// input, so the hang-up repeats until the root exits.
+			if !killing && !nextHangUp.IsZero() && !time.Now().Before(nextHangUp) {
+				if err := unix.Kill(-child.Process.Pid, unix.SIGHUP); err != nil && !errors.Is(err, unix.ESRCH) {
+					return 125, err
+				}
+				nextHangUp = time.Now().Add(hangUpRepeat)
 			}
 			if !killing {
 				if err := reapAdopted(child.Process.Pid); err != nil {

@@ -244,7 +244,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		d.notice(entry.runID, "error", "Enhanced agent exited", cause.Error())
 	}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	d.report(entry.runID, idle)
@@ -468,4 +468,5 @@ func (d *acpDriver) shutdown() {
 		})
 	}
 	wg.Wait()
+	d.reminders.Wait()
 }

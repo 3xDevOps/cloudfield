@@ -34,9 +34,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	if err := carriesAddedLogin(profile); err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
-	if s.sessionVMs() {
-		return nil, errors.New("scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on your default login")
-	}
+	defer s.LockLogins(run.AccountMemberID)()
 	dir, err := s.cfg.Logins.Path(run.AccountMemberID, profile.Name, run.AccountLogin)
 	if err != nil {
 		return nil, err
@@ -63,7 +61,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		case "":
 			return nil, fmt.Errorf("scheduler: %w: login %s: %s", ErrSignedOut, run.AccountLogin, noSignInNow)
 		default:
-			return nil, fmt.Errorf("scheduler: login %s no longer holds the %s sign-in it was added with; its owner removes it and adds it again", run.AccountLogin, recorded.Kind)
+			return nil, fmt.Errorf("scheduler: login %s no longer holds the %s sign-in it was added with; %s", run.AccountLogin, recorded.Kind, s.readd())
 		}
 		// Checked again on the variables this plan sets and the home's
 		// settings: one added after the launch was admitted would pay instead
@@ -303,9 +301,6 @@ func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberI
 	if _, err := s.addedLoginProfile(ctx, member, account.Member, agent); err != nil {
 		return err.Error(), nil
 	}
-	if s.sessionVMs() {
-		return "session VMs cannot verify an added login's mounts yet", nil
-	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account.Member, agent)
 	if err != nil {
 		return "", err
@@ -335,7 +330,7 @@ func (s *Scheduler) addedLoginUnmountable(account domain.Account, agent string, 
 	}
 	switch {
 	case shape.Kind != "" && shape.Kind != recorded.Kind:
-		return fmt.Sprintf("it no longer holds the %s sign-in it was added with; its owner removes it and adds it again", recorded.Kind), nil
+		return fmt.Sprintf("it no longer holds the %s sign-in it was added with; %s", recorded.Kind, s.readd()), nil
 	case isolated && shape.Kind == memberhome.LoginConsole:
 		return "an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login", nil
 	}
@@ -348,9 +343,6 @@ func (s *Scheduler) addedLoginUnmountable(account domain.Account, agent string, 
 func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID, account domain.Account, agent string, isolated bool) error {
 	if _, err := s.addedLoginProfile(ctx, member, account.Member, agent); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
-	}
-	if s.sessionVMs() {
-		return errors.New("scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on the default login")
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account.Member, agent)
 	if err != nil {
@@ -372,7 +364,7 @@ func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID,
 		return err
 	}
 	if problem != "" {
-		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, readdSteps(agent, logins[i].Name))
+		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, s.readdSteps(agent, logins[i].Name))
 	}
 	return nil
 }

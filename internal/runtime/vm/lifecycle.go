@@ -133,6 +133,22 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 	return e.shutDown(ctx, rec, true)
 }
 
+// signal has the helper, which runs as root, signal Main: an exec runs as
+// the session user, who may not signal the helper.
+func (e *engine) signal(ctx context.Context, key string, sig syscall.Signal) error {
+	if _, err := e.requireRunning(ctx, key, "signal"); err != nil {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+		return fmt.Errorf("vm runtime: signal the main process of VM %s: %w", key, err)
+	}
+	return nil
+}
+
 // endMain ends Main and reports its exit code, and whether the helper
 // confirmed that it ended.
 func endMain(ctx context.Context, main process, grace time.Duration) (int, bool) {
@@ -216,8 +232,9 @@ func (e *engine) endLinger(key string, boot int, d time.Duration) {
 }
 
 // settle schedules the end of every VM that was lingering when the server
-// stopped, and removes the cache disk an earlier server left with a stopped
-// one. It promotes none: a server start must not copy every such disk at
+// stopped, removes the cache disk an earlier server left with a stopped
+// one, and lowers the CPU weight of a VM whose start that server never
+// ended. It promotes none: a server start must not copy every such disk at
 // once, nor put one that stopped long ago over its pool's newest cache.
 func (e *engine) settle(ctx context.Context) {
 	keys, err := e.keys()
@@ -226,6 +243,7 @@ func (e *engine) settle(ctx context.Context) {
 		return
 	}
 	for _, key := range keys {
+		e.lowerLeftCPUWeight(key)
 		e.settleVM(ctx, key)
 	}
 }
@@ -525,11 +543,19 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		cancel()
 	}
 	e.forgetHelper(key)
-	if err = e.units.Stop(ctx, unitName(key)); err != nil {
+	// The record goes only once no process holds its unit id.
+	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
 	if loadErr == nil && !up {
 		e.retireCache(rec)
+	}
+	// The copy goes first and the directory last: a destroy cut short
+	// leaves either the VM whole or a directory with no record.
+	for _, path := range []string{e.path(key, recordFile), e.recordPath(key)} {
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+		}
 	}
 	if err = os.RemoveAll(e.dir(key)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
@@ -565,6 +591,49 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// halt stops the vCPUs of key's VM through Cloud Hypervisor, which tells
+// the guest kernel it was stopped; under a cgroup freeze of minutes the
+// guest logs RCU stalls. The monitor runs on, so the unit's memory, the
+// helper's connection and every stream through it stay as they are.
+func (e *engine) halt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if _, err := e.requireRunning(ctx, key, "halt"); err != nil {
+		return err
+	}
+	// As in save: a pause that lands is not left behind an error.
+	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("vm runtime: halt VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// unhalt runs the vCPUs of key's VM again and sets the guest's clock, and
+// starts no process on the host. A VM the memory brake froze meanwhile is
+// thawed first: a frozen monitor answers nothing.
+func (e *engine) unhalt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if e.frozen(key) {
+		if err := e.thaw(key); err != nil {
+			return err
+		}
+	}
+	if err := newCHAPI(e.path(key, apiSocket)).resume(ctx); err != nil {
+		return fmt.Errorf("vm runtime: unhalt VM %s: %w", key, err)
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	if err = h.SyncClock(ctx, time.Now()); err != nil {
+		return fmt.Errorf("vm runtime: set the clock of VM %s: %w", key, err)
 	}
 	return nil
 }
