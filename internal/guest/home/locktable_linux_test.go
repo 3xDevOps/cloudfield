@@ -453,86 +453,44 @@ func TestFlockAnswersFollowTheConversionRules(t *testing.T) {
 	}
 }
 
-func TestLostUnlockStaysOutUntilItsResendSucceeds(t *testing.T) {
+// A call sent to a run that ended and given up, whose program was told it
+// ran, leaves what the table holds to take in the new run: the program gave
+// it up, and the new run holds nothing to unlock.
+func TestGivenUpAcrossARunLeavesWhatTheProgramGaveUp(t *testing.T) {
 	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
-	tab.lostUnlock(tab.begin(id), 0, 4)
-	free := []lockRange{{5, 9, unix.F_WRLCK}}
-	due := []lockRange{{0, 4, unix.F_UNLCK}}
-	for i := range 2 {
-		if got := tab.dueUnlocks(id); !slices.Equal(got, due) {
-			t.Fatalf("due unlocks %v, want %v", got, due)
+	for _, c := range []struct {
+		name  string
+		end   func(tab *lockTable, c *lockCall)
+		held  []lockRange
+		flock bool
+	}{
+		{"an unlock of 0 to 4", func(tab *lockTable, c *lockCall) { tab.lostUnlock(c, 0, 4) }, []lockRange{{5, 9, unix.F_WRLCK}}, true},
+		{"a LockRelease", func(tab *lockTable, c *lockCall) { tab.lostUnlock(c, 0, offsetMax) }, nil, true},
+		{"a Release", func(tab *lockTable, c *lockCall) { tab.lostRelease(c) }, nil, false},
+		{"a flock unlock", func(tab *lockTable, c *lockCall) { tab.lostFlockUnlock(c) }, []lockRange{{0, 9, unix.F_WRLCK}}, false},
+	} {
+		tab := lockTableFor(t)
+		tab.opened(1)
+		take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+		tab.flocked(tab.beginFlock(1), answer(2, 1), false, unix.F_WRLCK)
+		var call *lockCall
+		switch c.name {
+		case "a Release":
+			call = tab.releasing(1)
+		case "a flock unlock":
+			call = tab.beginFlock(1)
+		default:
+			call = tab.begin(id)
 		}
-		if i == 1 {
-			tab.lostUnlock(tab.begin(id), 0, 4)
-		} else {
-			failed := answer(0, 0)
-			failed.errno = unix.EBADFD
-			tab.ranged(tab.begin(id), failed, 1, 0, 4, unix.F_UNLCK)
+		tab.newRun("run-b")
+		c.end(tab, call)
+		if got := heldOf(tab, id); !slices.Equal(got, c.held) {
+			t.Errorf("%s given up: held %v, want %v", c.name, got, c.held)
 		}
-		if got := heldOf(tab, id); !slices.Equal(got, free) {
-			t.Errorf("after resend %d failed: held %v, want %v", i, got, free)
+		f := tab.files[1]
+		if flock := f != nil && len(f.flock.now().ranges) > 0; flock != c.flock {
+			t.Errorf("%s given up: flock held %v, want %v", c.name, flock, c.flock)
 		}
-	}
-	tab.ranged(tab.begin(id), answer(5, 1), 1, 0, 4, unix.F_UNLCK)
-	if got := tab.dueUnlocks(id); got != nil {
-		t.Errorf("after the resend succeeded: due %v", got)
-	}
-}
-
-func TestLateEndKeepsALaterLostUnlock(t *testing.T) {
-	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
-	end := tab.begin(id)
-	take(tab, id, 2, 3, 20, 29, unix.F_WRLCK)
-	tab.lostUnlock(tab.begin(id), 20, 29)
-	tab.ownerReleased(end, answer(2, 1))
-	if got := tab.dueUnlocks(id); len(got) != 1 || len(heldOf(tab, id)) != 0 {
-		t.Errorf("after a late LockRelease: due %v, held %v; want the later unlock due and nothing held", got, heldOf(tab, id))
-	}
-	tab.released(tab.releasing(2), answer(5, 1))
-	if tab.owned(id) || tab.holding() {
-		t.Errorf("after the release of the handle the record linked: due %v", tab.dueUnlocks(id))
-	}
-	take(tab, id, 1, 6, 0, 9, unix.F_WRLCK)
-	tab.lostUnlock(tab.begin(id), 0, 9)
-	tab.ownerReleased(tab.begin(id), answer(7, 1))
-	if tab.owned(id) {
-		t.Errorf("after a LockRelease sent after the lost unlock: due %v", tab.dueUnlocks(id))
-	}
-}
-
-func TestLostFlockUnlockIsDueUntilAFlockSucceeds(t *testing.T) {
-	tab := lockTableFor(t)
-	tab.opened(1)
-	tab.flocked(tab.beginFlock(1), answer(1, 1), false, unix.F_WRLCK)
-	tab.lostFlockUnlock(tab.beginFlock(1))
-	if !tab.dueFlockUnlock(1) || len(tab.files[1].flock.now().ranges) != 0 {
-		t.Error("a lost flock unlock is not due, or its flock is still believed held")
-	}
-	if !tab.holding() {
-		t.Error("a due flock unlock does not keep the lease")
-	}
-	tab.flocked(tab.beginFlock(1), answer(4, 1), false, unix.F_UNLCK)
-	if tab.dueFlockUnlock(1) || tab.holding() {
-		t.Error("the resent flock unlock did not end the due one")
-	}
-}
-
-func TestReleaseOfAnUnlinkedHandleKeepsTheDueUnlocks(t *testing.T) {
-	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	out := tab.begin(id)
-	take(tab, id, 2, 1, 0, 0, unix.F_WRLCK)
-	take(tab, id, 2, 2, 0, 0, unix.F_UNLCK)
-	take(tab, id, 1, 3, 5, 5, unix.F_WRLCK)
-	tab.lostUnlock(tab.begin(id), 5, 5)
-	tab.released(tab.releasing(2), answer(5, 1))
-	tab.ranged(out, answer(0, 0), 1, 0, 0, unix.F_WRLCK)
-	if got := tab.dueUnlocks(id); len(got) != 1 {
-		t.Errorf("after a Release of a handle the record no longer linked: due %v, want byte 5", got)
 	}
 }
 
@@ -559,38 +517,6 @@ func TestReleaseAndNewRunCoverFlocks(t *testing.T) {
 	tab.flocked(unlock, lockAnswer{run: "run-b", seq: 1, gen: 1}, false, unix.F_UNLCK)
 	if tab.holding() {
 		t.Errorf("the new run's flock unlock did not come after the old run's take: %v", tab.files[2].flock.now())
-	}
-}
-
-// A LockRelease whose answer was lost is the unlock of every byte: nothing
-// is believed held, and it is due until an end numbered after it.
-func TestLostLockReleaseIsDueUntilAnEndAfterIt(t *testing.T) {
-	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
-	tab.lostUnlock(tab.begin(id), 0, offsetMax)
-	if got := tab.dueUnlocks(id); len(heldOf(tab, id)) != 0 || len(got) != 1 {
-		t.Errorf("after a lost LockRelease: held %v, due %v", heldOf(tab, id), got)
-	}
-	tab.ownerReleased(tab.begin(id), answer(3, 1))
-	if tab.owned(id) {
-		t.Errorf("after the LockRelease sent again: due %v", tab.dueUnlocks(id))
-	}
-}
-
-// A Release given up without an answer ends what it would end, as the
-// program closed the file, forgets the file, and is a loss in its run.
-func TestLostReleaseEndsWhatItWouldEnd(t *testing.T) {
-	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	tab.opened(1)
-	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
-	tab.flocked(tab.beginFlock(1), answer(2, 1), false, unix.F_WRLCK)
-	if !tab.lostRelease(tab.releasing(1)) {
-		t.Error("a lost Release in its run was no loss, though it may have ended later takes")
-	}
-	if tab.owned(id) || tab.holding() {
-		t.Errorf("after a lost Release: held %v, holding %v", heldOf(tab, id), tab.holding())
 	}
 }
 
