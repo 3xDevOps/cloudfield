@@ -36,14 +36,40 @@ var systemdReleases = []systemdRelease{
 	{255, "ubuntu:24.04"},
 }
 
-const systemdHostDockerfile = `ARG BASE
+// A privileged container shares the kernel, clock, devices and consoles of
+// the machine running the harness, so units that would change those are
+// masked (docs/testing.md, "The systemd harness"), and the init wrapper
+// leaves only the container's own network keys of /proc/sys writable.
+var systemdMaskedUnits = []string{
+	"systemd-sysctl.service", "systemd-modules-load.service",
+	"systemd-binfmt.service", "proc-sys-fs-binfmt_misc.automount", "proc-sys-fs-binfmt_misc.mount",
+	"systemd-timesyncd.service", "systemd-timedated.service", "systemd-random-seed.service",
+	"systemd-pstore.service", "systemd-udevd.service", "systemd-udev-trigger.service",
+	"systemd-udev-settle.service", "systemd-rfkill.service", "systemd-backlight@.service",
+	"apparmor.service", "dev-hugepages.mount", "sys-fs-fuse-connections.mount",
+	"sys-kernel-config.mount", "sys-kernel-debug.mount", "sys-kernel-tracing.mount",
+	"systemd-logind.service", "getty@.service", "autovt@.service", "console-getty.service",
+	"serial-getty@.service", "e2scrub_reap.service", "e2scrub_all.timer", "fstrim.timer",
+}
+
+var systemdHostDockerfile = `ARG BASE
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /etc/docker && printf '{"storage-driver":"vfs"}\n' > /etc/docker/daemon.json
+RUN systemctl mask ` + strings.Join(systemdMaskedUnits, " ") + `
+RUN printf '#!/bin/sh -e\nmount -o bind /proc/sys /proc/sys\nmount -o remount,bind,ro /proc/sys\nmount -o bind /proc/sys/net /proc/sys/net\nmount -o remount,bind,rw /proc/sys/net\nexec /sbin/init\n' > /usr/local/sbin/harness-init && chmod 755 /usr/local/sbin/harness-init
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+CMD ["/usr/local/sbin/harness-init"]
 `
+
+// Every harness container carries systemdLabel and, when the test has a
+// deadline, systemdUntilLabel with it, so a later run can remove the
+// containers of a killed one without touching a run still going.
+const (
+	systemdLabel      = "cloudfield.test=systemd-harness"
+	systemdUntilLabel = "cloudfield.test.until"
+)
 
 type systemdBinaries struct {
 	server, client, previous string
@@ -95,18 +121,75 @@ func buildSystemdImage(t *testing.T, rel systemdRelease) string {
 func startSystemdHost(t *testing.T, rel systemdRelease, image string) *systemdHost {
 	t.Helper()
 	name := fmt.Sprintf("cloudfield-systemd-%d-%d", rel.version, time.Now().UnixNano())
-	if out, err := dockerOut("run", "-d", "--name", name, "--privileged", "--cgroupns=private",
-		"--tmpfs", "/run", "--tmpfs", "/run/lock", image); err != nil {
+	args := []string{"run", "-d", "--name", name, "--label", systemdLabel}
+	if d, ok := t.Deadline(); ok {
+		args = append(args, "--label", fmt.Sprintf("%s=%d", systemdUntilLabel, d.Unix()))
+	}
+	args = append(args, "--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock", image)
+	if out, err := dockerOut(args...); err != nil {
 		t.Fatalf("start %s: %v\n%s", name, err, out)
 	}
 	t.Cleanup(func() { _, _ = dockerOut("rm", "-f", name) })
 	h := &systemdHost{t: t, name: name, systemd: rel.version}
 	h.waitShell(2*time.Minute, "systemd and Docker to start", "systemctl is-active -q docker")
+	h.requireIsolated()
 	got := h.must("systemctl --version | head -n 1")
 	if !strings.HasPrefix(got, fmt.Sprintf("systemd %d ", rel.version)) {
 		t.Fatalf("%s runs %q, want systemd %d", rel.base, got, rel.version)
 	}
 	return h
+}
+
+// requireIsolated fails the case unless every unit of systemdMaskedUnits
+// is masked and none of them runs, and the kernel refuses a sysctl write
+// outside the container's network namespace.
+func (h *systemdHost) requireIsolated() {
+	h.t.Helper()
+	states := strings.Fields(h.must("systemctl is-enabled " + strings.Join(systemdMaskedUnits, " ") + " || true"))
+	if len(states) != len(systemdMaskedUnits) {
+		h.t.Fatalf("systemctl is-enabled printed %v for %v", states, systemdMaskedUnits)
+	}
+	patterns := make([]string, len(systemdMaskedUnits))
+	for i, u := range systemdMaskedUnits {
+		if states[i] != "masked" {
+			h.t.Fatalf("%s is %s, want masked", u, states[i])
+		}
+		patterns[i] = "'" + strings.Replace(u, "@.", "@*.", 1) + "'"
+	}
+	if running := h.must("systemctl list-units --all --plain --no-legend --state=active,activating,deactivating,reloading " +
+		strings.Join(patterns, " ")); running != "" {
+		h.t.Fatalf("masked units run:\n%s", running)
+	}
+	// The probe writes back the value it read, so it changes nothing when
+	// the write gets through.
+	out := h.fails("v=$(cat /proc/sys/kernel/kptr_restrict) && echo \"$v\" > /proc/sys/kernel/kptr_restrict")
+	if !strings.Contains(out, "Read-only file system") {
+		h.t.Fatalf("a write to kernel.kptr_restrict failed with %q, want Read-only file system", out)
+	}
+}
+
+// removeExpiredSystemdHosts removes the harness containers whose run's
+// deadline has passed: those a killed run left behind.
+func removeExpiredSystemdHosts(t *testing.T) {
+	t.Helper()
+	out, err := dockerOut("ps", "-a", "--filter", "label="+systemdLabel,
+		"--format", `{{.ID}} {{.Label "`+systemdUntilLabel+`"}}`)
+	if err != nil {
+		t.Fatalf("list harness containers: %v\n%s", err, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		until, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil || time.Now().Unix() <= until {
+			continue
+		}
+		if out, err := dockerOut("rm", "-f", f[0]); err != nil {
+			t.Fatalf("remove the expired harness container %s: %v\n%s", f[0], err, out)
+		}
+	}
 }
 
 // in returns h reporting to t, for a subtest on the same host.

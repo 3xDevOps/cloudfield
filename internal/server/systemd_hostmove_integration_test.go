@@ -50,6 +50,7 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 	if out, err := dockerOut("info", "--format", "{{.ServerVersion}}"); err != nil {
 		t.Fatalf("%s and %s are set, but Docker does not answer: %v\n%s", systemdFromEnv, systemdClientEnv, err, out)
 	}
+	removeExpiredSystemdHosts(t)
 	for _, rel := range systemdReleasesToRun(t) {
 		t.Run(rel.base, func(t *testing.T) {
 			image := buildSystemdImage(t, rel)
@@ -622,7 +623,8 @@ func caseDowngradeByHand(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	h.must(`systemctl stop aether-server
 cp /root/aether-server.previous /usr/local/bin/aether-server`)
 	h.startFails("aether-server", 1)
-	h.must("journalctl -u aether-server -o cat | grep -E 'store: database schema version [0-9]+ is newer than this binary supports'")
+	h.waitShell(time.Minute, "the schema refusal in the journal",
+		"journalctl -u aether-server -o cat | grep -E 'store: database schema version [0-9]+ is newer than this binary supports'")
 	if got := h.hostKey("/var/lib/aether"); got != key {
 		t.Fatalf("host key after the downgrade is %s, want %s", got, key)
 	}
