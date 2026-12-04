@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -131,6 +133,10 @@ func TestWritesCompactTheWorkspaceRepository(t *testing.T) {
 			t.Fatalf("loose objects 60 s after a publish: %d (before it: %d), want them packed", looseObjects(t, e, repo), before)
 		}
 	}
+	// The gc packs before it prunes; its lock is free once it is done.
+	done := e.repoLock("ws1")
+	done.RLock()
+	defer done.RUnlock()
 	t.Logf("loose objects before the publish %d, after the compaction %d", before, looseObjects(t, e, repo))
 	for _, ref := range []string{historyPinRoot + "run-old", "refs/aether/held/run-held"} {
 		if _, revErr := e.git(ctx, repo, "rev-list", "--objects", ref); revErr != nil {
@@ -499,49 +505,35 @@ func TestWritesDuringACompactionLoseNothing(t *testing.T) {
 }
 
 func TestAWriteDoesNotPutOffAWaitingCompaction(t *testing.T) {
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	gcLog := filepath.Join(bin, "gc.log")
-	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\t[ \"$arg\" = --auto ] && date +%s%N >> '" + gcLog + "'\ndone\nexec '" + realGit + "' \"$@\"\n"
-	gitPath := filepath.Join(bin, "git")
-	if err = os.WriteFile(gitPath, []byte(wrapper), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts"), GitPath: gitPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.Close() })
-	const delay = time.Second
-	e.mu.Lock()
-	e.gcDelay = delay
-	e.mu.Unlock()
-	seedEvidenceWorkspace(t, e, "ws1")
-	e.compactAfterWrite("ws1")
-	time.Sleep(delay / 2)
-	second := time.Now()
-	e.compactAfterWrite("ws1")
-	var log []byte
-	for deadline := time.Now().Add(10 * time.Second); len(log) == 0; time.Sleep(10 * time.Millisecond) {
-		if log, err = os.ReadFile(gcLog); err != nil && !os.IsNotExist(err) {
+	synctest.Test(t, func(t *testing.T) {
+		data := t.TempDir()
+		e, err := New(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts")})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no compaction ran")
+		defer func() { _ = e.Close() }()
+		const delay = time.Second
+		start := time.Now()
+		var ran []time.Duration
+		e.mu.Lock()
+		e.gcDelay = delay
+		e.compactions.run = func(context.Context, domain.WorkspaceID) error {
+			ran = append(ran, time.Since(start))
+			return nil
 		}
-	}
-	first, _, _ := strings.Cut(string(log), "\n")
-	ns, err := strconv.ParseInt(first, 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A write that restarted the wait would start the gc a whole wait
-	// after itself, so a steady stream of writes would put it off for ever.
-	if started := time.Unix(0, ns); !started.Before(second.Add(delay)) {
-		t.Fatalf("the compaction started %v after the second write, want it within the first write's %v wait", started.Sub(second), delay)
-	}
+		e.mu.Unlock()
+		e.compactAfterWrite("ws1")
+		time.Sleep(delay / 2)
+		e.compactAfterWrite("ws1")
+		// A write that restarted the wait would start the gc a whole wait
+		// after itself, so a steady stream of writes would put it off for
+		// ever.
+		time.Sleep(delay)
+		synctest.Wait()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if len(ran) != 1 || ran[0] != delay {
+			t.Fatalf("compactions ran at %v after the first write, want one at %v", ran, delay)
+		}
+	})
 }
