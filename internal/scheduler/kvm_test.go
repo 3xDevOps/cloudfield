@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -45,7 +46,7 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker, -1)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

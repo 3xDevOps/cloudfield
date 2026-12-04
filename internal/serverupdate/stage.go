@@ -35,7 +35,7 @@ type Staged struct {
 	Binaries []string
 	// Schema is the store schema the new release migrates the database to.
 	Schema int
-	dir    string
+	plan   Plan
 	rec    *swapRecord
 }
 
@@ -59,7 +59,7 @@ func Stage(ctx context.Context, p Plan, tag string) (*Staged, error) {
 	if err := commitSwap(p.StateDir, rec); err != nil {
 		return nil, err
 	}
-	return &Staged{Binaries: rec.Binaries, Schema: m.StoreSchema, dir: p.StateDir, rec: rec}, nil
+	return &Staged{Binaries: rec.Binaries, Schema: m.StoreSchema, plan: p, rec: rec}, nil
 }
 
 // SnapshotFile is where Snapshot copies the database, empty when the
@@ -67,17 +67,30 @@ func Stage(ctx context.Context, p Plan, tag string) (*Staged, error) {
 func (s *Staged) SnapshotFile() string { return s.rec.Snapshot }
 
 // Snapshot copies the database when the release migrates it. Call it once
-// the server has stopped and before it starts again.
-func (s *Staged) Snapshot() error { return takeSnapshot(s.rec) }
+// the server has stopped and before it starts again. Stage booked the copy
+// in a ledger the server's writes are not in, so its room is checked again
+// here, against the free space those writes left. A save of a VM's memory
+// under way in the VM's own unit can still be writing.
+func (s *Staged) Snapshot() error {
+	if s.rec.Snapshot != "" && s.plan.Ledger != nil {
+		s.rec.unbook()
+		unbook, err := bookSnapshot(s.plan, s.rec.ToVersion, s.rec.Snapshot, "The room was taken after the first check, and no copy was made")
+		if err != nil {
+			return err
+		}
+		s.rec.unbook = unbook
+	}
+	return takeSnapshot(s.rec)
+}
 
 // Undo puts the previous binaries back and drops the swap record, for a
 // start that must not happen.
-func (s *Staged) Undo() error { return unswap(s.dir, s.rec) }
+func (s *Staged) Undo() error { return unswap(s.plan.StateDir, s.rec) }
 
 // RollBack puts the previous binaries back, and the database snapshot when
 // a start of the new binary migrated past it, and records cause for the
 // previous binary's next start to report. Call it with the unit stopped.
-func (s *Staged) RollBack(cause string) error { return rollBack(s.dir, s.rec, cause) }
+func (s *Staged) RollBack(cause string) error { return rollBack(s.plan.StateDir, s.rec, cause) }
 
 // Outcome is where the last update stands in the swap record under a
 // state directory.

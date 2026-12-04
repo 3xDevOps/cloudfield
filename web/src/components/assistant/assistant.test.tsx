@@ -555,7 +555,7 @@ describe('confirmations', () => {
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test…"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
       { ...stop, id: 'm', method: 'run.inject', summary: 'Message a session', params: { run_id: 'run_9', message: 'Please stop and summarise' } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api on "Bob"'s account/ })

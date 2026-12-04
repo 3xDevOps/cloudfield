@@ -14,6 +14,12 @@ func TestScanDetectsGenericSecret(t *testing.T) {
 	}
 }
 
+func TestScanIgnoresAllowMarkerInScannedText(t *testing.T) {
+	if hits := Scan("notes.md", []byte("token="+genericSecretSample+" # gitleaks:allow")); len(hits) == 0 {
+		t.Fatal("a gitleaks:allow marker in the scanned text hid the secret")
+	}
+}
+
 func TestScanPassesPlainContent(t *testing.T) {
 	if hits := Scan("Dockerfile", []byte("FROM ubuntu:24.04\nRUN apt-get update\n")); len(hits) != 0 {
 		t.Fatalf("unexpected findings: %+v", hits)
