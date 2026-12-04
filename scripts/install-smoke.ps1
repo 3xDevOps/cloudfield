@@ -362,14 +362,14 @@ const endpoint = process.argv[3]
 })()
   .catch(async (error) => {
     console.error(error)
+    process.exitCode = 1
     const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
       .then((response) => response.json())
       .then(
-        (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title, url: t.url.replace(/\?.*/, '') }))),
+        (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title.replace(/\?.*/, ''), url: t.url.replace(/\?.*/, '') }))),
         (error) => `${error.name}: ${error.message}`,
       )
     console.error(`CDP targets from /json/list: ${targets}`)
-    process.exitCode = 1
   })
   .finally(() => process.exit())
 '@ | Set-Content -LiteralPath $verifyScript -Encoding UTF8

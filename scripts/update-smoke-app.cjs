@@ -22,7 +22,7 @@ async function explain() {
   const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
     .then((response) => response.json())
     .then(
-      (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title, url: t.url.replace(/\?.*/, '') }))),
+      (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title.replace(/\?.*/, ''), url: t.url.replace(/\?.*/, '') }))),
       (error) => `${error.name}: ${error.message}`,
     )
   log(`CDP targets from /json/list: ${targets}`)
