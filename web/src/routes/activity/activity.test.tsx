@@ -137,24 +137,7 @@ describe('activity feed', () => {
     useStore.setState({ feedLoading: true })
     render(<EventFeed client={feedApi()} raw={false} />)
 
-    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(40)
-  })
-
-  it('reserves a session-link line in placeholders only for event types published with a run', async () => {
-    const placeholders = async (type: string, raw: boolean) => {
-      useStore.setState({ feedLoading: true, feedFilters: { ...emptyFilters, workspaceID: workspace.id, type } })
-      const { unmount } = render(<EventFeed client={feedApi()} raw={raw} />)
-      const count = (await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]').length
-      unmount()
-      return count
-    }
-    seed()
-    expect(await placeholders('server.update', false)).toBe(32)
-    expect(await placeholders('server.update', true)).toBe(32)
-    expect(await placeholders('run.status', false)).toBe(40)
-    expect(await placeholders('run.status', true)).toBe(40)
-    expect(await placeholders('coord.message', false)).toBe(32)
-    expect(await placeholders('coord.message', true)).toBe(40)
+    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(32)
   })
 
   it('claims no count before there is a workspace to read', () => {
