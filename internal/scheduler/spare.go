@@ -185,7 +185,8 @@ func (s *Scheduler) SpareAhead(member domain.MemberID, workspace domain.Workspac
 	s.mu.Lock()
 	if m := s.members[member]; m != nil {
 		for target, slot := range m.slots {
-			if target.workspace == workspace && target.parent == "" {
+			// A zero last is a kind DropSpares forgot.
+			if target.workspace == workspace && target.parent == "" && !slot.last.IsZero() {
 				slot.last = time.Now()
 			}
 		}
@@ -661,23 +662,29 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	return len(removed) > 0
 }
 
-// DropSpares removes the spares kept for member and forgets what they were
-// made for, so none is made again before their next launch. With wait it
-// returns once their sandboxes are gone.
+// DropSpares removes the spares kept for member and those their teammates
+// keep on member's account, and forgets what they were made for, so none is
+// made again before the next launch of that kind. With wait it returns once
+// their sandboxes are gone.
 func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait bool) {
 	s.mu.Lock()
-	if m := s.members[member]; m != nil {
+	for id, m := range s.members {
 		for target, slot := range m.slots {
+			if id != member && target.account != member {
+				continue
+			}
 			// One with a spare goes with the sweep after dropSpares has
 			// taken that.
 			if slot.last = (time.Time{}); slot.spare == nil {
 				delete(m.slots, target)
 			}
 		}
+	}
+	if m := s.members[member]; m != nil {
 		m.dropped++
 	}
 	s.mu.Unlock()
-	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member })
+	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member || sp.target.account == member })
 }
 
 // removeWorkspaceSpares removes the spares made in workspace before it is

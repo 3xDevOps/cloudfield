@@ -231,8 +231,8 @@ by its member, among the largest storage owners.
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
   when the server starts, when its workspace is deleted, when the share of
   the account it runs on is revoked or its login turned off for shares, and
-  when you are removed, merged into another member, change role or lose
-  your grant of the workspace.
+  when you or the owner of the account it runs on are removed, merged into
+  another member, change role or lose a workspace grant.
 
 A spare never serves another member, account or workspace: the claim
 compares all three with the launch, checks your access to the workspace
