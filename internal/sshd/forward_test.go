@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -364,7 +364,7 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 			listener := startForwardEchoBackend(t)
 			e.runs.setTerminalAddr("127.0.0.1")
 			signer, member := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
-			seen := watchMemberRevocation(e, member.ID, tc.revoked)
+			watch := watchMemberRevocation(e, member.ID, tc.revoked)
 			ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 				DestHost: "terminal",
 				DestPort: uint32(listener.Addr().(*net.TCPAddr).Port),
@@ -379,7 +379,7 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 			}
 
 			tc.revoke(t, e, member)
-			waitForwardClosed(t, ch, seen)
+			waitForwardClosed(t, ch, watch)
 		})
 	}
 }
@@ -391,7 +391,7 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	listener := startForwardEchoBackend(t)
 	e.runs.setAddr("127.0.0.1")
 	signer, member := addMember(t, e, "Run user", domain.RoleCollaborator, false)
-	seen := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
+	watch := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
 		return err == nil && m.Role == domain.RoleViewer
 	})
 	ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
@@ -411,7 +411,7 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	if err := e.store.UpdateMember(t.Context(), member); err != nil {
 		t.Fatalf("demote member: %v", err)
 	}
-	waitForwardClosed(t, ch, seen)
+	waitForwardClosed(t, ch, watch)
 }
 
 func TestDirectTCPIPRejectsUnavailableTerminal(t *testing.T) {
@@ -498,38 +498,41 @@ func openDirectTCPIPChannel(t *testing.T, e *testEnv, signer ssh.Signer, payload
 	return ch
 }
 
-// revocationWatch closes seen the first time the server's store answers a
-// read of member with what revoked recognizes: once a forward's check has
-// read the revocation, the forward must close.
+// revocationWatch counts the server's reads of member that return what
+// revoked recognizes, and closes seen on the first: once a forward's check
+// has read the revocation, the forward must close without reading it again.
 type revocationWatch struct {
 	store.Store
 	member  domain.MemberID
 	revoked func(*domain.Member, error) bool
-	once    *sync.Once
+	reads   atomic.Int32
 	seen    chan struct{}
 }
 
-func (w revocationWatch) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+func (w *revocationWatch) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
 	m, err := w.Store.GetMember(ctx, id)
-	if id == w.member && w.revoked(m, err) {
-		w.once.Do(func() { close(w.seen) })
+	if id == w.member && w.revoked(m, err) && w.reads.Add(1) == 1 {
+		close(w.seen)
 	}
 	return m, err
 }
 
-func watchMemberRevocation(e *testEnv, member domain.MemberID, revoked func(*domain.Member, error) bool) <-chan struct{} {
-	seen := make(chan struct{})
-	e.srv.cfg.Store = revocationWatch{Store: e.store, member: member, revoked: revoked, once: new(sync.Once), seen: seen}
-	return seen
+func watchMemberRevocation(e *testEnv, member domain.MemberID, revoked func(*domain.Member, error) bool) *revocationWatch {
+	w := &revocationWatch{Store: e.store, member: member, revoked: revoked, seen: make(chan struct{})}
+	e.srv.cfg.Store = w
+	return w
 }
 
 // waitForwardClosed waits for the forward's revalidation to read the
 // revocation, then for ch to close. How soon a check runs after the store
-// write depends on scheduling, so only the close after it is timed.
-func waitForwardClosed(t *testing.T, ch ssh.Channel, seen <-chan struct{}) {
+// write depends on scheduling, so only the close after it is timed. The
+// forward's loop returns after the check that cancels it, so a second
+// revoked read before the close means a check saw the revocation and kept
+// the forward open.
+func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 	t.Helper()
 	select {
-	case <-seen:
+	case <-w.seen:
 	case <-time.After(5 * time.Second):
 		t.Fatal("forward did not recheck authorization after the revocation")
 	}
@@ -543,6 +546,9 @@ func waitForwardClosed(t *testing.T, ch ssh.Channel, seen <-chan struct{}) {
 	case err := <-closed:
 		if err == nil {
 			t.Fatal("forward read returned data after authorization revocation")
+		}
+		if n := w.reads.Load(); n != 1 {
+			t.Fatalf("forward closed after %d checks read the revocation, want 1", n)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("forward remained open after authorization revocation")
