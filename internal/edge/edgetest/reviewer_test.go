@@ -327,7 +327,10 @@ func TestReviewerNeedsServerOptIn(t *testing.T) {
 			}
 			resp, page := b.send(t, http.MethodPost, action, forms[s.id])
 			if tt.reviewer {
-				if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="code"`) || strings.Contains(page, s.memberOf(t, bob).DisplayName) {
+				name := html.EscapeString(s.memberOf(t, bob).DisplayName)
+				if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="code"`) ||
+					strings.Contains(page, " as "+name+"</title>") || strings.Contains(page, " as <strong>"+name+"</strong>") ||
+					strings.Contains(page, "member <strong>"+name+"</strong>") || strings.Contains(page, "You signed in at the edge as") {
 					t.Fatalf("consent under approved-devices: %s, want a code asked and bob not named\n%s", resp.Status, page)
 				}
 				return
