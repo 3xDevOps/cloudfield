@@ -121,11 +121,11 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 	}
 	keep := ""
 	if p.Outcome == protocol.CoordOutcomeNeedsInput {
-		keep = "needs-input:" + p.IdempotencyKey
-		q, err := s.askNeedsInput(ctx, run, keep, summary)
+		q, err := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary)
 		if err != nil {
 			return internalError(method, err)
 		}
+		keep = q.ID
 		result.QuestionIDs = append(result.QuestionIDs, q.ID)
 	}
 	if err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, keep); err != nil {

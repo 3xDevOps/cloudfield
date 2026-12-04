@@ -122,6 +122,23 @@ func TestQuestionsOfEndedRunsAreDismissed(t *testing.T) {
 	}
 }
 
+// Deleting a session that asked deletes its questions with it.
+func TestDeleteRunDeletesItsQuestions(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	q := mustAsk(t, db, run.ID, "Drop the old table?")
+	endRun(t, db, run.ID)
+	if err := db.DeleteRun(ctx, run.ID); err != nil {
+		t.Fatalf("delete a session with a question: %v", err)
+	}
+	if _, err := db.QuestionByID(ctx, q.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("question after its session was deleted: %v, want ErrNotFound", err)
+	}
+}
+
 // A handoff moves the run's questions to the new owner in its transaction.
 func TestHandoffMovesQuestionsToTheNewOwner(t *testing.T) {
 	db := openTestDB(t)

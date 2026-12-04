@@ -189,6 +189,12 @@ func TestNeedsInputQuestionIsSupersededByTheNextReport(t *testing.T) {
 		q.Urgency != protocol.QuestionUrgencyBlocking || q.Default != "" || q.Deadline != nil {
 		t.Fatalf("needs-input question = %+v, %v", q, err)
 	}
+	if again := report(t, h, run, protocol.CoordOutcomeNeedsInput, "Which region do I deploy to?", "n2"); len(again.QuestionIDs) != 1 || again.QuestionIDs[0] != q.ID {
+		t.Fatalf("the same needs-input again = %+v, want %s", again, q.ID)
+	}
+	if q, err = h.db.QuestionByID(ctx, q.ID); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("after the same needs-input again = %+v, %v; want open", q, err)
+	}
 	report(t, h, run, protocol.CoordOutcomeAnswered, "Deployed to the default region", "a1")
 	if q, err = h.db.QuestionByID(ctx, q.ID); err != nil || q.State != protocol.QuestionSuperseded {
 		t.Fatalf("after the next report = %+v, %v; want superseded", q, err)

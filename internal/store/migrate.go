@@ -3078,7 +3078,7 @@ END;
 ALTER TABLE workspaces ADD COLUMN questions INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE questions (
 	id TEXT PRIMARY KEY,
-	run_id TEXT NOT NULL REFERENCES runs(id),
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
 	owner_member_id TEXT NOT NULL,
 	source TEXT NOT NULL CHECK (source IN ('ask', 'report', 'needs-input')),

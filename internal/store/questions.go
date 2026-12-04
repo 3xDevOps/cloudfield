@@ -172,7 +172,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			return txErr
 		}
 		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND text = ? LIMIT 1`, q.RunID, q.Text))
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? LIMIT 1`, q.RunID, q.Source, q.Text))
 		if txErr == nil {
 			*q = *prior
 			return nil
@@ -409,14 +409,14 @@ func (d *DB) DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Que
 }
 
 // SupersedeNeedsInputQuestions closes the run's open needs-input questions
-// but the one under idempotency key keep: the run reported again.
+// but the one with id keep: the run reported again.
 func (d *DB) SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error {
 	at, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return err
 	}
 	if _, err := d.db.ExecContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
-		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND idempotency_key <> ?`, at, run, keep); err != nil {
+		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND id <> ?`, at, run, keep); err != nil {
 		return fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
 	}
 	return nil
