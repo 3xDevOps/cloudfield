@@ -330,8 +330,10 @@ export interface Run {
   paused?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
-  /** The sleeping session's VM was saved with every process, which a wake restores. */
+  /** The sleeping session's VM keeps every process, which a wake brings back. */
   asleep_saved?: boolean
+  /** It keeps them paused in memory, not yet saved to disk, and wakes at once. */
+  asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
@@ -1103,6 +1105,7 @@ export interface RunEffortPayload {
 export interface RunSleepPayload {
   asleep_since?: string
   asleep_saved?: boolean
+  asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
