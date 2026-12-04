@@ -10,8 +10,8 @@ export const fileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 type Kind = 'path' | 'value' | 'repeat' | 'bool'
 // The flags of cmd/aether/export.go and cmd/aether/import.go.
 const flags: Record<'export' | 'import', Record<string, Kind>> = {
-  export: { out: 'path', only: 'value', 'dry-run': 'bool' },
-  import: { only: 'value', workspace: 'repeat', 'dry-run': 'bool', yes: 'bool' },
+  export: { out: 'path', only: 'value', 'dry-run': 'bool', 'agent-files': 'bool', 'agent-memory': 'bool' },
+  import: { only: 'value', workspace: 'repeat', 'dry-run': 'bool', yes: 'bool', 'agent-files': 'bool', 'agent-memory': 'bool', overwrite: 'bool' },
 }
 
 // confinedPath resolves a path argument to a file directly in dir: a bare
@@ -74,7 +74,7 @@ export function exportImportArgs(command: 'export' | 'import', args: string[], d
     else seen[name] = value
   }
   const only = typeof seen.only === 'string' ? [`--only=${seen.only}`] : []
-  const bools = ['dry-run', 'yes'].filter((b) => seen[b] === true).map((b) => `--${b}`)
+  const bools = ['dry-run', 'yes', 'agent-files', 'agent-memory', 'overwrite'].filter((b) => seen[b] === true).map((b) => `--${b}`)
   if (command === 'export') {
     if (positional.length > 0) throw new Error(`cloudfield export takes no file argument (${positional.join(' ')}); name the file with --out`)
     if (typeof seen.out !== 'string') {
