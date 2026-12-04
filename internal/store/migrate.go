@@ -2912,6 +2912,15 @@ CREATE TABLE host_ops (
 CREATE INDEX idx_host_ops_run ON host_ops(run_id, generation, seq);
 CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unknown');
 `,
+	// v129: the runs a Needs you or active list reads, each kind on its own
+	// partial index, so those lists do not read every run that ended. The
+	// queries repeat each WHERE word for word, or SQLite cannot use it.
+	`
+CREATE INDEX idx_runs_live ON runs(workspace_id) WHERE status NOT IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted');
+CREATE INDEX idx_runs_review ON runs(workspace_id) WHERE status = 'completed' AND review IN ('ready', 'later');
+CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, member_id, finished_at)
+	WHERE finish_unopened = 1 AND status IN ('failed', 'interrupted') AND (status = 'interrupted' OR outcome_unseen = 0);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

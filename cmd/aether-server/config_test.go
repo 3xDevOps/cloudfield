@@ -352,3 +352,20 @@ func TestConfigEditRejectsAnEditThatBreaksTheFile(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the unknown key", err)
 	}
 }
+
+func TestServeFlagsReadBothVariableNames(t *testing.T) {
+	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "")
+	t.Setenv("CLOUDFIELD_AGENT_DEFINITIONS", "")
+	t.Setenv("AETHER_BROWSER_IMAGE", "old/browser:1")
+	t.Setenv("AETHER_AGENT_DEFINITIONS", `{"old":{}}`)
+	o := serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
+	if *o.browserImage != "old/browser:1" || *o.agentDefinitions != `{"old":{}}` {
+		t.Errorf("AETHER_ values not read: browser %q, definitions %q", *o.browserImage, *o.agentDefinitions)
+	}
+
+	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "new/browser:2")
+	o = serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
+	if *o.browserImage != "new/browser:2" {
+		t.Errorf("browser image = %q, want the CLOUDFIELD_ value to win", *o.browserImage)
+	}
+}

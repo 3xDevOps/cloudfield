@@ -26,6 +26,12 @@ const (
 	cfgWorkspace = "aether.workspace" // owning workspace id
 )
 
+// Commits made before the rename carry aether@localhost.
+const (
+	committerName  = "Cloudfield"
+	committerEmail = "cloudfield@localhost"
+)
+
 // runMeta is the server-owned identity of a run checkout: the workspace
 // that owns it, the branch it publishes to, and the fork-point it diffs
 // against. It is stored at <CheckoutsDir>/<runID>.json - beside the
@@ -377,7 +383,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	// author is the member the run belongs to, so the branch credits a
 	// person. A run whose owner cannot be resolved keeps Cloudfield as both.
 	args := []string{
-		"-c", "user.name=Cloudfield", "-c", "user.email=aether@localhost",
+		"-c", "user.name=" + committerName, "-c", "user.email=" + committerEmail,
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {

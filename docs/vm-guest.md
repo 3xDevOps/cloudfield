@@ -311,6 +311,10 @@ mounted. It is package `internal/guest/home`, API
   past the 65,536 results it keeps. For each such failure the helper logs
   `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
+- A signal does not cut an operation short, since the service may already
+  have run it: `mount` would fail with `EINTR` and a repeated `rename` with
+  `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
+  process killed while the service stalls exits only then.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;

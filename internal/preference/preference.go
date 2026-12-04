@@ -61,16 +61,17 @@ func New(st Store, tombstonePath string) *Service {
 		changes: make(map[domain.MemberID][]string), told: make(map[domain.MemberID]bool)}
 }
 
-// Normalize is the form preferences are stored and compared in: NFKC,
-// without format or control characters such as bidi overrides, with runs
-// of whitespace collapsed to one space.
+// Normalize is the form preferences are stored and compared in: without
+// format or control characters such as bidi overrides, then NFKC, with runs
+// of whitespace collapsed to one space. Removing before NFKC keeps it
+// idempotent: a removed character cannot leave a pair NFKC would compose.
 func Normalize(text string) string {
-	text = strings.Map(func(r rune) rune {
+	text = norm.NFKC.String(strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
 			return -1
 		}
 		return r
-	}, norm.NFKC.String(text))
+	}, text))
 	return strings.Join(strings.Fields(text), " ")
 }
 
@@ -92,9 +93,9 @@ func stale(id string, expected, updated time.Time) error {
 		" changed since you saw it, so nothing was changed; show its current text and ask again"}
 }
 
-// clean normalizes text and refuses one that is empty, too long or holds a
+// Clean normalizes text and refuses one that is empty, too long or holds a
 // secret. The refusal names the secret's kind, never its value.
-func clean(text string) (string, error) {
+func Clean(text string) (string, error) {
 	text = Normalize(text)
 	switch n := len([]rune(text)); {
 	case n == 0:
@@ -179,15 +180,15 @@ func (s *Service) Get(ctx context.Context, member domain.MemberID, id string) (p
 
 // Add saves text for member. source and ref say where it came from; the
 // caller sets them from its own path, never from a request.
-func (s *Service) Add(ctx context.Context, member domain.MemberID, text, workspaceID, source, ref string) (protocol.PreferenceResult, error) {
-	text, err := clean(text)
+func (s *Service) Add(ctx context.Context, member domain.MemberID, text, workspaceID, source, ref string, enabled bool) (protocol.PreferenceResult, error) {
+	text, err := Clean(text)
 	if err != nil {
 		return protocol.PreferenceResult{}, err
 	}
 	if err = s.workspace(ctx, workspaceID); err != nil {
 		return protocol.PreferenceResult{}, err
 	}
-	row := store.Preference{MemberID: member, WorkspaceID: workspaceID, Text: text, Enabled: true, Source: source, SourceRef: ref}
+	row := store.Preference{MemberID: member, WorkspaceID: workspaceID, Text: text, Enabled: enabled, Source: source, SourceRef: ref}
 	if err = s.store.AddPreference(ctx, &row); errors.Is(err, store.ErrPreferenceExists) {
 		return protocol.PreferenceResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: "already remembered as preference " + row.ID}
 	} else if errors.Is(err, store.ErrPreferenceCap) {
@@ -210,7 +211,7 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 	var text string
 	if p.Text != nil {
 		var err error
-		if text, err = clean(*p.Text); err != nil {
+		if text, err = Clean(*p.Text); err != nil {
 			return protocol.PreferenceResult{}, err
 		}
 	}
