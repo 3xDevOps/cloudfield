@@ -2918,7 +2918,8 @@ CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unk
 	`
 CREATE INDEX idx_runs_live ON runs(workspace_id) WHERE status NOT IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted');
 CREATE INDEX idx_runs_review ON runs(workspace_id) WHERE status = 'completed' AND review IN ('ready', 'later');
-CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, finished_at) WHERE finish_unopened = 1 AND status IN ('failed', 'interrupted');
+CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, member_id, finished_at)
+	WHERE finish_unopened = 1 AND status IN ('failed', 'interrupted') AND (status = 'interrupted' OR outcome_unseen = 0);
 `,
 }
 

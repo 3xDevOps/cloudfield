@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,46 @@ func TestCurrentAndEndedListsSkipEndedRuns(t *testing.T) {
 					t.Errorf("%s, %s reads runs with %q:\n  %s", name, what, step, strings.Join(plan, "\n  "))
 				}
 			}
+			// attention.list's filter seeks the member's runs, not every
+			// teammate's that ended in the window.
+			const seek = "idx_runs_ended_unopened (workspace_id=? AND member_id=? AND finished_at>?)"
+			if name == "workspace member" && what == "ended unopened" && !slices.ContainsFunc(plan, func(step string) bool { return strings.Contains(step, seek) }) {
+				t.Errorf("ended unopened for one member does not seek %s:\n  %s", seek, strings.Join(plan, "\n  "))
+			}
+		}
+	}
+}
+
+// TestEndedUnopenedListsWhatTheServerEnded lists a failure only when its
+// agent reported none, and an interruption whatever the agent reported.
+func TestEndedUnopenedListsWhatTheServerEnded(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	runs := map[string]*domain.Run{}
+	for name, status := range map[string]domain.RunStatus{
+		"failed": domain.RunFailed, "failed reported": domain.RunFailed,
+		"interrupted": domain.RunInterrupted, "interrupted reported": domain.RunInterrupted,
+	} {
+		r := mustCreateRun(t, db, ws.ID, ada.ID, status)
+		if _, err := db.db.ExecContext(ctx, `UPDATE runs SET finish_unopened = 1, finished_at = ?, outcome_unseen = ? WHERE id = ?`,
+			time.Now().UnixNano(), strings.HasSuffix(name, "reported"), r.ID); err != nil {
+			t.Fatal(err)
+		}
+		runs[name] = r
+	}
+	got, err := db.ListEndedUnopened(ctx, RunFilter{Workspace: ws.ID, Member: ada.ID}, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[domain.RunID]bool{}
+	for _, r := range got {
+		listed[r.ID] = true
+	}
+	for name, r := range runs {
+		if want := name != "failed reported"; listed[r.ID] != want {
+			t.Errorf("%s: listed %v, want %v", name, listed[r.ID], want)
 		}
 	}
 }

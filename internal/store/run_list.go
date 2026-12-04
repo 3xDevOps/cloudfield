@@ -223,11 +223,14 @@ const awaitsReview = `r.status = 'completed' AND r.review IN ('ready', 'later') 
 // liveRun is idx_runs_live's WHERE, word for word.
 const liveRun = `r.status NOT IN (` + terminalStatuses + `)`
 
-// endedUnopened keeps the runs that ended failed or interrupted and that no
-// member has opened since; its first two terms are idx_runs_ended_unopened's
-// WHERE, word for word. A subsession attached to a parent still open is the
-// parent's to deal with: the parent was told when it ended.
-const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND r.archived_at IS NULL AND NOT EXISTS (
+// endedUnopened keeps the runs that the server ended, failed with no report
+// from their agent or interrupted, and that no member has opened since; its
+// first three terms are idx_runs_ended_unopened's WHERE, word for word. A
+// failure the agent reported is that report's to tell. A subsession
+// attached to a parent still open is the parent's to deal with: the parent
+// was told when it ended.
+const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND (r.status = 'interrupted' OR r.outcome_unseen = 0)
+		AND r.archived_at IS NULL AND NOT EXISTS (
 		SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
 		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `))`
 
