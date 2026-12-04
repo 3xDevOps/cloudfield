@@ -15,7 +15,8 @@ import (
 
 // slowGuest is saveRuntime with a guest that, while slow is set, answers no
 // question about an execution in time: the VM runtime keeps asking until
-// its caller's time is up, then reports what the helper last said.
+// its caller's time is up, then reports what the helper last said. A caller
+// with no deadline asks once.
 type slowGuest struct {
 	*saveRuntime
 	slow atomic.Bool
@@ -25,7 +26,9 @@ func (r *slowGuest) RecoverExec(ctx context.Context, identity runtime.ExecIdenti
 	if !r.slow.Load() {
 		return r.saveRuntime.RecoverExec(ctx, identity)
 	}
-	<-ctx.Done()
+	if _, bounded := ctx.Deadline(); bounded {
+		<-ctx.Done()
+	}
 	return nil, fmt.Errorf("%w: cannot prove helper ownership: %w: helper status: guest: spawn control-1: start /usr/local/bin/aether-internal: the program did not start within 10s",
 		runtime.ErrExecUnavailable, runtime.ErrExecUnavailable)
 }
@@ -112,5 +115,51 @@ func TestAWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince != nil || state.WakeError != "" {
 		t.Fatalf("sleep state after the wake = %+v", state)
+	}
+}
+
+// A session that falls asleep again counts its failed wakes from none,
+// also when the wakes that failed before it was closed and reopened never
+// got one through.
+func TestASessionAsleepAgainCountsItsFailedWakesAnew(t *testing.T) {
+	t.Parallel()
+	var guest *slowGuest
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		guest = &slowGuest{saveRuntime: cfg.Runtime.(*saveRuntime)}
+		cfg.Runtime = guest
+		cfg.reattachTimeout = 200 * time.Millisecond
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	guest.slow.Store(true)
+	if err := e.sched.WakeRun(t.Context(), run.ID, ""); err == nil {
+		t.Fatal("the wake in a slow guest succeeded")
+	}
+	// The close's own wake fails too, and the session closes asleep.
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	guest.slow.Store(false)
+	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "go on"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the reopened session's turn", turnEnded("end_turn", 2))
+	e.sleepRun(t, run.ID)
+	guest.slow.Store(true)
+	if err := e.sched.WakeRun(t.Context(), run.ID, ""); err == nil {
+		t.Fatal("the reopened session's wake in a slow guest succeeded")
+	}
+	if state := e.sched.Sleep(run.ID); !strings.Contains(state.WakeError, "Failed wakes in a row: 1.") {
+		t.Fatalf("the first failed wake since the session fell asleep reads %q, want it counted as the first", state.WakeError)
+	}
+	e.sched.mu.Lock()
+	wait := time.Until(e.sched.runs[run.ID].wakeRetryAt)
+	e.sched.mu.Unlock()
+	if wait > wakeRetryMin {
+		t.Fatalf("after that one failed wake the next waits %s, want at most %s", wait.Round(time.Second), wakeRetryMin)
 	}
 }

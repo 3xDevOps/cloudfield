@@ -534,9 +534,10 @@ slow one holds up no other spawn. A guest still loading its memory after a
 restore, or short of CPU, can take that long, so the server starts a process
 of a managed execution (a keeper, a terminal, or the control command that
 asks about one) again until its own deadline, and never reads such a failure
-as the execution being gone. A helper from before this status reports the
-same failure as `FAILED_PRECONDITION` with the words `the program did not
-start within`, which the server reads the same way. With
+as the execution being gone. A call with no deadline, as a close or a kill
+makes, starts it once and goes on to end the session. A helper from before
+this status reports the same failure as `FAILED_PRECONDITION` with the words
+`the program did not start within`, which the server reads the same way. With
 `no_new_privileges`, as Docker's `no-new-privileges` security option,
 neither the process nor its descendants can gain privileges through a
 set-user-ID program or file capabilities; Go cannot set this between fork and

@@ -152,13 +152,15 @@ func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
 		g.slowStarts = n
 		g.mu.Unlock()
 	}
+	timed, cancelTimed := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelTimed()
 	slow(2)
-	m, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	m, err := h.engine.startManagedExec(timed, "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
 	if err != nil {
 		t.Fatalf("an execution whose first starts were too slow: %v", err)
 	}
 	slow(2)
-	recovered, err := h.engine.recoverExec(t.Context(), "run-a", m.Identity())
+	recovered, err := h.engine.recoverExec(timed, "run-a", m.Identity())
 	if err != nil {
 		t.Fatalf("recovery while the guest was too slow to start the question: %v", err)
 	}
@@ -171,6 +173,11 @@ func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
 	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
 	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	// A close or a kill asks without a deadline, and must get an answer.
+	slow(1 << 20)
+	if _, err = h.engine.recoverExec(context.WithoutCancel(t.Context()), "run-a", m.Identity()); !errors.Is(err, runtime.ErrExecUnavailable) {
+		t.Fatalf("recovery without a deadline in a guest that stays too slow = %v, want unavailable after the one start", err)
 	}
 	slow(0)
 	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running {
