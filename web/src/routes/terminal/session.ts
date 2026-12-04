@@ -179,6 +179,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   const accountKey = run?.account_member_id === undefined ? undefined : `${run.account_member_id} ${run.account_login || 'default'}`
   const previousAccountRef = useRef(accountKey)
   const previousAsleepRef = useRef(run?.asleep_since)
+  // Set after an automatic write ask is refused as occupied; `asked` while
+  // the one re-ask for the controller becoming nobody is unanswered.
+  const freedAskRef = useRef<{ asked: boolean } | null>(null)
+  const controllerID = run?.controller_member_id
   terminalRef.current = terminal
   // Render the new authority as revoked immediately; the layout cleanup below
   // makes the stored lease match before the browser can paint.
@@ -293,8 +297,19 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     [clearControlSession, refs, runID, setControlSession],
   )
 
+  const askWhenFree = useCallback(() => {
+    const armed = freedAskRef.current
+    if (!armed || armed.asked) return
+    armed.asked = true
+    attachmentRef.current?.setControl(true)
+  }, [])
+
   const updateControl = useCallback(
     (metadata: ControlMetadata) => {
+      if (metadata.has_control && freedAskRef.current) {
+        freedAskRef.current = null
+        explicitWriteRef.current = null
+      }
       setControlMetadata(metadata)
       setTerminal(runID, { write: metadata.has_control })
       rememberControlSession(metadata.control_session_id)
@@ -304,6 +319,15 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
 
   const onControlResult = useCallback(
     (result: ControlResult) => {
+      const armed = freedAskRef.current
+      if (armed?.asked) {
+        armed.asked = false
+        if (!result.ok && result.code !== codeDenied) {
+          updateControl(result)
+          return
+        }
+        if (!result.ok) freedAskRef.current = null
+      }
       updateControl(result)
       if (result.ok) {
         if (result.has_control && takeoverRequestedRef.current) {
@@ -491,13 +515,21 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         clearWriteIntent(runID)
         setTerminal(runID, { steerDenied: true, write: false })
       },
-      onControlLost: () => {
+      onControlLost: (occupied) => {
+        const automatic = occupied && explicitWriteRef.current === null && refs.current.automaticWrite
         // An occupied lease must reconnect as a mirror. Leaving the ref null
         // makes an owner ask for write again and conflict in a loop.
         explicitWriteRef.current = false
         clearWriteIntent(runID)
         setControlMetadata(undefined)
         setTerminal(runID, { steerDenied: false, write: false })
+        const armed = freedAskRef.current
+        if (armed?.asked) {
+          armed.asked = false
+        } else if (automatic) {
+          freedAskRef.current = { asked: false }
+          if (refs.current.run?.controller_member_id === '') askWhenFree()
+        }
       },
       onGeometry: refs.current.setGeometry,
       sessionPending: () => {
@@ -517,6 +549,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     attachmentRef.current = attachment
     if (relaunchPendingRef.current) relaunchPendingRef.current = false
   }, [
+    askWhenFree,
     beginStructuralReplay,
     clearControlSession,
     clearWriteIntent,
@@ -594,6 +627,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     relaunchIfEnded()
   }, [relaunchIfEnded, run?.asleep_since])
 
+  useEffect(() => {
+    if (controllerID === '') askWhenFree()
+  }, [askWhenFree, controllerID])
+
   useLayoutEffect(() => {
     const previousAuthority = previousAuthorityRef.current
     previousAuthorityRef.current = authorityKey
@@ -640,6 +677,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     const phoneChanged = previousPhoneRef.current !== phone
     previousAutomaticRef.current = automaticWrite
     previousPhoneRef.current = phone
+    if (!automaticWrite) freedAskRef.current = null
     const attachment = attachmentRef.current
     if (!attachment || attachment.isEnded()) return
     if (automaticChanged && explicitWriteRef.current === null) {
@@ -658,11 +696,13 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   }, [])
 
   const takeControl = useCallback(() => {
+    freedAskRef.current = null
     rememberWriteIntent(true)
     attachmentRef.current?.setControl(true)
   }, [rememberWriteIntent])
 
   const releaseControl = useCallback(() => {
+    freedAskRef.current = null
     rememberWriteIntent(false)
     attachmentRef.current?.setControl(false)
   }, [rememberWriteIntent])

@@ -232,9 +232,11 @@ export interface AttachHandlers {
   onWriteDenied: (message?: string) => void
   /**
    * Another session took or released writable control. This is an ephemeral
-   * lease loss, not a permission denial.
+   * lease loss, not a permission denial. `occupied` says another client held
+   * the lease when this attach asked for it; false is a lease this terminal
+   * held being taken or gone.
    */
-  onControlLost?: () => void
+  onControlLost?: (occupied: boolean) => void
   /** A geometry update from the session; replay draining awaits its reflow. */
   onGeometry?: (cols: number, rows: number) => AttachDataResult
   /** Whether this client follows the session geometry. */
@@ -953,6 +955,7 @@ export function connectAttach(
     // The server closes a refused attach with 1008 too, so the close handler
     // needs to know whether this socket already got its answer.
     let answered = false
+    let askedTakeover = false
     let headerSize = standardGeometry
 
     ws.onopen = () => {
@@ -982,6 +985,7 @@ export function connectAttach(
         header.control_generation = handlers.takeoverGeneration?.() ?? controlGeneration
       }
       if (options.takeover || queuedTakeover || (askedWrite && hasControl)) header.takeover = true
+      askedTakeover = header.takeover === true
       if (options.releaseControl) header.release_control = true
       if (askedWrite) header.write = true
       writeUnanswered = header.write === true || header.takeover === true
@@ -1209,7 +1213,7 @@ export function connectAttach(
           attempt = Math.max(attempt, 1)
           return
         }
-        handlers.onControlLost?.()
+        handlers.onControlLost?.(!askedTakeover)
         attempt = 0
         return
       }
@@ -1258,7 +1262,7 @@ export function connectAttach(
         if (controlTakenOver) {
           // This loss is ephemeral: clear the caller's write preference but
           // leave the permanent permission-denied latch untouched.
-          handlers.onControlLost?.()
+          handlers.onControlLost?.(false)
         } else {
           writeDenied = true
           handlers.onWriteDenied()

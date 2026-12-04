@@ -86,6 +86,8 @@ it, does not give you input.
 
 - On a desktop, the owner's terminal takes control automatically when the
   Terminal view first opens. Opening on Session or Changes keeps it a mirror.
+  If another client holds control then, the terminal watches and asks
+  again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
 - A second tab of your own is a different session, not a second writer. The
