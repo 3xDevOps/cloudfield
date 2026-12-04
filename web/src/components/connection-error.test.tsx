@@ -186,6 +186,18 @@ describe('ConnectionError', () => {
       expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
     })
 
+    it('tells a computer the server failed to admit to retry, not that its key was refused', () => {
+      const banner =
+        "the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
+      render(<ConnectionError kind="admit-failed" dead={false} error={banner} onRetry={vi.fn()} />)
+
+      expect(screen.getByRole('heading', { name: 'Your server failed while admitting this computer' })).toBeDefined()
+      expect(screen.queryByText(/refused this computer's device key/)).toBeNull()
+      expect(screen.getByText(/ask an admin of the server to run the log command/)).toBeDefined()
+      expect(screen.getByText(banner)).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    })
+
     it('points a pending computer at the approve command the server printed', () => {
       const banner =
         'device "laptop" is waiting for approval. From a device this account already uses, or as an admin, run:\n  aether device approve ABCD-EFGH'

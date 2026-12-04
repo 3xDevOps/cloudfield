@@ -237,7 +237,8 @@ func TestEdgeKeyFingerprint(t *testing.T) {
 
 // TestSignedObjectsAreDomainSeparated signs a grant, a regional pass, a
 // connector assertion, a notice list, a root certificate, a root
-// introduction and a root-ready signature with one edge key, and an
+// introduction, a root-ready signature and a signed frame with one edge
+// key, and an
 // enrollment with the same private key as a host key, and presents each
 // signature to every verifier: only its own accepts it. A verifier of the
 // signed-token form refuses another object's bytes, its own context
@@ -247,7 +248,7 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 	key, host, now, nonce := edgeKey(1), seedSigner(t, 1), time.Now(), testNonce(2)
 	pub, server := key.Public().(ed25519.PublicKey), ServerID(seedSigner(t, 1).PublicKey())
 	contexts := []string{grantContext, regionalPassContext, assertionContext, noticesContext, enrollContext,
-		rootCertContext, rootIntroContext, rootReadyContext}
+		rootCertContext, rootIntroContext, rootReadyContext, frameContext}
 	for i, a := range contexts {
 		for j, b := range contexts {
 			if i != j && strings.HasPrefix(a, b) || !strings.HasSuffix(a, "\x00") {
@@ -313,6 +314,11 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 		{name: "root ready", ctx: rootReadyContext, verify: func(_, s []byte) error {
 			return VerifyRootReady(pub, server, testOrigin, nonce, "cert", "intro", s)
 		}},
+		{name: "frame", ctx: frameContext, verify: func(_, s []byte) error {
+			_, err := VerifyFrame(pub, server, testOrigin, nonce, frameProtocol, frameSeq, envelopeOf(frameSeq,
+				base64.StdEncoding.EncodeToString(testFrame), base64.StdEncoding.EncodeToString(s)))
+			return err
+		}},
 	}
 	objects[0].msg, objects[0].sig = fromToken(grantContext, must(SignGrant(key, g)))
 	objects[1].msg, objects[1].sig = fromToken(regionalPassContext, must(SignRegionalPass(key, p)))
@@ -338,6 +344,16 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 	if objects[7].sig, err = SignRootReady(key, server, testOrigin, nonce, "cert", "intro"); err != nil {
 		t.Fatal(err)
 	}
+	objects[8].msg = frameMessage(server, testOrigin, nonce, frameProtocol, frameSeq, testFrame)
+	env, err := SignFrame(key, server, testOrigin, nonce, frameProtocol, frameSeq, testFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame signedFrame
+	if err = json.Unmarshal(env, &frame); err != nil {
+		t.Fatal(err)
+	}
+	objects[8].sig = frame.Sig
 
 	for _, o := range objects {
 		if !strings.HasPrefix(string(o.msg), o.ctx) || !ed25519.Verify(pub, o.msg, o.sig) {

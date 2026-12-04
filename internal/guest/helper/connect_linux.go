@@ -1,0 +1,80 @@
+package helper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func (s *service) Connect(_ context.Context, req *guestpb.ConnectRequest) (*guestpb.ConnectReply, error) {
+	switch req.GetId() {
+	case guest.MainID, guest.SetupID, dockerdID:
+		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", req.GetId())
+	}
+	if err := s.procs.connect(req.GetId(), req.GetPath()); err != nil {
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
+			return nil, status.Error(codes.NotFound, err.Error())
+		}
+		return nil, rpcError(err)
+	}
+	return &guestpb.ConnectReply{}, nil
+}
+
+// connect dials the Unix socket at path in the helper itself and records the
+// connection under id as a process without a PID, so the host reads, writes
+// and outlives its own restart as with a process that relays the socket,
+// and none is started. Its output is lossless; it exits with 0 once the
+// socket's peer closed the connection.
+func (t *processes) connect(id, path string) error {
+	if id == "" || len(id) > 1024 || strings.ContainsRune(id, 0) {
+		return fmt.Errorf("%w: process ID must be 1 to 1024 bytes without NUL", errInvalid)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.byID[id]; ok {
+		return errExists
+	}
+	// A socket that does not block connects at once or not at all, and
+	// its file takes deadlines.
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	if err = unix.Connect(fd, &unix.SockaddrUnix{Name: path}); err != nil {
+		_ = unix.Close(fd)
+		return fmt.Errorf("connect to %s: %w", path, err)
+	}
+	socket := os.NewFile(uintptr(fd), path)
+	p := &process{id: id, socket: true, stdin: socket, done: make(chan struct{}), stdout: newOutput(true), stderr: newOutput(true)}
+	p.stderr.close()
+	t.byID[id] = p
+	go func() {
+		p.stdout.pump(socket, p.done)
+		t.mu.Lock()
+		close(p.done)
+		t.retire(p)
+		t.mu.Unlock()
+		_ = p.closeInput()
+	}()
+	return nil
+}
+
+// shutdownWrite closes the write side of a connection whose read side stays
+// open.
+func shutdownWrite(socket *os.File) error {
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var shutErr error
+	err = raw.Control(func(fd uintptr) { shutErr = unix.Shutdown(int(fd), unix.SHUT_WR) })
+	return errors.Join(err, shutErr)
+}

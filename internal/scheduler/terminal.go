@@ -55,7 +55,7 @@ type terminalSupervision struct {
 }
 
 func terminalContainerName(member domain.MemberID) string {
-	return "aether-terminal-" + string(member)
+	return "terminal-" + string(member)
 }
 
 func terminalCreationKey(member domain.MemberID) string {

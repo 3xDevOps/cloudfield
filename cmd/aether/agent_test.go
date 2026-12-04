@@ -63,12 +63,12 @@ func (l *loginTab) Write(p []byte) (int, error) { return l.typed.Write(p) }
 
 func TestFollowLoginPassesPlainLinesAndTheExitStatus(t *testing.T) {
 	const command = "codex login --device-auth"
-	pty := "\x1b]0;root@env: ~\x07\x1b[?2004hroot@env:~# codex login --device-auth; echo aether-login-exit $?; exit\r\n\x1b[?2004l\r" +
+	pty := "\x1b]0;root@env: ~\x07\x1b[?2004hroot@env:~# codex login --device-auth; echo cloudfield-login-exit $?; exit\r\n\x1b[?2004l\r" +
 		"\x1b[1mWelcome to Codex\x1b[0m\r\n" +
 		"1. Open this link in your browser\r\n   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\r\n" +
 		"2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\r\n   \x1b[94mABCD-EFGH\x1b[0m\r\n" +
 		"⠋ Waiting\r⠙ Waiting\r\x1b[2K\x1b[1GSuccessfully logged in\r\n"
-	want := "root@env:~# codex login --device-auth; echo aether-login-exit $?; exit\n" +
+	want := "root@env:~# codex login --device-auth; echo cloudfield-login-exit $?; exit\n" +
 		"Welcome to Codex\n" +
 		"1. Open this link in your browser\n" +
 		"   https://auth.openai.com/codex/device\n" +
@@ -76,14 +76,15 @@ func TestFollowLoginPassesPlainLinesAndTheExitStatus(t *testing.T) {
 		"   ABCD-EFGH\n" +
 		"Successfully logged in\n" +
 		"logout\n"
-	typed := command + "; echo aether-login-exit $?; exit\n"
+	typed := command + "; echo cloudfield-login-exit $?; exit\n"
 	for _, tc := range []struct {
 		name string
 		tail string
 		exit int
 	}{
-		{name: "new sign-in", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
-		{name: "failed sign-in", tail: "aether-login-exit 1\r\nlogout\r\n", exit: 1},
+		{name: "new sign-in", tail: "cloudfield-login-exit 0\r\nlogout\r\n", exit: 0},
+		{name: "legacy marker", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
+		{name: "failed sign-in", tail: "cloudfield-login-exit 1\r\nlogout\r\n", exit: 1},
 		{name: "tab ended early", tail: "logout", exit: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

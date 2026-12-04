@@ -468,7 +468,7 @@ func TestNoticeCap(t *testing.T) {
 	serverID, nonce := testServerID(t), bytes.Repeat([]byte{7}, edgeproto.NonceSize)
 	sig := edgeproto.SignNotices(h.svc.key, serverID, testRelay, nonce, cfg.Notices)
 	raw, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: serverID, State: edgeproto.StateClaimed,
-		EdgeKey: h.svc.EdgeKey(), Notices: cfg.Notices, NoticesSignature: sig})
+		EdgeKey: h.svc.EdgeKey(), Notices: edgeproto.Notices{Sent: cfg.Notices}, NoticesSignature: sig})
 	if err != nil {
 		t.Fatalf("encode a ready with %d notices: %v", len(cfg.Notices), err)
 	}
@@ -477,10 +477,10 @@ func TestNoticeCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := m.(edgeproto.Ready)
-	if len(ready.Notices) != edgeproto.MaxRelayOrigins ||
-		edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices, ready.NoticesSignature) != nil {
-		t.Errorf("decoded ready: %d notices, signature verifies: %v", len(ready.Notices),
-			edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices, ready.NoticesSignature))
+	if len(ready.Notices.Sent) != edgeproto.MaxRelayOrigins ||
+		edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices.Sent, ready.NoticesSignature) != nil {
+		t.Errorf("decoded ready: %d notices, signature verifies: %v", len(ready.Notices.Sent),
+			edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices.Sent, ready.NoticesSignature))
 	}
 
 	h = newHarness(t, configure(edgeproto.MaxRelayOrigins))

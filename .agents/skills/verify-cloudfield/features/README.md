@@ -59,4 +59,5 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Review changes and close as merged](review-and-close.md): the Changes view, Close session, `cloudfield close`, `cloudfield pull`.
 - [Environment terminal and save](environment.md): Environment, Open, typing in the terminal, Save environment, `cloudfield terminal exec`, `cloudfield env save`.
 - [Team memory](memory.md): add, search and pin notes in Memory and with `cloudfield memory`.
+- [Agent sign-in](agent-sign-in.md): add a Claude Code login with `cloudfield agent login claude --as <name>` against a stand-in `claude`; the four endings and cancel.
 - [Export and import](export-and-import.md): Settings → Memory's Export… and Import… dialogs, `cloudfield export`, `cloudfield import`, onto the same and a second run.

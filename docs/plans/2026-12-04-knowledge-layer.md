@@ -66,7 +66,7 @@ a **Rules** tab and today's notes, migrated, with every operation they have
 today. The `memory.*` methods stay as aliases, export and import version 1
 are unchanged, and the connector reads rules and proposes them within its
 scopes; a person activates what it proposes.
-Release 1 costs about 10,050 lines in 17 pull requests
+Release 1 costs about 10,770 lines in 18 pull requests
 ([section 14](#14-releases-and-pull-requests)).
 
 After Release 1 the owner can do three things he cannot do now:
@@ -444,8 +444,9 @@ What this design takes from them:
    preferences come second. Workspace defaults come last. Authority (rules
    and directives) bounds all three.
 6. **Invalidate, never delete silently.** Every change is a new version.
-   Removal is invalidation, which can be undone. Only a person's explicit
-   purge, or the deletion of a workspace or member, erases text.
+   Withdrawing an item is invalidation, which can be undone. Only a
+   person's removal of a note or explicit purge, or the deletion of a
+   workspace or member, erases text, and each leaves a record without it.
 7. **Deterministic first.** Selection uses scope, paths, full text, tags,
    git history and run relationships. A model is not on the path, so every
    selection can be explained in words on the session's page.
@@ -582,9 +583,10 @@ names, and refuses a rule, since rules are not personal. They are served:
 - **To members:** over SSH as `cloudfield knowledge …`, and on the
   dashboard's Knowledge page.
 - **To sessions:** on the session socket as `cloudfield-internal knowledge …`,
-  through the MCP tools `aether_knowledge_search`,
-  `aether_knowledge_propose`, `aether_knowledge_signal` and
-  `aether_knowledge_context`, which replace the two memory tools.
+  through the MCP tools `aether_knowledge_search` and
+  `aether_knowledge_propose` (K2b), `aether_knowledge_context` (K4) and
+  `aether_knowledge_signal` (P2), which replace the two memory tools; U2b
+  retires those when it switches Release 1 on.
 - **To an outside assistant, through the connector:** each method is
   added to the connector's method scopes (`connectorMethodScopes`,
   `internal/sshd/connector_scope.go`), following today's three scopes:
@@ -955,7 +957,7 @@ rule says otherwise. If you deviate, run
   words under the label "words as they read now", and a withdrawn
   preference line carries its id only. Forget also rewrites `context.md`
   of the member's live sessions through the triggers in 7.3.2. A purge
-  (section 8.2) deletes every stored pack that holds the purged version.
+  (section 8.2) deletes every `knowledge_packs` row that holds a purged version.
 
 #### 7.1.3 Byte budget per channel
 
@@ -1474,7 +1476,7 @@ Expiry of unused agent-written items: `agent` 30 days, `validated` 90 days, `con
 
 "Use" (renews the expiry clock of knowledge and lessons; preferences and standing decisions follow section 8.3): a run independent of the author run, by the rule of section 8.1 (a different run tree, and a different owner and launcher, neither merged into the other), either (a) files `cited` (the id in report `evidence_refs`, docs/coordination.md:1511-1547) in a report of a run whose pull request merged, as `run_pull_requests` records it (section 8.1, signal 1, with its limit), or (b) corroborates; or a person confirms it. Not use: appearing as a pointer in a pack (would self-renew), reading the body with `knowledge show` (one command away from every pointer, so it renews almost as surely as the pointer), `applied`, appearing in a search list, a person viewing it. A same-member session reading its items daily therefore renews nothing. Among the records this plan migrates, the only "used" field is `member_preferences.last_used_at`, set when the Assistant *reads* preferences (`Service.Touch`, internal/preference/preference.go:359-364; called at internal/assistant/preference.go:171), which is read, not use.
 
-Invalidate, never delete: from Release 1 (K2), `memory rm`, `memory rm --run` and Remove invalidate with reason (`--run` invalidates each of the run's notes in place of today's hard delete, `DeleteMemoryByRun`, internal/store/memory.go:699, until T7 replaces it with rollback), reversibly, so the "you removed this" skip on import (section 12) sees every removed note. Purged (text removed, id + reason kept as a tombstone row): (1) a secret found later by gitleaks (`secretscan`, as `vet` does, internal/memory/memory.go:171); (2) workspace deletion (existing FK cascade, migrate.go:1844); (3) session deletion, from Release 1, for exactly what requirement R3 lists (section 12, section 16; today `deleteRunRows` deletes unpinned notes, internal/store/runs.go:907); (4) member preferences on forget or member deletion (existing tombstone file and WAL scrub, internal/preference/tombstone.go:19-37, preference.go:301-357); (5) an admin purge of one item for a privacy or legal reason, audited. A purge also removes the derived copies: the version leaves `knowledge_fts`, every `knowledge_packs` row that holds it is deleted, and live sessions that were given it are re-resolved, so `context.md` is rewritten without it.
+Removal stays permanent: `memory rm`, `memory rm --run` and Remove erase the note's text everywhere, as today (`DeleteMemoryByRun`, internal/store/memory.go:699, until T7 replaces `--run` with rollback), through the purge path below, derived copies included. From Release 1 (K2) each removed note leaves a text-free removal record in `knowledge_purges`: its id, workspace, session, reach, the member who removed it, the reason "removed", the time and the note's existing hash, so the import skip (section 12) sees every removed note and names who removed it. Purged (text removed, id + reason kept as a tombstone row): (1) a secret found later by gitleaks (`secretscan`, as `vet` does, internal/memory/memory.go:171); (2) workspace deletion (existing FK cascade, migrate.go:1844); (3) session deletion, from Release 1, for exactly what requirement R3 lists (section 12, section 16; today `deleteRunRows` deletes unpinned notes, internal/store/runs.go:907); (4) member preferences on forget or member deletion (existing tombstone file and WAL scrub, internal/preference/tombstone.go:19-37, preference.go:301-357); (5) an admin purge of one item for a privacy or legal reason, audited. A purge deletes the purged versions: every `knowledge_versions` row of the item for a removal, a session or workspace deletion and an admin purge; for a secret found later, only the versions that hold it. When that purges an item's current version, the item becomes `invalidated` with the reason "secret purged" and is never delivered from an older version; a person restores it by writing a clean version. It also removes their derived copies: their rows in `knowledge_fts`, the old `memory` row when it holds purged text (until M2 drops that table), and, once D1 stores packs, every `knowledge_packs` row that holds a purged version; live sessions that were given one are re-resolved, so `context.md` is rewritten without it.
 
 ### 8.3 Preferences: the owner's worry
 
@@ -1896,11 +1898,15 @@ X1 (section 14):
   are delivered as reference pointers, never in the authority block. It
   turns a `convention` into a rule **proposal**. An import never creates
   authority and never pins, as today.
-- **Import does not bring back what the member removed.** Today import skips
+- **Import does not bring back what a member removed.** Today import skips
   a note only when `Check` finds a live duplicate
   (`internal/sshd/import.go:287-295`). The plan marks an entry whose hash
-  matches an item of the member that is invalidated or superseded as "you
-  removed this on <date>", skipped by default. Preference tombstones keep ids,
+  matches a removal record, or a superseded or invalidated item, in the
+  workspace and skips it by default, with one
+  label per match, each naming whoever the provenance records: a removal
+  record (section 8.2) is "removed by <member> on <date>"; a superseded
+  item is "superseded on <date> by <member or session>"; an invalidated
+  item is "invalidated on <date> (<reason>)". Preference tombstones keep ids,
   never text (`internal/preference/tombstone.go:18-27`), so a forgotten
   preference cannot be recognised by its words; every imported preference
   therefore arrives with **Use in my sessions** off.
@@ -1955,8 +1961,8 @@ needs no database access and no knowledge of how the store works.
 | An item a person never sees, because it is never selected | Not a delivery risk. It reaches no session. Retrieval logs show items never selected or found | Expiry, if written by an agent | Nobody |
 
 Every way out above is a new version or a state change, so it can be undone
-from the item's history, except a purge or a forget, which erase text on
-purpose. Every way out, including a preference's edit, stop or forget and a
+from the item's history, except a note's removal, a purge or a forget,
+which erase text on purpose. Every way out, including a preference's edit, stop or forget and a
 typed condition turning false, re-resolves running sessions through the
 triggers in section 7.3.2, as a new rule does. Two limits remain: text
 already delivered stays in the transcript, and on routes with no compaction
@@ -2053,12 +2059,13 @@ migrations (`internal/store/migrate.go:3042-3044`) with
 | # | Title | What it changes | Lines | Depends on |
 | --- | --- | --- | --- | --- |
 | K1 | `feat(store): add a versioned knowledge store` | `knowledge_items`, `knowledge_versions`, `knowledge_fts`; the policy table; migration copying `memory` rows with their ids; citations left unresolved where the commit or file is missing; outcome notes kept as items out of default search; session deletion as requirement R3 states; stored reach on every item; member merge acting on knowledge items; store API and tests. The migration adds tables and drops nothing, and is proven on a copy of a real-sized database before ready (section 15). A server that goes back one nightly after it does not start, with `store: database schema version <new> is newer than this binary supports (<old>)` (`internal/store/migrate.go:3042-3044`); it starts again on the newer nightly, or on a copy of the database from before the migration. First task: settle session deletion and purge against requirement R3 and its test | 1,500 | — |
-| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket, MCP and SSH registration, unlisted until Release 1 is switched on; `cloudfield knowledge` and `cloudfield-internal knowledge`, unlisted likewise, while the two memory MCP tools stay; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by` and Remove and `memory rm` invalidating in place of deleting; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,350 | K1 |
-| K3 | `feat(server): keep session outcomes out of knowledge search` | Stops writing `outcome` notes (decision 3) on a workspace whose switch selects the pack, which before U2b is only a proof's; migrated outcome notes kept by id, out of default search and packs except a pinned one's title; `knowledge search --sessions` over them and report summaries, as requirement R7 states. First task: settle report search eligibility and the K1-to-K3 cutover against requirement R7 and its test | 350 | K1 |
-| K4 | `feat(server): resolve the context a session gets` | Resolver v1, which writes nothing: scope, changed files from every repository's latest `run.diff`, uncapped, reach, state, expiry, path globs, budgets, overflow index, only `authority` trust in the authority block, migrated notes (recorded decisions), pinned notes and proposals as framed data in the reference block, tag defusing for every pack tag with a block defuser that keeps line breaks and tabs in bodies and `inline` for one-line fields, recent-session lines; `knowledge context --session` | 750 | K1 |
-| X1 | `feat(portable): export and import notes from the knowledge store` | The exporter and importer read and write knowledge items; the version-1 file unchanged in shape; the "you removed this" skip; items version 1 cannot hold left out and listed with the reason; a round-trip test before and after migration | 350 | K1 |
+| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket and SSH registration, in no capability list until Release 1 is switched on; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by`, and Remove and `memory rm` staying permanent through the purge path (section 8.2): the text is erased everywhere as today, and a text-free removal record (id, workspace, session, reach, the removing member, reason, time, the note's existing hash) lets import skip what a member removed; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,490 | K1 |
+| K2b | `feat(cli): reach rules and directives from the CLI and MCP, unlisted` | `cloudfield knowledge` and `cloudfield-internal knowledge`, and the MCP tools `aether_knowledge_search` and `aether_knowledge_propose`, all unlisted until Release 1 is switched on (left out of `cloudfield help`, `cloudfield-internal --help`, the skill text and the MCP tool list), while the two memory MCP tools stay; the commands in `docs/knowledge.md` | 580 | K2 |
+| K3 | `feat(server): keep session outcomes out of knowledge search` | Stops writing `outcome` notes (decision 3) on a workspace whose switch selects the pack, which before U2b is only a proof's; migrated outcome notes kept by id, out of default search and packs except a pinned one's title; `knowledge search --sessions` over them and report summaries, as requirement R7 states. First task: settle report search eligibility and the K1-to-K3 cutover against requirement R7 and its test | 350 | K1, K2b |
+| K4 | `feat(server): resolve the context a session gets` | Resolver v1, which writes nothing: scope, changed files from every repository's latest `run.diff`, uncapped, reach, state, expiry, path globs, budgets, overflow index, only `authority` trust in the authority block, migrated notes (recorded decisions), pinned notes and proposals as framed data in the reference block, tag defusing for every pack tag with a block defuser that keeps line breaks and tabs in bodies and `inline` for one-line fields, recent-session lines; `knowledge context --session` and the MCP tool `aether_knowledge_context`, unlisted until Release 1 is switched on | 750 | K1, K2b |
+| X1 | `feat(portable): export and import notes from the knowledge store` | The exporter and importer read and write knowledge items; the version-1 file unchanged in shape; the skip of what was removed, superseded or invalidated, with one label per match ("removed by <member> on <date>" against the removal records K2 writes, section 12); items version 1 cannot hold left out and listed with the reason; a round-trip test before and after migration | 350 | K2 |
 | C1 | `feat(connector): read and write knowledge within connector scopes` | The `knowledge.*` methods in `connectorMethodScopes` (section 4: `read` and `write`; activation, supersede, invalidate, restore, rollback, standing and withdrawal left out, and a connector's rule, directive or standing decision written as a proposal for Review); ops in `internal/ops` for the connector and the Assistant's tiers; connector id on each version it writes; left out of the connector's tool list until Release 1 is switched on; [connectors.md](../connectors.md) | 350 | K2, U2a |
-| D1 | `feat(store): record context packs and deliveries` | `knowledge_packs` (one body per delivery, with the whole ordered overflow index), `knowledge_deliveries` with stage state and `full` or `indexed` per item. First task: settle delivery keys, retries and fences against requirement R1 and its test, which runs end to end once D4 lands | 350 | K1 |
+| D1 | `feat(store): record context packs and deliveries` | `knowledge_packs` (one body per delivery, with the whole ordered overflow index), `knowledge_deliveries` with stage state and `full` or `indexed` per item; a purge, a removal included, deletes every pack row that holds a purged version (section 8.2). First task: settle delivery keys, retries and fences against requirement R1 and its test, which runs end to end once D4 lands | 350 | K1 |
 | D2 | `feat(scheduler): carry the context pack in session instructions` | The pack takes the brief's slot in `briefedInstructions`; `context.md`; delivery rows on launch and open, written by the delivering caller; a re-open whose build fails gets no pack; role card line; all of it only where the per-workspace switch (decision 10) selects the pack: the switch defaults to the old brief, which reads pins from the knowledge store, and is an unlisted setting until U2b | 650 | D1, K4 |
 | D3 | `feat(coord): let agents fetch and acknowledge their context` | `coord.context`, `cloudfield-internal context`, `aether_context`; `skill` prints the authority and preferences blocks; the SessionStart fetch recorded as delivered, not acked; hook-status fields; overflow pages. First task: settle overflow paging against requirement R4 and its test | 500 | D2, U1 |
 | D4 | `feat(scheduler): update running sessions when their context changes` | Triggers (activate, supersede, invalidate, expire, restore, and a `run.diff` of any of the run's repositories that changes which path-scoped items match, with an incomplete-diff flag for VM sessions), re-resolve, file rewrite (also when only the reference block changed), version-only notice coalesced only while undelivered, retries and restart repair as D1 settled them for requirement R1, catch-up at start, child propagation | 850 | D3, K2, U2a |
@@ -2068,10 +2075,10 @@ migrations (`internal/store/migrate.go:3042-3044`) with
 | D8 | `feat(server): list sessions on an outdated context and send it again` | Per-session state including "launch text older, compaction not tracked", the outdated query, re-send with a permission check, CLI | 400 | D4 |
 | U1 | `feat(dashboard): show what each session was given` | Context section in Details, only where the switch selects the pack: version, items, why, source, held back, overflow, and acknowledgements as D3 records them; e2e spec and design review; later delivery pull requests extend its spec | 600 | D2 |
 | U2a | `feat(dashboard): add the Rules tab of the Knowledge page` | The Knowledge page with only its Rules tab, reachable only where the switch selects the pack, Memory staying in the navigation: rules and directives in full, write, edit, withdraw, **Lift hold**, approve and reject proposals, and acknowledgement counts as D3 records them; e2e spec and design review; later delivery pull requests extend its spec | 600 | K2, D2 |
-| U2b | `feat(dashboard): replace Memory with the Knowledge page and switch Release 1 on` | Overview (Release 1 tiles), Sessions (the fleet view), Knowledge (today's notes with every current operation as visible buttons), Review for rule proposals and migrated pins; Knowledge replaces Memory in the navigation; lists the commands, MCP tools and connector methods; switches Release 1 on: the pack becomes every workspace's default and the switch is listed for admins, after Release 1's private-instance proof passes; e2e spec and design review | 800 | every other Release 1 pull request |
+| U2b | `feat(dashboard): replace Memory with the Knowledge page and switch Release 1 on` | Overview (Release 1 tiles), Sessions (the fleet view), Knowledge (today's notes with every current operation as visible buttons), Review for rule proposals and migrated pins; Knowledge replaces Memory in the navigation; lists the commands, MCP tools and connector methods, and retires the two memory MCP tools; switches Release 1 on: the pack becomes every workspace's default and the switch is listed for admins, after Release 1's private-instance proof passes; e2e spec and design review | 800 | every other Release 1 pull request |
 
-**Release 1 total: about 10,050 lines in 17 pull requests.** Order: K1;
-then K2, K3, K4 and X1 in parallel; then D1 and D2; once K2 and D2 are
+**Release 1 total: about 10,770 lines in 18 pull requests.** Order: K1;
+then K2; then K2b and X1 in parallel; then K3 and K4 in parallel; then D1 and D2; once K2 and D2 are
 merged, U1 (the Context section) and U2a (the Rules tab); then C1 and D3
 to D8, each proven through those screens; U2b last, which switches
 Release 1 on. In Release 1 a directive is information: delivered, versioned and
@@ -2096,7 +2103,7 @@ acknowledged. The server's holds at action points come in Release 2 (E1).
 | K5 | `feat(server): make decisions standing, bound to their subject` | Decision fields with `subject` and `question_id`; the rule role for standing decisions; supersession only between authority decisions; review dates, with decisions due for review listed for the decider and a due-for-review line in the decider's push digest through a `knowledge` digest source (section 8.4); lapse when a bound head changes and withdrawal while it cannot be checked, both re-resolve triggers for running sessions; the grant ∩ role check for delegates, which uses the server's authority grants once they ship (section 17); until then only people make decisions standing, and the release is whole without grants. First task: settle head observation for bound decisions against requirement R6 and its test | 900 | K2 |
 | P4 | `feat(server): store a person's answer as a decision` | `run.answer` from the Needs you answer box; run-scoped decision; **Make standing** with its role check and review date | 450 | K5 |
 | P1 | `feat(server): keep a preference to its session unless made standing` | `member_preferences` columns, including a `version`; `knowledge prefer`; quote check; **Use in my sessions**; the `enabled` flag checked by the resolver for standing and run-scoped rows; refusal of authority preferences; preferences block rendered at read time, never stored in packs, with each line's `pref-` id, version and speaker or "standing"; speaker as the authenticated author of the matched message; run id in the uniqueness check; Assistant and export read standing rows only; handoff withdrawal of run preferences; preference triggers | 800 | D2 |
-| P2 | `feat(server): name every applied preference and list stale ones` | `knowledge_signals` with `knowledge.signal`, each kind only from its reporter (sessions and delegates `applied` only, on preferences and standing decisions; `confirmed` and counted `overruled` only from a person); `last_used_at` and `last_confirmed_at` derived from signals; only a person's **Just this time** click counts an overrule; `knowledge.stop` on standing and run-scoped preferences through `enabled`, and on standing decisions as withdrawal for the decider and admins or a per-person stop for anyone else; the Keep or Remove list (overruled twice, neither used nor confirmed for 30 days, condition false, decision due for review) on `knowledge.list(stale=true)` with **Keep** and **Remove**, an item staying listed until answered; applied refs on every delivery row; the `applied` instruction in the authority block; contradiction chip events. First task: settle signal keys and Keep or Remove membership against requirement R10 and its test | 500 | P1, K5 |
+| P2 | `feat(server): name every applied preference and list stale ones` | `knowledge_signals` with `knowledge.signal`, each kind only from its reporter (sessions and delegates `applied` only, on preferences and standing decisions; `confirmed` and counted `overruled` only from a person); `last_used_at` and `last_confirmed_at` derived from signals; only a person's **Just this time** click counts an overrule; `knowledge.stop` on standing and run-scoped preferences through `enabled`, and on standing decisions as withdrawal for the decider and admins or a per-person stop for anyone else; the Keep or Remove list (overruled twice, neither used nor confirmed for 30 days, condition false, decision due for review) on `knowledge.list(stale=true)` with **Keep** and **Remove**, an item staying listed until answered; applied refs on every delivery row; the `applied` instruction in the authority block; contradiction chip events; the MCP tool `aether_knowledge_signal`. First task: settle signal keys and Keep or Remove membership against requirement R10 and its test | 500 | P1, K5, K2b |
 | P5 | `feat(server): record applied refs and overrules on answered questions` | `applied_refs` on structured questions and on reply mail that answers for a person; a person's move of a question a delegate or a standing decision answered to `overruled` records an overrule on each ref. Needs `overruled` from `answered_by_standing`, agreed with the Assistant's plan and built in its questions store rule (#1805, section 17). **Waits on** the structured questions of the Assistant's plan. Switches itself on after its private-instance proof passes | 150 | P2, questions |
 | P3 | `feat(cli): launch a session without my preferences` | `--no-preferences` and the dashboard toggle | 150 | P1 |
 | H1 | `feat(server): keep a handoff record that survives its session` | The shared `handoffs` table (section 17) with the source owner, launcher and repositories copied at write, its state on source-session deletion as requirement R8 states, server-filled view, open triggers, claim with its permission check and `--from-handoff`, release, close and expiry, delivery to the claimant as a data block outside the pack budgets, `handoff show`, connector scopes for the handoff methods. First task: settle handoff state on source-session deletion against requirement R8 and its test | 850 | K2, D2 |
@@ -2168,13 +2175,13 @@ short design first. Each ships whole, with its own acceptance lines
 
 | Release | Lines | Pull requests |
 | --- | --- | --- |
-| 1 | about 10,050 | 17 |
+| 1 | about 10,770 | 18 |
 | 2 | about 6,100, plus about 150 waiting on the Assistant's plan | 9, plus 1 |
 | 3 | about 4,200, plus about 600 waiting on the Assistant's plan | 9, plus 2 |
 | 4 | about 3,100 and up | 3 and up |
 
-Releases 1 to 3 come to about 21,100 lines, the 750 waiting lines
-included, about two and a half times the original team memory change. The member-wide live-session cap is not in
+Releases 1 to 3 come to about 21,820 lines, the 750 waiting lines
+included, about two and three-quarter times the original team memory change. The member-wide live-session cap is not in
 these numbers: it is specified and built in the Assistant's plan
 (section 17).
 
@@ -2288,8 +2295,9 @@ configured.
    that an admin activated, still delivered in every pack in scope.
 9. **Export and import are unchanged.** Export version 1 produces the same
    file before and after the migration, apart from `exported_at`. Importing
-   that file again after the member invalidated one of its items skips that
-   item as "you removed this".
+   that file again after the member removed one of its notes (Remove or
+   `memory rm`) skips that note as "removed by <member> on
+   <date>", matched by its removal record, which holds no note text.
 10. **The connector stays within its scopes and its member's role.** A
    connector with only `read` lists rules and reads a session's context,
    and its `knowledge.propose` is refused with the missing scope named. With

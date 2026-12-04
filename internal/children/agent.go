@@ -170,7 +170,13 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		Purpose: req.Purpose, Task: req.Task, BaseCommit: base, BaseBranch: p.parent.Branch,
 		Fallback: spec.fallback, IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
 	}
+	// A spare session that waits for a subsession of this kind becomes it.
+	spare := s.cfg.Runs.ReserveSpare(p.owner, p.parent.ID, spec.harness, spec.account)
+	c.RunID = spare
 	reserved, replay, err := s.cfg.Store.ReserveChild(ctx, c)
+	if spare != "" && (err != nil || reserved.RunID != spare) {
+		s.cfg.Runs.DropReservedSpare(p.owner, spare)
+	}
 	if err != nil {
 		return protocol.ChildReceipt{}, rpcErr(method, err)
 	}
@@ -340,6 +346,7 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 	case domain.ChildQueued:
 		err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
 		if err == nil {
+			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
 			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
 			s.publish(ctx, c.ParentRunID, "")
 		}

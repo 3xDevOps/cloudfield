@@ -44,6 +44,8 @@ var (
 	// ErrNotFound reports a process the helper has no record of: it is not
 	// running.
 	ErrNotFound = errors.New("guest: no such process")
+	// ErrNoSocket reports a Unix socket in the VM that nobody listens on.
+	ErrNoSocket = errors.New("guest: nobody listens on the socket")
 )
 
 // SetupError reports a setup script that exited nonzero; the main process
@@ -61,11 +63,20 @@ func (e *SetupError) Error() string {
 }
 
 // StartError reports a program that could not be executed: Code is 127 when
-// it was not found and 126 when it could not run.
+// it was not found and 126 when it could not run. TimedOut reports that the
+// helper gave up waiting for the program to start and killed it before it
+// ran, as in a guest short of CPU or still loading its memory: nothing of
+// it runs, and the same spawn may work a moment later.
 type StartError struct {
-	Code int
-	Err  error
+	Code     int
+	Err      error
+	TimedOut bool
 }
+
+// slowStartWords is how a helper from before StartError.TimedOut reports a
+// start it gave up on: by its message alone, with the code of any other
+// failed start.
+const slowStartWords = "the program did not start within"
 
 func (e *StartError) Error() string { return e.Err.Error() }
 func (e *StartError) Unwrap() error { return e.Err }
@@ -299,14 +310,38 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
 func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) {
 	_, err := c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
 	if err != nil {
-		for _, detail := range status.Convert(err).Details() {
+		st := status.Convert(err)
+		for _, detail := range st.Details() {
 			if failure, ok := detail.(*guestpb.SpawnFailure); ok && (failure.GetExitCode() == 126 || failure.GetExitCode() == 127) {
-				return nil, &StartError{Code: int(failure.GetExitCode()), Err: fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(status.Convert(err).Message()))}
+				return nil, &StartError{
+					Code:     int(failure.GetExitCode()),
+					Err:      fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(st.Message())),
+					TimedOut: st.Code() == codes.DeadlineExceeded || strings.Contains(st.Message(), slowStartWords),
+				}
 			}
 		}
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)
 	}
 	return c.Process(spec.ID), nil
+}
+
+// Connect connects the helper to the Unix socket path in the VM, without
+// starting a process there, and returns the connection as the process id
+// names: its output is what the socket sends, closing its input closes the
+// connection's write side, and it exits once the socket's peer closed it.
+// ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
+// a helper from before the call: a VM keeps the helper it booted with.
+func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
+	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	switch status.Code(err) {
+	case codes.OK:
+		return c.Process(id), nil
+	case codes.Unimplemented:
+		return nil, fmt.Errorf("guest: connect to %s: the VM's helper predates it: %w", path, errors.ErrUnsupported)
+	case codes.NotFound:
+		return nil, fmt.Errorf("%w: %s", ErrNoSocket, truncate(status.Convert(err).Message()))
+	}
+	return nil, fmt.Errorf("guest: connect to %s: %w", path, err)
 }
 
 // Process returns a handle on the process named id, such as one a previous

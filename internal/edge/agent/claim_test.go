@@ -26,7 +26,7 @@ func pinnedState(t *testing.T) *State {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Pin(key); err != nil {
+	if err := trustKey(s, key); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -225,7 +225,7 @@ func TestClaimIsReportedOnTheLiveControlConnection(t *testing.T) {
 func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	code := issueFor(t, a)
@@ -376,7 +376,7 @@ func TestOwnerLeavingMakesTheServerOwnerless(t *testing.T) {
 	sshd := newFakeSSH()
 	sshd.entries = []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: testOwner.Provider, Subject: testOwner.Subject, Role: "admin"}}
 	a := newAgent(t, edge.srv.URL, dir, sshd)
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.state.writeOwner(testOwner); err != nil {
@@ -404,7 +404,7 @@ func TestGoogleOwnerFromAnEarlierVersion(t *testing.T) {
 	sshd := newFakeSSH()
 	google := edgeproto.Account{Provider: "google", Subject: "g-1", Email: "owner@example.com"}
 	a := newAgent(t, edge.srv.URL, t.TempDir(), sshd)
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.state.writeOwner(google); err != nil {
@@ -428,7 +428,7 @@ func TestOwnerIsReportedAgainAtEnrollment(t *testing.T) {
 	sshd := newFakeSSH()
 	sshd.entries = []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: testOwner.Provider, Subject: testOwner.Subject, Role: "admin"}}
 	a := newAgent(t, edge.srv.URL, t.TempDir(), sshd)
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.state.writeOwner(testOwner); err != nil {
@@ -461,7 +461,7 @@ func TestTransferTakesOnlyItsOwnAnswer(t *testing.T) {
 		{Kind: edgeproto.EntryMember, Provider: next.Provider, Subject: next.Subject, Role: "admin"},
 	}
 	a := newAgent(t, edge.srv.URL, t.TempDir(), sshd)
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.state.writeOwner(testOwner); err != nil {
@@ -561,7 +561,7 @@ func TestStateWrittenAsRootBelongsToTheDataDirOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Pin(key); err != nil {
+	if err = trustKey(s, key); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.writeOwner(testOwner); err != nil {

@@ -89,6 +89,7 @@ revoke <invitation-id>`.
 | --- | --- |
 | `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cloudfield link <server id>` instead of using the link |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
+| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cloudfield link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
 Joining creates the member and their grants together. A member who joins with no
 workspaces sees none until someone grants them one.
@@ -643,8 +644,8 @@ See [memory.md](memory.md).
 
 ## Agent accounts
 
-Each member signs in to each agent once, in their own environment (`cloudfield agent
-add <name>`, then `cloudfield terminal`). That home is mounted into every session they
+Each member signs in to each agent once, in their own environment (**Agents** >
+**Sign in** in the dashboard for an agent with a login command, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
 launch. A member's **agent account** is that vendor login, their **default login**,
 and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).

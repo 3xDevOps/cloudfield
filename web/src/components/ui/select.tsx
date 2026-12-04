@@ -97,6 +97,10 @@ export function SelectContent({
   )
 }
 
+export function SelectSeparator({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Separator>) {
+  return <SelectPrimitive.Separator data-slot="select-separator" className={cn('-mx-1 my-1 h-px bg-seam', className)} {...props} />
+}
+
 export function SelectItem({
   className,
   children,

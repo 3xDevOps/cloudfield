@@ -1,6 +1,7 @@
 package localops
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,30 +23,33 @@ type PullResult struct {
 	Dirty   bool
 }
 
-// Pull fetches a run branch, creates or updates its local branch, and reports
-// whether that branch is current and whether the worktree is dirty.
-func Pull(repo, user, addr string, coords protocol.RunPullResult) (PullResult, error) {
+// Pull fetches a run branch from cfg's server, creates or updates its local
+// branch, and reports whether that branch is current and whether the
+// worktree is dirty. The branch lands under the remote CheckoutRemote
+// picks, aether when the clone has none.
+func Pull(cfg cli.Config, repo string, coords protocol.RunPullResult) (PullResult, error) {
 	if coords.Branch == "" {
 		return PullResult{}, errors.New("session has no branch")
 	}
-	url := cli.GitURL(user, addr, coords.WorkspaceID)
-	return pull(repo, url, coords.Branch)
+	remote, err := CheckoutRemote(cfg, repo)
+	if err != nil {
+		return PullResult{}, err
+	}
+	name := cmp.Or(remote.Name, "aether")
+	return pull(repo, name, cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
 }
 
 // pull is the captured-output core, taking a resolved URL so filesystem
 // remotes can exercise the same branch and merge behavior in unit tests.
-func pull(repo, url, branch string) (PullResult, error) {
-	result := PullResult{
-		Branch: branch,
-		Ref:    "refs/remotes/aether/" + branch,
-	}
-	ref, output, err := pullFetch(repo, url, branch)
+func pull(repo, remote, url, branch string) (PullResult, error) {
+	result := PullResult{Branch: branch}
+	ref, output, err := pullFetch(repo, remote, url, branch)
 	result.Ref, result.Output = ref, output
 	if err != nil {
 		return result, err
 	}
 
-	current, opOutput, err := advanceBranch(repo, branch, true)
+	current, opOutput, err := advanceBranch(repo, remote, branch, true)
 	result.Current, result.Output = current, result.Output+opOutput
 	if err != nil {
 		return result, err
@@ -58,19 +62,20 @@ func pull(repo, url, branch string) (PullResult, error) {
 }
 
 // advanceBranch moves branch onto the already fetched
-// refs/remotes/aether/<branch>: a fast-forward merge when that branch is
+// refs/remotes/<remote>/<branch>: a fast-forward merge when that branch is
 // checked out, and otherwise a ref update that leaves the working tree
 // alone. It reports whether the branch was the checked-out one and
 // everything git printed.
 //
-// track points the branch's upstream at the aether remote. A run branch
-// wants that; a member's own base branch does not, because its upstream
-// is their real remote and moving it would redirect their next git pull.
-func advanceBranch(repo, branch string, track bool) (bool, string, error) {
+// track points the branch's upstream at remote. A run branch wants that;
+// a member's own base branch does not, because its upstream is their real
+// remote and moving it would redirect their next git pull.
+func advanceBranch(repo, remote, branch string, track bool) (bool, string, error) {
 	current := currentBranch(repo) == branch
+	tracking := remote + "/" + branch
 	if !current {
 		if held := branchWorktree(repo, branch); held != nil {
-			return false, "", pushRefusal{held.refusal(repo, branch)}
+			return false, "", pushRefusal{held.refusal(repo, tracking, branch)}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
@@ -78,10 +83,10 @@ func advanceBranch(repo, branch string, track bool) (bool, string, error) {
 	var out []byte
 	var err error
 	if current {
-		out, err = exec.CommandContext(ctx, "git", "-C", repo, "merge", "--ff-only", "aether/"+branch).CombinedOutput()
+		out, err = exec.CommandContext(ctx, "git", "-C", repo, "merge", "--ff-only", tracking).CombinedOutput()
 	} else {
 		args := []string{"-C", repo, "branch", "--force"}
-		tracked := track && remoteExists(repo, "aether")
+		tracked := track && RemoteExists(repo, remote)
 		if tracked {
 			args = append(args, "--track")
 		} else {
@@ -91,10 +96,10 @@ func advanceBranch(repo, branch string, track bool) (bool, string, error) {
 			// member's upstream alone.
 			args = append(args, "--no-track")
 		}
-		args = append(args, branch, "aether/"+branch)
+		args = append(args, branch, tracking)
 		out, err = exec.CommandContext(ctx, "git", args...).CombinedOutput()
 		if err != nil && tracked {
-			fallback := exec.CommandContext(ctx, "git", "-C", repo, "branch", "--force", branch, "aether/"+branch)
+			fallback := exec.CommandContext(ctx, "git", "-C", repo, "branch", "--force", branch, tracking)
 			var fallbackOutput []byte
 			fallbackOutput, err = fallback.CombinedOutput()
 			out = append(out, fallbackOutput...)
@@ -133,7 +138,7 @@ type heldWorktree struct {
 // forward slashes (`C:/Users/...`) rather than the platform's backslashes.
 // That is the form to print: git accepts it back on every platform, and a
 // backslash is an escape character to the shell the member pastes into.
-func (h heldWorktree) refusal(repo, branch string) string {
+func (h heldWorktree) refusal(repo, tracking, branch string) string {
 	msg := branch + " is checked out in the worktree at " + h.path +
 		"; git will not move a branch from outside the worktree that holds it. "
 	if h.prunable {
@@ -141,7 +146,7 @@ func (h heldWorktree) refusal(repo, branch string) string {
 			" worktree prune` to drop the record, then try again."
 	}
 	return msg + "Switch that worktree to another branch, or run `git -C " +
-		shellquote.Quote(h.path) + " merge --ff-only " + shellquote.Quote("aether/"+branch) + "` there."
+		shellquote.Quote(h.path) + " merge --ff-only " + shellquote.Quote(tracking) + "` there."
 }
 
 // branchWorktree names a linked worktree of repo that has branch checked
@@ -183,7 +188,8 @@ func branchWorktree(repo, branch string) *heldWorktree {
 	return nil
 }
 
-func remoteExists(repo, remote string) bool {
+// RemoteExists reports whether repo has a remote named remote.
+func RemoteExists(repo, remote string) bool {
 	return exec.Command("git", "-C", repo, "remote", "get-url", remote).Run() == nil
 }
 
@@ -224,9 +230,9 @@ func worktreeDirty(repo string) (bool, error) {
 }
 
 // pullFetch is the fetch-only seam used by tests and by Pull.
-func pullFetch(repo, url, branch string) (ref, output string, err error) {
-	ref = "refs/remotes/aether/" + branch
-	cmd, err := fetchCommand(repo, url, branch)
+func pullFetch(repo, remote, url, branch string) (ref, output string, err error) {
+	ref = "refs/remotes/" + remote + "/" + branch
+	cmd, err := fetchCommand(repo, remote, url, branch)
 	if err != nil {
 		return ref, "", err
 	}
@@ -239,13 +245,13 @@ func pullFetch(repo, url, branch string) (ref, output string, err error) {
 }
 
 // fetchCommand is the fetch Pull runs: no tags, one refspec landing the
-// run branch under the aether remote-tracking namespace.
-func fetchCommand(repo, url, branch string) (*exec.Cmd, error) {
+// run branch under remote's remote-tracking namespace.
+func fetchCommand(repo, remote, url, branch string) (*exec.Cmd, error) {
 	env, err := cli.GitSSHEnv(url)
 	if err != nil {
 		return nil, err
 	}
-	refspec := "+refs/heads/" + branch + ":refs/remotes/aether/" + branch
+	refspec := "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch
 	cmd := exec.Command("git", "-C", repo, "fetch", "--no-tags", url, refspec)
 	if env != nil {
 		cmd.Env = append(cmd.Environ(), env...)

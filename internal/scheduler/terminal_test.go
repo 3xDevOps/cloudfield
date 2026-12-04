@@ -48,6 +48,10 @@ func TestEnsureTerminalCreatesPersistentContainer(t *testing.T) {
 	if terminal.ContainerID == "" || terminal.Image != "standard:latest" {
 		t.Fatalf("terminal = %+v", terminal)
 	}
+	c, err := e.rt.get(runtime.ID(terminal.ContainerID))
+	if err != nil || c.spec.Name != "terminal-"+string(e.member.ID) {
+		t.Fatalf("terminal container name = %+v, %v; want terminal-%s, which the runtime prefixes with cloudfield-run-", c, err, e.member.ID)
+	}
 	status, err := e.sched.TerminalStatus(context.Background(), e.member.ID)
 	if err != nil {
 		t.Fatalf("TerminalStatus: %v", err)

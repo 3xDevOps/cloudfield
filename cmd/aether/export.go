@@ -23,7 +23,7 @@ const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--age
 func init() {
 	register(command{
 		name:    "export",
-		short:   "a portable file of your preferences, notes and, on request, agent files and encrypted sign-ins; not a full copy of your data",
+		short:   "a portable file of your preferences, notes, environment recipe and, on request, agent files and encrypted sign-ins; not a full copy of your data",
 		usage:   exportUsage,
 		example: "cloudfield export --only notes --out notes.json",
 		guides:  map[string]string{"export": "docs/privacy.md#portable-export"},
@@ -51,7 +51,7 @@ func runExport(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberExportParams{Only: sections, AgentFiles: *agentFiles, AgentMemory: *agentMemory, DryRun: *dryRun}
+	p := protocol.MemberExportParams{Only: sections, AgentFiles: *agentFiles, AgentMemory: *agentMemory, DryRun: *dryRun, Recipe: true}
 	return withControl(func(c *protocol.Client) error {
 		if *logins {
 			return exportWithSignIns(c, os.Stdout, os.Stderr, path, p)
@@ -100,6 +100,13 @@ func export(c *protocol.Client, w io.Writer, path string, p protocol.MemberExpor
 			where = " in " + counted(res.NoteWorkspaces, "workspace")
 		}
 		line("notes", fmt.Sprintf("%d%s (typed by you)", res.Notes, where))
+	}
+	recipeLeftOut := slices.ContainsFunc(res.LeftOut, func(l portable.LeftOut) bool { return l.Item == "~/"+protocol.EnvRecipePath })
+	switch {
+	case res.Recipe != nil:
+		line("environment recipe", fmt.Sprintf("1 script, %d bytes", res.Recipe.Size))
+	case slices.Contains(res.Sections, portable.SectionRecipe) && !recipeLeftOut:
+		line("environment recipe", "none: no ~/"+protocol.EnvRecipePath+"; cloudfield env draft writes one")
 	}
 	for _, f := range res.Files {
 		label := "agent file"

@@ -81,6 +81,9 @@ type ServeOptions struct {
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
 	Guard Guard
+	// SaveMemory is the RAM the data filesystem keeps room to save, as
+	// server.SaveMemory: the host's when it runs session VMs.
+	SaveMemory uint64
 }
 
 // Tunnel is the host's end of the tunnel streams.
@@ -420,7 +423,7 @@ func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Cha
 func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
-	m := measure(l.dataDir, l.minFreeDisk)
+	m := measure(l.dataDir, l.minFreeDisk, l.opts.SaveMemory)
 	if l.opts.Guard != nil {
 		m.FenceUnconfirmed = l.opts.Guard.Unconfirmed()
 	}

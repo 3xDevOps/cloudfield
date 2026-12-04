@@ -3,6 +3,11 @@
 // reporter.
 package coordtransport
 
+import (
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+)
+
 const (
 	// MountDir is the read-only coordination directory mounted in a run.
 	MountDir = "/run/aether"
@@ -59,9 +64,19 @@ const (
 	// Only there does the status reporter send the agent's last message
 	// with a turn end.
 	SubsessionEnv = "AETHER_SUBSESSION"
+
+	WorkspaceIDEnv       = "AETHER_WORKSPACE_ID"
+	AccountMemberEnv     = "AETHER_ACCOUNT_MEMBER_ID"
+	CacheDirEnv          = "AETHER_CACHE_DIR"
+	ManagedNativeWakeEnv = "AETHER_MANAGED_NATIVE_WAKE"
 )
 
+// NewNameReadEnv are the SessionEnv variables whose readers take the
+// CLOUDFIELD_ name first, so the server empties that name wherever it
+// builds a session's environment.
+var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
+
 // SessionEnv are the variables the server sets for its own programs in a
-// session. Their readers take the CLOUDFIELD_ name first, so the server
-// empties that name wherever it builds a session's environment.
-var SessionEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
+// session or an exec in it, the whole list. Neither name of one reaches a
+// session from a workspace's variables or secrets.
+var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv)

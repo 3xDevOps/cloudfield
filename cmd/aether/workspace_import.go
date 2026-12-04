@@ -53,17 +53,17 @@ func importClone(path, name string) error {
 	if name == "" {
 		name = filepath.Base(root)
 	}
-	remoteWorkspace, err := localops.RemoteWorkspace(root)
+	cfg, err := cli.Load()
+	if err != nil {
+		return err
+	}
+	remoteWorkspace, err := localops.RemoteWorkspace(cfg, root)
 	if err != nil {
 		return fmt.Errorf("workspace import: %w", err)
 	}
 	origin, err := localops.OriginURL(root)
 	if err != nil {
 		return fmt.Errorf("workspace import: %w", err)
-	}
-	cfg, err := cli.Load()
-	if err != nil {
-		return err
 	}
 	return withControl(func(c *protocol.Client) error {
 		var list protocol.WorkspaceListResult
@@ -79,7 +79,7 @@ func importClone(path, name string) error {
 		case 1:
 			ws := matched[0]
 			fmt.Printf("already added as workspace %s %s\n", ws.ID, ws.Name)
-			url, err := linkClone(cfg, ws.ID, root)
+			remote, err := linkClone(cfg, ws.ID, root)
 			if err != nil {
 				return err
 			}
@@ -94,14 +94,14 @@ func importClone(path, name string) error {
 				printAdoptStep(os.Stdout, ws, mirror)
 				return nil
 			}
-			tip, err := localops.WorkspaceTip(root, ws.BaseBranch)
+			tip, err := localops.WorkspaceTip(root, remote, ws.BaseBranch)
 			if err != nil {
-				return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, ws))
+				return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, remote, ws))
 			}
 			if tip != "" {
 				return nil
 			}
-			return pushBase(root, ws, url)
+			return pushBase(cfg, root, ws, remote)
 		default:
 			return fmt.Errorf("workspace import: workspaces %s all push to %s; link this clone to one of them: %s",
 				workspaceIDs(matched), origin, linkRepoCommand(cfg, "<id>", root))
@@ -116,41 +116,41 @@ func importClone(path, name string) error {
 		}
 		ws := res.Workspace
 		fmt.Printf("workspace %s %s\n", ws.ID, ws.Name)
-		url, err := linkClone(cfg, ws.ID, root)
+		remote, err := linkClone(cfg, ws.ID, root)
 		if err != nil {
 			return err
 		}
 		if err := recordWorkspaceOrigin(c, []protocol.Workspace{ws}, ws.ID, root); err != nil {
 			return err
 		}
-		return pushBase(root, ws, url)
+		return pushBase(cfg, root, ws, remote)
 	})
 }
 
 // A mirrored workspace never gets here: its upstream owns the base.
-func pushBase(root string, ws protocol.Workspace, url string) error {
+func pushBase(cfg cli.Config, root string, ws protocol.Workspace, remote localops.Remote) error {
 	// Linking sets the remote's fetch URL; a push URL set on the clone by hand
 	// would send the base to another repository.
-	pushURLs, err := localops.AetherPushURLs(root)
+	pushURLs, err := localops.PushURLs(root, remote.Name)
 	if err != nil {
-		return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, ws))
+		return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, remote, ws))
 	}
 	for _, pushURL := range pushURLs {
-		if pushURL != url {
-			return fmt.Errorf("workspace import: the aether remote of %s pushes to %s, which is not workspace %s (%s); remove its push URLs with: git -C %s config --unset-all remote.aether.pushurl, then run this again",
-				root, pushURL, ws.ID, url, shellquote.Quote(root))
+		if pushURL != remote.URL {
+			return fmt.Errorf("workspace import: the %s remote of %s pushes to %s, which is not workspace %s (%s); remove its push URLs with: git -C %s config --unset-all remote.%s.pushurl, then run this again",
+				remote.Name, root, pushURL, ws.ID, remote.URL, shellquote.Quote(root), remote.Name)
 		}
 	}
-	if _, err := localops.Push(root, ws.BaseBranch); err != nil {
-		return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, ws))
+	if _, err := localops.Push(cfg, root, ws.BaseBranch); err != nil {
+		return fmt.Errorf("workspace import: %w; %s", err, pushBaseStep(root, remote, ws))
 	}
 	fmt.Printf("pushed %s to workspace %s\n", ws.BaseBranch, ws.Name)
 	return nil
 }
 
-func pushBaseStep(root string, ws protocol.Workspace) string {
-	return fmt.Sprintf("push the base branch with: git -C %s push -u aether %s, or run this again",
-		shellquote.Quote(root), shellquote.Quote(ws.BaseBranch))
+func pushBaseStep(root string, remote localops.Remote, ws protocol.Workspace) string {
+	return fmt.Sprintf("push the base branch with: git -C %s push -u %s %s, or run this again",
+		shellquote.Quote(root), remote.Name, shellquote.Quote(ws.BaseBranch))
 }
 
 func importGitHub(owner, repo, name string) error {

@@ -19,6 +19,7 @@ let ackIncarnation = 0
 let refusalCode: number | undefined
 let denied = false
 let controlLost = false
+let lostCause: string | null = null
 let write = false
 let sessionPending = false
 let size = { cols: 120, rows: 40 }
@@ -41,6 +42,7 @@ function attach(
   refusalCode = undefined
   denied = false
   controlLost = false
+  lostCause = null
   receivedControl = null
   const socketURL = typeof url === 'function' ? url : () => url
   const attachment = connectAttach(socketURL, {
@@ -65,8 +67,9 @@ function attach(
       denied = true
       write = false
     },
-    onControlLost: () => {
+    onControlLost: (cause) => {
       controlLost = true
+      lostCause = cause
       write = false
     },
     sessionPending: () => sessionPending,
@@ -120,6 +123,7 @@ beforeEach(() => {
   refusalCode = undefined
   denied = false
   controlLost = false
+  lostCause = null
   receivedControl = null
   write = false
   sessionPending = false
@@ -1639,6 +1643,7 @@ describe('connectAttach', () => {
     })
 
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('occupied')
     expect(denied).toBe(false)
     expect(refusal).toBeNull()
 
@@ -1676,6 +1681,7 @@ describe('connectAttach', () => {
       }),
     })
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('fenced')
     expect(refusal).toBeNull()
 
     StubSocket.last().onclose?.({ code: 1008 })
@@ -2240,6 +2246,7 @@ describe('connectAttach', () => {
 
     StubSocket.last().onclose?.({ code: 1008, reason: 'control taken over' })
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('takeover')
     expect(receivedControl).toMatchObject({ has_control: false, control_generation: 9 })
     expect(denied).toBe(false)
     expect(write).toBe(false)

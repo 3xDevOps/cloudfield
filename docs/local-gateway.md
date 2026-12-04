@@ -1599,8 +1599,8 @@ The dashboard also calls these methods through the same route:
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |
 | `workspace.origin` | `WorkspaceOriginParams` (`{"workspace_id":"...","origin":"https://github.com/acme/app.git"}`; `origin` empty clears it) | `WorkspaceOriginResult` - the workspace with its new `origin`, the upstream every new session checkout's `origin` remote points at |
-| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value` |
-| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
+| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value`. A variable under either name of one Cloudfield sets inside sessions carries `note`: `"Cloudfield sets this name itself; it is not passed into sessions"` |
+| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB. A `set` entry under such a name is refused with `-32602` and `<NAME>: ` before the note; `unset` removes one | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
 | `workspace.mirror.status` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | Read-only for admitted members. `WorkspaceMirrorResult` reports whether mirroring is enabled, source, branch, status, observed and accepted commits, check times, public key, and safe warning/error fields; no private key or server path |
 | `workspace.mirror.configure` | `WorkspaceMirrorConfigureParams` (`{"workspace_id":"...","source_url":"https://github.com/acme/app.git","branch":"main","auth":"public"\|"deploy-key"\|"github","known_hosts":"...","github_account_id":42}`; last two fields optional and mode-specific) | `WorkspaceMirrorResult`; deploy-key configuration includes only the public key and safe installation warning; GitHub mode binds the authenticated admin and verified numeric account |
 | `workspace.mirror.refresh` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `WorkspaceMirrorResult` after fetching the configured source branch |
@@ -1681,8 +1681,22 @@ in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
 connector is refused (`-32001`). `agent_files` and `agent_memory` read or
 write [agent files](privacy.md#portable-export) in the caller's own home
-and need the right to launch sessions (`-32001` without it). A file item's
-`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+and need the right to launch sessions (`-32001` without it). The `recipe`
+section, the caller's `~/.aether/environment.sh`, needs the same right; a
+caller without it gets no `recipe` in `sections`, and one who named it in
+`only` gets it in `left_out` with the reason. The result's `recipe` is
+absent when the file holds none. An export with no `only` holds the
+recipe only when it sends `"recipe":true`, saying the client shows it;
+`only` can name it either way. On an import that sends `"recipe":true`,
+saying the client shows recipes, the recipe is the item
+`recipe`, with `path`, `size` and `sha256` as a file item's; the write
+writes it only when `recipe_sha256` names that `sha256`, so a client that
+never showed the recipe cannot install one. Without `"recipe":true` the
+recipe is listed in `left_alone`, unread whatever it holds, and has no
+item. A recipe is read without
+creating a home that does not exist yet. A file or
+recipe item's `replaces_sha256` is the content an `overwrite` replaces,
+part of the plan.
 Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
@@ -1695,7 +1709,10 @@ fewer). It needs the right to launch sessions and refuses a connector, an
 app relaying for the member and the assistant (`-32001`). Before it returns
 a file it notifies the member on their devices and in Slack. When the
 devices cannot be looked up it returns an error and no file; when Slack
-refuses, it returns the file with Slack's error in `slack_error`. While
+refuses, it returns the file with Slack's error in `slack_error`. A dry
+run returns `inventory`, a digest of what it lists; an export whose
+sign-ins no longer match the `inventory` it sends is refused (`-32003`).
+While
 the server encrypts another sign-ins file, the call waits for it. It
 writes its security entry in the audit history before it returns the file,
 with the file's SHA-256 as the target, and returns no file when that write
@@ -1703,9 +1720,9 @@ fails. `passphrase` is never recorded.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.signins.export` | `{"passphrase":"...","dry_run":false}` (`passphrase` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
@@ -1715,8 +1732,10 @@ an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
 not in lowercase as `cloudfield export` writes it, or a file entry off the
 allow list, repeated, or not matching its `sha256`; its message never
-quotes the file. The size, UTF-8 and surrogate checks cover the whole
-file; the item count and key checks cover only the sections it reads. A
+quotes the file. Every top-level key must be unique: a file that repeats
+one, read or not, is refused whole. The size, UTF-8 and surrogate checks
+also cover the whole file; the item count and key checks inside a
+section cover only the sections it reads. A
 `leave_out` entry that is empty,
 repeated, also a key of `workspaces`, or not the workspace of any item in
 the sections imported fails with `-32602`, naming the entry by position.
@@ -2660,6 +2679,18 @@ the server snapshot from loading.
   `repo.fast-forward` retain their normal local-only behavior, but a direct
   base write against a mirrored policy is rejected; refresh or explicitly
   adopt the mirror candidate instead.
+- The repository verbs, `pull` and the CLI's `pull`, `link --repo` and
+  `workspace import` use the clone's remote for the linked server: `aether`
+  when the clone has it, wherever it points, so the workspace check below
+  names it; else a `cloudfield` remote whose push URL is on the server's
+  address or edge host (either `edge.aether.invalid` or
+  `edge.cloudfield.invalid`). The user in the URL is not compared. A
+  `cloudfield` remote that points elsewhere, such as a contributor's
+  upstream, is never used. `link.repo` updates the remote it picks and adds
+  `aether` when there is none; `remote` in the `link.repo` and `repo.push`
+  answers names the picked one. `cloudfield edge` moves the picked remote
+  when it is on the old address. Below, `aether` stands for the picked
+  remote.
 - `repo.push` seeds the workspace. It first asks the `aether` remote for
   its copy of `<base>` with `git ls-remote --heads`, where `<base>` is that
   workspace's base branch. Only when the remote answers a tip does it fetch

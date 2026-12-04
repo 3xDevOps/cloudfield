@@ -151,6 +151,57 @@ func TestWorkspaceEnvironmentRefusals(t *testing.T) {
 	}
 }
 
+// A saved variable under a name the server sets in sessions is kept and
+// listed with a note; a set of such a name is refused with the same words,
+// and the other variables and the saved one can still be edited and removed.
+func TestWorkspaceVariablesTheServerSets(t *testing.T) {
+	t.Parallel()
+	secrets := secretstore.New(t.TempDir())
+	e := newTestEnv(t, func(cfg *Config) { cfg.Secrets = secrets })
+	ctx := context.Background()
+	admin := controlAs(t, e, e.signer)
+	const note = "Cloudfield sets this name itself; it is not passed into sessions"
+	if err := e.store.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"AETHER_ENHANCED": "0", "NODE_ENV": "test", "OLD": "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(e.ws.ID, map[string]string{"CLOUDFIELD_IDLE_WAKE": "1"}); err != nil {
+		t.Fatal(err)
+	}
+	var got protocol.WorkspaceEnvironmentResult
+	if err := admin.Call(protocol.MethodWorkspaceEnvironmentGet, protocol.WorkspaceEnvironmentGetParams{WorkspaceID: string(e.ws.ID)}, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []protocol.WorkspaceVariable{
+		{Name: "AETHER_ENHANCED", Value: "0", Note: note},
+		{Name: "CLOUDFIELD_IDLE_WAKE", Secret: true, Note: note},
+		{Name: "NODE_ENV", Value: "test"},
+		{Name: "OLD", Value: "1"},
+	}
+	if !slices.Equal(got.Variables, want) {
+		t.Fatalf("variables = %+v, want %+v", got.Variables, want)
+	}
+	for _, v := range []protocol.WorkspaceVariable{{Name: "AETHER_RUN_ID", Value: "run-1"}, {Name: "CLOUDFIELD_MANAGED_HOOKS", Value: "0", Secret: true}, {Name: "AETHER_DEVEXEC_CONTROL_GROUP", Value: "100"}} {
+		var pe *protocol.Error
+		err := admin.Call(protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID), Set: []protocol.WorkspaceVariable{v}}, nil)
+		if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams || pe.Message != v.Name+": "+note {
+			t.Errorf("set %s = %v, want CodeInvalidParams %q", v.Name, err, v.Name+": "+note)
+		}
+	}
+	for _, p := range []protocol.WorkspaceEnvironmentSetParams{
+		{Set: []protocol.WorkspaceVariable{{Name: "NODE_ENV", Value: "production"}}, Unset: []string{"OLD"}},
+		{Unset: []string{"AETHER_ENHANCED", "CLOUDFIELD_IDLE_WAKE"}},
+	} {
+		p.WorkspaceID = string(e.ws.ID)
+		got = protocol.WorkspaceEnvironmentResult{}
+		if err := admin.Call(protocol.MethodWorkspaceEnvironmentSet, p, &got); err != nil {
+			t.Fatalf("set %+v beside a saved variable Cloudfield sets: %v", p, err)
+		}
+	}
+	if want := []protocol.WorkspaceVariable{{Name: "NODE_ENV", Value: "production"}}; !slices.Equal(got.Variables, want) {
+		t.Fatalf("variables = %+v, want %+v", got.Variables, want)
+	}
+}
+
 func TestWorkspaceEgress(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)

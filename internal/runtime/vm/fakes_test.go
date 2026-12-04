@@ -111,6 +111,7 @@ type fakeImages struct {
 	rootDisks  int
 	dataDisks  []fakeDataDisk
 	cacheDisks int
+	cachePools []string
 	promoted   chan string
 	tags       map[string]vmimage.Base
 	saves      []fakeSave
@@ -231,12 +232,23 @@ func (f *fakeImages) NewDataDisk(_ context.Context, path string, size int64, roo
 	return vmimage.Disk{Path: path, Format: "raw"}, os.WriteFile(path, nil, 0o600)
 }
 
-func (f *fakeImages) NewCacheDisk(_ context.Context, _, path string) (vmimage.Disk, error) {
+func (f *fakeImages) NewCacheDisk(_ context.Context, pool, path string) (vmimage.Disk, error) {
 	f.mu.Lock()
 	f.cacheDisks++
+	f.cachePools = append(f.cachePools, pool)
 	f.mu.Unlock()
 	disk := vmimage.Disk{Path: path, Format: "qcow2", Backing: path + ".base"}
 	return disk, errors.Join(os.WriteFile(path, nil, 0o600), os.WriteFile(disk.Backing, nil, 0o600))
+}
+
+// lastCachePool is the pool the most recent cache disk was built over.
+func (f *fakeImages) lastCachePool() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cachePools) == 0 {
+		return ""
+	}
+	return f.cachePools[len(f.cachePools)-1]
 }
 
 func (f *fakeImages) SnapshotCache(disk vmimage.Disk) (string, error) {
@@ -669,6 +681,9 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	// sockets makes Connect reach the control sockets of running
+	// supervisors, as a helper that has the call does.
+	sockets bool
 	// finals are dev-exec's own exit records, which outlive the helper's.
 	finals map[string]int
 	// freezes records Freeze and Thaw calls in order.
@@ -682,6 +697,12 @@ type fakeHelper struct {
 	browser      string
 	browserSpec  guest.BrowserSpec
 	browserCalls []string
+	// slowStarts is how many of the next Spawns the helper gives up on, as
+	// in a guest too slow to start a program within the helper's limit.
+	slowStarts int
+	// slowConnects is how many of the next Connects get no answer before
+	// their context ends, and connects counts every Connect.
+	slowConnects, connects int
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -732,6 +753,11 @@ func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, 
 	if _, ok := g.procs[spec.ID]; ok {
 		return nil, errors.New("already exists")
 	}
+	if g.slowStarts > 0 {
+		g.slowStarts--
+		time.Sleep(5 * time.Millisecond)
+		return nil, &guest.StartError{Code: 126, TimedOut: true, Err: fmt.Errorf("guest: spawn %s: start %s: the program did not start within 10s", spec.ID, spec.Argv[0])}
+	}
 	out := g.output[spec.Argv[0]]
 	if len(spec.Argv) >= 8 && spec.Argv[1] == devexec.Command && spec.Argv[2] == "control" {
 		out = g.control(spec.Argv[3], spec.Argv[4], spec.Argv[5], spec.Argv[6])
@@ -773,6 +799,60 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	data, _ := json.Marshal(state)
 	return string(data)
 }
+
+// Connect reaches a running supervisor's control socket once sockets is
+// set; without it the helper predates the call.
+func (g *fakeHelper) Connect(ctx context.Context, _, path string) (process, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.sockets {
+		return nil, errors.ErrUnsupported
+	}
+	g.connects++
+	if g.slowConnects > 0 {
+		g.slowConnects--
+		g.mu.Unlock()
+		<-ctx.Done()
+		g.mu.Lock()
+		return nil, fmt.Errorf("guest: connect to %s: %w", path, ctx.Err())
+	}
+	for id, p := range g.procs {
+		if argv := p.spec.Argv; len(argv) > 4 && argv[1] == devexec.Command && devexec.ControlSocket(argv[3]) == path && !p.exited() {
+			return &fakeControlSocket{g: g, key: argv[3], execID: id}, nil
+		}
+	}
+	return nil, guest.ErrNoSocket
+}
+
+// fakeControlSocket is a connection to a supervisor's control socket: it
+// answers the request written to it as the supervisor does.
+type fakeControlSocket struct {
+	missingProc
+	g           *fakeHelper
+	key, execID string
+}
+
+func (s *fakeControlSocket) Attach(bool) runtime.Attachment {
+	reply, held := io.Pipe()
+	asked, request := io.Pipe()
+	go func() {
+		var r devexec.Request
+		if json.NewDecoder(asked).Decode(&r) != nil {
+			return
+		}
+		s.g.mu.Lock()
+		answer := s.g.control(s.key, s.execID, r.ClaimToken, r.Action)
+		s.g.mu.Unlock()
+		_, _ = io.WriteString(held, answer+"\n")
+		_ = held.Close()
+	}()
+	return &fakeAttachment{stdout: reply, stderr: strings.NewReader(""), stdin: request, closed: func() {
+		_ = held.CloseWithError(io.ErrClosedPipe)
+		_ = asked.CloseWithError(io.ErrClosedPipe)
+	}}
+}
+
+func (s *fakeControlSocket) CloseStdin(context.Context) error { return nil }
 
 func (g *fakeHelper) Process(id string) process {
 	g.mu.Lock()
@@ -1022,10 +1102,17 @@ func (missingProc) Wait(context.Context) (int, error) { return 0, guest.ErrNotFo
 
 type fakeAttachment struct {
 	stdout, stderr io.Reader
-	closed         func()
+	// stdin takes the input; nil drops it.
+	stdin  io.WriteCloser
+	closed func()
 }
 
-func (a *fakeAttachment) Stdin() io.WriteCloser                    { return nopWriteCloser{} }
+func (a *fakeAttachment) Stdin() io.WriteCloser {
+	if a.stdin != nil {
+		return a.stdin
+	}
+	return nopWriteCloser{}
+}
 func (a *fakeAttachment) Stdout() io.Reader                        { return a.stdout }
 func (a *fakeAttachment) Stderr() io.Reader                        { return a.stderr }
 func (a *fakeAttachment) Resize(context.Context, uint, uint) error { return nil }

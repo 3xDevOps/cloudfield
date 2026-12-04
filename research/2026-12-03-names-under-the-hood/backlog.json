@@ -540,7 +540,7 @@
   "group": "sessions",
   "release": "R1",
   "title": "feat(runtime): name new session containers cloudfield-run-*",
-  "does": "New containers and volume handles are cloudfield-run-*, cloudfield-dictation-*, cloudfield-image-check-*, cloudfield-home-*; cleanup removes either name; code still finds containers by label. Running containers keep their names.",
+  "does": "New session containers are cloudfield-run-* and dictation containers cloudfield-dictation-*; the home volume handle aether-home-* and aether-image-check-* keep their old names on purpose, because v0.10.0 removes both by name; cleanup removes either name; code still finds containers by label. Running containers keep their names.",
   "files": [
    "internal/runtime/docker.go",
    "internal/runtime/docker_image.go",

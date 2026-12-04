@@ -468,8 +468,10 @@ var profiles = map[string]Profile{
 		// environment declares a sandbox; the run container is one.
 		// Claude Code reruns a model call that ended without text, as Aether's
 		// end-of-turn report does, unless a tool listed here succeeded since
-		// the last user message.
-		Env:             map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report"},
+		// the last user message. The server updates Claude Code (UpdateScript),
+		// so no CLI it starts downloads its own update into the shared home.
+		Env: map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report",
+			"DISABLE_AUTOUPDATER": "1"},
 		CredentialPaths: []string{".claude/.credentials.json"},
 		// The native installer links ~/.local/bin/claude, by absolute
 		// path, to ~/.local/share/claude/versions/<version>.
