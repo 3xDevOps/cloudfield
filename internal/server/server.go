@@ -337,6 +337,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 
+	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, cfg.SessionRuntime)
+	if err != nil {
+		return nil, err
+	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
@@ -359,7 +363,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -510,6 +514,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
+		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
 		RunMemoryBytes:       cfg.RunMemoryBytes,
 		RunPidsLimit:         cfg.RunPidsLimit,
@@ -609,6 +614,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:        s.bus,
 		Events:     s.log,
 		Runs:       s.sched,
+		Ledger:     ledger,
 		Runtime:    s.rt,
 		Git:        s.git,
 		PTY:        s.pty,

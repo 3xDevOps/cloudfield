@@ -149,6 +149,7 @@ function runLane(card: BoardCard, input: LanesInput): RunLane {
     segments: runSegments({
       run,
       shown: card.state,
+      since: card.since,
       changes: input.changes.get(run.id) ?? [],
       now: input.now,
       floor: input.floor(run.workspace_id),

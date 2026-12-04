@@ -15,28 +15,36 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// keptDisks records which prepared disk each slot keeps, and fills every
-// disk it is asked to keep.
+// keptDisks records which prepared disk each slot keeps and the bytes it
+// was told the disk takes, and fills every disk it is asked to keep.
 type keptDisks struct {
 	dir    string
 	mu     sync.Mutex
 	kept   map[string]string
+	need   map[string]uint64
 	forgot []string
 }
 
-func (d *keptDisks) NewCheckoutDisk(_ context.Context, _ string, _ int64, _ func(context.Context, string) error, path string) error {
+func (d *keptDisks) NewCheckoutDisk(_ context.Context, _ string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) error {
 	return os.WriteFile(path, nil, 0o600)
 }
 
-func (d *keptDisks) KeepCheckoutDisk(ctx context.Context, group, slot, key string, _ int64, fill func(context.Context, string) error) error {
+func (d *keptDisks) KeepCheckoutDisk(ctx context.Context, group, slot, key string, _ int64, need func(context.Context) (uint64, error), fill func(context.Context, string) error) error {
 	stage := filepath.Join(d.dir, key)
 	if _, err := os.Stat(stage); err != nil {
+		bytes, err := need(ctx)
+		if err != nil {
+			return err
+		}
 		if err = os.Mkdir(stage, 0o755); err != nil {
 			return err
 		}
 		if err = fill(ctx, stage); err != nil {
 			return err
 		}
+		d.mu.Lock()
+		d.need[key] = bytes
+		d.mu.Unlock()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -69,7 +77,7 @@ type heldDisks struct {
 	release chan struct{}
 }
 
-func (d *heldDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context, string) error) error {
+func (d *heldDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error) error {
 	d.asked <- key
 	<-d.release
 	return nil
@@ -97,7 +105,7 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 
 func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	e := newTestEngine(t, nil)
-	disks := &keptDisks{dir: t.TempDir(), kept: map[string]string{}}
+	disks := &keptDisks{dir: t.TempDir(), kept: map[string]string{}, need: map[string]uint64{}}
 	e.cfg.VM = &VM{Disks: disks}
 	ctx := t.Context()
 	source := filepath.Join(t.TempDir(), "source.git")
@@ -179,6 +187,13 @@ func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(prepared, "two.txt")); err != nil {
 		t.Fatal(err)
+	}
+	// The 14 bytes of one.txt and two.txt, and the objects in whole KiB.
+	disks.mu.Lock()
+	need := disks.need[key(advanced.BaseCommit)]
+	disks.mu.Unlock()
+	if need <= 14 || (need-14)%1024 != 0 {
+		t.Fatalf("the disk was said to take %d bytes, want its 14 bytes of files and a copy of the repository's objects", need)
 	}
 
 	parent := launch("run-older", first, "main")

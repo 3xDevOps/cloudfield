@@ -133,7 +133,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	if err != nil {
 		return err
 	}
-	warnHost(w, options.Lookup("data-dir").Value.String())
+	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
 	if _, err := reportEdge(w, options, false); err != nil {
 		return err
 	}
@@ -158,15 +158,18 @@ func installsVMs(configPath string, values map[string]string, force bool) (vm bo
 
 // The least a run needs to start, from internal/scheduler/capacity.go: 2
 // GiB of memory kept free plus 512 MiB for the starting run, and the
-// smallest disk reserve, 5 GiB, plus 1 GiB. docs/install.md states them.
+// smallest disk reserve, 5 GiB, plus 1 GiB. A host of session VMs also
+// keeps at least 4 GiB free for saving their memory (disk.SaveBand).
+// docs/install.md states them.
 const (
 	minAvailableMemory = 5 << 29
 	minFreeDisk        = 6 << 30
+	minFreeDiskVM      = 10 << 30
 )
 
 // warnHost warns rather than fails: automation may install what is missing
-// next.
-func warnHost(w io.Writer, dataDir string) {
+// next. vm says the host is to run sessions in VMs.
+func warnHost(w io.Writer, dataDir string, vm bool) {
 	var lacks []string
 	for _, tool := range []string{"git", "ssh-keygen"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -187,8 +190,12 @@ func warnHost(w io.Writer, dataDir string) {
 		}
 		dir = filepath.Dir(dir)
 	}
-	if free, err := disk.Free(dir); err == nil && free < minFreeDisk {
-		lacks = append(lacks, fmt.Sprintf("%s free disk for %s, below the %s minimum", gib(free), dataDir, gib(minFreeDisk)))
+	need := uint64(minFreeDisk)
+	if vm {
+		need = minFreeDiskVM
+	}
+	if free, err := disk.Free(dir); err == nil && free < need {
+		lacks = append(lacks, fmt.Sprintf("%s free disk for %s, below the %s minimum", gib(free), dataDir, gib(need)))
 	}
 	if len(lacks) > 0 {
 		_, _ = fmt.Fprintf(w, "\nwarning: %s (docs/install.md#server-prerequisites)\n", strings.Join(lacks, "; "))

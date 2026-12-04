@@ -389,6 +389,9 @@ jobs:
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: ${{ matrix.size }}
+      # No faster on Azure than on a hosted runner: AZURE_HOSTED_GROUPS
+      # keeps them hosted while hosted runners start them at once.
+      group: unit
       # As in build-and-test: internal/scheduler's native status tests skip
       # the harnesses whose runner, node or bun, is not installed.
       node: true
