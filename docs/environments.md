@@ -801,12 +801,25 @@ cloudfield workspace env set NODE_ENV=test API_URL=https://api.example.test
 cloudfield workspace env unset NODE_ENV
 ```
 
-A name cannot be empty or contain `=`. The server sets some variables after the
-workspace's, including `HOME`, `TERM`, `SSH_AUTH_SOCK` (the commit signing
-agent, [security.md](security.md#github-credentials-and-signing-keys)), the
-`AETHER_*` identifiers and the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity,
-so a workspace variable with one of those names has no effect. A `PATH`
-variable is kept, with `~/.local/bin` put in front.
+A name cannot be empty or contain `=`, and cannot be either name of a variable
+Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, `CLOUDFIELD_RUN_ID`
+or `AETHER_ENHANCED`. Setting one, as a variable or a secret, is refused:
+
+```
+cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
+```
+
+A variable or secret of such a name saved before this check, or sent in the
+`environment` of `workspace.add` or `workspace.import`, is kept but not passed
+into sessions. `cloudfield workspace env list` and the dashboard show that
+note under it; unset it to remove it.
+
+The server also sets some variables after the workspace's, including `HOME`,
+`TERM`, `SSH_AUTH_SOCK` (the commit signing agent,
+[security.md](security.md#github-credentials-and-signing-keys)) and the
+`GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
+of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
+put in front.
 
 ### Secrets
 

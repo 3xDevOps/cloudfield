@@ -154,10 +154,11 @@ func TestPrintWorkspaceVariablesHidesNothingButSecretValues(t *testing.T) {
 	if err := printWorkspaceVariables(&b, ws, protocol.WorkspaceEnvironmentResult{Variables: []protocol.WorkspaceVariable{
 		{Name: "NODE_ENV", Value: "test"},
 		{Name: "NPM_TOKEN", Secret: true},
+		{Name: "AETHER_ENHANCED", Value: "0", Note: "Cloudfield sets this name itself"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "workspace ws-1 app\nNODE_ENV=test\nNPM_TOKEN (secret)\n"; b.String() != want {
+	if want := "workspace ws-1 app\nNODE_ENV=test\nNPM_TOKEN (secret)\nAETHER_ENHANCED=0\n  Cloudfield sets this name itself\n"; b.String() != want {
 		t.Errorf("output = %q, want %q", b.String(), want)
 	}
 	b.Reset()
