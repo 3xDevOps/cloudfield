@@ -97,11 +97,11 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 
 // restoredSubagent labels a child a restart finds announced: a subagent
 // update session/load replays, or one the keeper reported on adoption,
-// both from the session parent names. A launch call the item log holds
-// gives the child its prompt and closes its task attribution. A child the
-// log does not hold keeps attribution open on adoption, where the keeper
-// still sends its announcement and task, and closed on load, which replays
-// every message again.
+// both from the session parent names. label takes a child the item log
+// holds from its launch call, attribution closed. A child the log does not
+// hold keeps attribution open on adoption, where the keeper still sends its
+// announcement and task, and closed on load, which replays every message
+// again.
 func (s *Session) restoredSubagent(parent string, c subagentChild, adopted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,27 +110,22 @@ func (s *Session) restoredSubagent(parent string, c subagentChild, adopted bool)
 	if !ok || known {
 		return
 	}
-	prompt, logged := s.loggedPromptLocked(c.Launch)
-	l.parent, l.prompt = parent, cmp.Or(l.prompt, prompt)
-	l.tasked = l.tasked || logged || !adopted
+	l.parent = parent
+	l.tasked = l.tasked || !adopted
 	s.proj.labels[c.Launch] = l
 }
 
-// loggedPromptLocked reads the prompt of the newest record of a launch call
-// in the item log; logged is false when the log holds none.
-func (s *Session) loggedPromptLocked(launch string) (prompt string, logged bool) {
+// loggedLaunchLocked finds the newest record of a launch call in the item
+// log.
+func (s *Session) loggedLaunchLocked(launch string) (ToolCall, bool) {
 	for before := int64(math.MaxInt64); ; {
 		items, err := s.log.ReadBefore(before, 512)
 		if err != nil || len(items) == 0 {
-			return "", false
+			return ToolCall{}, false
 		}
 		for i := len(items) - 1; i >= 0; i-- {
 			if tc := items[i].ToolCall; items[i].Kind == KindToolCall && tc != nil && tc.ID == launch {
-				var in struct {
-					Prompt string `json:"prompt"`
-				}
-				_ = json.Unmarshal(tc.RawInput, &in)
-				return in.Prompt, true
+				return *tc, true
 			}
 		}
 		before = items[0].Seq

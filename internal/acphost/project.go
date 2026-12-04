@@ -53,6 +53,8 @@ type projector struct {
 	// does not log it again.
 	framed  bool
 	chunked map[string]string
+	// logged finds the newest record of a launch call in the item log.
+	logged func(launch string) (ToolCall, bool)
 }
 
 // subagentLabels are a child's labels. parent is the launch id of the
@@ -316,12 +318,22 @@ func (p *projector) subagent(parent string, c subagentChild) {
 }
 
 // label merges what an update says about a child with a launch id Aether
-// made up into the child's labels. It reports false for the agent's own
-// launch call and for a child no announcement introduced.
+// made up into the child's labels, starting from its launch call in the
+// item log when there is one. It reports false for the agent's own launch
+// call and for a child no announcement introduced.
 func (p *projector) label(c subagentChild) (subagentLabels, bool) {
 	l, known := p.labels[c.Launch]
 	if c.ToolCall || !known && !c.Announces {
 		return l, false
+	}
+	// A child a restart learns again is the one its logged launch call shows.
+	if !known && p.logged != nil {
+		if tc, ok := p.logged(c.Launch); ok {
+			var in struct{ Description, Prompt string }
+			_ = json.Unmarshal(tc.RawInput, &in)
+			l.title, l.description, l.prompt, l.status, l.tasked = tc.Title, in.Description, in.Prompt, tc.Status, true
+			l.stopped = tc.Subagent != nil && tc.Subagent.Stopped
+		}
 	}
 	if c.Title != nil {
 		l.title, _ = cutTail(*c.Title, maxShrunkString)
