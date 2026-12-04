@@ -20,7 +20,7 @@ import { cloneRepo, seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
 import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
 import { invite, memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
-import { cliTarget, confinedPath, exportImportArgs } from './cliargs'
+import { cliTarget, confinedPath, exportImportArgs, playwrightLogging, rpcMethod } from './cliargs'
 
 const skillDir = import.meta.dir
 const helper = path.join(skillDir, 'control-cloudfield')
@@ -786,6 +786,8 @@ async function doctor(runArg: string | undefined): Promise<void> {
 }
 
 async function drive(runArg: string | undefined, script: string | undefined, rest: string[]): Promise<void> {
+  const logging = playwrightLogging(process.env)
+  if (logging) fail(`refusing to drive: ${logging}, and its lines carry the gateways' tokened URLs, which no redaction sees; unset it`)
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
@@ -854,7 +856,7 @@ async function drive(runArg: string | undefined, script: string | undefined, res
       open: async (query = '') => {
         await own.goto(query ? `${gateway.url}&${query}` : gateway.url)
       },
-      rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(method, params),
+      rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(rpcMethod(method), params),
       local: <T>(verb: string, params: unknown = {}) => {
         if (!readOnlyLocal.has(verb)) throw new Error(`local('${verb}') is refused: it re-links the gateway, pushes, forwards or reaches an outside service; drives may call ${[...readOnlyLocal].join(', ')}`)
         return api.local<T>(verb, params)

@@ -46,6 +46,25 @@ export function cliTarget(rest: string[]): { as: MemberName; pty: boolean; send?
   return { as, pty, send, args }
 }
 
+// GatewayClient.rpc puts the method into the URL path, so anything but a
+// protocol method name could reach another handler, a /local/v1 verb among them.
+const methodName = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/
+
+export function rpcMethod(method: string): string {
+  if (!methodName.test(method)) throw new Error(`rpc('${method}') is refused: give one protocol method name such as run.get (internal/protocol)`)
+  return method
+}
+
+// playwrightLogging names a setting that makes Playwright log what it does,
+// navigations with their tokened URLs included, where no redaction sees it.
+export function playwrightLogging(env: Record<string, string | undefined>): string | undefined {
+  const patterns = (env.DEBUG ?? '').split(/[\s,]+/).filter((p) => p !== '' && !p.startsWith('-'))
+  const logging = patterns.find((p) => p.includes('*') || p.startsWith('pw'))
+  if (logging) return `DEBUG=${env.DEBUG} turns on Playwright's log (pattern ${logging})`
+  if (env.PWDEBUG) return `PWDEBUG=${env.PWDEBUG} opens Playwright's inspector`
+  return undefined
+}
+
 // confinedPath resolves a path argument to a file directly in dir: a bare
 // file name, or an absolute path whose parent resolves to dir. The file is
 // a regular file, or missing when the CLI is to create it; never a symlink.

@@ -1,11 +1,11 @@
 // Run: bun test ./.agents/skills/verify-cloudfield/
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { cliTarget, exportImportArgs } from './cliargs'
+import { cliTarget, exportImportArgs, playwrightLogging, rpcMethod } from './cliargs'
 
 // Built before the tables below, which read the paths when the file loads.
 const root = mkdtempSync(path.join(tmpdir(), 'cfv-cliargs-'))
@@ -82,6 +82,36 @@ describe('cli target', () => {
     [['--send'], /usage/],
   ])('refuses %j', (rest, message) => {
     expect(() => cliTarget(rest as string[])).toThrow(message)
+  })
+})
+
+describe('rpc method', () => {
+  test('every method internal/protocol names passes', () => {
+    const dir = path.join(import.meta.dir, '..', '..', '..', 'internal', 'protocol')
+    const methods = readdirSync(dir).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+      .flatMap((f) => [...readFileSync(path.join(dir, f), 'utf8').matchAll(/\bMethod\w+\s+=\s+"([^"]+)"/g)].map((m) => m[1]))
+    expect(methods).toContain('run.handoff')
+    for (const method of methods) expect(rpcMethod(method)).toBe(method)
+  })
+
+  test.each(['../../local/v1/link.apply', 'run.get/../x', 'run.get?x=1', 'run.get#', '/run.get', 'run', 'Run.get', 'run..get', ''])('refuses %j', (method) => {
+    expect(() => rpcMethod(method)).toThrow(/is refused/)
+  })
+})
+
+describe('playwright logging', () => {
+  test.each([{}, { DEBUG: '' }, { DEBUG: 'express:router' }, { DEBUG: '-pw:api' }, { DEBUG_FILE: '/tmp/x' }])('allows %j', (env) => {
+    expect(playwrightLogging(env)).toBeUndefined()
+  })
+
+  test.each([
+    [{ DEBUG: 'pw:api' }, /pattern pw:api/],
+    [{ DEBUG: 'express, pw:protocol' }, /pattern pw:protocol/],
+    [{ DEBUG: '*' }, /pattern \*/],
+    [{ DEBUG: 'p*' }, /pattern p\*/],
+    [{ PWDEBUG: '1' }, /inspector/],
+  ])('refuses %j', (env, message) => {
+    expect(playwrightLogging(env)).toMatch(message)
   })
 })
 

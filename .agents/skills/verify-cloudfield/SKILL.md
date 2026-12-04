@@ -121,7 +121,7 @@ Doctor cannot see a browser. The sidebar's `Not connected` (the dashboard has no
 $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 ```
 
-`drive` runs as your user. It loads `@playwright/test` from `web/node_modules`, opens headless Chromium with `colorScheme: 'dark'`, as Playwright's `Desktop Chrome` (1280x720) or `Pixel 7` (412x839, touch), with the timeouts of `web/playwright.config.ts` (30 s per action and per `expect`). It records a video and calls the script's default export with:
+`drive` runs as your user. It loads `@playwright/test` from `web/node_modules`, opens headless Chromium with `colorScheme: 'dark'`, as Playwright's `Desktop Chrome` (1280x720) or `Pixel 7` (412x839, touch), with the timeouts of `web/playwright.config.ts` (30 s per action and per `expect`). It refuses to start when `DEBUG` turns on Playwright's log (a pattern starting `pw` or holding `*`) or `PWDEBUG` is set: Playwright then prints each navigation's tokened URL where no redaction sees it. It records a video and calls the script's default export with:
 
 | Name | What it is |
 | --- | --- |
@@ -129,7 +129,7 @@ $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 | `open(query?)` | opens the tokened dashboard URL, adding `&<query>`, for example `open('run=' + id)` or `open('page=needs-you')` |
 | `step(title, fn)` | awaits `fn`, logs `ok` with its time or `FAIL` with the error, and rethrows, so the first failing step ends the drive (`failure.png`, exit 1) |
 | `shot(name)` | saves `NN-name.png` and the page's ARIA snapshot `NN-name.aria.txt` |
-| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `local` throws for a verb that is not read-only (see the hard rule) |
+| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `rpc` throws for anything but one protocol method name (`run.get`), since the method becomes the URL path; `local` throws for a verb that is not read-only (see the hard rule) |
 | `file(name)` | the path of `name` in the run's `files/`, refused outside it (see [Files](#files)) |
 | `cli(...args)` | runs `cloudfield <args>` through `$H cli` synchronously (no `await`), returns `{ code, stdout, stderr }`; it does not throw on a non-zero `code` |
 | `note(key, value)` | writes `values.json`, token redacted |
@@ -146,7 +146,7 @@ $H drive /tmp/cfv-XXXXXX $(dirname $H)/drives/launch-session.ts
 $H drive /tmp/cfv-XXXXXX $(dirname $H)/drives/launch-session.ts --viewport phone
 ```
 
-[`drives/two-members.ts`](drives/two-members.ts) drives both members: alice launches a session and saves a private preference, bob sees the session but not the preference, and alice hands the session to bob.
+[`drives/two-members.ts`](drives/two-members.ts) drives both members: alice launches a session and saves a private preference, bob sees the session but not the preference, and alice hands the session to bob from More → Hand off….
 
 Prefer ARIA roles and names, route parameters and the mock agent's prompt strings, as the feature files list them. On a phone (`Pixel 7` has a coarse pointer) use `tap()`, and send from the composer with the `Send` button, because Enter adds a new line.
 

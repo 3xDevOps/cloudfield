@@ -2,10 +2,10 @@
 // Two members on one server, each through their own gateway: alice launches
 // a session and saves a private preference; bob, a collaborator of
 // `project`, sees the session but not the preference; alice hands the
-// session to bob. Needs a run launched with --second-member.
+// session to bob from her dashboard. Needs a run launched with --second-member.
 // Run: control-cloudfield drive <run> drives/two-members.ts [--viewport phone]
 
-export default async function ({ page, open, step, shot, rpc, cli, note, expect, viewport, bob }) {
+export default async function ({ page, open, step, shot, rpc, cli, note, expect, viewport, state, bob }) {
   if (!bob) throw new Error('this run has no second member; launch it with `control-cloudfield launch --second-member`')
   const phone = viewport === 'phone'
   const press = (target) => (phone ? target.tap() : target.click())
@@ -62,24 +62,35 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
   await step("bob's Settings → Memory does not show alice's preference", async () => {
     await bob.open('page=settings&id=memory')
     await expect(bob.page.getByText(/Only you can see these\./)).toBeVisible()
-    await expect(bob.page.getByRole('heading', { name: 'Nothing remembered yet' })).toBeVisible()
+    // Bob's own preferences may be there; only alice's must not be. Wait until the list or its empty state has loaded.
+    await expect(bob.page.getByRole('list', { name: 'Preferences' }).or(bob.page.getByRole('heading', { name: 'Nothing remembered yet' }))).toBeVisible()
     await expect(bob.page.getByText(secret)).toHaveCount(0)
     const seen = await bob.rpc('preference.list', { include_disabled: true })
-    if (seen.preferences.length !== 0) throw new Error(`bob's preference.list holds ${JSON.stringify(seen.preferences)}`)
+    if (seen.preferences.some((p) => p.text === secret)) throw new Error(`bob's preference.list holds alice's preference: ${JSON.stringify(seen.preferences)}`)
     const own = await rpc('preference.list', { include_disabled: true })
     if (!own.preferences.some((p) => p.text === secret)) throw new Error("alice's preference.list lacks her preference")
   })
   await bob.shot('no-preference')
 
-  await step('the CLI answers as each member', async () => {
-    for (const [who, run] of [['alice', cli], ['bob', bob.cli]]) {
-      const res = run('sessions', runID)
-      if (res.code !== 0 || !/^agent +mock$/m.test(res.stdout)) throw new Error(`${who}: cloudfield sessions ${runID} exited ${res.code}: ${res.stdout}${res.stderr}`)
+  await step('the CLI signs in as each member', async () => {
+    for (const [who, run, id] of [['alice', cli, state.member_id], ['bob', bob.cli, bob.member_id]]) {
+      const res = run('status', '--json')
+      const got = res.code === 0 ? JSON.parse(res.stdout).server?.member?.id : undefined
+      if (got !== id) throw new Error(`${who}: cloudfield status --json exited ${res.code}, signed in as ${got}, not ${id}: ${res.stderr}`)
     }
   })
 
-  await step('alice hands the session to bob', async () => {
-    await rpc('run.handoff', { run_id: runID, to_member_id: bob.member_id })
+  await step('alice hands the session to bob from More → Hand off…', async () => {
+    await open('run=' + runID)
+    await expect(page.getByRole('heading', { name: task, exact: true }).first()).toBeVisible()
+    await press(page.getByRole('button', { name: 'More', exact: true }))
+    await press(page.getByRole('menuitem', { name: 'Hand off…' }))
+    const dialog = page.getByRole('dialog', { name: 'Hand off this session' })
+    await expect(dialog).toBeVisible()
+    await shot('handoff-dialog')
+    await press(dialog.getByRole('button', { name: 'Hand off to bob', exact: true }))
+    await expect(dialog).toBeHidden()
+    // The second view: bob's own gateway reads him as the owner.
     await expect.poll(async () => (await bob.rpc('run.get', { run_id: runID })).run.member_id).toBe(bob.member_id)
     note('owner_after_handoff', bob.member_id)
     await bob.open('run=' + runID)
