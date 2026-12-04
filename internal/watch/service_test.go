@@ -245,6 +245,8 @@ type fakeRuns struct {
 	paused  map[domain.RunID]bool
 	// held is a hold other than a pause, such as a move's claim.
 	held map[domain.RunID]bool
+	// afterState runs once, at the next InputState, after it read.
+	afterState atomic.Pointer[func()]
 	// beforeInputs runs once, at the next PendingInputs, before it reads.
 	beforeInputs atomic.Pointer[func()]
 }
@@ -273,8 +275,12 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
 	inputs := f.PendingInputs(run)
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return inputs, f.paused[run] || f.held[run]
+	held := f.paused[run] || f.held[run]
+	f.mu.Unlock()
+	if hook := f.afterState.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return inputs, held
 }
 
 func (f *fakeRuns) hold(run domain.RunID, held bool) {
@@ -1228,6 +1234,65 @@ func TestADeliveredNeedOutlastsAHold(t *testing.T) {
 	if s, got := h.pushStatus(w.ID), phone.received.Load(); s != protocol.WatchStatusDelivered || got != 1 {
 		t.Fatalf("after the hold: push %s, device received %d; want the one notice's push, delivered once", s, got)
 	}
+}
+
+// A move's claim that starts or ends while a queued push is checked does
+// not change what the check read: the push is sent when the read found the
+// need, and stays queued when it found the needs held.
+func TestAQueuedPushIsCheckedOnOneRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		held bool
+		want string
+	}{"claim starts after the read": {false, protocol.WatchStatusDelivered}, "claim ends after the read": {true, protocol.WatchStatusHeldQuiet}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.subscribe(h.ada)
+			h.quiet(h.ada)
+			run := h.run(h.bob, "Moving mid-question")
+			w := h.watch(h.ada, runTarget(run)).Watch
+			h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: keep going?")
+			h.eventually("the held push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+			h.queued(h.ada.ID, 1)
+			h.runs.hold(run.ID, tc.held)
+			h.settle()
+			flip := func() { h.runs.hold(run.ID, !tc.held) }
+			h.runs.afterState.Store(&flip)
+			h.digest(h.ada.ID)
+			if s := h.pushStatus(w.ID); s != tc.want {
+				t.Fatalf("push = %s, want %s", s, tc.want)
+			}
+		})
+	}
+}
+
+// A move's claim that ends between a watch's read of a run and its
+// withdrawal of a delivered question leaves the question's push, as the
+// read found the needs held. Answered later, the push is cleared.
+func TestAClaimEndingAfterTheReadKeepsADeliveredQuestion(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.bob)
+	run := h.run(h.ada, "Rotate the keys")
+	w := h.watch(h.bob, runTarget(run)).Watch
+	h.runs.ask(run.ID, "q1", "Rotate prod too?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.eventually("the push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusDelivered })
+
+	h.runs.hold(run.ID, true)
+	h.settle()
+	release := func() { h.runs.hold(run.ID, false) }
+	h.runs.afterState.Store(&release)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if s := h.pushStatus(w.ID); s != protocol.WatchStatusDelivered {
+		t.Fatalf("push after the claim ended = %s, want it still delivered", s)
+	}
+	h.runs.answer(run.ID)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}})
+	h.eventually("the withdrawal", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusWithdrawn })
+	h.eventually("the clear on the device", func() bool { return phone.received.Load() == 2 })
 }
 
 func TestEveryOpenRequestIsItsOwnNeed(t *testing.T) {

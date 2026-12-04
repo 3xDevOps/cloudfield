@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -150,7 +152,8 @@ func TestARelaunchKeepsTheRequestsOfTheSameFrozenAgent(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = sub.Close() }()
-			if _, err = e.sched.Relaunch(t.Context(), run, e.member.ID); err != nil {
+			relaunched, err := e.sched.Relaunch(t.Context(), run, e.member.ID)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if got, want := inputState(e, run), fmt.Sprintf("inputs=%v held=false", tc.want); got != want {
@@ -159,8 +162,12 @@ func TestARelaunchKeepsTheRequestsOfTheSameFrozenAgent(t *testing.T) {
 			if len(tc.want) == 0 {
 				return
 			}
-			if row, gerr := e.db.GetRun(t.Context(), run); gerr != nil || row.Activity != domain.ActivityNeedsYou {
+			row, gerr := e.db.GetRun(t.Context(), run)
+			if gerr != nil || row.Activity != domain.ActivityNeedsYou {
 				t.Fatalf("row after the relaunch = %+v, %v; want it needing a member", row, gerr)
+			}
+			if relaunched.Activity != row.Activity || relaunched.StatusSeq != row.StatusSeq {
+				t.Fatalf("Relaunch returned %s at status_seq %d, the row is %s at %d", relaunched.Activity, relaunched.StatusSeq, row.Activity, row.StatusSeq)
 			}
 			select {
 			case ev := <-sub.Events():
@@ -171,6 +178,47 @@ func TestARelaunchKeepsTheRequestsOfTheSameFrozenAgent(t *testing.T) {
 				t.Fatal("the relaunched session's open request was not published")
 			}
 		})
+	}
+}
+
+// A frozen agent waiting only on a sudo decision still waits on it after a
+// Relaunch thaws it: the row needs a member and the request is published.
+func TestARelaunchKeepsASudoRequestOfTheSameFrozenAgent(t *testing.T) {
+	t.Parallel()
+	e, _, run := newSudoEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	request, done := startSudo(t, e, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := inputState(e, run.ID), "inputs=[] held=false"; got != want {
+		t.Fatalf("closed: %s, want %s", got, want)
+	}
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := inputState(e, run.ID), fmt.Sprintf("inputs=[%s] held=false", request.ID); got != want {
+		t.Fatalf("relaunched: %s, want %s", got, want)
+	}
+	if row, gerr := e.db.GetRun(t.Context(), run.ID); gerr != nil || row.Activity != domain.ActivityNeedsYou {
+		t.Fatalf("row after the relaunch = %+v, %v; want it needing a member", row, gerr)
+	}
+	select {
+	case ev := <-sub.Events():
+		if p, ok := ev.Payload.(events.RunInputPayload); !ok || len(p.PendingInputs) != 1 || p.PendingInputs[0].ID != request.ID {
+			t.Fatalf("published %+v, want the sudo request", ev.Payload)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the relaunched session's sudo request was not published")
 	}
 }
 

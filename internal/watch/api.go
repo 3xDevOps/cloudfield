@@ -634,7 +634,7 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 			if err := s.store.DropWatchNeedPushes(ctx, w.ID, now, stoppedNeeds); err != nil {
 				return protocol.WatchResult{}, err
 			}
-			if err := s.withdrawEnded(ctx, w); err != nil {
+			if err := s.withdrawEnded(ctx, w, false); err != nil {
 				return protocol.WatchResult{}, err
 			}
 		}

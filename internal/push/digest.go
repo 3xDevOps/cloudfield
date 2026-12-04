@@ -344,12 +344,12 @@ func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind 
 type runItems struct{ s *Service }
 
 func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
-	if _, held := r.s.runs.InputState(item.RunID); held {
-		return "", ErrNotYet
-	}
-	run, n, err := r.s.read(ctx, item.RunID)
+	run, n, held, err := r.s.read(ctx, item.RunID)
 	if err != nil {
 		return "", err
+	}
+	if held {
+		return "", ErrNotYet
 	}
 	if n == nil || n.key != item.Key {
 		return "Resolved before the digest was sent", nil
