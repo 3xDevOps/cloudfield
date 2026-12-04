@@ -63,7 +63,7 @@ Every build is stamped with `git describe --tags --always --dirty`:
 
 ```console
 $ ./dist/aether version
-aether v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
+cloudfield v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
 ```
 
 That is 12 commits past the release `v0.7.1-beta.1`, at commit `abc1234`,

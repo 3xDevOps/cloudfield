@@ -83,7 +83,7 @@ func TestFollowLoginPassesPlainLinesAndTheExitStatus(t *testing.T) {
 		exit int
 	}{
 		{name: "new sign-in", tail: "cloudfield-login-exit 0\r\nlogout\r\n", exit: 0},
-		{name: "sign-in started by an older client", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
+		{name: "legacy marker", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
 		{name: "failed sign-in", tail: "cloudfield-login-exit 1\r\nlogout\r\n", exit: 1},
 		{name: "tab ended early", tail: "logout", exit: -1},
 	} {
