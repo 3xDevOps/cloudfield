@@ -391,11 +391,10 @@ func (s *Scheduler) closedRetainedByAge() []*supervised {
 }
 
 // closedRetainedLocked leaves out a run whose evidence capture is still to
-// make, backing off or given up, or whose sandbox was kept without it: its
-// sandbox cannot go yet, and a capture can boot its VM, which only the
-// capture's own schedule does.
+// make, backing off or given up: its sandbox cannot go yet, and a capture
+// can boot its VM, which only the capture's own schedule does.
 func (s *Scheduler) closedRetainedLocked(entry *supervised) bool {
-	return entry.retained && entry.status.Terminal() && entry.relaunching == 0 && !entry.captureHeld()
+	return entry.retained && entry.status.Terminal() && entry.relaunching == 0 && !entry.evidencePending
 }
 
 // reclaimRetained expires entry's container only if it is still a closed

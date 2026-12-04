@@ -692,7 +692,7 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 		}
 		c := candidate{e: e, after: after, saving: saving, enhanced: enhanced}
 		if e.retained {
-			if e.paused && !e.destroyPending && !e.captureHeld() && e.retainedUntil != nil {
+			if e.paused && !e.destroyPending && !e.evidencePending && e.retainedUntil != nil {
 				closed = append(closed, c)
 			}
 			continue
@@ -926,7 +926,7 @@ func (s *Scheduler) sleepClosed(ctx context.Context, entry *supervised) error {
 // sleepClosedLocked is sleepClosed for a caller holding entry.lifecycleMu.
 func (s *Scheduler) sleepClosedLocked(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || !entry.retained || !entry.paused || entry.destroyPending || entry.captureHeld() || !entry.asleepSince.IsZero() {
+	if s.runs[entry.runID] != entry || !entry.retained || !entry.paused || entry.destroyPending || entry.evidencePending || !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
 		return errStayAwake
 	}

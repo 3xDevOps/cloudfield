@@ -2213,7 +2213,8 @@ When that boot fails, the close fails with its error, such as
 work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
 close after it while the boot fails. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
-boot's error>`.
+first line of the boot's error>`; the server log keeps the whole error,
+with the VM's monitor and console log tails.
 
 To close it without that work, close it again over that warning: answer `y`
 to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
@@ -2221,11 +2222,11 @@ abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
 **Close session…** while it shows the error. Cloudfield then boots the VM
 once more at once, without waiting for the next scheduled try. A boot
 that works commits and captures the work as usual. One that fails again
-ends the close: the reason gains `work in the VM was not captured: <the
-boot's error>`, and the VM and its disk stay as a kept VM does, with
-`Evidence preservation failed; cleanup stopped retrying and keeps the
-sandbox until the session is deleted`, until **Delete run** removes them.
-Only a failed boot ends the close this way: while the host is too short of
+gives the capture up, as the sixth failed try does above, and the close
+succeeds: `cloudfield close` prints `work in the VM was not captured:
+<error>`, the timeline notes `Kept this session's sandbox: ... Last error:
+<error>`, and the VM and its disk stay as a kept VM does until **Delete
+run** removes them. Only a failed boot ends the close this way: while the host is too short of
 memory to boot the VM, or a commit or publish in the booted VM fails, the
 close fails as before.
 

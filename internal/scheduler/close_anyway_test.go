@@ -78,26 +78,37 @@ func TestACloseOfAVMThatCannotBootShowsTheBootError(t *testing.T) {
 }
 
 // An acknowledged close boots once more at once; when that fails too, the
-// close goes ahead, the reason says what was not captured, and the VM's disk
-// stays until the session is deleted.
+// close goes ahead and leaves the sandbox as a capture given up after its
+// tries does: kept, its disk with it, until the session is deleted.
 func TestAnAcknowledgedCloseOfAVMThatCannotBootKeepsItsDisk(t *testing.T) {
 	t.Parallel()
 	e, vr, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	sub := e.subscribe(t)
 	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
 	if vr.boots.Load() != 2 {
 		t.Fatalf("%d capture boots, want one more try despite the backoff", vr.boots.Load())
 	}
-	got, err := e.db.GetRun(t.Context(), run)
+	if note := timelineNote(t, sub, run, bootFailure); !strings.HasPrefix(note, "Kept this session's sandbox") || strings.Contains(note, "console.log") {
+		t.Fatalf("timeline note %q, want the kept-sandbox note with the boot error's first line", note)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	state := [3]bool{entry.evidencePending, entry.captureRetry.spent(), entry.captureWaived}
+	e.sched.mu.Unlock()
+	sc, err := e.sched.readSidecar(run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) || !strings.Contains(got.Reason, bootFailure) {
-		t.Fatalf("reason %q, want it to say the work was not captured, with the boot's error", got.Reason)
+	if state != [3]bool{true, true, false} || !sc.EvidencePending || sc.CaptureAttempts < captureTries || sc.CaptureWaived {
+		t.Fatalf("pending, spent, waived %v, sidecar %+v; want the state of a capture given up after its tries", state, sc)
 	}
-	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
-		t.Fatalf("a repeat of the finished close: %v", err)
+	if got := e.cleanupError(t, run); !strings.HasPrefix(got, domain.WorkNotCapturedPrefix) || !strings.Contains(got, bootFailure) || strings.Contains(got, "console.log") {
+		t.Fatalf("cleanup error %q, want the boot error's first line", got)
+	}
+	if got, err := e.db.GetRun(t.Context(), run); err != nil || strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) {
+		t.Fatalf("reason %+v, %v; want it unchanged", got, err)
 	}
 	advance(cleanupRetryMax)
 	e.sched.sweepRetained(t.Context())
@@ -213,7 +224,7 @@ func TestARestartKeepsAVMClosedWithoutItsWork(t *testing.T) {
 	}
 }
 
-// Closing it again as another outcome keeps the boot's error on the reason.
+// Closing it again as another outcome keeps the VM and the boot's error.
 func TestARelabelKeepsTheWorkNotCapturedNote(t *testing.T) {
 	t.Parallel()
 	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
@@ -227,8 +238,9 @@ func TestARelabelKeepsTheWorkNotCapturedNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != domain.RunMerged || !strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) {
-		t.Fatalf("session %s, reason %q; want merged with the work-not-captured note", got.Status, got.Reason)
+	if got.Status != domain.RunMerged || !strings.Contains(e.cleanupError(t, run), bootFailure) || e.rt.byName(string(run)) == nil {
+		t.Fatalf("session %s, cleanup error %q, VM there %t; want merged, the boot's error and the VM kept",
+			got.Status, e.cleanupError(t, run), e.rt.byName(string(run)) != nil)
 	}
 }
 

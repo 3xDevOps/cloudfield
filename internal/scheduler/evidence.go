@@ -808,7 +808,7 @@ func (s *Scheduler) captureRetained(ctx context.Context, entry *supervised, outc
 	if before.spent() || !retry.spent() {
 		return err
 	}
-	cause := publicRunStatusReason(err.Error())
+	cause := captureErrorText(err)
 	if !s.cfg.Git.HostCheckout(entry.runID) {
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureKeptNote, retry.attempts, cause))
 		return err
@@ -855,14 +855,6 @@ func (s *Scheduler) captureWaitingLocked(entry *supervised) bool {
 	return !entry.captureWaived && (entry.captureRetry.spent() || !entry.captureRetry.due(time.Time{}, s.cfg.Now()))
 }
 
-// captureHeld reports that only entry's evidence capture or a delete may
-// remove its sandbox: the capture is still to make, or the sandbox was kept
-// without it, as keepUncaptured keeps one, since its disk may hold the only
-// copy of the work. Caller holds Scheduler.mu.
-func (e *supervised) captureHeld() bool {
-	return e.evidencePending || e.captureRetry.spent() && !e.captureWaived
-}
-
 // evidenceCause is the public cleanup error for cause, which says that a
 // failed evidence capture is no longer retried once it was given up. Caller
 // holds Scheduler.mu.
@@ -871,6 +863,16 @@ func (e *supervised) evidenceCause(cause string) string {
 		return cleanupKeptError
 	}
 	return cause
+}
+
+// captureErrorText is the public text of a failed capture's error: of a
+// failed boot, its first line.
+func captureErrorText(err error) string {
+	var boot *captureBootFailure
+	if errors.As(err, &boot) {
+		return publicRunStatusReason(boot.firstLine())
+	}
+	return publicRunStatusReason(err.Error())
 }
 
 // captureCause is the public cleanup error of a capture that failed with
@@ -889,31 +891,29 @@ func captureCause(err error, was string) string {
 	return cleanupEvidenceError
 }
 
-// keepUncaptured ends the capture of a close a person acknowledged once the
-// boot of its stopped VM failed again, with err: the run's reason says the
-// work was not captured and why, and the tries are spent, so the sandbox,
-// whose disk may hold the work, stays until the session is deleted, and a
-// delete goes ahead after one more try. Any other failure is returned.
+// closedUncaptured is the error of a close a person acknowledged whose
+// capture keepUncaptured gave up: the close itself may end.
+type closedUncaptured struct{ error }
+
+func (c *closedUncaptured) Unwrap() error { return c.error }
+
+// keepUncaptured gives up the capture of a close a person acknowledged once
+// the boot of its stopped VM failed again with err, as the tries running out
+// does for a VM in captureRetained: the sandbox stays until the session is
+// deleted and the timeline says why. Any other failure is returned as is.
 func (s *Scheduler) keepUncaptured(ctx context.Context, entry *supervised, err error) error {
 	var boot *captureBootFailure
 	if ctx.Err() != nil || !errors.As(err, &boot) {
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, gerr := s.cfg.Store.GetRun(ctx, entry.runID)
-	if gerr != nil {
-		return fmt.Errorf("%w; read the session to record its work as not captured: %w", err, gerr)
+	before, tries := entry.captureRetry, s.captureBoots[entry.runID].attempts
+	entry.captureRetry.attempts = max(before.attempts, captureTries)
+	s.mu.Unlock()
+	if !before.spent() {
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureKeptNote, tries, captureErrorText(err)))
 	}
-	if !strings.Contains(r.Reason, domain.WorkNotCapturedPrefix) {
-		reason := withCleanupNote(r.Reason, domain.WorkNotCapturedPrefix+boot.firstLine())
-		if rerr := s.relabelLocked(ctx, entry.runID, r.WorkspaceID, r.Status, reason, ""); rerr != nil {
-			return fmt.Errorf("%w; record the work as not captured: %w", err, rerr)
-		}
-	}
-	slog.Warn("scheduler: close a session whose VM did not boot, without its work", "run", entry.runID, "error", err)
-	entry.captureRetry = cleanupRetry{attempts: captureTries, next: s.cfg.Now()}
-	return nil
+	return &closedUncaptured{err}
 }
 
 func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {

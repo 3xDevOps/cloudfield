@@ -997,12 +997,12 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 
 	if retained && status == outcome {
 		if err := s.settleRetainedCompletion(ctx, entry, spec.anyway); err != nil {
+			if errors.As(err, new(*closedUncaptured)) {
+				return nil
+			}
 			return err
 		}
-		s.mu.Lock()
-		kept := entry.captureHeld()
-		s.mu.Unlock()
-		if s.cfg.RunContainerTTL < 0 && !kept {
+		if s.cfg.RunContainerTTL < 0 {
 			return s.expireRetainedLocked(ctx, entry, actor)
 		}
 		return nil
@@ -1022,11 +1022,6 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		if s.runs[run] != entry {
 			s.mu.Unlock()
 			return retainedTransitionError()
-		}
-		// A sandbox closed without its work keeps saying so.
-		if prev, err := s.cfg.Store.GetRun(ctx, run); err == nil {
-			_, note := withoutUncapturedNote(prev.Reason)
-			closeReason = withCleanupNote(closeReason, note)
 		}
 		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
 		s.mu.Unlock()
@@ -1206,7 +1201,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 // settleRetainedCompletion leaves the pending bit set until evidence and
 // development-resource cleanup are both durable. anyway is a close a person
 // acknowledged: after a failed boot of the stopped VM, it tries the boot at
-// once and settles without the capture if that fails too (keepUncaptured).
+// once and, if that fails too, gives the capture up (keepUncaptured).
 // Callers own lifecycleMu.
 func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised, anyway bool) (resultErr error) {
 	s.mu.Lock()
@@ -1265,20 +1260,14 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	if s.runs[entry.runID] != entry {
 		return retainedTransitionError()
 	}
-	// A sandbox kept without its capture stays until the session is
-	// deleted, and says so.
-	kept := ""
-	if entry.captureRetry.spent() && !entry.captureWaived {
-		kept = cleanupKeptError
-	}
 	sc := entry.sidecar()
 	sc.EvidencePending = false
-	sc.CleanupError = kept
+	sc.CleanupError = ""
 	if err := s.persistRetainedSidecar(sc); err != nil {
 		return err
 	}
 	entry.evidencePending = false
-	entry.cleanupError = kept
+	entry.cleanupError = ""
 	entry.finalizing = false
 	s.publishRetentionLocked(entry.runID)
 	return nil

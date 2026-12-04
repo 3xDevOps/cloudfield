@@ -86,8 +86,8 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 		return runNotFound(runID, err)
 	}
 	_, _ = fmt.Fprintf(out, "session %s %s\n", res.Run.ID, res.Run.Status)
-	if i := strings.Index(res.Run.Reason, domain.WorkNotCapturedPrefix); i >= 0 {
-		_, _ = fmt.Fprintln(errOut, res.Run.Reason[i:])
+	if strings.HasPrefix(res.Run.CleanupError, domain.WorkNotCapturedPrefix) {
+		_, _ = fmt.Fprintln(errOut, res.Run.CleanupError)
 	}
 	return nil
 }

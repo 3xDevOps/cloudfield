@@ -80,8 +80,8 @@ func TestCloseSessionWithoutCheck(t *testing.T) {
 
 // A close that went ahead without the work in a VM that did not boot says so.
 func TestCloseSessionSaysWhatWasNotCaptured(t *testing.T) {
-	reason := "closed; retained container; " + domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"
-	closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned", Reason: reason}}}
+	closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned", Reason: "closed; retained container",
+		CleanupError: domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: {result: protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}}, protocol.MethodRunClose: closeReply})
 	var out, errOut bytes.Buffer
 	if err := closeSession(c, "run-1", "abandoned", true, false, strings.NewReader(""), &out, &errOut); err != nil {

@@ -291,7 +291,7 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 			if !e.asleepSaved && memory[e.containerID] > 0 {
 				out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: e.retained, asleep: true, idle: true, since: e.asleepSince, memory: memory[e.containerID]})
 			}
-		case e.retained && e.paused && !e.destroyPending && !e.captureHeld() && e.retainedUntil != nil:
+		case e.retained && e.paused && !e.destroyPending && !e.evidencePending && e.retainedUntil != nil:
 			out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: true, idle: true, memory: memory[e.containerID]})
 		case heldAwakeLocked(e) == "":
 			opens = append(opens, open{e: e, cid: e.containerID, facts: s.liveFactsLocked(e), enhanced: enhanced})

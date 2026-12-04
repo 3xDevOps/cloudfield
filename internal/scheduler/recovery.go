@@ -176,7 +176,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		s.mu.Unlock()
 		return nil, ferr
 	}
-	valid := s.runs[run] == entry && entry.retained && !entry.destroyPending && !entry.captureHeld() &&
+	valid := s.runs[run] == entry && entry.retained && !entry.destroyPending && !entry.evidencePending &&
 		fresh.Mode.Interactive() && retainedReason(fresh.Status, fresh.Reason) &&
 		deadline != nil && time.Now().UTC().Before(*deadline)
 	paused, cid, asleep := entry.paused, entry.containerID, !entry.asleepSince.IsZero()
