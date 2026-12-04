@@ -968,8 +968,10 @@ systemctl --user daemon-reload && systemctl --user enable --now aether-daemon
 ```
 
 `daemon install` writes a user service (a systemd unit, a launchd agent
-`com.aether.daemon`, or the Scheduled Task `aether-daemon`) and prints the
-command that starts it; the second line is for Linux. `--server` and
+`com.aether.daemon`, or the Scheduled Task `aether-daemon`) that runs the
+binary by path, the `cloudfield` on your `PATH` when that runs this binary,
+else `aether`, and prints the command that starts it; the second line is for
+Linux. `--server` and
 `--server-id` default to the linked server, with its key. Pass
 `--server-id <id> --edge-url <edge>` (through the edge) or `--server` only for a
 different server. `cloudfield daemon run` runs in the foreground.

@@ -286,7 +286,8 @@ ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and 
 ```
 
 `~/.ssh/aether_config` holds one block that the command rewrites each time. It
-names the `aether` binary by path, so run it again after moving the binary. The
+names the binary by path: the `cloudfield` on your `PATH` when that runs this
+binary, else `aether`. Run it again after moving the binary. The
 only change to `~/.ssh/config` is an `Include` line at the top. The host name
 is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
 server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same

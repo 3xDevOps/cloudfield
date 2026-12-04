@@ -256,7 +256,7 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 }
 
 // aetherEdgeSSH reports whether command is exactly what EdgeSSHCommand
-// returns for some binary named aether.
+// returns for some binary named aether or cloudfield.
 func aetherEdgeSSH(command string) bool {
 	exe, ok := strings.CutSuffix(command, " edge-ssh")
 	if !ok {
@@ -266,5 +266,5 @@ func aetherEdgeSSH(command string) bool {
 		exe = strings.ReplaceAll(exe[1:len(exe)-1], `'\''`, "'")
 	}
 	name := filepath.Base(exe)
-	return (name == "aether" || name == "aether.exe") && shellquote.Quote(exe)+" edge-ssh" == command
+	return slices.Contains([]string{"aether", "aether.exe", "cloudfield", "cloudfield.exe"}, name) && shellquote.Quote(exe)+" edge-ssh" == command
 }
