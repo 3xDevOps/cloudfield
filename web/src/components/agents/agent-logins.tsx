@@ -65,7 +65,7 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: bo
   useEffect(() => { void reload() }, [reload, identity])
   const shown = enabled && read.identity === identity
   const state = shown ? read.state : null
-  return { logins: state?.logins ?? null, signIn: state?.sign_in ?? null, shareNew: state?.share_new ?? true, addedRefused: state?.added_refused || null, error: shown ? read.error : null, reload }
+  return { logins: state?.logins ?? null, signIn: state?.sign_in ?? null, shareNew: state?.share_new ?? true, addedRefused: state?.added_refused || null, replaceRefused: state?.replace_refused || null, error: shown ? read.error : null, reload }
 }
 
 export function kindWords(login: AgentLogin): string {
@@ -438,7 +438,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy, replaceRefusedBy }: {
   logins: AgentLogin[]
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
@@ -451,6 +451,8 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   onSignIn?: (login: AgentLogin) => void
   /** The id of the line saying why the server refuses added logins, when it does. */
   addedRefusedBy?: string
+  /** The id of the line saying why the server refuses Sign in again of an added login, when it does. */
+  replaceRefusedBy?: string
 }) {
   const usage = useLoginUsage(client, logins)
   useClock()
@@ -505,7 +507,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn && (() => onSignIn(login))}
-            signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy}
+            signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy ?? replaceRefusedBy}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />
               : undefined}

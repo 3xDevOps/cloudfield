@@ -100,6 +100,7 @@ var kinds = []struct {
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
+	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
 }
 
 // terminalKind is the one kind whose Docker container holds anything.
@@ -108,6 +109,10 @@ const terminalKind = "terminal:"
 // updaterLifetime ends an agent updater's VM that a server crash left
 // running: the container's own sleep 900 would have ended it.
 const updaterLifetime = 20 * time.Minute
+
+// signInLifetime ends a login's sign-in VM that a server crash left
+// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
+const signInLifetime = 35 * time.Minute
 
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.

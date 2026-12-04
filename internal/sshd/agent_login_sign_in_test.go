@@ -411,12 +411,12 @@ func TestSignInAgainIsOfTheCallersOwnAddedLogin(t *testing.T) {
 	}
 }
 
-// vmSignIns refuses every sign-in as a server that runs sessions as VMs
-// does.
-type vmSignIns struct{ fakeLoginSignIns }
+// noAddedSignIns refuses every sign-in of a new login as a server that
+// keeps no added logins does.
+type noAddedSignIns struct{ fakeLoginSignIns }
 
-func (*vmSignIns) BeginLoginSignIn(context.Context, domain.MemberID, string, string, bool, func(domain.AgentLogin)) (domain.LoginID, error) {
-	return "", scheduler.ErrVMAddedLogins
+func (*noAddedSignIns) BeginLoginSignIn(context.Context, domain.MemberID, string, string, bool, func(domain.AgentLogin)) (domain.LoginID, error) {
+	return "", scheduler.ErrNoAddedLogins
 }
 
 // On a server where no added login can start a session, agent.login.list
@@ -428,19 +428,34 @@ func TestAgentLoginListSaysWhenAddedLoginsCannotRun(t *testing.T) {
 	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "added_refused") {
 		t.Fatalf("agent.login.list where added logins run = %s; want no added_refused", raw)
 	}
-	reason := scheduler.ErrVMAddedLogins.Error()
-	e.srv.cfg.LoginSignIns = &vmSignIns{fakeLoginSignIns{addedRefused: reason}}
+	reason := scheduler.ErrNoAddedLogins.Error()
+	e.srv.cfg.LoginSignIns = &noAddedSignIns{fakeLoginSignIns{addedRefused: reason}}
 	if out, raw := e.list(t, e.member.ID); out.AddedRefused != reason {
-		t.Fatalf("agent.login.list on a session-VM server = %s; want added_refused %q", raw, reason)
+		t.Fatalf("agent.login.list on a server with no added logins = %s; want added_refused %q", raw, reason)
 	}
 	for _, name := range []string{"work", "Team"} {
 		_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name})
 		if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != reason {
-			t.Fatalf("agent.login.add %q on a session-VM server = %v; want invalid state %q", name, perr, reason)
+			t.Fatalf("agent.login.add %q on a server with no added logins = %v; want invalid state %q", name, perr, reason)
 		}
 	}
 	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
 	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Team"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("agent.login.add \"Team\" where added logins run = %v; want the name refused", perr)
+	}
+}
+
+// agent.login.list says why Sign in again cannot run, before it is asked,
+// on a server that refuses it, and says nothing elsewhere.
+func TestAgentLoginListSaysWhenSignInAgainCannotRun(t *testing.T) {
+	e := newLoginEnv(t)
+	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
+	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "replace_refused") {
+		t.Fatalf("agent.login.list where Sign in again runs = %s; want no replace_refused", raw)
+	}
+	reason := scheduler.ErrReplaceOnVMs.Error()
+	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{replaceRefused: reason}
+	if out, raw := e.list(t, e.member.ID); out.ReplaceRefused != reason || out.AddedRefused != "" {
+		t.Fatalf("agent.login.list on a session-VM server = %s; want replace_refused %q alone", raw, reason)
 	}
 }
