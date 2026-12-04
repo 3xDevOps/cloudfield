@@ -796,6 +796,10 @@ export async function applyEvent(
       }
       break
     }
+    case 'run.question':
+      // Needs you reads questions on the server; the event carries no text.
+      store.getState().noteQuestionEvent()
+      break
     case 'workspace.room_message': {
       // Payloads carry no message body, yet a question or reply changes the
       // server-computed attention count even for a room never opened.

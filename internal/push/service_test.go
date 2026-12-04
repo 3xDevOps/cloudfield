@@ -73,7 +73,9 @@ type device struct {
 	received chan notification
 	topic    atomic.Value
 	urgency  atomic.Value
-	answer   atomic.Int32
+	// url is the dashboard path the last notification opens.
+	url    atomic.Value
+	answer atomic.Int32
 	// While drop is set, the push service takes a message and drops the
 	// connection without answering.
 	drop atomic.Bool
@@ -100,6 +102,8 @@ type harness struct {
 	sink  Sink
 	cards Cards
 	clock clock
+	// holders is who controls each run, as the control service says.
+	holders *fakeControl
 
 	keyPath string
 }
@@ -117,7 +121,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("bus: %v", err)
 	}
 	t.Cleanup(func() { _ = bus.Close() })
-	h := &harness{t: t, ctx: ctx, db: db, bus: bus, runs: &fakeRuns{inputs: map[domain.RunID][]domain.RunInputRequest{}}}
+	h := &harness{t: t, ctx: ctx, db: db, bus: bus, runs: &fakeRuns{inputs: map[domain.RunID][]domain.RunInputRequest{}}, holders: &fakeControl{}}
 	h.ws = &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch}
 	if err = db.CreateWorkspace(ctx, h.ws); err != nil {
 		t.Fatalf("create workspace: %v", err)
@@ -152,7 +156,7 @@ func (h *harness) start() {
 	insecure := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test servers only
 	}}
-	svc, err := New(Config{Store: h.db, Bus: h.bus, Runs: h.runs, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now})
+	svc, err := New(Config{Store: h.db, Bus: h.bus, Runs: h.runs, Control: h.holders, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
 	}
@@ -211,11 +215,13 @@ func (h *harness) subscribe(member *domain.Member) *device {
 			h.t.Errorf("message does not decrypt with the subscription's keys: %v", err)
 			return
 		}
-		var n notification
-		if err = json.Unmarshal(plain, &n); err != nil {
+		var m message
+		if err = json.Unmarshal(plain, &m); err != nil {
 			h.t.Errorf("payload %q is not a notification: %v", plain, err)
 			return
 		}
+		n := m.notification
+		d.url.Store(m.URL)
 		d.topic.Store(r.Header.Get("Topic"))
 		d.urgency.Store(r.Header.Get("Urgency"))
 		d.received <- n

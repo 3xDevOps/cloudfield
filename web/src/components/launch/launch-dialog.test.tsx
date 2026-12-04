@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { setDictationState } from '@/components/dictation/state'
-import type { LaunchDraft } from '@/components/launch/draft'
+import { readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { useIsMobile } from '@/lib/breakpoints'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
@@ -803,6 +803,94 @@ describe('new run', () => {
     fireEvent.click(launchButton())
 
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ linear_issue_url: url })))
+  })
+
+  const followUpTask = 'Follow up on session "fix login" (run_e), which ended before its question was answered.'
+  const followUp = { question: 'q-1', workspace: otherWorkspace.id }
+  const withFollowUpWorkspace = () => {
+    useStore.setState({ workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
+    vi.mocked(api.questionDismiss).mockResolvedValue({ state: 'dismissed' })
+  }
+
+  it('launches a follow-up in its question\'s workspace under its own notice, then settles the question', async () => {
+    withFollowUpWorkspace()
+    useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp)
+    await open()
+    expect(screen.getByText('Your answer from Needs you: review it before launching')).toBeTruthy()
+    expect(screen.queryByText(/Shared from another app/)).toBeNull()
+    expect(api.questionDismiss).not.toHaveBeenCalled()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: followUpTask })))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('leaves the follow-up\'s question open when its launch fails', async () => {
+    withFollowUpWorkspace()
+    vi.mocked(api.runLaunch).mockRejectedValue(new Error('run.launch: no agent installed'))
+    useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp)
+    await open()
+    fireEvent.click(launchButton())
+
+    expect(await screen.findByText('run.launch: no agent installed')).toBeTruthy()
+    expect(api.questionDismiss).not.toHaveBeenCalled()
+  })
+
+  it('offers a follow-up to a draft already mounted, and launches it once the person uses it', async () => {
+    withFollowUpWorkspace()
+    useStore.setState({ launchDraft: draft({ task: 'old draft' }) })
+    await open()
+    act(() => useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp))
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('old draft')
+    fireEvent.click(await screen.findByRole('button', { name: 'Use the follow-up instead' }))
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe(followUpTask)
+    expect(screen.getByText('Your answer from Needs you: review it before launching')).toBeTruthy()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: followUpTask })))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('saves the follow-up\'s question in the draft, and a restored draft settles it on launch', async () => {
+    withFollowUpWorkspace()
+    useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp)
+    await open()
+    await waitFor(() => expect(useStore.getState().launchDraft?.followUp).toEqual(followUp))
+    saveLaunchDraft('member-a', useStore.getState().launchDraft)
+    const { draft: saved } = readLaunchDraft('member-a')
+    expect(saved?.followUp).toEqual(followUp)
+    cleanup()
+    vi.clearAllMocks()
+    useStore.setState({ launchDraft: saved, paletteLaunchTask: '', paletteLaunchFollowUp: null })
+    await open()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: followUpTask })))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('offers the same follow-up again to a draft with its text but not its question', async () => {
+    withFollowUpWorkspace()
+    useStore.setState({ launchDraft: draft({ task: followUpTask }) })
+    await open()
+    act(() => useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use the follow-up instead' }))
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('keeps a mounted draft over a follow-up the person turns down, and settles no question', async () => {
+    withFollowUpWorkspace()
+    useStore.setState({ launchDraft: draft({ task: 'old draft' }) })
+    await open()
+    act(() => useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep the draft' }))
+    expect(screen.queryByRole('button', { name: 'Use the follow-up instead' })).toBeNull()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: workspace.id, task: 'old draft' })))
+    expect(api.questionDismiss).not.toHaveBeenCalled()
   })
 
   it('launches a never-launched agent in Enhanced when available and remembers the choice', async () => {
