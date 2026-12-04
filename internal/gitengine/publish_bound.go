@@ -502,7 +502,11 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip):
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	case meta.VM:
-		_, err = e.publishStaged(context.WithoutCancel(ctx), run, meta)
+		// As below, the branch moves only from the tip checked here.
+		var bound int64
+		if bound, err = e.publishBound(ctx, run, repo, head); err == nil {
+			_, err = e.importVMHead(context.WithoutCancel(ctx), run, meta, repo, store, head, tip, bound)
+		}
 	default:
 		// The branch moves only from the tip checked here, and the publish is
 		// not cut at the removal's deadline: it ends itself once its pack
