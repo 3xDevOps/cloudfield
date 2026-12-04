@@ -769,8 +769,6 @@ func TestReportedSessionsReachTheRowInReportOrder(t *testing.T) {
 	}
 }
 
-// OpenCode is not Switchable yet, so this drives the Standard command a
-// switch would write.
 // The Standard command a switch writes starts Codex's app-server from the
 // path the session's container has: the new one in a container this server
 // created, the old one in a container an older server created.
@@ -810,6 +808,8 @@ func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
 	}
 }
 
+// OpenCode is not Switchable yet, so this drives the Standard command a
+// switch would write.
 func TestStandardCommandKeepsTheOpenCodeConfig(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
