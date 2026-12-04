@@ -65,6 +65,11 @@ type HomeClient interface {
 	Read(ctx context.Context, in *HomeReadRequest, opts ...grpc.CallOption) (*HomeReadReply, error)
 	Write(ctx context.Context, in *HomeWriteRequest, opts ...grpc.CallOption) (*HomeWriteReply, error)
 	Fsync(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
+	// Release closes the handle's open file and ends the locks taken
+	// through it. The lock boot's Release that the service has no room to
+	// keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
+	// closes nothing: the guest keeps the handle and sends a new operation
+	// after a pause.
 	Release(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	Statfs(ctx context.Context, in *HomeNodeRequest, opts ...grpc.CallOption) (*HomeStatfsReply, error)
 	Lock(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
@@ -312,6 +317,11 @@ type HomeServer interface {
 	Read(context.Context, *HomeReadRequest) (*HomeReadReply, error)
 	Write(context.Context, *HomeWriteRequest) (*HomeWriteReply, error)
 	Fsync(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
+	// Release closes the handle's open file and ends the locks taken
+	// through it. The lock boot's Release that the service has no room to
+	// keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
+	// closes nothing: the guest keeps the handle and sends a new operation
+	// after a pause.
 	Release(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
 	Statfs(context.Context, *HomeNodeRequest) (*HomeStatfsReply, error)
 	Lock(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)

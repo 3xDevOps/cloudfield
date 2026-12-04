@@ -34,9 +34,16 @@ type HomeHandle struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Flags uint32                 `protobuf:"varint,2,opt,name=flags,proto3" json:"flags,omitempty"`
-	// node is the file's when it was opened: a path that now names another
-	// file is stale.
-	Node          uint64 `protobuf:"varint,3,opt,name=node,proto3" json:"node,omitempty"`
+	// node is the file's when it was opened, and share the index of the
+	// share it was opened through. A path that now names another file is
+	// stale, and so is the handle while the service holds its id for another
+	// file or for one file through another share, which the guest sees as
+	// another file with its own locks: lock calls answer EBADFD, other calls
+	// ESTALE, and a repeat of the Open that bound the id ESTALE in place of
+	// its kept answer. A node of 0 and an unset share are compared with
+	// nothing.
+	Node          uint64  `protobuf:"varint,3,opt,name=node,proto3" json:"node,omitempty"`
+	Share         *uint32 `protobuf:"varint,4,opt,name=share,proto3,oneof" json:"share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -88,6 +95,13 @@ func (x *HomeHandle) GetFlags() uint32 {
 func (x *HomeHandle) GetNode() uint64 {
 	if x != nil {
 		return x.Node
+	}
+	return 0
+}
+
+func (x *HomeHandle) GetShare() uint32 {
+	if x != nil && x.Share != nil {
+		return *x.Share
 	}
 	return 0
 }
@@ -330,10 +344,10 @@ type HomeErrnoReply struct {
 	// one arrived; where two outstanding operations of one owner overlap, the
 	// higher number's effect wins on the overlap. 0 is an answer given before
 	// the service looked at the locks (an invalid request, a handle it does
-	// not hold or whose file is no regular one, EINPROGRESS, an interceptor's
-	// refusal), which changed nothing. A new run of the service, under a new
-	// service id, counts from 1 again and holds no locks. A lapse of the
-	// lease takes a number of its own.
+	// not hold, holds for another file or whose file is no regular one,
+	// EINPROGRESS, an interceptor's refusal), which changed nothing. A new
+	// run of the service, under a new service id, counts from 1 again and
+	// holds no locks. A lapse of the lease takes a number of its own.
 	LockSeq uint64 `protobuf:"varint,2,opt,name=lock_seq,json=lockSeq,proto3" json:"lock_seq,omitempty"`
 	// lock_gen is set with lock_seq, and by Getlk: the generation of the
 	// VM's locks the answer was decided under. It counts from 1 in each run
@@ -1417,16 +1431,24 @@ func (x *HomeStatfsReply) GetFrsize() uint32 {
 // service holds it as a host lock, so it conflicts with every other VM's
 // and every host process's lock on that file; on a read-only share it holds
 // only within this VM. Without wait, a conflict is errno EAGAIN. A
-// handle the service does not hold, as after it restarted, is errno EBADFD
-// and changes nothing: the guest opens the file again, then sets its locks
-// again. That Open replaces the handle's open file and ends its locks
-// without a lock_seq, so it must not run concurrently with another call on
-// the handle, which can reopen it by path and take a lock first.
+// handle the service does not hold, as after it restarted, or holds for
+// another file than the handle names, is errno EBADFD and changes nothing.
+// The guest then reopens the handle with Getattr naming its path and the
+// handle. That opens the path again only for an id the service does not
+// hold, never replaces one, and answers ESTALE when the id is held for
+// another file or the path now names another file: the guest then fences
+// the file and does not set its locks again; otherwise it sets them again.
+// Never an Open: it replaces whatever the id names and ends those locks
+// without a lock_seq. A Lock or LockRelease, waiting or not, that the
+// service has no room to keep, past its 65,536 kept results, is errno
+// ENOLCK with lock_seq 0 and does not run; a Release then answers EBUSY.
 type HomeLockRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Handle *HomeHandle            `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
 	// owner is the guest kernel's lock owner. Byte ranges of one owner on one
-	// file never conflict with each other.
+	// file through one share never conflict with each other; through two
+	// writable shares of one host file they do, as two VMs' do, and a
+	// LockRelease through one leaves those taken through the other.
 	Owner uint64 `protobuf:"varint,2,opt,name=owner,proto3" json:"owner,omitempty"`
 	// flock asks for a flock(2) lock of the handle instead of a byte range.
 	Flock bool `protobuf:"varint,3,opt,name=flock,proto3" json:"flock,omitempty"`
@@ -1684,12 +1706,14 @@ var File_home_proto protoreflect.FileDescriptor
 const file_home_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"home.proto\x12\x0faether.guest.v1\"F\n" +
+	"home.proto\x12\x0faether.guest.v1\"k\n" +
 	"\n" +
 	"HomeHandle\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05flags\x18\x02 \x01(\rR\x05flags\x12\x12\n" +
-	"\x04node\x18\x03 \x01(\x04R\x04node\"\xe9\x01\n" +
+	"\x04node\x18\x03 \x01(\x04R\x04node\x12\x19\n" +
+	"\x05share\x18\x04 \x01(\rH\x00R\x05share\x88\x01\x01B\b\n" +
+	"\x06_share\"\xe9\x01\n" +
 	"\bHomeAttr\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\x04R\x04node\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\x12\x12\n" +
@@ -1926,6 +1950,7 @@ func file_home_proto_init() {
 	if File_home_proto != nil {
 		return
 	}
+	file_home_proto_msgTypes[0].OneofWrappers = []any{}
 	file_home_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

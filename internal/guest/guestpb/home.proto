@@ -24,6 +24,11 @@ service Home {
   rpc Read(HomeReadRequest) returns (HomeReadReply);
   rpc Write(HomeWriteRequest) returns (HomeWriteReply);
   rpc Fsync(HomeHandleRequest) returns (HomeErrnoReply);
+  // Release closes the handle's open file and ends the locks taken
+  // through it. The lock boot's Release that the service has no room to
+  // keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
+  // closes nothing: the guest keeps the handle and sends a new operation
+  // after a pause.
   rpc Release(HomeHandleRequest) returns (HomeErrnoReply);
   rpc Statfs(HomeNodeRequest) returns (HomeStatfsReply);
   rpc Lock(HomeLockRequest) returns (HomeErrnoReply);
@@ -55,9 +60,16 @@ service Home {
 message HomeHandle {
   uint64 id = 1;
   uint32 flags = 2;
-  // node is the file's when it was opened: a path that now names another
-  // file is stale.
+  // node is the file's when it was opened, and share the index of the
+  // share it was opened through. A path that now names another file is
+  // stale, and so is the handle while the service holds its id for another
+  // file or for one file through another share, which the guest sees as
+  // another file with its own locks: lock calls answer EBADFD, other calls
+  // ESTALE, and a repeat of the Open that bound the id ESTALE in place of
+  // its kept answer. A node of 0 and an unset share are compared with
+  // nothing.
   uint64 node = 3;
+  optional uint32 share = 4;
 }
 
 message HomeAttr {
@@ -100,10 +112,10 @@ message HomeErrnoReply {
   // one arrived; where two outstanding operations of one owner overlap, the
   // higher number's effect wins on the overlap. 0 is an answer given before
   // the service looked at the locks (an invalid request, a handle it does
-  // not hold or whose file is no regular one, EINPROGRESS, an interceptor's
-  // refusal), which changed nothing. A new run of the service, under a new
-  // service id, counts from 1 again and holds no locks. A lapse of the
-  // lease takes a number of its own.
+  // not hold, holds for another file or whose file is no regular one,
+  // EINPROGRESS, an interceptor's refusal), which changed nothing. A new
+  // run of the service, under a new service id, counts from 1 again and
+  // holds no locks. A lapse of the lease takes a number of its own.
   uint64 lock_seq = 2;
   // lock_gen is set with lock_seq, and by Getlk: the generation of the
   // VM's locks the answer was decided under. It counts from 1 in each run
@@ -228,15 +240,23 @@ message HomeStatfsReply {
 // service holds it as a host lock, so it conflicts with every other VM's
 // and every host process's lock on that file; on a read-only share it holds
 // only within this VM. Without wait, a conflict is errno EAGAIN. A
-// handle the service does not hold, as after it restarted, is errno EBADFD
-// and changes nothing: the guest opens the file again, then sets its locks
-// again. That Open replaces the handle's open file and ends its locks
-// without a lock_seq, so it must not run concurrently with another call on
-// the handle, which can reopen it by path and take a lock first.
+// handle the service does not hold, as after it restarted, or holds for
+// another file than the handle names, is errno EBADFD and changes nothing.
+// The guest then reopens the handle with Getattr naming its path and the
+// handle. That opens the path again only for an id the service does not
+// hold, never replaces one, and answers ESTALE when the id is held for
+// another file or the path now names another file: the guest then fences
+// the file and does not set its locks again; otherwise it sets them again.
+// Never an Open: it replaces whatever the id names and ends those locks
+// without a lock_seq. A Lock or LockRelease, waiting or not, that the
+// service has no room to keep, past its 65,536 kept results, is errno
+// ENOLCK with lock_seq 0 and does not run; a Release then answers EBUSY.
 message HomeLockRequest {
   HomeHandle handle = 1;
   // owner is the guest kernel's lock owner. Byte ranges of one owner on one
-  // file never conflict with each other.
+  // file through one share never conflict with each other; through two
+  // writable shares of one host file they do, as two VMs' do, and a
+  // LockRelease through one leaves those taken through the other.
   uint64 owner = 2;
   // flock asks for a flock(2) lock of the handle instead of a byte range.
   bool flock = 3;

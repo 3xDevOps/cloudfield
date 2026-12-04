@@ -294,7 +294,15 @@ mounted. It is package `internal/guest/home`, API
   keeps every inode, so a restored VM keeps its open files and working
   directories. The service keeps nothing a restore needs: a handle it does
   not know, as after a restore, is opened again by path, and is stale
-  (`ESTALE`) when the file is gone or another replaced it.
+  (`ESTALE`) when the file is gone or another replaced it. A handle carries
+  the `node` of the file it was opened on and the index of the `share` it
+  was opened through. A call naming a handle whose id the service holds
+  for another file, or for one host file through another share, as after
+  another `Open` gave that id a new file, is stale too: `Read`, `Write`,
+  `Fsync`, `Getattr` (with or without a path), `Setattr` and `Release`
+  answer `ESTALE` and change nothing, and a repeat of the `Open` that
+  bound the id gets `ESTALE` in place of its kept answer. A `node` of 0
+  and an unset `share` are compared with nothing.
 - Every file shows as owned by the session user, and every file the guest
   creates on the host gets that owner, its mode without set-user-ID and
   set-group-ID bits, and no device nodes; `chown` changes nothing. A session
@@ -379,7 +387,19 @@ mounted. It is package `internal/guest/home`, API
   with `EIO` too, as does a repeat numbered among the calls the service ran
   past the 65,536 results it keeps for a boot. For each such failure the
   helper logs `its result is lost, so it is not run again` on the console. A program
-  sees `EIO` from its `write`, `open`, `rename` or other call.
+  sees `EIO` from its `write`, `open`, `rename` or other call. The lock
+  boot's calls that change its locks, `Lock` (waiting or not),
+  `LockRelease` and `Release`, never run past that bound: one the service
+  has no room to keep changes nothing, renews nothing and answers with
+  `lock_seq` 0: `ENOLCK` for `Lock` and `LockRelease`, `EBUSY` for
+  `Release`, which then closes nothing. Its repeat is decided by the rule
+  above, never refused for calls that ran unkept around it, so once
+  done-below makes room it runs as a first attempt. Since such a call
+  never runs unkept, it no longer widens the span of calls that did: an
+  ordinary call that never reached the service, numbered between one that
+  ran unkept and a refused one, runs on its repeat, where it would have
+  failed with `EIO` had the refused call run unkept. `Getlk` and `LockRenew` are not kept and always run.
+  Other boots' `Release` runs unkept as before.
 - A signal does not cut an operation short, since the service may already
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
   `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
@@ -396,8 +416,22 @@ mounted. It is package `internal/guest/home`, API
   the next one. The service answers `ENOLCK` to a lock call stamped with
   another boot id or not stamped, before the call changes anything; other
   calls run for every boot. A lock call of the lock boot on a handle the
-  service does not hold, as after the service restarted, answers `EBADFD`
-  and takes or drops no lock.
+  service does not hold, as after the service restarted, or holds for
+  another file than the handle names, answers `EBADFD` with `lock_seq` 0
+  and takes or drops no lock. The guest then reopens the handle with
+  `Getattr` naming its path and the handle, never with `Open`, which
+  replaces whatever the id names and ends those locks without a number.
+  `Getattr` opens the path again only for an id the service does not
+  hold, never replaces one, and answers `ESTALE` when the id is held for
+  another file or the path now names another; the guest then fences the
+  file instead of setting its locks again.
+- An owner's byte-range locks on a file are kept apart for each share it
+  reaches the file through, as the guest's inodes are. Through two
+  writable shares of one host file they conflict with each other, as two
+  VMs' locks do, and a `LockRelease` or a closed handle through one share
+  leaves those taken through the other. Through two read-only shares they
+  conflict the same way, within the VM, on the file's one in-memory
+  stand-in.
 - From its first lock call on, the results of the lock boot's mutating
   calls are kept in a table of their own, which no other boot's call
   resets, so another boot cannot make such a lost call, a lock call or an
@@ -545,10 +579,12 @@ mounted. It is package `internal/guest/home`, API
   stamped operation, such a call can be the one that claims the lock
   boot, and another boot or an unstamped caller gets `ENOLCK` first.
 - The service keeps the outcome of every waiting `Lock`, as of every
-  mutating call, except past its 65,536 kept results (see the helper's
-  repeats above). A guest that was interrupted or lost the reply repeats
-  the same operation until the answer is not `EINPROGRESS`, which a
-  repeat gets at once while the first attempt still runs. After `EAGAIN`
+  `Lock`, `LockRelease` and `Release` of the lock boot: past its 65,536
+  kept results it refuses one without running it (see the helper's
+  repeats above). A guest that was interrupted or
+  lost the reply repeats the same operation until the answer is not
+  `EINPROGRESS`, which a repeat gets at once while the first attempt
+  still runs. After `EAGAIN`
   or `EBUSY` it sends a new operation, after a pause for `EBUSY`:
   repeating the same one would get the kept answer again for ever. A repeat that reaches the
   service before its first attempt runs as the first attempt and can wait
@@ -573,9 +609,8 @@ mounted. It is package `internal/guest/home`, API
   higher number's effect wins on the overlap. An answer given before the
   service looked at the locks carries 0 and changed nothing; a new run of
   the service counts from 1 again. An `Open` that replaces a handle id's
-  file ends that file's locks without a number, so the guest's reopen
-  after `EBADFD` must not run while another call uses the handle: a
-  `Read` can reopen it by path and a lock call take a lock first.
+  file ends that file's locks without a number, which is why the guest's
+  reopen after `EBADFD` is a `Getattr`, never an `Open`.
 - A waiting `flock` never converts a flock its open file holds. While the
   open file holds a flock of the other type, before the first try or
   taken meanwhile, the wait ends at once with `EEXIST` and changes
@@ -597,9 +632,12 @@ mounted. It is package `internal/guest/home`, API
   `EBUSY` and `EINPROGRESS` only tell the guest to call again, and a
   waiting flock's `EEXIST` to start its conversion again. `EBADFD` on a
   handle the service does not hold, as after it restarted, tells the
-  guest to open the file again and set its locks again. A wait whose handle a try finds released, or naming
+  guest to reopen the handle with `Getattr` and set its locks again, or
+  fence the file on `ESTALE`. A wait whose handle a try finds released, or naming
   another file, by the same run of the service also ends with `EBADFD`
-  (a release or rebind after the last try answers `EAGAIN`): the program
+  (a release or rebind after the last try answers `EAGAIN`, and the
+  guest's next operation, naming the handle's `node` and `share`, gets `EBADFD` for a
+  rebind to another file): the program
   has closed or lost that descriptor, so the answer does not matter to
   it, and the guest returns it as is. Every other errno reaches the program.
   For a range, the per-VM limits apply once a try gets past the conflict

@@ -506,8 +506,8 @@ func TestLockCallsInEachStateOfAHandle(t *testing.T) {
 				release(t, s, f)
 			}
 			rng, flk := held()
-			if s.known(f.h) != nil || !rng || !flk || s.locks.fds != 2 {
-				t.Errorf("after the calls: handle open %v, other range held %v, flock held %v, %d lock descriptors; want false, true, true, 2", s.known(f.h) != nil, rng, flk, s.locks.fds)
+			if open, _ := s.known(f.h); open != nil || !rng || !flk || s.locks.fds != 2 {
+				t.Errorf("after the calls: handle open %v, other range held %v, flock held %v, %d lock descriptors; want false, true, true, 2", open != nil, rng, flk, s.locks.fds)
 			}
 		})
 	}
