@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -160,6 +161,91 @@ func TestBootForCaptureGivesUpWaitingForAHeldLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the capture boot still waits for the lock after its context ended")
+	}
+}
+
+// Stopping a VM waits for its lock no longer than its context: a capture
+// boot that gave up behind a held lock stops the VM after.
+func TestStopGivesUpWaitingForAHeldLock(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	unlock := h.engine.lock("run-a")
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.engine.stop(ctx, "run-a", 0) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stop behind a held lock = %v, want its context's deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop still waits for the lock after its context ended")
+	}
+}
+
+// A VM that boots for capture serves no git until the boot returns: a
+// caller would wait on its guest for as long as the boot.
+func TestAVMBootingForCaptureServesNoGit(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.stop(t.Context(), "run-a", 0); err != nil {
+		t.Fatal(err)
+	}
+	g := h.guest("run-a")
+	hold := make(chan struct{})
+	g.mu.Lock()
+	g.pingHold = hold
+	g.mu.Unlock()
+	rt := &Runtime{vms: h.engine}
+	booted := make(chan error, 1)
+	go func() { booted <- rt.BootForCapture(t.Context(), runtime.ID(idPrefix+"run-a")) }()
+	deadline := time.After(10 * time.Second)
+	for up, _ := h.engine.running(t.Context(), "run-a"); !up; up, _ = h.engine.running(t.Context(), "run-a") {
+		select {
+		case <-deadline:
+			t.Fatal("the capture boot did not start the VM")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := rt.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git of a VM booting for capture = %v, want %v", err, guest.ErrVMNotRunning)
+	}
+	close(hold)
+	if err := <-booted; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A restore's wait for its guest's answer ends with the caller's context,
+// as a capture boot's limit does, and leaves the guest running.
+func TestARestoreStopsWaitingForTheGuestWithItsContext(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	g := h.guest("run-a")
+	hold := make(chan struct{})
+	defer close(hold)
+	g.mu.Lock()
+	g.pingHold = hold
+	g.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	restored := make(chan error, 1)
+	go func() { restored <- h.engine.restore(ctx, "run-a") }()
+	select {
+	case err := <-restored:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("restore past its context = %v, want its deadline", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restore still waits for its guest after its context ended")
+	}
+	if up, err := h.engine.running(t.Context(), "run-a"); err != nil || !up {
+		t.Errorf("after the restore gave up the VM runs = %v, %v; want it left running", up, err)
 	}
 }
 

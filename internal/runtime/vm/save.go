@@ -482,15 +482,30 @@ func (e *engine) restore(ctx context.Context, key string) error {
 	}
 	stuck := state() == "Paused"
 	runtime.Step(ctx, "resume")
+	// The wait for the resumed guest's answer is also the caller's to end,
+	// with ctx's own error: a guest that has not answered by then runs on,
+	// and the record reads it running.
+	answer, stopAnswer := context.WithCancel(live)
+	defer stopAnswer()
+	if deadline, ok := ctx.Deadline(); ok {
+		var stopAtDeadline context.CancelFunc
+		answer, stopAtDeadline = context.WithDeadline(answer, deadline)
+		defer stopAtDeadline()
+	}
+	defer context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			stopAnswer()
+		}
+	})()
 	var h helper
 	if stuck {
 		err = errors.Join(fmt.Errorf("vm runtime: resume restored VM %s: it stays paused%s", key, e.logTail(key)), resumeErr)
 	} else if h, err = e.helper(key); err == nil {
-		err = e.waitHelper(live, key, h)
+		err = e.waitHelper(answer, key, h)
 		runtime.Step(ctx, "helper")
 	}
 	if err == nil {
-		if err = h.SyncClock(live, time.Now()); err != nil {
+		if err = h.SyncClock(answer, time.Now()); err != nil {
 			err = fmt.Errorf("vm runtime: set the clock of restored VM %s: %w", key, err)
 		}
 	}

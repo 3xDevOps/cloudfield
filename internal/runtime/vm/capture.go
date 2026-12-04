@@ -34,6 +34,8 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	if !rec.session() {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", key)
 	}
+	r.vms.setFlag(r.vms.capture, key, true)
+	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
 		err := r.vms.restore(ctx, key)
 		// A sleep saves a session running; it must not work on past its end.
@@ -60,7 +62,5 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		}
 		return nil
 	}
-	r.vms.setFlag(r.vms.capture, key, true)
-	defer r.vms.setFlag(r.vms.capture, key, false)
 	return r.vms.startLocked(ctx, key)
 }

@@ -72,9 +72,12 @@ func (e *engine) requireRunning(ctx context.Context, key, action string) (*recor
 // saved VM's saved state with it, as the memory file a woken guest was
 // mapped from goes once its monitor has ended. Every helper call is
 // bounded, so a guest that stopped answering is killed instead of holding
-// the VM's lock.
+// the VM's lock; a wait for that lock ends with ctx.
 func (e *engine) stop(ctx context.Context, key string, grace time.Duration) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
