@@ -356,9 +356,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		browserImage = server.DefaultBrowserImage
 	}
 	o.browserImage = fs.String("browser-image", browserImage,
-		"versioned browser companion image or digest (AETHER_BROWSER_IMAGE; never untagged or latest)")
+		"versioned browser companion image or digest (CLOUDFIELD_BROWSER_IMAGE; never untagged or latest)")
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
-		`JSON object of administrator-owned agent definitions (AETHER_AGENT_DEFINITIONS)`)
+		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetAutoJoin = fs.Bool("tailnet-auto-join", false, "register unknown tailnet identities as approved members instead of pending")
 	o.tailnetRequireKey = fs.Bool("tailnet-require-key", false, "additionally require pubkey verification on tailnet connections")
 	o.edgeURL = new(edgeURLValue)
@@ -418,6 +418,11 @@ func serve(args []string) error {
 	configPath := fs.String("config", serversetup.DefaultConfigPath,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
+		fs.PrintDefaults()
+		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n", envname.New(selfupdate.OptOutEnv))
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

@@ -115,6 +115,8 @@ type engine struct {
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 
+	unitIDMu  sync.Mutex
+	hostHasID func(ctx context.Context, id int) (bool, error)
 	netMu     sync.Mutex
 	reserved  map[int]bool
 	dns       *dnsRelay
@@ -130,7 +132,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
-		frozenAt:   map[string]time.Time{},
+		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
 		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
@@ -648,7 +650,10 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
-	l.MinFreeDisk = e.cfg.MinFreeDisk
+	if err := e.unitID(ctx, rec); err != nil {
+		return err
+	}
+	l.MinFreeDisk, l.UnitID = e.cfg.MinFreeDisk, rec.UnitID
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)

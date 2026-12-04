@@ -21,6 +21,7 @@ type MemoryService interface {
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
 	Typed(ctx context.Context, member domain.MemberID) ([]*store.Memory, error)
+	Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error)
 }
 
 func init() {

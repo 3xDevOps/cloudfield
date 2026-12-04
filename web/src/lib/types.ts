@@ -465,6 +465,8 @@ export interface AgentLogin {
   /** Whether the owner's account shares reach this login. */
   shared: boolean
   position: number
+  /** An added login's signed-out reason, the words a launch on it is refused with. */
+  problem?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -2151,8 +2153,11 @@ export interface UpdateStatus {
    * gateway could not probe it; install_method is absent with it. */
   cli_path?: string
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
-   * member runs `sudo aether update`. Absent when the probe failed. */
+   * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
+  /** The command that updates this CLI from a terminal: `cloudfield update`
+   * where that name runs this binary, else `aether update`. Absent with cli_path. */
+  update_command?: 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2849,7 +2854,7 @@ export interface WatchChangedPayload {
 
 // Wire types of preference.* (internal/protocol/preference.go).
 
-export type PreferenceSource = 'assistant' | 'settings'
+export type PreferenceSource = 'assistant' | 'settings' | 'import'
 
 export interface Preference {
   id: string
@@ -2906,6 +2911,66 @@ export interface PreferenceResult {
 
 export interface PreferenceDeleteResult {
   deleted: Preference
+}
+
+// Wire types of member.export and member.import (internal/protocol/export.go).
+
+export type PortableSection = 'preferences' | 'notes'
+
+export interface MemberExportResult {
+  /** Absent on a dry run. */
+  content_base64?: string
+  size: number
+  sha256?: string
+  sections: PortableSection[]
+  preferences: number
+  notes: number
+  note_workspaces: number
+  scan: { scanner: string; version: string }
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+}
+
+export interface MemberImportParams {
+  content_base64: string
+  /** A workspace name in the file to a workspace name or id here. */
+  workspaces?: Record<string, string>
+  /** Workspace names in the file, as the server reads them, whose items stay out; never also a key of `workspaces`. */
+  leave_out?: string[]
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+}
+
+export interface MemberImportItem {
+  /** Its place in the file, such as `note 2`. */
+  item: string
+  /** A preference as it would be saved. When the secret scanner flags the item, only item, outcome and reason are set. */
+  text?: string
+  /** The name here, after any mapping, with its id when it matched one. */
+  workspace?: string
+  workspace_id?: string
+  kind?: string
+  scope?: 'workspace' | 'member'
+  files?: string[]
+  enabled?: boolean
+  pinned_for_me?: boolean
+  outcome: 'add' | 'skip' | 'leave'
+  reason?: string
+  id?: string
+}
+
+export interface MemberImportResult {
+  sha256: string
+  /** The digest of the items as planned. */
+  plan: string
+  exported_at: string
+  version: number
+  items: MemberImportItem[]
+  /** The file's sections this server does not know. */
+  left_alone: string[]
+  /** How many more such sections the secret scanner flags by name; never named. */
+  left_alone_flagged?: number
 }
 
 /** The Linear issue a launch links its session to. */

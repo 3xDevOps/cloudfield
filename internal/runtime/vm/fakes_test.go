@@ -63,6 +63,7 @@ func (h *harness) newEngine(dir string) *engine {
 		return h.guest(filepath.Base(filepath.Dir(vsock))), nil
 	})
 	e.run = func(context.Context, string, ...string) error { return nil }
+	e.hostHasID = func(context.Context, int) (bool, error) { return false, nil }
 	e.cgroupRoot, e.procRoot, e.reportPoll, e.hostCPUs = h.units.cgroups, h.units.proc, time.Millisecond, 4
 	e.listenDNS = func() (*dnsRelay, error) {
 		r, err := listenDNS(netip.MustParseAddr("127.0.0.1"), netip.MustParsePrefix("127.0.0.0/8"), func() []netip.AddrPort { return nil })
@@ -312,7 +313,10 @@ type fakeUnits struct {
 	// restoreCopies has it copy the memory as a restore that fell back does.
 	cgroups, proc string
 	restoreCopies bool
-	pids          int
+	// lingers leaves a stopped unit's cgroup, as a process that outlived
+	// the stop would.
+	lingers bool
+	pids    int
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -428,6 +432,9 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 		vmm.close()
 	}
 	delete(u.active, name)
+	if u.lingers {
+		return nil
+	}
 	return os.RemoveAll(u.cgroup(name))
 }
 

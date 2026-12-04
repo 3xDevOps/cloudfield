@@ -195,7 +195,7 @@ func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release fu
 // wake starts entry's stopped container, once however many callers ask at
 // the same time: the first runs the wake and the others wait for its result.
 func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
-	timed := runtime.WithSteps(s.superCtx)
+	timed := runtime.WithParts(runtime.WithSteps(s.superCtx))
 	// Callers that ask while this wake runs share it and its counter.
 	if ctx.Value(autoWake{}) != nil {
 		timed = context.WithValue(timed, autoWake{}, true)
@@ -248,7 +248,8 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		done := make(chan struct{})
 		entry.waking = done
-		cid := entry.containerID
+		entry.wakeTries++
+		cid, try := entry.containerID, entry.wakeTries
 		s.mu.Unlock()
 		s.publishSleep(entry)
 
@@ -259,8 +260,10 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		wakeCtx, cancel := context.WithTimeout(timed, limit)
 		runtime.Step(wakeCtx, "wait_for_save")
+		cpu := s.markCPU(wakeCtx, cid)
 		how, err := s.wakeLive(wakeCtx, entry)
 		cancel()
+		steps := append([]any{"run", entry.runID, "attempt", try}, cpuAttrs(wakeCtx, cpu)...)
 		if err != nil {
 			err = fmt.Errorf("wake the session: %w", err)
 		} else {
@@ -273,6 +276,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		// before it standing: the next server wakes the session.
 		if err == nil || s.superCtx.Err() == nil {
 			entry.wakeErr = err
+		}
+		if err == nil {
+			entry.wakeTries = 0
 		}
 		firstFailure := entry.wakeErr != nil && !failedBefore
 		// A failure recovered from before this server started keeps no time:
@@ -294,11 +300,11 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		if err != nil {
 			// The coordination service retries an owed wake every 30 seconds
 			// without a bound.
+			level, msg := slog.LevelDebug, "scheduler: wake a sleeping session"
 			if firstFailure {
-				slog.Info("scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds", "run", entry.runID, "error", err)
-			} else {
-				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "error", err)
+				level, msg = slog.LevelInfo, "scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds"
 			}
+			runtime.LogStepsAt(wakeCtx, level, msg, append(steps, "error", err)...)
 			return err
 		}
 		if failedBefore {
@@ -308,7 +314,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			}
 			slog.Info("scheduler: a sleeping session woke after its wakes failed", attrs...)
 		}
-		runtime.LogSteps(wakeCtx, "scheduler: wake steps", "run", entry.runID)
+		runtime.LogSteps(wakeCtx, "scheduler: wake steps", steps...)
 		return nil
 	}
 }
@@ -968,7 +974,7 @@ func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since
-	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
+	entry.wakeErr, entry.wakeErrSince, entry.wakeTries = nil, time.Time{}, 0
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.memorySaved = 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {

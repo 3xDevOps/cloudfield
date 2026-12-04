@@ -971,7 +971,9 @@ the server returns, so a full page reads `at least 50` and sets
 succeeds with `state: "not_found"`, so a retry is safe.
 `aether_memory_add` returns the existing note for a duplicate, and repeating
 a replacement (`supersedes`) that went through returns the note that replaced
-the old one.
+the old one. A step that failed after the note was stored does not fail the
+call: the result still holds the note's `id`, and names the step in
+`warnings` and in a `Warning:` sentence of the text.
 
 `aether_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `aether_pr_status`
@@ -1136,13 +1138,18 @@ The server also keeps a durable audit history of:
   `host.workspace.set` and `host.member.set`, however they were made;
   `cloudfield-server host remove` on the server writes the database
   directly and is not recorded
+- [added logins](agents.md#several-logins): `agent.login.rename` and
+  `agent.login.remove`, and `agent.login.added` when a sign-in adds its
+  login or `agent.login.replaced` when it signs one in again, which is after
+  the `agent.login.add` that started it returned; each
+  names the login id, never its email, organisation or what was typed
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
-device, Slack user or host it acted on (for an accepted merge, the absorbed member;
+device, Slack user, host or login it acted on (for an accepted merge, the absorbed member;
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
