@@ -1676,7 +1676,11 @@ anything.
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
 in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
-connector is refused (`-32001`). Every call the server dispatches to the
+connector is refused (`-32001`). `agent_files` and `agent_memory` read or
+write [agent files](privacy.md#portable-export) in the caller's own home
+and need the right to launch sessions (`-32001` without it). A file item's
+`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
@@ -1684,8 +1688,8 @@ member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added item carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
@@ -1693,7 +1697,8 @@ also fails with `-32602`, writing nothing, for a file that is not format
 `cloudfield-export` version 1, is not valid UTF-8, holds more items than
 an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
-not in lowercase as `cloudfield export` writes it; its message never
+not in lowercase as `cloudfield export` writes it, or a file entry off the
+allow list, repeated, or not matching its `sha256`; its message never
 quotes the file. The size, UTF-8 and surrogate checks cover the whole
 file; the item count and key checks cover only the sections it reads. A
 `leave_out` entry that is empty,

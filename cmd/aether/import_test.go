@@ -103,6 +103,53 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	}
 }
 
+// Against a server that does not read agent files, an import that asks for
+// them stops after the preview and writes nothing, even with --yes.
+func TestImportAgentFilesRefusedByAnOlderServer(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x.json")
+	if err := os.WriteFile(file, []byte(`{"format":"cloudfield-export","version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []bool
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.MemberImportParams
+		_ = json.Unmarshal(raw, &p)
+		calls = append(calls, p.DryRun)
+		return protocol.MemberImportResult{Plan: "plan-1", Version: 1, LeftAlone: []string{"files"},
+			Items: []protocol.MemberImportItem{{Item: "preference 1", Text: "Use British spelling in docs", Enabled: true, Outcome: protocol.ImportAdd}}}
+	}}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	if _, err := captureStdout(t, func() error { return runImport([]string{file, "--agent-files", "--yes"}) }); err == nil ||
+		!strings.Contains(err.Error(), "the server is older than this CLI") || len(calls) != 1 || !calls[0] {
+		t.Fatalf("import against an older server = %v, calls %v", err, calls)
+	}
+}
+
+// The preview names each agent file by where it would be written and its
+// size, says which would replace a file, and says what an agent does with
+// agent files and agent memory.
+func TestImportPreviewShowsAgentFiles(t *testing.T) {
+	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
+		{Item: "file 1", Path: ".claude/CLAUDE.md", Size: 22, Outcome: protocol.ImportAdd, Replaces: "ab12"},
+		{Item: "file 2", Path: ".claude/commands/re\u202eview.md", Size: 40, Outcome: protocol.ImportAdd},
+		{Item: "file 3", Path: ".claude/projects/-workspace/memory/MEMORY.md", Size: 21, Memory: true, Outcome: protocol.ImportAdd},
+		{Item: "file 4", Path: ".codex/AGENTS.md", Size: 15, Outcome: protocol.ImportSkip, Reason: "already there"},
+	}}
+	out, adds := renderImport(res, true, nil)
+	want := "file 1         would replace                      \"~/.claude/CLAUDE.md\" (22 bytes)\n" +
+		"file 2         would write                        \"~/.claude/commands/re\\u202eview.md\" (40 bytes)\n" +
+		"file 3         would write                        \"~/.claude/projects/-workspace/memory/MEMORY.md\" (21 bytes), agent memory\n" +
+		"file 4         would skip: already there          \"~/.codex/AGENTS.md\" (15 bytes)\n" +
+		"Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import. A subagent, skill or command whose frontmatter declares hooks, mcpServers, permissionMode, allowed-tools or initialPrompt is left out.\n" +
+		"Agent memory is notes an agent wrote, perhaps another person's agent; yours can read them and act on them in later sessions.\n"
+	if out != want || adds != 3 {
+		t.Fatalf("preview =\n%s\nwant\n%s", out, want)
+	}
+	if out, _ = renderImport(res, false, nil); !strings.HasPrefix(out, "file 1         replaced ") || strings.Contains(out, "Agent memory is") {
+		t.Fatalf("result =\n%s", out)
+	}
+}
+
 // The preview shows every code point a terminal draws as nothing as an
 // escape, so a note cannot carry text the person confirming it never saw.
 func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {
@@ -185,9 +232,9 @@ func TestImportTakesTheFileAnywhere(t *testing.T) {
 	}
 }
 
-// Every value from the file is a quoted field, so no text, cited file or
-// workspace name can pass for another field and two different items
-// never print the same line.
+// Every value from the file is a quoted field, so no text, cited file,
+// workspace name or agent file path can pass for another field and two
+// different items never print the same line.
 func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 	add := protocol.ImportAdd
 	pref := func(text, workspace string) protocol.MemberImportItem {
@@ -196,16 +243,24 @@ func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 	note := func(text, workspace string, files ...string) protocol.MemberImportItem {
 		return protocol.MemberImportItem{Item: "note 1", Text: text, Kind: protocol.MemoryKindConvention, Workspace: workspace, Files: files, Outcome: add}
 	}
+	file := func(path string, size int, memory bool) protocol.MemberImportItem {
+		return protocol.MemberImportItem{Item: "file 1", Path: path, Size: size, Memory: memory, Outcome: add}
+	}
 	line := func(it protocol.MemberImportItem) string {
 		out, _ := renderImport(protocol.MemberImportResult{Items: []protocol.MemberImportItem{it}}, true, nil)
 		return strings.SplitN(out, "\n", 2)[0]
 	}
+	refused := fmt.Sprintf("%q is refused: only regular files and folders are served, and symlinks or hard links are never followed", `.claude/agents/x" (y.md`)
 	for _, pair := range [][2]protocol.MemberImportItem{
 		{pref("Use British spelling in docs", "backend"), pref("Use British spelling in docs (in backend)", "")},
 		{note("Use bun", "web", "web/package.json", "web/bun.lock"), note("Use bun [files: web/package.json, web/bun.lock]", "web")},
 		{note("Use bun", "web", "web/package.json", "web/bun.lock"), note("Use bun", "web", "web/package.json, web/bun.lock")},
 		{note("Use bun [files: web/package.json, web/bun.lock]", "web"), note("Use bun", "web", "web/package.json, web/bun.lock")},
 		{note("t convention: X", "b"), note("X", "b"+strings.Repeat(" ", 21)+"convention: t")},
+		{file(`.claude/commands/a" (1 bytes).md`, 2, false), file(`.claude/commands/a\" (1 bytes).md`, 2, false)},
+		{file(".claude/rules/a\nb.md", 3, false), file(`.claude/rules/a\u000ab.md`, 3, false)},
+		{file(".claude/rules/re\u202edm.md", 3, false), file(`.claude/rules/re\u202edm.md`, 3, false)},
+		{file(".claude/rules/a.md (1 bytes), agent memory", 2, false), file(".claude/rules/a.md (1 bytes)", 2, true)},
 	} {
 		if a, b := line(pair[0]), line(pair[1]); a == b {
 			t.Errorf("two different items print the same line %q", a)
@@ -218,6 +273,11 @@ func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 		{pref("Use tabs", "api"), `preference 1   would add                          "Use tabs" in "api"`},
 		{note("Use bun", "backend", "web/package.json", "web/bun.lock"), `note 1         would add to "backend"             convention: "Use bun" files "web/package.json" "web/bun.lock"`},
 		{note(`say "hi" \o/`, `a"b`), `note 1         would add to "a\"b"                convention: "say \"hi\" \\o/"`},
+		{file(`.claude/commands/a" (1 bytes).md`, 2, false), `file 1         would write                        "~/.claude/commands/a\" (1 bytes).md" (2 bytes)`},
+		{file(".claude/rules/a\nnote 1.md", 3, false), `file 1         would write                        "~/.claude/rules/a\u000anote 1.md" (3 bytes)`},
+		{file(".claude/projects/p/memory/re\u202edm.md", 4, true), `file 1         would write                        "~/.claude/projects/p/memory/re\u202edm.md" (4 bytes), agent memory`},
+		{protocol.MemberImportItem{Item: "file 1", Path: `.claude/agents/x" (y.md`, Size: 7, Outcome: protocol.ImportLeave, Reason: refused},
+			`file 1         would leave out: ` + refused + ` "~/.claude/agents/x\" (y.md" (7 bytes)`},
 	} {
 		if got := line(c.it); got != c.want {
 			t.Errorf("line =\n%s\nwant\n%s", got, c.want)

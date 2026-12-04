@@ -661,6 +661,33 @@ func TestHomeUploadNeverReplacesAFileCreatedDuringTheWrite(t *testing.T) {
 	if content, _ := os.ReadFile(theirs); !errors.Is(err, ErrConfigConflict) || string(content) != "theirs" {
 		t.Fatalf("HomeUpload over a file created before its rename = %v, file %q; want a conflict and the file kept", err, content)
 	}
+	// cloudfield import writes agent files with HomeWrite.
+	theirs = filepath.Join(home, "CLAUDE.md")
+	_, err = manager.HomeWrite("member-a", "CLAUDE.md", []byte("mine"), "")
+	if content, _ := os.ReadFile(theirs); !errors.Is(err, ErrConfigConflict) || string(content) != "theirs" {
+		t.Fatalf("HomeWrite over a file created before its rename = %v, file %q; want a conflict and the file kept", err, content)
+	}
+}
+
+func TestHomeDownloadAtMostRefusesAFileOverItsLimit(t *testing.T) {
+	t.Parallel()
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := manager.Path("member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, "CLAUDE.md"), []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = manager.HomeDownloadAtMost("member-a", "CLAUDE.md", 9); !errors.Is(err, ErrConfigTooLarge) {
+		t.Fatalf("HomeDownloadAtMost over the limit = %v, want too large", err)
+	}
+	if got, err := manager.HomeDownloadAtMost("member-a", "CLAUDE.md", 10); err != nil || string(got) != "0123456789" {
+		t.Fatalf("HomeDownloadAtMost at the limit = %q, %v", got, err)
+	}
 }
 
 func TestHomeAndConfigWritesShareOneLockPerMember(t *testing.T) {
