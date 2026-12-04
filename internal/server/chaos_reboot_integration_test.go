@@ -602,9 +602,16 @@ func (e *chaosEnv) fetchBranch(t *testing.T, branch string) branchHead {
 }
 
 // A run launched by the child server carries no test label - the child
-// builds its own Docker runtime - so the scenarios address containers by
-// the name the runtime derives from the run ID.
-func containerName(runID string) string { return "aether-run-" + runID }
+// builds its own Docker runtime - so the scenarios find a run's container by
+// its creation key, the run ID, which holds under either container name
+// prefix. A run with no container yields the current name, for the error.
+func containerName(runID string) string {
+	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=aether.creation-key="+runID).Output()
+	if id := strings.Fields(string(out)); err == nil && len(id) > 0 {
+		return id[0]
+	}
+	return "cloudfield-run-" + runID
+}
 
 func (e *chaosEnv) containerRunning(t *testing.T, runID string) bool {
 	t.Helper()

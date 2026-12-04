@@ -27,6 +27,8 @@ var memberRefs = map[string]bool{
 	"member_identities.member_id":              true,
 	"member_merges.survivor_id":                true,
 	"members.merged_into":                      true,
+	"knowledge_items.owner_member_id":          true,
+	"knowledge_items.pinned_by":                true,
 	"memory.pinned_by":                         true,
 	"push_subscriptions.member_id":             true,
 	"run_steerers.member_id":                   true,
@@ -79,6 +81,8 @@ var memberRefs = map[string]bool{
 	"member_merge_codes.keep_settings_of":      false,
 	"member_merges.absorbed_id":                false,
 	"member_terminals.member_id":               false,
+	"knowledge_versions.author_member_id":      false,
+	"knowledge_versions.approved_by":           false,
 	"memory.author_member_id":                  false,
 	"profile_heads.member_id":                  false,
 	"profile_snapshots.member_id":              false,
@@ -105,6 +109,7 @@ var memberRefs = map[string]bool{
 var notMemberRefs = map[string]string{
 	"member_merges.confirmed_by":         "describes the accepting connection",
 	"evidence_packets.publication_owner": "an enum, not a member",
+	"knowledge_items.superseded_by":      "an item id, not a member",
 	"memory.superseded_by":               "a note id, not a member",
 	"watches.owner_run_id":               "a run id, not a member",
 }

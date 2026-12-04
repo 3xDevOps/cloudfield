@@ -44,6 +44,20 @@ func (s *Store) Server(ctx context.Context, id string) (Server, error) {
 	return srv, nil
 }
 
+// OwnedBy reports whether owner owns server id. It reads the owner and
+// the account in one statement: a deleted account's row id can be reused
+// by the next sign-in.
+func (s *Store) OwnedBy(ctx context.Context, id string, owner edgeproto.Principal) (bool, error) {
+	var owned bool
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers s
+		JOIN accounts a ON a.id = s.owner_account_id
+		WHERE s.id = ? AND s.owner_type = ? AND a.provider = ? AND a.subject = ?)`,
+		id, owner.Type, owner.Provider, owner.Subject).Scan(&owned); err != nil {
+		return false, fmt.Errorf("edgestore: server owner: %w", err)
+	}
+	return owned, nil
+}
+
 // Enrollment is where and when a server last enrolled, and the build it
 // reported. A zero Enrollment records nothing.
 type Enrollment struct {
@@ -122,7 +136,8 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // policy as a self-hosted server, or a claimed server that is ownerless.
 // It records the enrollment e the claim was made on, and fails, recording
 // nothing, with ErrServerBlocked, ErrNoAccount, ErrAccountBlocked, or
-// ErrHasOwner.
+// ErrHasOwner when another account owns it. A server owner already owns
+// records nothing and returns nil, so a repeated report succeeds.
 func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgeproto.AccessPolicy,
 	owner edgeproto.Principal, e Enrollment, now time.Time) error {
 	tx, end, err := s.begin(ctx)
@@ -155,6 +170,14 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 		WHERE servers.owner_account_id IS NULL`,
 		id, name, edgeproto.ServerSelfHosted, policy, owner.Type, ownerID, unix(now), origin, build, at))
 	if errors.Is(err, ErrNotFound) {
+		var same bool
+		if err = tx.QueryRowContext(ctx, `SELECT owner_type = ? AND owner_account_id = ? FROM servers WHERE id = ?`,
+			owner.Type, ownerID, id).Scan(&same); err != nil {
+			return fmt.Errorf("edgestore: record claim: %w", err)
+		}
+		if same {
+			return nil
+		}
 		return ErrHasOwner
 	}
 	if err != nil {

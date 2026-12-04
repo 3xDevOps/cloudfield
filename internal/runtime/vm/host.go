@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,31 @@ func (h *Host) Destroy(ctx context.Context, key string) error {
 		}
 	}
 	return h.e.destroy(ctx, key)
+}
+
+// StartNetwork records the primary's addresses, which no VM may reach,
+// and sets the VMs' network up again for VMs that outlived the agent.
+func (h *Host) StartNetwork(ctx context.Context, primary []netip.Addr) error {
+	return h.e.startHostNetwork(ctx, primary)
+}
+
+// EgressGateway and EgressCreationKey are the VM network as the host's
+// egress proxy reads it, as on a server.
+func (h *Host) EgressGateway(ctx context.Context, _ bool) (netip.Addr, error) {
+	if err := h.e.ensureNetwork(ctx); err != nil {
+		return netip.Addr{}, err
+	}
+	return proxyAddr, nil
+}
+
+func (h *Host) EgressCreationKey(_ context.Context, ip netip.Addr) (string, error) {
+	return h.e.egressKey(ip)
+}
+
+// BlockNewConnections rejects, or stops rejecting, every new connection a
+// VM starts; open ones go on.
+func (h *Host) BlockNewConnections(ctx context.Context, block bool) error {
+	return h.e.blockNewConnections(ctx, block)
 }
 
 // VsockPath is the host side of the VM's vsock device, which guest.Dial

@@ -85,11 +85,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
   `cloudfield-server install` warns below this.
   With `session-runtime vm`, the server keeps each member who launches
-  Enhanced Claude Code sessions a
-  [spare session](enhanced-sessions.md#spare-sessions) for 15 minutes after
-  a launch, and makes one only while twice that memory reserve plus 1 GiB
-  stays available. What a spare holds once Claude Code has started is not
-  measured. A started session VM with no agent held 139 to 140 MiB in the VM
+  Enhanced sessions
+  [spare sessions](enhanced-sessions.md#spare-sessions) for 2 hours after
+  a launch, at most 16 at once, and makes one only while twice that memory
+  reserve plus 1 GiB stays available. A waiting spare uses no CPU. What a
+  spare holds once its agent has started is not measured. A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
@@ -930,6 +930,9 @@ sudo docker inspect --format '{{.HostConfig.CgroupParent}} {{.HostConfig.Runtime
 cat /proc/"$(sudo docker inspect --format '{{.State.Pid}}' <container>)"/cgroup
 ```
 
+Session containers are named `cloudfield-run-<name>`; ones an earlier release
+started keep `aether-run-<name>`. Filter by the label, as above, to list both.
+
 `systemctl status` shows the slice inactive until its first container starts.
 `cpu.weight` prints `50`; `daemon-reload` applies the file to a slice that is
 already running. While the slice is inactive the file does not exist, and `100`
@@ -1038,6 +1041,12 @@ path the binary started from; on Windows, where `cloudfield` is a
 `--server-id` default to the linked server, with its key. Pass
 `--server-id <id> --edge-url <edge>` (through the edge) or `--server` only for a
 different server. `cloudfield daemon run` runs in the foreground.
+Without `--remote`, the daemon picks the clone's remote when it starts and
+prints it: `aether` when the clone has it, wherever it points; else a
+`cloudfield` remote whose URL is on the server's address or edge host; else
+`aether`. A `cloudfield` remote that points elsewhere, such as your own
+upstream, is never used. A `--remote aether` or `--remote cloudfield` the clone lacks falls back
+to the remote it picks, with a line saying so.
 
 A workspace's base branch is whatever members push, unless an admin gives it
 a source mirror: a read-only repository the server fetches from, with a deploy

@@ -252,7 +252,7 @@ first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 | other session paths and labels (`/run/aether-signing`, `/var/log/aether-dockerd.log`, `/tmp/aether-codex/...`, `aether-gate` ...) | `echo $SSH_AUTH_SOCK`, `ps` | rename | low | 2 | R1 | `/run/aether` | |
 | `AETHER_*` variables set in sessions (`AETHER_RUN_ID` ...) | `env`, setup scripts per `docs/environments.md` | alias and stop: `CLOUDFIELD_*` set too, `AETHER_*` forever | low | 1 | R1 | `/aether-cache` | yes |
 | `/aether-cache` and the tool cache variables | `df -h`, `go env GOCACHE` | rename; `/aether-cache` a link | low | 1 | R1 | - | |
-| containers `aether-run-*`, volume `aether-home-*` | `docker ps`, `docker volume ls` | rename (new containers) | low | 1 | R1 | - | yes |
+| containers `aether-run-*`, volume `aether-home-*` | `docker ps`, `docker volume ls` | rename new containers; the volume `aether-home-*` and `aether-image-check-*` keep their names | low | 1 | R1 | - | yes |
 | Docker labels `aether.*` | `--filter label=aether.managed=true` in `docs/install.md` | leave: saved images carry `aether.creation-key` and pass it on | none | 0 | - | - | |
 | networks `aether-agents`, `aether-egress` | `docker network ls`, one error | rename | medium | 2 | R1 | switch gate | |
 | local images `aether/member-*` | `docker images` | rename; old tags age out | medium | 1 | R1 | switch gate | |
@@ -2425,12 +2425,12 @@ Members: `AETHER_RUN_ID`, `AETHER_ENHANCED`, `AETHER_MANAGED_HOOKS`, `AETHER_BAC
 **Moves with.** `AETHER_CACHE_DIR`.
 **Release note.** The package cache is at `/cloudfield-cache`; `/aether-cache` is a link to it.
 
-### Containers `aether-run-*`, volume `aether-home-*` -> `cloudfield-run-*`, `cloudfield-home-*`
+### Containers `aether-run-*` -> `cloudfield-run-*` (volume `aether-home-*` keeps its name)
 
 **Readers.** People in `docker ps` and `docker volume ls`; their monitoring and `docker logs aether-run-...` aliases. Code finds containers by label (`docker.go:1013-1047`), not name, except the leftover image-check container (`internal/runtime/docker_image.go:123`) and the volume removal (`RemoveSubpathVolume`, `docker.go:441-448`). The volume is a bind handle (`type=none,o=bind`, `docker.go:413-436`): renaming it copies no data.
-**Steps.** 1. R1: prefix `cloudfield-run-` with the inner `aether-` dropped (`cloudfield-run-terminal-<member>`), `cloudfield-dictation-<owner>`, `cloudfield-image-check-<repo>`, `cloudfield-home-<hash>`; cleanup removes either name. Names are not in the fingerprint (`terminal.go:337`).
+**Steps.** 1. R1: prefix `cloudfield-run-` with the inner `aether-` dropped (`cloudfield-run-terminal-<member>`), `cloudfield-dictation-<owner>`; cleanup removes either name. Names are not in the fingerprint (`terminal.go:337`). The home volume handle `aether-home-*` and `aether-image-check-*` keep their old names on purpose and are not to be renamed later. A name only programs read keeps the old name, and v0.10.0 removes both by name, so a downgrade would leak them under a new name.
 **On a live server.** Running containers keep their names; `docker ps` shows both prefixes until the old ones end.
-**Downgrade and trial rollback.** The old binary finds every container by label. A `cloudfield-image-check-*` left by a crash waits for the new binary; a `cloudfield-home-*` handle can leak, holding no data.
+**Downgrade and trial rollback.** The old binary finds every container by label. Nothing leaks, because the two names v0.10.0 removes by name are unchanged.
 **Half-finished.** None.
 **By hand.** Nothing.
 **What breaks.** Scripts matching `aether-run-*` by name miss new containers; Docker has no name alias. `--filter label=aether.managed=true` still finds all.

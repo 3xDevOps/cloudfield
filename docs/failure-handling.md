@@ -15,7 +15,7 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Takes each spare up again as it does a session, then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
@@ -865,7 +865,7 @@ and the server retries the destroy. The
 brake cannot wait for a removal: on a check that finds memory below the
 floor it freezes as described below, which takes nothing from a session,
 and starts the spares' removal. A spare's VM is never frozen
-or saved. A spare is made only while twice the floor plus 1 GiB, and what
+or saved: while it waits its vCPUs are stopped, and it keeps its memory. A spare is made only while twice the floor plus 1 GiB, and what
 admitted starts have yet to take, is available, and never while the guard
 is saving VMs, the host stalls on memory, a saved
 session waits for memory or a
@@ -1531,8 +1531,8 @@ launch retried on an older image, is on the line twice.
 
 A wake that fails logs what its line would hold, and `error=`, on its
 failure line instead: at INFO for the first failure, and at DEBUG for each
-after it until a wake succeeds, as an owed wake is tried again every 30
-seconds. `attempt` counts the wakes this server process tried since the
+after it until a wake succeeds, as an owed wake is tried again
+([A wake that keeps failing](#a-wake-that-keeps-failing)). `attempt` counts the wakes this server process tried since the
 session fell asleep, failed ones included.
 
 ```
@@ -1610,30 +1610,43 @@ adapter started to answer), `models`, `modes`, `agents` and `register`; a
 restored one's include `resume-transcript`, `session-ready` and `replay`.
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
-logs neither line. It logs one of these, a claim with how long it took from
-finding the spare to the agent having the task, or a miss with what
-differed, after which the launch's own `launch steps` line follows:
+logs neither line. It logs one of these, a claim or a miss with what
+differed, after which the launch's own `launch steps` line follows. A
+claim's `took` runs from finding the spare to the agent having the task.
+Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
+checkout to the launch's base, 0 when that had not moved. `waited` is how
+long the spare was ready before the launch:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
 `reason` is one of `its session ended`, `its session is busy`, `another
-member or account`, `another workspace`, `another agent or mode`, `another
-permission tier or limits`, `the base moved`, `the member's profile
-changed`, `the member's caches are busy`, `the session's environment
-changed`, `name its branch: ...` or `claim its session: ...` with the error
-of making the branch or of the write that failed, or the error of a read
-that failed. `scheduler: spare session
-ready member=<member id> run=<run id>` marks a spare whose agent has
-started, and `scheduler: no spare session member=<member id> error=...` one
-that could not be made, which is not tried again before the member's next
-launch. Making a spare logs its own `launch steps` and `agent start` lines
+kind of launch`, `another member or account`, `another workspace`, `another
+agent or mode`, `another base branch`, `the member's profile changed`, `the
+member's caches are busy`, `the session's environment changed`, `resume its
+VM: ...`, `bring its checkout to the launch's base: ...`, `name its branch:
+...` or `claim its session: ...` with the error of that step, or the error
+of a read that failed. A miss removes the spare. `scheduler: launch left
+the spare sessions member=<member id> reason="the member's caches are
+busy"` marks a launch that looked for no spare because another start of the
+member held their cache lock: the spare stays, and a subsession is
+launched again when the lock is free. `scheduler: removed a spare session
+whose subsession did not start` marks the spare of a subsession that was
+cancelled or refused first. To count how many launches a spare served, compare
+the `launch claimed` lines with the `launch steps` lines of sessions that
+are not spares. `scheduler: spare session
+ready member=<member id> run=<run id> took=<duration> paused=true` marks a
+spare whose agent has started, with how long making it took and whether its
+vCPUs were stopped, and `scheduler: no spare session member=<member id>
+error=...` one that could not be made, which is not tried again before the
+member's next launch of that kind. `scheduler: removed a spare session for
+a newer kind of launch` marks one that went at the member's limit. Making a spare logs its own `launch steps` and `agent start` lines
 under the run ID that `spare session ready` names, so leave those IDs out
 when you measure what members waited for. A spare whose removal fails logs `scheduler: remove a spare session;
 trying again run=<run id> error=...` and is removed again on every poll
@@ -1802,6 +1815,39 @@ error under **Asleep since**. A container's wake never starts a new
 conversation: when the agent cannot restore its own, every wake fails with
 the agent's error; launch a new session on the session's branch, which is
 kept with its checkout.
+
+### A wake that keeps failing
+
+A wake that fails after the container or VM started puts the session back
+to sleep: a VM restored with its processes is saved again with them. The
+wakes Cloudfield makes on its own then wait: 30 seconds after the first
+failure, twice as long after each further one, up to 10 minutes. Those are
+the wake for unread mail or a met wait condition, which the server asks for
+every 30 seconds, the memory guard's wake of a VM it saved and the wake
+that closes a session idle for days. A wake you ask for is always tried at
+once: a message, **Wake**, `cloudfield resume`, `cloudfield ssh`, a terminal
+or a model change. The error under **Asleep since**, and `wake failed` in
+`cloudfield sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
+not wake the session on its own again before <time>; a message, or a wake
+you ask for, tries at once.` Mail and wait notices stay unread in the
+session's inbox until a wake succeeds, and are delivered then, once. A wake
+refused for memory or disk does not count: nothing was started. The count
+starts again when the server restarts.
+
+A wake of a saved VM takes up the agent that was running in it. The guest of
+a VM that was just restored loads its memory as it is touched, and on a busy
+host waits for CPU, so its answer about the agent's keeper can take long:
+the server gives it 2 minutes, apart from the 1 minute a restarted agent has
+to open its conversation. When that runs out the wake fails with `reattach
+to the agent's keeper: <error>` and the agent keeps running in the VM, which
+is saved again. Only a keeper that answers that it or its agent is gone has
+the server start the agent again (**Agent restarted**).
+
+A VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) only runs again:
+its agent never left the server, so its wake reattaches to nothing and
+cannot fail this way. If the VM does not run again, the server wakes it as
+a saved one, under the same limits, and a failure then counts once and
+saves the VM to disk.
 
 A wake takes as long as starting the container and restoring the agent's
 conversation: in the real-agent test, a message to a sleeping Claude Code

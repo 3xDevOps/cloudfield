@@ -110,7 +110,7 @@ func TestRetiringPair(t *testing.T) {
 	})
 	for _, origin := range []string{relayA, relayB} {
 		raw, ready := rawReady(t, origin, nil)
-		old, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: ready.ServerID, State: ready.State, EdgeKey: ready.EdgeKey, RelayOrigins: ready.RelayOrigins})
+		old, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: ready.ServerID, State: ready.State, EdgeKey: ready.EdgeKey, RelayOrigins: ready.RelayOrigins, ConfirmsClaims: ready.ConfirmsClaims})
 		if err != nil {
 			t.Fatal(err)
 		}

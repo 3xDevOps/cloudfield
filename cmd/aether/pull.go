@@ -76,7 +76,7 @@ func runPull(args []string) error {
 			}
 			continue
 		}
-		result, pullErr := localops.Pull(repo, cfg.User, cfg.GitHost(), pull)
+		result, pullErr := localops.Pull(cfg, repo, pull)
 		switch {
 		case pullErr != nil:
 			errs = append(errs, fmt.Errorf("%s%w", prefix, pullErr))

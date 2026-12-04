@@ -901,6 +901,19 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-runCtx.Done():
+			return
+		case <-s.sched.RecoveryReady():
+		}
+		recorded, err := resolveKnowledgeCites(runCtx, s.db, s.git.CitedBlobs)
+		if err != nil && runCtx.Err() == nil {
+			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
+		}
+	}()
 	go func() {
 		defer wg.Done()
 		if err := s.sched.Start(runCtx); err != nil {
