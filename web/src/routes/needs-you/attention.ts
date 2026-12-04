@@ -36,7 +36,6 @@ useAttention.subscribe((state, previous) => {
   useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
   // The server lists a session's questions oldest first: the first one's words stand for them.
   useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, { reason: item.reason, question: item.question!.id }])))
-  useStore.getState().setInputItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'needs-input').map((item) => [item.run_id, true as const])))
 })
 
 const rank = (item: AttentionItem) => {

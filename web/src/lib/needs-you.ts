@@ -32,8 +32,6 @@ export interface StateContext {
   endedItems?: Record<string, string> | null
   /** The sessions with a question to the viewer, by run ID, with the server's words for the oldest; absent until attention.list is read. */
   askItems?: Record<string, AskItem> | null
-  /** The sessions the server lists as waiting on the viewer's input (`needs-input` items), by run ID; absent until attention.list is read. */
-  inputItems?: Record<string, true> | null
   /** Server time minus this device's, in ms. */
   serverOffset?: number
   now: number
@@ -334,9 +332,9 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'run',
     background: true,
     // Any other needs-you is a request not loaded here yet, so it reads neutrally. With questions on, a
-    // needs-input report is a question the server lists only to whoever answers it, so its list decides.
-    holds: (run, ctx) => run.state === 'needs-you' && (!asks(run) || ctx.workspaces[run.workspace_id]?.questions !== true || ctx.inputItems?.[run.id] === true),
-    resolvers: (run) => [run.member_id],
+    // needs-input report is a question for whoever answers it: the member in control, else the owner.
+    holds: (run) => run.state === 'needs-you',
+    resolvers: (run, ctx) => [asks(run) && ctx.workspaces[run.workspace_id]?.questions === true ? controller(run, ctx) ?? run.member_id : run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)

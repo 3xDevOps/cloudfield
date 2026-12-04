@@ -351,14 +351,20 @@ describe('needs you conditions', () => {
     expect(presentRun(asking, ctx)).toEqual({ state: 'waiting', reason: 'Waiting for Alice' })
   })
 
-  it('lets the server decide whom a needs-input report needs in a workspace with questions on', () => {
-    const asking = record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' })
+  it('waits on the member in control for a needs-input question in a workspace with questions on', () => {
     const on = { workspaces: { [workspace.id]: { ...workspace, questions: true } } }
-    expect(needsYou(asking, stateContext(on))).toBeUndefined()
-    expect(needsYou(asking, stateContext({ ...on, inputItems: {} }))).toBeUndefined()
-    expect(needsYou(asking, stateContext({ ...on, inputItems: { [asking.id]: true } }))?.action(asking)).toEqual({ kind: 'reply', label: 'Reply' })
-    expect(needsYou(asking, stateContext())?.id).toBe('needs-input')
-    expect(needsYou({ ...asking, reason: 'turn interrupted' }, stateContext({ ...on, inputItems: {} }))?.id).toBe('needs-input')
+    const asking = record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' })
+    // Nobody controls it: the owner gets the row and Reply from the run alone, though the list was last
+    // read on the question's run.question event, before the session turned needs-you.
+    expect(needsYou(asking, stateContext({ ...on, askItems: {} }))?.action(asking)).toEqual({ kind: 'reply', label: 'Reply' })
+    expect(presentRun(asking, stateContext({ ...on, viewerID: bob.id, viewerRole: bob.role }))).toEqual({ state: 'waiting', reason: 'Waiting for Alice' })
+    // Bob controls it: the question is his, and the owner waits on him.
+    const held = { ...asking, controller_member_id: bob.id }
+    expect(needsYou(held, stateContext({ ...on, viewerID: bob.id, viewerRole: bob.role }))?.action(held)).toEqual({ kind: 'reply', label: 'Reply' })
+    expect(needsYou(held, stateContext(on))).toBeUndefined()
+    expect(presentRun(held, stateContext(on))).toEqual({ state: 'waiting', reason: 'Waiting for Bob' })
+    // Questions off: the owner's, as before.
+    expect(needsYou(held, stateContext())?.id).toBe('needs-input')
   })
 
   it("shows a paused run as Paused, not the agent's question", () => {
