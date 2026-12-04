@@ -384,7 +384,7 @@ func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.M
 		return protocol.KnowledgeItemResult{}, &protocol.Error{Code: protocol.CodeDenied,
 			Message: method + ": a session cannot edit a rule; write a new proposal"}
 	case p.Scope != "" || p.ScopeRef != "" || p.Directive || p.ExpiresAt != nil:
-		return protocol.KnowledgeItemResult{}, invalid(method, "an edit changes only the text; supersede the rule to change its scope or expiry")
+		return protocol.KnowledgeItemResult{}, invalid(method, "an edit changes only the text; supersede the rule to change its expiry, or write a new rule and withdraw this one to change its scope")
 	case p.ExpectedVersion <= 0:
 		return protocol.KnowledgeItemResult{}, invalid(method, "an edit names the version it replaces (expected_version)")
 	}
@@ -425,6 +425,8 @@ func (s *Service) mayActivate(ctx context.Context, method string, actor *domain.
 	}
 	does, done, cmd := "makes it active", "made active", "knowledge.activate "+item.ID+" at the version reviewed"
 	switch {
+	case method == protocol.MethodKnowledgeWrite || method == protocol.MethodKnowledgePropose:
+		does, done, cmd = "edits it", "edited", "knowledge.write "+item.ID+" with expected_version"
 	case method == protocol.MethodKnowledgeSupersede:
 		does, done, cmd = "supersedes it", "superseded", "knowledge.supersede "+item.ID
 	case method == protocol.MethodKnowledgeInvalidate && item.State == store.KnowledgeProposed:

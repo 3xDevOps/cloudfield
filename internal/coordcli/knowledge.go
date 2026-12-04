@@ -14,8 +14,8 @@ import (
 const knowledgeUsage = `usage: aether-internal knowledge <list|search|show|propose> [options]
 
 Rules tell every session in their scope what it must or must not do. A rule
-you propose waits for a person to make it active; until then only this
-session sees it.
+you propose waits for a person to make it active; until then members who
+read the workspace see it, and no other session does.
 
 Commands:
   list [--type <type>] [--state <state>]   list items, newest first

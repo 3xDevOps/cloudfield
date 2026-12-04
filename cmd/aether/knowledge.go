@@ -32,7 +32,7 @@ commands:
   activate   --version N ID                                     make the version of a proposal you reviewed active
   supersede  [--directive --expires D] ID TEXT                  replace an active rule, such as a hold with a go
   withdraw   [--reason R] ID                                    withdraw a rule or reject a proposal, keeping its versions
-  restore    ID                                                 bring back a withdrawn or expired rule`
+  restore    ID                                                 bring back a withdrawn rule; an expired directive stays expired`
 
 // The knowledge command stays out of cloudfield help until Release 1 of the
 // knowledge layer is on.
@@ -122,9 +122,18 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			return protocol.KnowledgeSearchParams{WorkspaceID: ws, Words: strings.Join(words, " "), Type: *typ, Limit: *limit}
 		}, &res, print), nil
 	case "show", "restore", "withdraw", "activate":
-		reason := fs.String("reason", "", "why it is withdrawn, shown with it")
-		version := fs.Int("version", 0, "the version you reviewed")
+		var reason string
+		var version int
+		switch name {
+		case "withdraw":
+			fs.StringVar(&reason, "reason", "", "why it is withdrawn, shown with it")
+		case "activate":
+			fs.IntVar(&version, "version", 0, "the version you reviewed")
+		}
 		id, err := memoryID(fs, args[1:])
+		if err == nil && strings.TrimSpace(id) == "" {
+			err = errors.New("the item ID is empty")
+		}
 		if err != nil {
 			return nil, usage(err)
 		}
@@ -140,28 +149,37 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			}, &item, printItem), nil
 		case "withdraw":
 			return call(protocol.MethodKnowledgeInvalidate, func(ws string) any {
-				return protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: id, Reason: *reason}
+				return protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: id, Reason: reason}
 			}, &item, printItem), nil
 		}
-		if *version <= 0 {
+		if version <= 0 {
 			return nil, usage(errors.New("--version names the version you reviewed (cloudfield knowledge show " + id + ")"))
 		}
 		return call(protocol.MethodKnowledgeActivate, func(ws string) any {
-			return protocol.KnowledgeActivateParams{WorkspaceID: ws, ID: id, Version: *version}
+			return protocol.KnowledgeActivateParams{WorkspaceID: ws, ID: id, Version: version}
 		}, &item, printItem), nil
 	case "write", "propose", "edit", "supersede":
-		scope := fs.String("scope", "", "workspace (default), repository, path, member or run")
-		ref := fs.String("ref", "", "the repository, newline-joined path globs, member or session the scope names")
-		directive := fs.Bool("directive", false, "a rule that expires; needs --expires")
-		expires := fs.Duration("expires", 0, "how long a directive holds, at most 24h")
-		version := fs.Int("version", 0, "the version this edit replaces")
+		var scope, ref string
+		var directive bool
+		var expires time.Duration
+		var version int
+		if name == "write" || name == "propose" {
+			fs.StringVar(&scope, "scope", "", "workspace (default), repository, path, member or run")
+			fs.StringVar(&ref, "ref", "", "the repository, newline-joined path globs, member or session the scope names")
+		}
+		if name == "edit" {
+			fs.IntVar(&version, "version", 0, "the version this edit replaces")
+		} else {
+			fs.BoolVar(&directive, "directive", false, "a rule that expires; needs --expires")
+			fs.DurationVar(&expires, "expires", 0, "how long a directive holds, at most 24h")
+		}
 		words, err := memoryArgs(fs, args[1:])
 		if err != nil {
 			return nil, usage(err)
 		}
 		var id string
 		if name == "edit" || name == "supersede" {
-			if len(words) == 0 {
+			if len(words) == 0 || strings.TrimSpace(words[0]) == "" {
 				return nil, usage(errors.New("expected an item ID, then the text"))
 			}
 			id, words = words[0], words[1:]
@@ -171,15 +189,15 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			return nil, usage(errors.New("the rule text is required"))
 		}
 		var until *time.Time
-		if *expires != 0 {
-			t := time.Now().Add(*expires).UTC()
+		if expires != 0 {
+			t := time.Now().Add(expires).UTC()
 			until = &t
 		}
 		switch name {
 		case "supersede":
 			var res protocol.KnowledgeSupersedeResult
 			return call(protocol.MethodKnowledgeSupersede, func(ws string) any {
-				return protocol.KnowledgeSupersedeParams{WorkspaceID: ws, ID: id, Text: text, Directive: *directive, ExpiresAt: until}
+				return protocol.KnowledgeSupersedeParams{WorkspaceID: ws, ID: id, Text: text, Directive: directive, ExpiresAt: until}
 			}, &res, func(w io.Writer) error {
 				if err := printKnowledgeLine(w, res.Item); err != nil {
 					return err
@@ -187,7 +205,7 @@ func parseKnowledge(args []string) (memoryCall, error) {
 				return printKnowledgeLine(w, res.Superseded)
 			}), nil
 		case "edit":
-			if *version <= 0 {
+			if version <= 0 {
 				return nil, usage(errors.New("--version names the version this edit replaces (cloudfield knowledge show " + id + ")"))
 			}
 		}
@@ -196,8 +214,8 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			method = protocol.MethodKnowledgePropose
 		}
 		return call(method, func(ws string) any {
-			return protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: id, ExpectedVersion: *version, Type: "rule", Text: text,
-				Scope: *scope, ScopeRef: *ref, Directive: *directive, ExpiresAt: until}
+			return protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: id, ExpectedVersion: version, Type: "rule", Text: text,
+				Scope: scope, ScopeRef: ref, Directive: directive, ExpiresAt: until}
 		}, &item, printItem), nil
 	}
 	return nil, fmt.Errorf("unknown knowledge command %q\n%s", name, knowledgeUsage)
@@ -218,7 +236,7 @@ func printKnowledgeList(w io.Writer, items []protocol.KnowledgeItem) error {
 	_, _ = fmt.Fprintln(tw, "ID\tVERSION\tTYPE\tSTATE\tSCOPE\tTITLE")
 	for _, item := range items {
 		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%s\t%s\t%s\n", item.ID, item.Version, knowledgeKind(item), knowledgeState(item),
-			strings.TrimSuffix(item.Scope+" "+strings.ReplaceAll(item.ScopeRef, "\n", ","), " "), printable(cmp.Or(item.Title, firstLine(item.Body))))
+			printable(strings.TrimSuffix(item.Scope+" "+strings.ReplaceAll(item.ScopeRef, "\n", ","), " ")), printable(cmp.Or(item.Title, firstLine(item.Body))))
 	}
 	return tw.Flush()
 }

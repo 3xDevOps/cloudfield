@@ -2,6 +2,7 @@ package mcpbridge
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -36,7 +37,7 @@ type knowledgeProposeInput struct {
 	Text      string `json:"text" jsonschema:"the rule, at most 2048 bytes; its first line is its title"`
 	Scope     string `json:"scope,omitempty" jsonschema:"run: this session only; member: your owner's sessions; workspace when omitted; repository or path with ref"`
 	Ref       string `json:"ref,omitempty" jsonschema:"the repository, or newline-joined path globs, a repository or path scope names"`
-	ExpiresIn int    `json:"expires_in_minutes,omitempty" jsonschema:"set to make it a directive that expires after this many minutes, at most 1440"`
+	ExpiresIn *int   `json:"expires_in_minutes,omitempty" jsonschema:"set to make it a directive that expires after this many minutes, 1 to 1440"`
 }
 
 func registerKnowledgeTools(srv *mcp.Server, socket string) error {
@@ -53,7 +54,7 @@ func registerKnowledgeTools(srv *mcp.Server, socket string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        toolKnowledgeSearch,
-		Description: "Search the workspace's rules and team knowledge, or show one item with its versions. Rules you proposed and no person has made active are listed only to you.",
+		Description: "Search the workspace's active rules and team knowledge, or show one item with its versions. A rule you proposed is not listed until a person makes it active; pass its id to show it.",
 		InputSchema: search,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in knowledgeSearchInput) (*mcp.CallToolResult, knowledgeSearchOutput, error) {
 		out := knowledgeSearchOutput{Items: []protocol.KnowledgeItem{}}
@@ -83,13 +84,16 @@ func registerKnowledgeTools(srv *mcp.Server, socket string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolKnowledgePropose,
-		Description: "Propose a rule every session in its scope would follow, or a directive that expires. It stays a proposal, seen only by this session, " +
-			"until a person makes it active; the server refuses text holding a secret.",
+		Description: "Propose a rule every session in its scope would follow, or a directive that expires. It stays a proposal until a person makes it active: " +
+			"members who read the workspace see it, and no other session does; the server refuses text holding a secret.",
 		InputSchema: propose,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in knowledgeProposeInput) (*mcp.CallToolResult, protocol.KnowledgeItemResult, error) {
 		p := protocol.KnowledgeWriteParams{Type: "rule", Text: in.Text, Scope: in.Scope, ScopeRef: in.Ref}
-		if in.ExpiresIn > 0 {
-			t := time.Now().Add(time.Duration(in.ExpiresIn) * time.Minute).UTC()
+		if in.ExpiresIn != nil {
+			if *in.ExpiresIn < 1 || *in.ExpiresIn > 1440 {
+				return failed(fmt.Errorf("expires_in_minutes is %d; a directive expires after 1 to 1440 minutes, or omit it for a rule that does not expire", *in.ExpiresIn)), protocol.KnowledgeItemResult{}, nil
+			}
+			t := time.Now().Add(time.Duration(*in.ExpiresIn) * time.Minute).UTC()
 			p.Directive, p.ExpiresAt = true, &t
 		}
 		var out protocol.KnowledgeItemResult

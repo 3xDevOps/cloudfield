@@ -117,7 +117,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 	if args[0] == "-h" || args[0] == "--help" {
 		return writeHelp(cfg.Out, "", cfg.Name, "")
 	}
-	if len(args) >= 2 && (args[len(args)-1] == "-h" || args[len(args)-1] == "--help") {
+	textAfterDashes := args[0] == "knowledge" && slices.Contains(args[:len(args)-1], "--")
+	if len(args) >= 2 && (args[len(args)-1] == "-h" || args[len(args)-1] == "--help") && !textAfterDashes {
 		command := strings.Join(args[:len(args)-1], " ")
 		return writeHelp(cfg.Out, command, cfg.Name, optInUsage(ctx, cfg.Socket, command))
 	}

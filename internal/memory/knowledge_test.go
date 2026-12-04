@@ -56,6 +56,11 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 	_, err = f.svc.KnowledgeInvalidate(ctx, f.dana.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: own.Item.ID})
 	wantDenied(t, "a collaborator's withdrawal of the admin's rule", err,
 		"knowledge.invalidate: permission denied: a collaborator may propose a workspace rule; a workspace admin withdraws it (knowledge.invalidate "+own.Item.ID+", docs/knowledge.md)")
+	_, err = f.svc.KnowledgeWrite(ctx, f.dana.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Force-push when you like"})
+	wantDenied(t, "a collaborator's edit of the admin's rule", err,
+		"knowledge.write: permission denied: a collaborator may propose a workspace rule; a workspace admin edits it (knowledge.write "+own.Item.ID+" with expected_version, docs/knowledge.md)")
+	_, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Scope: "repository", ScopeRef: "org/api", Text: "Never force-push main"})
+	wantError(t, err, protocol.CodeInvalidParams, "knowledge.write: an edit changes only the text; supersede the rule to change its expiry, or write a new rule and withdraw this one to change its scope")
 	edited, err := f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Never force-push main or release"})
 	if err != nil || edited.Item.Version != 2 || edited.Item.ApprovedBy != string(admin.ID) {
 		t.Fatalf("admin's edit = %+v, %v; want v2 approved by the admin", edited.Item, err)
