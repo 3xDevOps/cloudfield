@@ -366,8 +366,9 @@ Each workspace's repository on the server is
 it at most 2 GiB of compressed pack. The bound is git's
 `receive.maxInputSize`: it limits the bytes one push sends, not how much the
 repository grows, which can be more, as when git completes a thin pack with
-objects the repository already holds. A session's publish of its branch is
-not bound.
+objects the repository already holds. A session's publish of its branch
+does not use this setting; a VM session's publish still copies at most
+4 GiB of new commits at a time.
 
 Over the bound, a push prints git's refusal, then the pack's size, the bound
 and the command that raises it. git's own lines name no size for a push of
