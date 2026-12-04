@@ -7531,7 +7531,8 @@ it in (`login_blocks_launch`) or "Claude Code's sign-in was refused" when an
 agent refused, then the problem verbatim, **Sign in again** and a dismiss
 button at the right. **Sign in again** opens the sign-in dialog in place on
 that agent's default login; with several agents signed out there is one per
-agent, "Sign in again to <agent>", and where the gateway serves no terminal
+agent, at the end of its line (under it on narrow screens), named "Sign in
+again to <agent>" for a screen reader, and where the gateway serves no terminal
 socket there is none. On narrow screens each agent's label and problem stack;
 the actions stay beside them. Dismissal hides the alert for the current app
 launch; it appears again next launch. Otherwise it leaves out what already

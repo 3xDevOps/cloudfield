@@ -33,16 +33,16 @@ describe('SignedOutAlert', () => {
     expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('lists each signed-out agent in one alert, with a Sign in again for each', async () => {
+  it('lists each signed-out agent in one alert, with a Sign in again on each line', async () => {
     vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true }), agentInfo({ name: 'codex', display_name: 'Codex', login_problem: refusal })])
     render(<SignedOutAlert />)
     const alert = await screen.findByRole('alert')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      `Claude Code is signed out${fileProblem}`,
-      `Codex's sign-in was refused${refusal}`,
+      `Claude Code is signed out${fileProblem}Sign in again`,
+      `Codex's sign-in was refused${refusal}Sign in again`,
     ])
-    expect(within(alert).getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))).toEqual(['Sign in again to Claude Code', 'Sign in again to Codex', 'Dismiss notification'])
+    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Sign in again to Claude Code', 'Sign in again to Codex', 'Dismiss notification'])
     fireEvent.click(within(alert).getByRole('button', { name: 'Sign in again to Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again' })
   })

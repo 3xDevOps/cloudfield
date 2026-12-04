@@ -3,6 +3,7 @@ import { label, signedOutTitle } from '@/components/agents/agent-copy'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { toneClasses } from '@/components/ui/status-dot'
+import type { AgentInfo } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { useStore } from '@/store'
@@ -53,6 +54,10 @@ export function SignedOutAlert() {
   const signedOut = agents?.filter((agent) => agent.installed && agent.login_problem && agent.name !== inChat) ?? []
   if (!signedOut.length || onAgents || dismissed) return null
   const { text, soft } = toneClasses('needs-you')
+  const several = signedOut.length > 1
+  const signIn = (agent: AgentInfo, className?: string) => canSignIn && (
+    <Button size="sm" variant="secondary" className={className} aria-label={`Sign in again to ${label(agent)}`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>
+  )
   return (
     <div role="alert" data-tone="needs-you" className={cn('flex min-w-0 items-start gap-2 border-b border-seam px-3 py-1.5 text-ui text-text md:items-center', soft)}>
       <ul className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -60,15 +65,12 @@ export function SignedOutAlert() {
           <li key={agent.name} className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
             <span className={cn('shrink-0 font-medium', text)}>{signedOutTitle(agent)}</span>
             <span className="min-w-0 font-code text-ui-sm break-words">{agent.login_problem}</span>
+            {several && signIn(agent, 'mt-1 self-start md:mt-0 md:ml-auto md:self-center')}
           </li>
         ))}
       </ul>
       <div className="flex shrink-0 items-center gap-1 self-start md:self-center">
-        {canSignIn && signedOut.map((agent) => (
-          <Button key={agent.name} size="sm" variant="secondary" aria-label={`Sign in again to ${label(agent)}`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>
-            {signedOut.length > 1 ? `Sign in again to ${label(agent)}` : 'Sign in again'}
-          </Button>
-        ))}
+        {!several && signIn(signedOut[0]!)}
         <Button size="icon-sm" variant="ghost" label="Dismiss notification" onClick={() => setDismissed(true)}><X aria-hidden="true" /></Button>
       </div>
     </div>
