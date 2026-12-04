@@ -71,4 +71,6 @@ type Services struct {
 	Preferences PreferenceService
 	// Dictation transcribes recorded clips.
 	Dictation DictationService
+	// Questions keeps the questions sessions ask their owners.
+	Questions QuestionService
 }

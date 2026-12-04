@@ -879,36 +879,13 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	if mkErr := os.MkdirAll(filepath.Join(objects, "info"), 0o700); mkErr != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch objects for session %s: %w", run, mkErr)
 	}
-	checkoutRoot, rootErr := e.openCheckoutRoot(checkout)
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout for diff: %w", rootErr)
+	checkoutObjects, err := e.seedCheckoutIndex(ctx, run, checkout, index)
+	if err != nil {
+		return Patch{}, err
 	}
-	defer func() { _ = checkoutRoot.Close() }()
-	gitRoot, rootErr := rootfs.OpenRoot(checkoutRoot, ".git")
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout git directory: %w", rootErr)
-	}
-	defer func() { _ = gitRoot.Close() }()
-	objectsRoot, rootErr := rootfs.OpenRoot(gitRoot, "objects")
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout git objects: %w", rootErr)
-	}
-	defer func() { _ = objectsRoot.Close() }()
 	alternates := filepath.Join(objects, "info", "alternates")
-	if writeErr := os.WriteFile(alternates, []byte(objectsRoot.Name()+"\n"), 0o600); writeErr != nil {
+	if writeErr := os.WriteFile(alternates, []byte(checkoutObjects+"\n"), 0o600); writeErr != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, writeErr)
-	}
-	if dataFile, readErr := rootfs.Open(gitRoot, "index"); readErr == nil {
-		data, fileErr := io.ReadAll(dataFile)
-		_ = dataFile.Close()
-		if fileErr != nil {
-			return Patch{}, fmt.Errorf("gitengine: read checkout index for session %s: %w", run, fileErr)
-		}
-		if seedErr := os.WriteFile(index, data, 0o600); seedErr != nil {
-			return Patch{}, fmt.Errorf("gitengine: seed scratch index for session %s: %w", run, seedErr)
-		}
-	} else if !errors.Is(readErr, fs.ErrNotExist) {
-		return Patch{}, fmt.Errorf("%w: read checkout index for session %s: %v", ErrInvalidPath, run, readErr)
 	}
 	held, err := e.heldRepo(run)
 	if err != nil {

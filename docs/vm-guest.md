@@ -36,17 +36,27 @@ In order, as PID 1:
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
-6. Makes the swap file `/run/aether-guest/data/swap` on the data disk, at
-   the size `aether.memory` gives, writes its swap header and turns it on
-   with discard, so freed swap goes back to the host. Any failure, such as
-   a kernel built without swap or a full data disk, is logged on the
-   console, not reported as `boot_error`, and the VM runs without swap.
-7. Creates the session cgroup `/sys/fs/cgroup/session` (below).
-8. Listens on every forwarded socket.
-9. Turns on DAMON_RECLAIM ([Memory the guest returns](#memory-the-guest-returns)).
-10. Serves the API on vsock port 1024. It accepts connections from the host
-    only (vsock CID 2): a process in the VM that reached it through vsock
-    loopback could start processes as root.
+6. Creates the session cgroup `/sys/fs/cgroup/session` (below).
+7. Listens on every forwarded socket.
+8. Serves the API on vsock port 1024. It accepts connections from the host
+   only (vsock CID 2): a process in the VM that reached it through vsock
+   loopback could start processes as root.
+9. While it already serves: makes the swap file
+   `/run/aether-guest/data/swap` on the data disk, at the size
+   `aether.memory` gives, writes its swap header and turns it on with
+   discard, so freed swap goes back to the host. Any failure, such as a
+   kernel built without swap or a full data disk, is logged on the console,
+   not reported, and the VM runs without swap.
+10. Then turns on DAMON_RECLAIM
+    ([Memory the guest returns](#memory-the-guest-returns)).
+
+Steps 9 and 10 run beside what the server does in the guest before the
+session starts (the session user's account, the checkout's git setup), none
+of which needs swap. `Boot` waits for them, so no process of the session
+starts without its swap
+([Sessions and processes](#sessions-and-processes)). The helper times each
+step and `Boot` returns the list, which the server logs
+([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
 
 While it waits for a booting or restored VM, the server retries a failed
 connection to that port every 10 ms. At other times its client reconnects with
@@ -54,7 +64,8 @@ a backoff that grows from 50 ms to 1 s.
 
 A step that fails is logged on the serial console and reported by the API's
 `Info` as `boot_error`; the helper still serves, so the server can show the
-error. When it cannot serve at all, it powers the VM off.
+error. A failure of step 10 fails `Boot` with `FailedPrecondition` instead.
+When the helper cannot serve at all, it powers the VM off.
 
 Descriptors 1 and 2 of PID 1 stay the console for the life of the VM. A
 Go write to descriptor 1 or 2 that finds a broken pipe raises `SIGPIPE` to
@@ -246,7 +257,7 @@ back in 25 seconds (`TestKVMColdMemoryReturnsToTheHost`). Clean file pages
 are dropped. A dirty one leaves on a later pass, once the kernel's flusher
 has written it.
 With swap, cold anonymous, tmpfs and shared memory pages, such as
-`/dev/shm`, are tried too and go to the swap file (step 6 of
+`/dev/shm`, are tried too and go to the swap file (step 9 of
 [Boot](#boot)). DAMON rarely reaches idle program memory in a guest that is
 mostly free, though: a program's 64 MiB, left idle in an otherwise idle
 2 GiB VM, stayed in memory for 5 minutes in 5 of 5 VMs, with under 300 KiB
@@ -752,8 +763,9 @@ kills out of the session's.
 
 ## Sessions and processes
 
-`Boot` starts the session the way Docker starts a container, each step only
-after the one before succeeded:
+`Boot` first waits for the swap file and DAMON_RECLAIM ([Boot](#boot),
+steps 9 and 10). It then starts the session the way Docker starts a
+container, each step only after the one before succeeded:
 
 1. Checks every `home` mount except an `overlay`: its target must be a mount
    point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
@@ -787,8 +799,9 @@ after the one before succeeded:
    end of its log when dockerd has exited, and the main process never starts.
 4. The main process, under the ID `main`.
 
-A later `Boot` call, also from a restarted server, returns the first call's
-result. The server sends the setup script until a boot that ran it started
+`Boot` returns the helper's own steps as PID 1 with how long each took
+(`boot_steps`). A later `Boot` call, also from a restarted server, returns
+the first call's result. The server sends the setup script until a boot that ran it started
 the main process; later cold starts boot the root disk it set up, as a
 container keeps its writable layer. A root disk the script never finished
 on starts over from the image.

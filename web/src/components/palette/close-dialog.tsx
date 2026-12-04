@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { closeChangedText, closeState, closeWarned } from '@/lib/close-check'
+import { closeAcknowledges, closeChangedText, closeState, closeWarned } from '@/lib/close-check'
 import { closeCommand, useCommandRunner } from '@/lib/commands'
 import { errorSentence } from '@/lib/format'
 import { runLabel } from '@/lib/status'
@@ -42,6 +42,7 @@ export function CloseDialog() {
 
   const finish = async (outcome: Outcome) => {
     if (!runID) return
+    const acknowledged = closeAcknowledges(check)
     // Over another verb's pending prediction it waits for the server instead.
     if (!useStore.getState().predicting[runID]) {
       close()
@@ -49,13 +50,13 @@ export function CloseDialog() {
         toast.info(closeChangedText)
         return
       }
-      void perform(closeCommand(runID, outcome))
+      void perform(closeCommand(runID, outcome, acknowledged))
       return
     }
     setClosing(outcome)
     setError(null)
     try {
-      await api.runClose(runID, outcome)
+      await api.runClose(runID, outcome, acknowledged)
       close()
       toast.success(`Closed as ${outcome}`)
     } catch (err) {
@@ -94,7 +95,7 @@ export function CloseDialog() {
         </DialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto px-3 py-3 empty:hidden sm:px-4">
           {!check && <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
-          {check && run && <CloseWarnings check={check} run={run} onLeave={close} />}
+          {check && run && <CloseWarnings check={check} run={run} onLeave={close} acknowledges />}
           {error && (
             <p role="alert" className="break-words text-ui-sm text-state-failed">
               {error}

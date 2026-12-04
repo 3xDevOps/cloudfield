@@ -132,6 +132,9 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if _, err = tx.ExecContext(ctx, detachTransferred, h.RunID, h.ToMemberID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
+	if _, err = tx.ExecContext(ctx, `UPDATE questions SET owner_member_id = (SELECT member_id FROM visible_runs WHERE id = ?1) WHERE run_id = ?1`, h.RunID); err != nil {
+		return fmt.Errorf("store: transfer session questions: %w", err)
+	}
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("store: transfer session rows: %w", err)

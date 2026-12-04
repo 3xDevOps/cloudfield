@@ -160,6 +160,8 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
+  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -490,8 +492,6 @@ export interface AgentLoginListResult {
   share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
-  /** Why no added login of this agent can be signed in again on this server, verbatim; absent when one can. */
-  replace_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -1662,6 +1662,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'

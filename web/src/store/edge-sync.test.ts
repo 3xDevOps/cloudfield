@@ -40,6 +40,7 @@ describe('a local link through an edge', () => {
     ['edge-refused', 'edge-refused'],
     ['too-many-waiting', 'server-refused'],
     ['key-of-another-account', 'server-refused'],
+    ['admit-failed', 'admit-failed'],
   ]
 
   it.each(cases)('names the hop of a %s refusal', async (refused, kind) => {

@@ -139,6 +139,9 @@ func (r *Runtime) CheckImage(ctx context.Context, ref, user string) (err error) 
 }
 
 func (r *Runtime) Commit(ctx context.Context, id runtime.ID, tag string, labels map[string]string) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("commit")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.commit(ctx, key, tag, labels)
 	}

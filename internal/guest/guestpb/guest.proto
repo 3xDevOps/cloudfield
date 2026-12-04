@@ -104,6 +104,14 @@ message BootReply {
   bytes setup_output = 2;
   // setup_output_cut reports that setup_output lost its beginning.
   bool setup_output_cut = 3;
+  // boot_steps are what the helper did as PID 1, in the order each ended,
+  // with how long each took. A helper from before the field sends none.
+  repeated BootStep boot_steps = 4;
+}
+
+message BootStep {
+  string name = 1;
+  uint64 micros = 2;
 }
 
 message SpawnRequest {

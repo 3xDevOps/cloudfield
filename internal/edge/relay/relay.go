@@ -79,7 +79,18 @@ type Directory interface {
 	// and DeletionApplied forgets one once serverID applied it.
 	PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error)
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
+	// ReplaceRetriedDirectory is ReplaceDirectory for a directory
+	// serverID pushed at pushed whose store failed before. It stores
+	// nothing and returns ErrDeletionOwed when an account deletion owed
+	// to serverID was recorded at or after pushed; the check and the
+	// store are one transaction.
+	ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error
 }
+
+// ErrDeletionOwed reports a retried directory that an account deletion
+// owed to its server overtook: storing it would bring back the deleted
+// account's memberships.
+var ErrDeletionOwed = errors.New("relay: an account deletion owed to the server came after this push")
 
 // ConnectorRecorder records that the claimed server serverID got a
 // connector request through the relay origin origin.
@@ -190,6 +201,9 @@ type Relay struct {
 	directoryInterval time.Duration
 	throttleRate      int64
 	maxUnclaimed      int
+	// directoryAfter is time.After; tests drive the directory store's
+	// waits through it.
+	directoryAfter func(time.Duration) <-chan time.Time
 
 	mu      sync.Mutex
 	closing bool
@@ -350,6 +364,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		pingInterval:      edgeproto.PingInterval,
 		idleTimeout:       edgeproto.ControlIdleTimeout,
 		directoryInterval: directoryInterval,
+		directoryAfter:    time.After,
 		throttleRate:      throttledRate,
 		maxUnclaimed:      maxUnclaimed,
 		servers:           map[string]*registration{},

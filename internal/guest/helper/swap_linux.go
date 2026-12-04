@@ -4,7 +4,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -18,6 +20,25 @@ const (
 	// data disk, whose host file is sparse.
 	swapFlagDiscard = 0x10000
 )
+
+// swapAndReclaim turns on swap, then DAMON_RECLAIM, which pages out to it,
+// and returns DAMON's failure: a session runs without swap, as a container
+// on a host without it, rather than not at all.
+func swapAndReclaim(size uint64, boot *bootSteps) error {
+	at := time.Now()
+	swapErr := enableSwap(size)
+	if swapErr != nil {
+		slog.Warn("guest: turn on swap", "error", swapErr)
+	}
+	at = boot.end("swap", at)
+	err := startDAMONReclaim(size > 0 && swapErr == nil)
+	boot.end("damon", at)
+	if err != nil {
+		slog.Error("guest: start DAMON_RECLAIM", "error", err)
+		return fmt.Errorf("start DAMON_RECLAIM: %w", err)
+	}
+	return nil
+}
 
 // enableSwap makes a swap file of size bytes on the data disk and turns it
 // on, as mkswap and swapon would: the image need have neither. A kernel

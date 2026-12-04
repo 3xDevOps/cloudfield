@@ -134,7 +134,7 @@ func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<
 			return err
 		}
 		if err = send(edgeproto.Hello{Version: min(edgeproto.Version, ch.Version), HostKey: s.signer.PublicKey().Marshal(), Signature: sig,
-			AgentVersion: "v0.0.0-storm", Name: s.name, AccessPolicy: edgeproto.PolicyAccount, NoticeNonce: make([]byte, edgeproto.NonceSize)}); err != nil {
+			AgentVersion: stormBuild, Name: s.name, AccessPolicy: edgeproto.PolicyAccount, NoticeNonce: make([]byte, edgeproto.NonceSize)}); err != nil {
 			return err
 		}
 		if m, err = read(); err != nil {
@@ -209,11 +209,26 @@ func (d storedDirectories) ReplaceDirectory(ctx context.Context, serverID string
 // directory push stored while the lock is still held, no control channel
 // closes, and the edge commits nothing. A reconnect that needed a write
 // would wait for the lock and fail at the 5 s busy timeout, so none would
-// be back.
+// be back. With recording, the edge records origins and every server's
+// stored origin and build are the ones it reconnects with, and its
+// enrollment time is from just before the restart.
 func TestStormUnchangedReconnects(t *testing.T) {
+	t.Run("unchanged", func(t *testing.T) { stormUnchanged(t, false) })
+	t.Run("unchanged, recording", func(t *testing.T) { stormUnchanged(t, true) })
+}
+
+// stormBuild is the build every storm server reports.
+const stormBuild = "v0.0.0-storm"
+
+func stormUnchanged(t *testing.T, recording bool) {
 	h := newHarness(t)
 	path := filepath.Join(h.edgeDir, "edge.db")
 	servers := seedStorm(t, path, 400)
+	enrolledAt := h.now().UnixNano()
+	if recording {
+		h.recordOrigins = true
+		seedEnrollment(t, path, h.relayURL, enrolledAt)
+	}
 	stored := make(chan string, 2*len(servers))
 	h.directory = func(d relay.Directory) relay.Directory { return storedDirectories{d, stored} }
 	h.stopEdge()
@@ -318,7 +333,34 @@ func TestStormUnchangedReconnects(t *testing.T) {
 	if n := closed.Load(); n != 0 {
 		t.Errorf("%d control channels closed before the edge drained them", n)
 	}
-	if after := dataVersion(); after != before {
-		t.Errorf("the reconnects committed to the edge's database (data_version %d, then %d)", before, after)
+	if !recording {
+		if after := dataVersion(); after != before {
+			t.Errorf("the reconnects committed to the edge's database (data_version %d, then %d)", before, after)
+		}
+		return
+	}
+	// A recording edge commits the end of its recording run as it stops,
+	// so the server rows tell whether the reconnects wrote.
+	var kept int
+	if err := watchConn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM servers
+		WHERE relay_origin = ? AND agent_version = ? AND enrolled_at = ?`, h.relayURL, stormBuild, enrolledAt).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != len(servers) {
+		t.Errorf("%d of %d servers kept their stored enrollment after reconnecting", kept, len(servers))
+	}
+}
+
+// seedEnrollment records, for every server in the edge's database at
+// path, an enrollment at relayOrigin with stormBuild at the time at.
+func seedEnrollment(t *testing.T, path, relayOrigin string, at int64) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // test seed
+	if _, err := db.Exec(`UPDATE servers SET relay_origin = ?, agent_version = ?, enrolled_at = ?`, relayOrigin, stormBuild, at); err != nil {
+		t.Fatal(err)
 	}
 }

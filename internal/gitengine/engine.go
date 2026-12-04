@@ -127,6 +127,10 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// indexCopyLocks, under mu, are held for reading by every git that reads
+	// one of a run's checkout index copies; older copies go only under a
+	// write lock that TryLock got.
+	indexCopyLocks map[domain.RunID]*sync.RWMutex
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.

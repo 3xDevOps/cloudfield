@@ -45,7 +45,7 @@ func preflightSession(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (*E
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(t.Context(), store, checkout, run)
 	if err != nil {
 		t.Fatal(err)
 	}
