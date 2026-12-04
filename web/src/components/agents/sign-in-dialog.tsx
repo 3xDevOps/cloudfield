@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { AddedSwitches, loginAgent, names, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
+import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { LeaveNote, LoginFacts, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { SignInTerminal } from '@/components/assistant/sign-in'
@@ -12,10 +12,11 @@ import { Label } from '@/components/ui/label'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { loginNameProblem, loginNameRule } from '@/lib/login-name'
+import { loginNameProblem, maxLoginNameLength } from '@/lib/login-name'
 import { cn } from '@/lib/utils'
 import type { Member } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
+import { useShareChoiceServer } from '@/store/hooks'
 import { closeSignIn, type SignInTarget, useSignInDialog } from '@/store/sign-in-dialog'
 
 /** Whose sessions a login on for shares serves; null until account.list answers. */
@@ -35,23 +36,25 @@ type Phase =
   | { step: 'sign-in'; id: string; name: string }
   | { step: 'done'; id: string; name: string; outcome: SignInOutcome }
 
-function NameStep({ taken, shareNew, sharedWith, busy, error, onStart }: {
+function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }: {
   taken: string[]
   shareNew: boolean
+  /** The server takes the choice; without it, it adds a subscription login shared and the switch only says so. */
+  choice: boolean
   sharedWith: Member[] | null
   busy: boolean
   error: string | null
-  onStart: (name: string, shared: boolean) => void
+  onStart: (name: string, shared: boolean | undefined) => void
 }) {
   const [name, setName] = useState('')
   const [share, setShare] = useState<boolean | null>(null)
   const field = useId()
   const problem = loginNameProblem(name, taken)
-  const shared = share ?? shareNew
+  const shared = choice ? share ?? shareNew : true
   return (
     <form className="flex min-h-0 flex-col gap-3 max-md:flex-1" onSubmit={(event) => {
       event.preventDefault()
-      if (name && !problem) onStart(name, shared)
+      if (name && !problem) onStart(name, choice ? shared : undefined)
     }}>
       <StepBody>
       <div className="flex flex-col gap-1">
@@ -64,16 +67,18 @@ function NameStep({ taken, shareNew, sharedWith, busy, error, onStart }: {
           spellCheck={false}
           aria-invalid={problem ? true : undefined}
           aria-describedby={`${field}-rule`}
-          className="max-w-sm"
+          className="max-w-sm aria-[invalid=true]:focus-visible:outline-state-failed"
           onChange={(event) => setName(event.target.value)}
         />
-        <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? loginNameRule}</p>
+        <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <code className="font-code">-</code>, starting with a letter or digit</>}</p>
       </div>
       <SwitchRow
         label="Use for shares"
         checked={shared}
-        disabled={sharedWith?.length === 0 ? 'Your account is not shared with anyone, so this has no effect until you share it.' : undefined}
-        detail={`Sessions of ${sharedWith?.length ? names(sharedWith) : 'teammates you share your account with'} can run on this login too. A Console account is added unshared, as it is billed per use.`}
+        disabled={!choice
+          ? 'This server adds a subscription login on for shares; turn it off on the last step.'
+          : sharedWith?.length === 0 ? 'Your account is not shared with anyone, so this has no effect until you share it.' : undefined}
+        detail={`${shareReach(sharedWith)}. A Console account is added unshared, as it is billed per use.`}
         onChange={setShare}
       />
       <p className="text-ui-sm text-text">
@@ -101,6 +106,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sharedWith = useSharedWith(client, true)
+  const shareChoice = useShareChoiceServer()
   const running = phase.step === 'sign-in' ? phase : null
   const name = running?.name || (signIn?.login_id === running?.id ? signIn?.name : '') || ''
   const { busy: cancelling, error: cancelError, cancel } = useCancelSignIn(client, loginAgent, closeSignIn)
@@ -142,7 +148,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         <DialogHeader>
           <DialogTitle>{added ? (replacing ? 'Signed in again:' : 'Added') : 'Not added:'} <span className="font-code">{phase.name}</span></DialogTitle>
         </DialogHeader>
-        <StepIndicator steps={added ? steps : [...steps.slice(0, -1), 'Not added']} current={offset + 1} failed={!added} />
+        <StepIndicator steps={added ? steps : [...steps.slice(0, -1), 'Not added']} current={added ? steps.length : offset + 1} failed={!added} />
         {added ? (
           <>
             <StepBody>
@@ -224,10 +230,11 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         <NameStep
           taken={(logins ?? []).map((login) => login.name)}
           shareNew={shareNew}
+          choice={shareChoice}
           sharedWith={sharedWith}
           busy={busy}
           error={error}
-          onStart={(chosen, shared) => start(chosen, { shared })}
+          onStart={(chosen, shared) => start(chosen, shared === undefined ? {} : { shared })}
         />
       ) : (
         <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>

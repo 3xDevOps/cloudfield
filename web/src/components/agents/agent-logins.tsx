@@ -86,9 +86,13 @@ export function perUsePayer(login: AgentLogin): string {
 }
 
 /** Whose sessions Use for shares lets run on a login, and for one billed per use who is charged. */
+/** Who a login on for shares serves, naming them once account.list has: without the closing period. */
+export function shareReach(sharedWith: Member[] | null): string {
+  return `Sessions of the teammates you share your account with${sharedWith?.length ? ` (${names(sharedWith)})` : ''} can run on this login too`
+}
+
 export function shareWords(login: AgentLogin, sharedWith: Member[] | null): string {
-  const who = sharedWith?.length ? names(sharedWith) : 'teammates you share your account with'
-  return `Sessions of ${who} can run here too${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
+  return `${shareReach(sharedWith)}${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
 }
 
 /**
@@ -255,7 +259,7 @@ export function SwitchRow({ label, detail, disabled, checked, pending = false, o
           disabled={disabled !== undefined}
           aria-disabled={pending || undefined}
           aria-describedby={said ? `${id}-detail` : undefined}
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 disabled:border-icon-faint disabled:bg-icon-faint/40 disabled:data-[state=checked]:border-icon-faint disabled:data-[state=checked]:bg-icon-faint/40 disabled:*:bg-icon-faint disabled:*:data-[state=checked]:bg-icon-faint"
           onCheckedChange={(on) => { if (!pending) onChange(on) }}
         />
       </span>

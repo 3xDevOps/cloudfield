@@ -1,8 +1,6 @@
 /** The longest login name the server keeps (domain.MaxLoginNameLen). */
 export const maxLoginNameLength = 32
 
-export const loginNameRule = `1 to ${maxLoginNameLength} lowercase letters, digits and -, starting with a letter or digit`
-
 /**
  * Why the server would refuse `name` for a new login, in its own words (domain.ValidateLoginName and the name check of
  * agent.login.add), or null. An empty name is not yet a refusal; `taken` are the names of the member's logins.

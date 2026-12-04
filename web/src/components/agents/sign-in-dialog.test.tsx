@@ -5,7 +5,7 @@ import { ApiError } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
-import { agentInfo, bob, fakeApi } from '@/test/fixtures'
+import { agentInfo, bob, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import type * as xtermHostModule from '@/components/xterm-host'
 
@@ -40,8 +40,8 @@ const inputs = (socket: StubSocket) => socket.frames().filter((frame) => (frame 
 beforeEach(() => {
   StubSocket.install()
   closeSignIn()
-  useStore.setState({ hydrated: true, agentList: null })
-  onTestFinished(() => { useStore.setState({ hydrated: false, agentList: null }) })
+  useStore.setState({ hydrated: true, agentList: null, info: { ...serverInfo, features: ['logins', 'logins-share-choice'] } })
+  onTestFinished(() => { useStore.setState({ hydrated: false, agentList: null, info: null }) })
 })
 
 function show(over: Parameters<typeof fakeApi>[0] = {}) {
@@ -56,7 +56,8 @@ describe('sign-in dialog: add', () => {
     const client = show()
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
-    expect(within(dialog).getByText('1 to 32 lowercase letters, digits and -, starting with a letter or digit')).toBeDefined()
+    const rule = within(dialog).getByText((_, element) => element?.tagName === 'P' && element.textContent === '1 to 32 lowercase letters, digits and -, starting with a letter or digit')
+    expect(rule.querySelector('code')!.textContent).toBe('-')
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('1Name2Sign in3Done')
     const name = within(dialog).getByRole('textbox', { name: 'Name' })
     await user.type(name, 'Work')
@@ -84,7 +85,7 @@ describe('sign-in dialog: add', () => {
     const dialog = await screen.findByRole('dialog')
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
     await waitFor(() => expect(share.getAttribute('aria-checked')).toBe('false'))
-    expect(await within(dialog).findByText(`Sessions of ${bob.display_name} can run on this login too. A Console account is added unshared, as it is billed per use.`)).toBeDefined()
+    expect(await within(dialog).findByText(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too. A Console account is added unshared, as it is billed per use.`)).toBeDefined()
     await user.click(share)
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
@@ -107,6 +108,27 @@ describe('sign-in dialog: add', () => {
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', { shared: true })
   })
 
+  it('on a server that does not take the choice, shows Use for shares on as the server adds it, says why, and sends none', async () => {
+    const user = userEvent.setup()
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    const client = show({
+      agentLoginState: vi.fn(async () => state({ share_new: false })),
+      accountList: vi.fn(async () => ({ accounts: [], shared_with: [bob] })),
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000007' })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(client.agentLoginState).toHaveBeenCalled())
+    const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
+    expect(share).toHaveProperty('disabled', true)
+    expect(share.getAttribute('aria-checked')).toBe('true')
+    expect(within(dialog).getByText('This server adds a subscription login on for shares; turn it off on the last step.')).toBeDefined()
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', {})
+  })
+
   it('types a pasted code into the terminal and keeps none of it, then shows what was added with its switches', async () => {
     const user = userEvent.setup()
     let end = (_: AgentLogin) => {}
@@ -123,6 +145,9 @@ describe('sign-in dialog: add', () => {
     const socket = signInSockets()[0]!
     accept(socket)
     const code = within(dialog).getByRole('textbox', { name: 'Paste code' })
+    expect((code as HTMLInputElement).disabled).toBe(true)
+    act(() => socket.onmessage?.({ data: new TextEncoder().encode('Paste code here if prompted > ').buffer }))
+    expect((code as HTMLInputElement).disabled).toBe(false)
     await user.type(code, 'console-sentinel')
     await user.click(within(dialog).getByRole('button', { name: 'Send' }))
     expect(inputs(socket)).toEqual(['console-sentinel', '\r'])
@@ -133,8 +158,8 @@ describe('sign-in dialog: add', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback, work, added] }))
     await act(async () => end(added))
     expect(await within(dialog).findByRole('heading', { name: 'Added spare' })).toBeDefined()
-    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name, doneSign in, done3Done')
     expect(await within(dialog).findByText('Added as number 3 in your order.')).toBeDefined()
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name, doneSign in, doneDone, done')
     expect(within(dialog).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
     expect(within(dialog).getByText(/^Off, because a teammate's session here would be charged per use to Test Org\./)).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Done' }))
@@ -153,7 +178,7 @@ describe('sign-in dialog: add', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     const alert = await within(dialog).findByRole('alert')
-    expect(alert.textContent).toBe(`Nothing was added${refusal}`)
+    expect(alert.textContent).toBe(refusal)
     expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
     const steps = within(dialog).getByRole('list', { name: 'Steps' })
     expect(steps.textContent).not.toContain('Done')
@@ -192,9 +217,9 @@ describe('sign-in dialog: add', () => {
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add', login: 'lgn-run00000001' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('Close keeps it running. Ends by itself in about 14 more minutes; nothing is added.')).toBeDefined()
+    expect(await within(dialog).findByText('Close keeps it running. If you do not finish, it stops in about 14 minutes and adds nothing.')).toBeDefined()
     act(() => { vi.advanceTimersByTime(60_000) })
-    expect(within(dialog).getByText('Close keeps it running. Ends by itself in about 13 more minutes; nothing is added.')).toBeDefined()
+    expect(within(dialog).getByText('Close keeps it running. If you do not finish, it stops in about 13 minutes and adds nothing.')).toBeDefined()
     await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(client.agentLoginCancel).not.toHaveBeenCalled()
     expect(useSignInDialog.getState().target).toBeNull()
@@ -233,7 +258,7 @@ describe('sign-in dialog: returning', () => {
     const dialog = await screen.findByRole('dialog')
     const running = await within(dialog).findByRole('status')
     expect(running.textContent).toContain('Sign-in for team-max is still running')
-    expect(running.textContent).toContain('Ends by itself in about 5 more minutes; nothing is added.')
+    expect(running.textContent).toContain('If you do not finish, it stops in about 5 minutes and adds nothing.')
     expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Cancel sign-in' })).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Return to the sign-in' }))
@@ -274,6 +299,6 @@ describe('sign-in dialog: default login', () => {
     accept(tabSockets()[0]!)
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true, login_problem: '~/.codex/auth.json: no token' }])
     act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('Not signed inCodex is still signed out: ~/.codex/auth.json: no token')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Codex is still signed out: ~/.codex/auth.json: no token')
   })
 })

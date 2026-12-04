@@ -7389,24 +7389,34 @@ is not persisted. Below 768px the dialog is a full-height sheet whose
 actions stay at its bottom, above the keyboard, while the step's body
 scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
-`add`, Sign in and Done otherwise; a sign-in that added nothing crosses out
-the last step and names it "Not added".
+`add`, Sign in and Done otherwise, each step checked once done; a sign-in
+that added nothing crosses out the last step and names it "Not added".
 
 **Name** checks the name as it is typed against the server's rule
 (`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
 member has), showing the rule under the field and the server's words in its
-place once the name breaks it. **Use for shares** starts from `share_new` in
-`agent.login.list` and names the teammates `account.list` lists; with nobody
-it is disabled, saying "Your account is not shared with anyone, so this has
-no effect until you share it.", and its value is still sent. **Start
-sign-in** calls `agent.login.add` with `shared`.
+place once the name breaks it, the field bordered in the failed colour.
+**Use for shares** starts from `share_new` in `agent.login.list` and says
+"Sessions of the teammates you share your account with (<names from
+`account.list`>) can run on this login too.", the words its row and Done
+use; with nobody it is disabled, saying "Your account is not shared with
+anyone, so this has no effect until you share it.", and its value is still
+sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
+without the `logins-share-choice` feature adds a subscription login shared
+whatever it is sent: there the switch shows on and disabled, saying "This
+server adds a subscription login on for shares; turn it off on the last
+step.", and no `shared` is sent.
 
 **Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
 `SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
 shown. Above it, the link the terminal printed, when it is an https page on
 the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
 **Paste code** field that types the code and Enter into the terminal and
-clears itself; the code stays in that field's state alone. A device code is
+clears itself; the code stays in that field's state alone. Until the
+sign-in prints something, a spinner says "Starting the sign-in…" and the
+field is disabled. While the field has focus, a touch screen's terminal key
+bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
+last rows in view. A device code is
 read in the terminal, never picked out of its words. The terminal opens only
 the links the button would; any other prints "Not opened, as it is not a
 <vendor> sign-in page:" and the link as text. A link printed before the
@@ -7415,7 +7425,8 @@ targets: it is read from the drawn rows, joining the rows the terminal
 wrapped, and one ending at the right edge is left to the terminal, as the
 agent may have broken it across lines. From 768px the terminal starts at 12
 rows and grows with what it printed. The footer reads "Close keeps it
-running. Ends by itself in about <n> more minutes; nothing is added.", <n>
+running. If you do not finish, it stops in about <n> minutes and adds
+nothing.", <n>
 from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
 `agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
 sign-in running. The dialog waits on `agent.login.result`, waiting again on
@@ -7425,13 +7436,13 @@ an answer the server did not give.
 ("Added as number <n> in your order") and its live **Automatic** and **Use
 for shares** switches, the same calls as on its row; a login billed per use
 says why it is off for shares. A sign-in that added nothing shows the
-server's words verbatim under "Nothing was added", with **Start again**.
+server's words verbatim, with **Start again**.
 A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
 to that guide on GitHub (`ui/server-text.tsx`).
 
 A running sign-in comes from `sign_in` in `agent.login.list`, so a reload or
 another device finds it: the Claude Code row and every dialog entry show
-"Sign-in for <name> is still running", the same "Ends by itself" line,
+"Sign-in for <name> is still running", the same "If you do not finish" line,
 **Return to the sign-in** and **Cancel sign-in**. While the page shows a
 filled Sign in or Return to the sign-in, it holds the header primary, so the
 phone tab bar's **New** is drawn unfilled. The page waits on its result and reads

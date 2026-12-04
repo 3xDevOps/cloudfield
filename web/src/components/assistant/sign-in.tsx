@@ -4,6 +4,7 @@ import { TerminalPane } from '@/components/terminal-pane'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { ArrowLeft, Check, Copy, ExternalLink } from '@/components/icons'
 import { Callout } from '@/components/ui/callout'
+import { Spinner } from '@/components/ui/spinner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { IconSwap } from '@/components/ui/text-swap'
@@ -102,6 +103,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   const live = useRef<Terminal | null>(null)
   const [url, setURL] = useState<{ url?: string; linked?: boolean }>({})
   const [code, setCode] = useState('')
+  // The terminal's key bar pads itself above the keyboard that this field raised, so it goes while the field has focus.
+  const [pasting, setPasting] = useState(false)
   const [refused, setRefused] = useState<string>()
   const [ended, setEnded] = useState(false)
   const [shown, setShown] = useState(terminalFirst || agent.name !== 'claude')
@@ -213,6 +216,12 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
       attached.close()
     }
   }, [agent.name, geometry, attempt, reattaches])
+  // A terminal made shorter, as by the keyboard, keeps its last rows in view.
+  useEffect(() => {
+    if (!terminal) return
+    const resized = terminal.onResize(() => terminal.scrollToBottom())
+    return () => resized.dispose()
+  }, [terminal])
   useEffect(() => {
     if (!input) return
     input.current = { send: (data) => attachment.current?.send(data) }
@@ -278,7 +287,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
               </span>
             </div>
           ) : (
-            <p role="status" className="text-ui-sm text-muted">
+            <p role="status" className="flex items-center gap-2 text-ui-sm text-muted">
+              {(dropped || !url.url) && <Spinner />}
               {dropped ? 'Reconnecting to the sign-in…' : url.url ? 'Open the link the sign-in printed in the terminal below.' : 'Starting the sign-in…'}
             </p>
           )}
@@ -286,7 +296,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
             <form className="flex flex-col gap-1" onSubmit={sendCode}>
               <Label htmlFor={codeField}>Paste code</Label>
               <span className="flex gap-2">
-                <Input id={codeField} value={code} autoComplete="off" spellCheck={false} placeholder="Code from the sign-in page" className="min-w-0 flex-1" onChange={(event) => setCode(event.target.value)} />
+                <Input id={codeField} value={code} disabled={!said} autoComplete="off" spellCheck={false} placeholder="Code from the sign-in page" className="min-w-0 flex-1" onFocus={() => setPasting(true)} onBlur={() => setPasting(false)} onChange={(event) => setCode(event.target.value)} />
                 <Button variant="secondary" type="submit" disabled={!code.trim() || dropped}>Send</Button>
               </span>
               {sent && <p className="text-ui-sm text-muted">Code sent. The terminal shows whether {name} accepted it.</p>}
@@ -308,7 +318,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
           style={grow && height ? { '--grown-height': `${height}px` } as CSSProperties : undefined}
           className={cn('h-[min(32rem,70dvh)] min-h-64', grow && 'max-md:h-auto md:h-[var(--grown-height,16rem)] md:max-h-[min(32rem,60dvh)]', terminalClassName)}
         >
-          <TerminalPane controller={controller} />
+          <TerminalPane controller={controller} keys={!pasting} />
         </div>
       )}
       {footer ? footer(ended) : (

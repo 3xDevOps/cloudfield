@@ -423,7 +423,7 @@ describe('Claude Code logins', () => {
     mount()
     await flush()
     expect(claudeRow().textContent).toContain('Sign-in for spare is still running')
-    expect(claudeRow().textContent).toContain('Ends by itself in about 9 more minutes; nothing is added.')
+    expect(claudeRow().textContent).toContain('If you do not finish, it stops in about 9 minutes and adds nothing.')
     expect(useStore.getState().headerPrimaries).toBe(1)
     expect(api.agentLoginResult).toHaveBeenCalledWith('claude', 'lgn-spare000001', expect.any(AbortSignal))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Return to the sign-in' }))

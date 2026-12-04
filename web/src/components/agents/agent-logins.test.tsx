@@ -40,7 +40,7 @@ describe('login list', () => {
     expect(within(row('default')).getByText('Subscription · max · tried first').dataset.slot).toBeUndefined()
     expect(row('work').textContent).not.toContain('tried first')
     expect(row('default').textContent).toContain('alice@example.test · Alice personal')
-    expect(row('default').textContent).toContain(`Sessions of ${bob.display_name} can run here too.`)
+    expect(row('default').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too.`)
     expect(await within(row('default')).findByRole('progressbar', { name: 'Login default 5-hour usage' })).toBeDefined()
     expect(row('work').textContent).not.toContain('Sessions of')
     expect(row('work').textContent).not.toContain('your sessions')
@@ -214,13 +214,13 @@ describe('login list', () => {
     const carol = { ...bob, id: 'member-carol', display_name: 'Carol' }
     const shared = logins.map((login) => ({ ...login, automatic: true }))
     const { unmount: again } = render(<LoginList logins={shared} sharedWith={[bob, carol]} client={client} onChanged={async () => true} />)
-    expect(row('console').textContent).toContain(`Sessions of ${bob.display_name} and Carol can run here too, charged per use to Alice API.`)
-    expect(row('default').textContent).toContain(`Sessions of ${bob.display_name} and Carol can run here too.`)
+    expect(row('console').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name} and Carol) can run on this login too, charged per use to Alice API.`)
+    expect(row('default').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name} and Carol) can run on this login too.`)
     expect(row('default').textContent).not.toContain('charged')
     again()
 
     render(<LoginList logins={shared.map((login) => ({ ...login, organization_name: undefined }))} sharedWith={[bob]} client={client} onChanged={async () => true} />)
-    expect(row('console').textContent).toContain(`Sessions of ${bob.display_name} can run here too, charged per use to login console.`)
+    expect(row('console').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to login console.`)
     expect(within(row('console')).getByTitle('Billed per use to login console')).toBeDefined()
   })
 
@@ -237,7 +237,7 @@ describe('login list', () => {
     atViewport(1023)
     render(<LoginList logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
     expect(document.getElementById(describedBy('Automatic')!)!.textContent).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    expect(document.getElementById(describedBy('Use for shares')!)!.textContent).toBe(`Sessions of ${bob.display_name} can run here too, charged per use to Alice API.`)
+    expect(document.getElementById(describedBy('Use for shares')!)!.textContent).toBe(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`)
   })
 
   it('confirms a removal, says Anthropic keeps the sign-in, and shows a refusal verbatim with ways to act on it', async () => {

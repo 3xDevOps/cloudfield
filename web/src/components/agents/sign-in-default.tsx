@@ -109,7 +109,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         {header}
         <StepIndicator steps={failure ? [steps[0]!, 'Not signed in'] : steps} current={1} failed={!!failure} />
         {failure ? (
-          <NothingAdded title="Not signed in" text={failure} onClose={closeSignIn} onAgain={again} />
+          <NothingAdded text={failure} onClose={closeSignIn} onAgain={again} />
         ) : (
           <>
             <StepBody>

@@ -48,11 +48,31 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await start.click()
   await expect(dialog.getByRole('heading', { name: 'Sign in to phone' })).toBeVisible()
   await expectLink(dialog)
-  await aboveKeyboard(page, dialog.getByRole('textbox', { name: 'Paste code' }), dialog.getByRole('button', { name: 'Close' }).last())
-
+  const code = dialog.getByRole('textbox', { name: 'Paste code' })
   const rows = dialog.locator('.xterm-rows')
+  await aboveKeyboard(page, code, dialog.getByRole('button', { name: 'Close' }).last())
+
+  // A keyboard that shrinks the layout viewport (Android) leaves the terminal shorter: its key bar goes while the field
+  // has focus, and its last rows, the prompt among them, stay in view.
+  await code.focus()
+  await page.setViewportSize({ width: 390, height: 544 })
+  await expect(dialog.getByRole('toolbar', { name: 'Terminal keys' })).toHaveCount(0)
+  const screenBox = dialog.locator('.xterm-screen')
+  await expect.poll(async () => {
+    const prompt = await rows.getByText('Paste code here if prompted').boundingBox()
+    const shown = await screenBox.boundingBox()
+    return !!prompt && !!shown && prompt.y >= shown.y && prompt.y + prompt.height <= Math.min(shown.y + shown.height, 544)
+  }).toBe(true)
+  await expect(dialog.getByRole('button', { name: 'Close' }).last()).toBeInViewport()
+  await page.setViewportSize(viewport)
+  await code.blur()
+  await expect(dialog.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible()
+
   // The xterm screen above the text rows takes the pointer, so select by position.
-  const word = (await rows.getByText(/Opening/).first().boundingBox())!
+  const opening = rows.getByText(/Opening/).first()
+  // The terminal redraws its rows after the viewport grows back.
+  await expect(opening).toBeVisible()
+  const word = (await opening.boundingBox())!
   await page.mouse.move(word.x + 1, word.y + word.height / 2)
   await page.mouse.down()
   await page.mouse.move(word.x + word.width - 1, word.y + word.height / 2, { steps: 5 })

@@ -58,7 +58,7 @@ export function useMinutesLeft(endsAt: string | undefined): number | undefined {
 
 /** The time a running sign-in has left, as the dialog and the Agents page both say it. */
 export function endsWords(minutes: number): string {
-  return `Ends by itself in about ${minutes} more minute${minutes === 1 ? '' : 's'}; nothing is added.`
+  return `If you do not finish, it stops in about ${minutes} minute${minutes === 1 ? '' : 's'} and adds nothing.`
 }
 
 /** What leaving a running sign-in does, and the time it has left. */
@@ -138,11 +138,11 @@ export function LoginFacts({ login }: { login: AgentLogin }) {
 }
 
 /** A sign-in that ended without adding anything: the server's words, verbatim. */
-export function NothingAdded({ title = 'Nothing was added', text, onAgain, onClose }: { title?: string; text: string; onAgain: () => void; onClose: () => void }) {
+export function NothingAdded({ text, onAgain, onClose }: { text: string; onAgain: () => void; onClose: () => void }) {
   return (
     <>
       <StepBody>
-        <Callout tone="failed" role="alert" title={title}>
+        <Callout tone="failed" role="alert">
           <span className="font-code"><ServerText text={text} /></span>
         </Callout>
       </StepBody>
