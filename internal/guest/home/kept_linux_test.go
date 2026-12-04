@@ -30,14 +30,24 @@ type keptCall struct {
 	s     *server
 	k     *kept
 	heard string
+	conn  uint64
 	runs  int
 }
 
-// lockRelease sends its request to LockRelease rather than Lock.
-type lockRelease struct{ *guestpb.HomeLockRequest }
+// lockRelease and getlk send their request to LockRelease and Getlk
+// rather than Lock.
+type (
+	lockRelease struct{ *guestpb.HomeLockRequest }
+	getlk       struct{ *guestpb.HomeLockRequest }
+)
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
-	ctx := c.t.Context()
+	return c.doIn(c.t.Context(), c.conn, boot, n, below, attempt, req)
+}
+
+// doIn makes the call under ctx, as read from connection conn.
+func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below uint64, attempt int, req any) (any, error) {
+	ctx = context.WithValue(ctx, connKey{}, conn)
 	if n != 0 {
 		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
 			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard))
@@ -51,11 +61,16 @@ func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, 
 		method, handler = "Write", func(ctx context.Context, _ any) (any, error) { return c.s.Write(ctx, r) }
 	case *guestpb.HomeRenameRequest:
 		method, handler = "Rename", func(ctx context.Context, _ any) (any, error) { return c.s.Rename(ctx, r) }
+	case *guestpb.HomeHandleRequest:
+		method, handler = "Release", func(ctx context.Context, _ any) (any, error) { return c.s.Release(ctx, r) }
 	case *guestpb.HomeLockRequest:
 		method, handler = "Lock", func(ctx context.Context, _ any) (any, error) { return c.s.Lock(ctx, r) }
 	case lockRelease:
 		req = r.HomeLockRequest
 		method, handler = "LockRelease", func(ctx context.Context, _ any) (any, error) { return c.s.LockRelease(ctx, r.HomeLockRequest) }
+	case getlk:
+		req = r.HomeLockRequest
+		method, handler = "Getlk", func(ctx context.Context, _ any) (any, error) { return c.s.Getlk(ctx, r.HomeLockRequest) }
 	default:
 		c.t.Fatalf("no handler for %T", req)
 	}

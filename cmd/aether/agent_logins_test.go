@@ -362,6 +362,38 @@ func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 	}
 }
 
+// --as on a server where no added login can run stops with the server's
+// reason, read from agent.login.list before any terminal advice or sign-in;
+// --attach and the default login do not read it.
+func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
+	const reason = "only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login"
+	agents := &fakeReply{result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", LoginCommand: "claude auth login", Installed: true}}}}
+	info := &fakeReply{result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins}}}
+	refusing := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:     info,
+		protocol.MethodAgentList:      agents,
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true, AddedRefused: reason}},
+	})
+	if _, _, err := loginAgent(refusing, "claude", "--as"); err == nil || err.Error() != reason {
+		t.Errorf("loginAgent(--as) on a server that refuses added logins = %v; want %q", err, reason)
+	}
+	allowing := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:     info,
+		protocol.MethodAgentList:      agents,
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
+	})
+	if _, found, err := loginAgent(allowing, "claude", "--as"); err != nil || !found {
+		t.Errorf("loginAgent(--as) on a server that runs added logins = %v, %v", found, err)
+	}
+	unlisted := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodServerInfo: info, protocol.MethodAgentList: agents})
+	if _, found, err := loginAgent(unlisted, "claude", "--attach"); err != nil || !found {
+		t.Errorf("loginAgent(--attach) read agent.login.list: %v, %v", found, err)
+	}
+	if _, found, err := loginAgent(unlisted, "claude", ""); err != nil || !found {
+		t.Errorf("loginAgent of the default login read agent.login.list: %v, %v", found, err)
+	}
+}
+
 func TestAddRefusedNamesTheRunningSignInsAttachLine(t *testing.T) {
 	const ends = "that sign-in ends by itself about 15 minutes after its terminal opened, or 10 minutes after it was started if none did; "
 	for _, tc := range []struct{ message, want string }{

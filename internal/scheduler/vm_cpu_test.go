@@ -123,6 +123,46 @@ func TestHeldStartsOverWhenTheVMsCountersFell(t *testing.T) {
 	}
 }
 
+// frozenCPURuntime reads CPU as the VM runtime does: a frozen VM has no
+// counters, though its unit keeps them.
+type frozenCPURuntime struct {
+	cpuRuntime
+	frozenVMs
+}
+
+// A start or a wake counts only the CPU its VM used meanwhile: from zero
+// in the new unit of a VM that was not running, and not at all for a VM
+// frozen as it began, whose unit runs on with the counters of its boot.
+func TestCPUFiguresCountOnlyTheStartOrWake(t *testing.T) {
+	t.Parallel()
+	usec := func(v float64) *float64 { return &v }
+	after := sysstats.CgroupCPUStat{UsageUsec: 5_400_000_000, PressureSomeUsec: usec(900_000_000)}
+	for _, c := range []struct {
+		name   string
+		before map[runtime.ID]sysstats.CgroupCPUStat
+		frozen []runtime.ID
+		want   []any
+	}{
+		{"running", map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": {UsageUsec: 5_000_000_000, PressureSomeUsec: usec(800_000_000)}}, nil,
+			[]any{"vm_cpu_ms", uint64(400_000), "vm_cpu_wait_ms", int64(100_000)}},
+		{"not running", nil, nil, []any{"vm_cpu_ms", uint64(5_400_000), "vm_cpu_wait_ms", int64(900_000)}},
+		{"frozen for memory", nil, []runtime.ID{"vm-a"}, nil},
+	} {
+		rt := &frozenCPURuntime{cpuRuntime: cpuRuntime{use: c.before}, frozenVMs: frozenVMs{frozen: c.frozen}}
+		s := &Scheduler{cfg: Config{Runtime: rt}}
+		mark := s.markCPU(t.Context(), "vm-a")
+		rt.use, rt.frozen = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": after}, nil
+		attrs := cpuAttrs(t.Context(), mark)
+		var got []any
+		if i := slices.Index(attrs, any("vm_cpu_ms")); i >= 0 {
+			got = attrs[i:]
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: VM figures = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A watch that stalled says nothing from what it kept, and its next
 // reading begins a new window.
 func TestHeldDropsReadingsOfAStalledWatch(t *testing.T) {

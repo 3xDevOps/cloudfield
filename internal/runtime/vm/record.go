@@ -166,18 +166,30 @@ func checkKey(key string) error {
 	return nil
 }
 
+// recordsDir, in e.root beside the VMs' directories, holds the record the
+// server reads for each VM, <key>.json: no VM's unit sees it.
+const recordsDir = ".records"
+
+func (e *engine) recordPath(key string) string {
+	return filepath.Join(e.root, recordsDir, key+".json")
+}
+
 // load returns runtime.ErrNotFound for a key with no VM.
 func (e *engine) load(key string) (*record, error) {
 	if err := checkKey(key); err != nil {
 		return nil, fmt.Errorf("%w: %w", runtime.ErrNotFound, err)
 	}
-	data, err := os.ReadFile(e.path(key, recordFile))
+	data, err := os.ReadFile(e.recordPath(key))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
+		return e.migrate(key)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: read VM %q: %w", key, err)
 	}
+	return decodeRecord(key, data)
+}
+
+func decodeRecord(key string, data []byte) (*record, error) {
 	var rec record
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return nil, fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
@@ -185,12 +197,21 @@ func (e *engine) load(key string) (*record, error) {
 	return &rec, nil
 }
 
+// store writes the record and its copy in the VM's directory, which a
+// release from before recordsDir reads after a downgrade and this one never
+// does. The copy goes first: a VM whose directory is gone gets no record.
 func (e *engine) store(rec *record) error {
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode VM %q: %w", rec.Key, err)
 	}
-	return writeFileAtomic(e.root, e.path(rec.Key, recordFile), data)
+	if err = writeFileAtomic(e.root, e.path(rec.Key, recordFile), data); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {
+		return fmt.Errorf("vm runtime: write VM %q: %w", rec.Key, err)
+	}
+	return writeFileAtomic(e.root, e.recordPath(rec.Key), data)
 }
 
 // writeFileAtomic writes data to path through a temporary file made in
@@ -229,7 +250,11 @@ func (e *engine) keys() ([]string, error) {
 		if !entry.IsDir() || checkKey(entry.Name()) != nil {
 			continue
 		}
-		if _, err := os.Stat(e.path(entry.Name(), recordFile)); err == nil {
+		_, err := os.Stat(e.recordPath(entry.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			_, err = os.Stat(e.path(entry.Name(), recordFile))
+		}
+		if err == nil {
 			keys = append(keys, entry.Name())
 		}
 	}

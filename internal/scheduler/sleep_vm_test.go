@@ -49,9 +49,32 @@ type saveRuntime struct {
 	restoreTime time.Duration
 	// commands holds the command each container starts from its disk with.
 	commands map[runtime.ID][]string
+	// cachePaths records each cache host path a resume set, in order.
+	cachePaths []cachePathCall
 }
 
 func (r *saveRuntime) Saves(runtime.ID) bool { return true }
+
+func (r *saveRuntime) PublishCache(context.Context, runtime.ID) error { return nil }
+
+func (r *saveRuntime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	r.cachePaths = append(r.cachePaths, cachePathCall{id, m})
+	return nil
+}
+
+// cacheSetFor is the cache mount a resume last set on id, if any.
+func (r *saveRuntime) cacheSetFor(id runtime.ID) (runtime.Mount, bool) {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	for i := len(r.cachePaths) - 1; i >= 0; i-- {
+		if r.cachePaths[i].id == id {
+			return r.cachePaths[i].mount, true
+		}
+	}
+	return runtime.Mount{}, false
+}
 
 func (r *saveRuntime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
 	r.saveMu.Lock()
@@ -248,6 +271,32 @@ func TestAVMSleepsBySavingAndWakesWithItsAgentRunning(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "a turn after the wake", turnEnded("end_turn", 2))
 	waitItems(t, e.sched, run.ID, "the wake's notice", noticed("Woke from sleep", "carry on where they were"))
+}
+
+// A resume sets the VM's cache mount to the pool derived from the session's
+// member before it restores, so a cache operation uses the member's pool and
+// not the host path the record stored at creation.
+func TestAResumeSetsTheCachePoolFromTheMember(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+
+	e.sleepRun(t, run.ID)
+	cid := e.cid(t, run.ID)
+	if !sr.isSaved(cid) {
+		t.Fatal("the session was not saved asleep")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after sleep"}, false, nil); err != nil {
+		t.Fatalf("a prompt to wake the session: %v", err)
+	}
+	if sr.restores != 1 {
+		t.Fatalf("the prompt did not restore the session: %d restores", sr.restores)
+	}
+	want := filepath.Join(e.cfg.Homes.CacheRoot(), string(run.HomeMember()), "runs", "data")
+	if got, ok := sr.cacheSetFor(cid); !ok || got.HostPath != want || got.Overlay != "" {
+		t.Fatalf("the resume set cache mount %+v (set %v), want the member pool %q with no overlay", got, ok, want)
+	}
 }
 
 // A save keeps every process, so a dev server keeps a VM awake only while
@@ -909,6 +958,9 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 	}
 }
 
+// A failed Relaunch of a closed VM rolls back and can be retried. Its
+// agent starts again from the disks, so a request the closed agent had open
+// is gone, even from the sidecar the rollback saves.
 func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -917,6 +969,9 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
+	e.sched.mu.Unlock()
 	e.rt.mu.Lock()
 	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
 		return nil, errors.New("attach refused")
@@ -927,6 +982,12 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || sr.isSaved(e.cid(t, run.ID)) || containerState(e.container(t, run.ID)) != "stopped" {
 		t.Fatalf("the failed Relaunch left the closed VM %s, %+v; want it stopped on its disks again", containerState(e.container(t, run.ID)), state)
+	}
+	e.sched.mu.Lock()
+	kept := e.sched.runs[run.ID].pendingInputs
+	e.sched.mu.Unlock()
+	if sc, err := e.sched.readSidecar(run.ID); err != nil || len(sc.PendingInputs) != 0 || len(kept) != 0 {
+		t.Fatalf("after the failed Relaunch: requests %v in memory, sidecar %+v (%v); want none", kept, sc.PendingInputs, err)
 	}
 	e.rt.mu.Lock()
 	e.rt.attachHook = nil

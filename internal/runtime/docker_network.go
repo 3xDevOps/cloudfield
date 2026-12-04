@@ -106,3 +106,23 @@ func (d *Docker) EgressCreationKey(ctx context.Context, ip netip.Addr) (string, 
 	}
 	return "", fmt.Errorf("runtime: no session container has %s on %s: %w", ip, EgressNetwork, ErrNotFound)
 }
+
+// EgressCreationKeys lists the creation keys of the containers on
+// EgressNetwork, stopped ones too. Every server on the daemon shares that
+// network, so the keys may be other servers' runs.
+func (d *Docker) EgressCreationKeys(ctx context.Context) ([]string, error) {
+	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("network", EgressNetwork),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("runtime: list containers on %s: %w", EgressNetwork, err)
+	}
+	var keys []string
+	for _, c := range list.Items {
+		if key := c.Labels[labelCreationKey]; key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}

@@ -330,8 +330,10 @@ export interface Run {
   paused?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
-  /** The sleeping session's VM was saved with every process, which a wake restores. */
+  /** The sleeping session's VM keeps every process, which a wake brings back. */
   asleep_saved?: boolean
+  /** It keeps them paused in memory, not yet saved to disk, and wakes at once. */
+  asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
@@ -465,6 +467,29 @@ export interface AgentLogin {
   position: number
   /** An added login's signed-out reason, the words a launch on it is refused with. */
   problem?: string
+}
+
+/** The caller's running sign-in of a login, from agent.login.list. */
+export interface AgentLoginSignIn {
+  /** The id its terminal opens with; the login keeps it once added. */
+  login_id: string
+  name: string
+  /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
+  replaces?: string
+  /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
+  ends_at: string
+}
+
+export interface AgentLoginListResult {
+  agent: string
+  logins: AgentLogin[]
+  sign_in?: AgentLoginSignIn
+  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
+  share_new?: boolean
+  /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
+  added_refused?: string
+  /** Why no added login of this agent can be signed in again on this server, verbatim; absent when one can. */
+  replace_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -1103,6 +1128,7 @@ export interface RunEffortPayload {
 export interface RunSleepPayload {
   asleep_since?: string
   asleep_saved?: boolean
+  asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
@@ -1478,6 +1504,8 @@ export interface AgentInfo {
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
   enhanced_install_script?: string
+  /** The vendor's sign-in command for the default login; absent for a member's own agent. */
+  login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
@@ -2150,8 +2178,11 @@ export interface UpdateStatus {
    * gateway could not probe it; install_method is absent with it. */
   cli_path?: string
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
-   * member runs `sudo aether update`. Absent when the probe failed. */
+   * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
+  /** The command that updates this CLI from a terminal: `cloudfield update`
+   * where that name runs this binary, else `aether update`. Absent with cli_path. */
+  update_command?: 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2848,7 +2879,7 @@ export interface WatchChangedPayload {
 
 // Wire types of preference.* (internal/protocol/preference.go).
 
-export type PreferenceSource = 'assistant' | 'settings'
+export type PreferenceSource = 'assistant' | 'settings' | 'import'
 
 export interface Preference {
   id: string
@@ -2905,6 +2936,66 @@ export interface PreferenceResult {
 
 export interface PreferenceDeleteResult {
   deleted: Preference
+}
+
+// Wire types of member.export and member.import (internal/protocol/export.go).
+
+export type PortableSection = 'preferences' | 'notes'
+
+export interface MemberExportResult {
+  /** Absent on a dry run. */
+  content_base64?: string
+  size: number
+  sha256?: string
+  sections: PortableSection[]
+  preferences: number
+  notes: number
+  note_workspaces: number
+  scan: { scanner: string; version: string }
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+}
+
+export interface MemberImportParams {
+  content_base64: string
+  /** A workspace name in the file to a workspace name or id here. */
+  workspaces?: Record<string, string>
+  /** Workspace names in the file, as the server reads them, whose items stay out; never also a key of `workspaces`. */
+  leave_out?: string[]
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+}
+
+export interface MemberImportItem {
+  /** Its place in the file, such as `note 2`. */
+  item: string
+  /** A preference as it would be saved. When the secret scanner flags the item, only item, outcome and reason are set. */
+  text?: string
+  /** The name here, after any mapping, with its id when it matched one. */
+  workspace?: string
+  workspace_id?: string
+  kind?: string
+  scope?: 'workspace' | 'member'
+  files?: string[]
+  enabled?: boolean
+  pinned_for_me?: boolean
+  outcome: 'add' | 'skip' | 'leave'
+  reason?: string
+  id?: string
+}
+
+export interface MemberImportResult {
+  sha256: string
+  /** The digest of the items as planned. */
+  plan: string
+  exported_at: string
+  version: number
+  items: MemberImportItem[]
+  /** The file's sections this server does not know. */
+  left_alone: string[]
+  /** How many more such sections the secret scanner flags by name; never named. */
+  left_alone_flagged?: number
 }
 
 /** The Linear issue a launch links its session to. */

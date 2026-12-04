@@ -44,6 +44,8 @@ var (
 	// ErrNotFound reports a process the helper has no record of: it is not
 	// running.
 	ErrNotFound = errors.New("guest: no such process")
+	// ErrNoSocket reports a Unix socket in the VM that nobody listens on.
+	ErrNoSocket = errors.New("guest: nobody listens on the socket")
 )
 
 // SetupError reports a setup script that exited nonzero; the main process
@@ -166,7 +168,7 @@ func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient("passthrough:///guest",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return dialVsock(ctx, vsockPath, port)
+			return DialVsock(ctx, vsockPath, port)
 		}),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
@@ -180,9 +182,9 @@ func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-// dialVsock connects to port in the VM through Cloud Hypervisor's hybrid
+// DialVsock connects to port in the VM through Cloud Hypervisor's hybrid
 // vsock: a CONNECT line on the device's Unix socket, answered by OK.
-func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
+func DialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, err
@@ -205,7 +207,7 @@ func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error
 // DialServed connects to the socket the helper serves on port (a
 // Config.Serves entry) and returns once the socket in the VM accepted.
 func DialServed(ctx context.Context, vsockPath string, port uint32) (net.Conn, error) {
-	conn, err := dialVsock(ctx, vsockPath, port)
+	conn, err := DialVsock(ctx, vsockPath, port)
 	if err != nil {
 		return nil, fmt.Errorf("guest: served socket: %w", err)
 	}
@@ -307,6 +309,25 @@ func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) 
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)
 	}
 	return c.Process(spec.ID), nil
+}
+
+// Connect connects the helper to the Unix socket path in the VM, without
+// starting a process there, and returns the connection as the process id
+// names: its output is what the socket sends, closing its input closes the
+// connection's write side, and it exits once the socket's peer closed it.
+// ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
+// a helper from before the call: a VM keeps the helper it booted with.
+func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
+	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	switch status.Code(err) {
+	case codes.OK:
+		return c.Process(id), nil
+	case codes.Unimplemented:
+		return nil, fmt.Errorf("guest: connect to %s: the VM's helper predates it: %w", path, errors.ErrUnsupported)
+	case codes.NotFound:
+		return nil, fmt.Errorf("%w: %s", ErrNoSocket, truncate(status.Convert(err).Message()))
+	}
+	return nil, fmt.Errorf("guest: connect to %s: %w", path, err)
 }
 
 // Process returns a handle on the process named id, such as one a previous

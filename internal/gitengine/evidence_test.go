@@ -59,6 +59,13 @@ func TestCaptureEvidenceRetainsUntrackedTreeAfterCheckoutRemoval(t *testing.T) {
 		revision.ChangedFiles[0].Additions != 1 || revision.ChangedFiles[0].Deletions != 0 {
 		t.Fatalf("changed files = %+v", revision.ChangedFiles)
 	}
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject, subjectErr := e.git(context.Background(), repo, "log", "-1", "--format=%s", revision.Commit); subjectErr != nil || strings.TrimSpace(subject) != "cloudfield evidence packet-a for session run-evidence" {
+		t.Fatalf("evidence commit subject = %q, %v", subject, subjectErr)
+	}
 
 	if removeErr := e.RemoveRunCheckout(context.Background(), "run-evidence"); removeErr != nil {
 		t.Fatalf("RemoveRunCheckout: %v", removeErr)
@@ -563,7 +570,15 @@ func TestEvidenceSnapshotBoundsRejectsOversizedTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.checkEvidenceSnapshotBounds(t.Context(), "run-snapshot-large", checkout, tree); !errors.Is(err, ErrEvidenceStorageLimit) {
+	store, err := e.snapshotStorePath("run-snapshot-large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := e.heldRepo("run-snapshot-large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.checkTreeBounds(t.Context(), store, nil, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); !errors.Is(err, ErrEvidenceStorageLimit) {
 		t.Fatalf("snapshot bounds error = %v, want ErrEvidenceStorageLimit", err)
 	}
 }

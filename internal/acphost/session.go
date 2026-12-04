@@ -95,6 +95,10 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// OnPart, when set, is called as each request that opens the session
+	// returns, answered or not: initialize, then session_resume,
+	// session_load or session_new as Start sends them.
+	OnPart func(name string)
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
@@ -136,6 +140,9 @@ type TurnState struct {
 // Receipt says what happened to a prompt.
 type Receipt struct {
 	Outcome string `json:"outcome"`
+	// Grace marks a prompt reported sent because the agent neither took
+	// nor refused it within the grace a prompt that starts a turn waits.
+	Grace bool `json:"-"`
 }
 
 const (
@@ -422,7 +429,9 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 }
 
 func (s *Session) open(ctx context.Context) error {
-	if err := s.conn.initialize(ctx); err != nil {
+	err := s.conn.initialize(ctx)
+	s.part("initialize")
+	if err != nil {
 		return err
 	}
 	info := s.conn.Info()
@@ -432,17 +441,20 @@ func (s *Session) open(ctx context.Context) error {
 		restoreErr = errors.New("acphost: the agent supports neither session/resume nor session/load")
 		if info.Resume {
 			res, restoreErr = s.conn.resumeSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_resume")
 		}
 		if restoreErr != nil && info.LoadSession {
 			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_load")
 		}
 		if restoreErr != nil && s.cfg.RequireRestore {
 			return fmt.Errorf("restore conversation %s: %w", id, restoreErr)
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
-		var err error
-		if res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers); err != nil {
+		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
+		s.part("session_new")
+		if err != nil {
 			return errors.Join(restoreErr, err)
 		}
 	}
@@ -462,6 +474,12 @@ func (s *Session) open(ctx context.Context) error {
 	}
 	s.sessionOptionsLocked(res)
 	return nil
+}
+
+func (s *Session) part(name string) {
+	if s.cfg.OnPart != nil {
+		s.cfg.OnPart(name)
+	}
 }
 
 // sessionOptionsLocked takes the agent's models, modes and options from its

@@ -195,9 +195,11 @@ type gitService struct {
 
 type gitWatch struct {
 	stream grpc.BidiStreamingServer[guestpb.WatchAck, guestpb.WatchEvent]
+	// counts says the server answers held events.
+	counts bool
 	sendMu sync.Mutex
 	mu     sync.Mutex
-	acks   map[uint64]chan string
+	acks   map[uint64]chan *guestpb.WatchAck
 	done   chan struct{}
 }
 
@@ -362,7 +364,7 @@ func (s *gitService) Watch(stream grpc.BidiStreamingServer[guestpb.WatchAck, gue
 		}
 		return gitStatus(err)
 	}
-	w := &gitWatch{stream: stream, acks: map[uint64]chan string{}, done: make(chan struct{})}
+	w := &gitWatch{stream: stream, counts: first.GetCounts(), acks: map[uint64]chan *guestpb.WatchAck{}, done: make(chan struct{})}
 	s.mu.Lock()
 	if old := s.watches[key]; old != nil {
 		old.close()
@@ -398,7 +400,7 @@ func (s *gitService) Watch(stream grpc.BidiStreamingServer[guestpb.WatchAck, gue
 			delete(w.acks, ack.GetSeq())
 			w.mu.Unlock()
 			if reply != nil {
-				reply <- ack.GetError()
+				reply <- ack
 			}
 		}
 	}()
@@ -471,8 +473,15 @@ func (s *gitService) deliver(ctx context.Context, key domain.RunID, ev *guestpb.
 var errWatchGone = errors.New("the server's watch ended")
 
 func (s *gitService) deliverTo(ctx context.Context, w *gitWatch, ev *guestpb.WatchEvent) error {
+	_, err := s.ask(ctx, w, ev)
+	return err
+}
+
+// ask sends ev on w and returns the server's acknowledgement of it, failing
+// when the server refused it: with the reason the server named, if any.
+func (s *gitService) ask(ctx context.Context, w *gitWatch, ev *guestpb.WatchEvent) (*guestpb.WatchAck, error) {
 	ev.Seq = s.seq.Add(1)
-	reply := make(chan string, 1)
+	reply := make(chan *guestpb.WatchAck, 1)
 	w.mu.Lock()
 	w.acks[ev.Seq] = reply
 	w.mu.Unlock()
@@ -482,18 +491,23 @@ func (s *gitService) deliverTo(ctx context.Context, w *gitWatch, ev *guestpb.Wat
 		w.mu.Unlock()
 	}()
 	if err := w.send(ev); err != nil {
-		return errWatchGone
+		return nil, errWatchGone
 	}
 	select {
-	case refused := <-reply:
-		if refused != "" {
-			return fmt.Errorf("the server refused the snapshot: %s", refused)
+	case ack := <-reply:
+		refused := ack.GetError()
+		switch {
+		case refused == "":
+			return ack, nil
+		case ack.GetReason() != "":
+			return nil, &guest.GitError{Reason: guest.GitReason(ack.GetReason()), Message: "the server refused: " + refused}
+		default:
+			return nil, fmt.Errorf("the server refused: %s", refused)
 		}
-		return nil
 	case <-w.done:
-		return errWatchGone
+		return nil, errWatchGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -510,6 +524,48 @@ func (s *gitService) Snapshot(ctx context.Context, key domain.RunID, payload eve
 
 func (s *gitService) BranchMoved(ctx context.Context, key domain.RunID, head string) error {
 	return s.deliver(ctx, key, &guestpb.WatchEvent{Kind: &guestpb.WatchEvent_Head{Head: head}})
+}
+
+type heldKey struct{}
+
+// withHeld makes held answer the counts of the engine work ctx carries, as
+// a Counted call does.
+func withHeld(ctx context.Context, held guest.Held) context.Context {
+	return context.WithValue(ctx, heldKey{}, held)
+}
+
+// fromOldServer marks the engine work of a unary call that counts: only a
+// server older than Counted makes one, and it answers no held query.
+func fromOldServer(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(heldKey{}).(guest.Held); ok {
+		return ctx
+	}
+	return withHeld(ctx, func(context.Context, []string) ([]string, error) { return nil, gitengine.ErrServerOutdated })
+}
+
+// Missing asks the server which of ids the workspace repository lacks:
+// through the Counted call ctx belongs to, or else through key's watch.
+func (s *gitService) Missing(ctx context.Context, key domain.RunID, ids []string, start bool) ([]string, error) {
+	if held, ok := ctx.Value(heldKey{}).(guest.Held); ok {
+		return held(ctx, ids)
+	}
+	s.mu.Lock()
+	w := s.watches[string(key)]
+	s.mu.Unlock()
+	switch {
+	case w == nil:
+		return nil, fmt.Errorf("no server watches checkout %s to say which content it holds", key)
+	case !w.counts:
+		return nil, gitengine.ErrServerOutdated
+	}
+	ack, err := s.ask(ctx, w, &guestpb.WatchEvent{Kind: &guestpb.WatchEvent_Held{Held: &guestpb.HeldQuery{Ids: ids, Start: start}}})
+	if errors.Is(err, errWatchGone) {
+		return nil, fmt.Errorf("checkout %s: %w", key, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ack.GetMissing(), nil
 }
 
 // Flush takes the checkout's last snapshot once a server watches it, as only
@@ -564,7 +620,7 @@ func (s *gitService) Patch(ctx context.Context, req *guestpb.PatchRequest) (*gue
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	p, err := s.engine.RunPatch(ctx, domain.RunID(req.GetKey()), gitengine.PatchRequest{From: req.GetFrom(), MaxBytes: int(req.GetMaxBytes())})
+	p, err := s.engine.RunPatch(fromOldServer(ctx), domain.RunID(req.GetKey()), gitengine.PatchRequest{From: req.GetFrom(), MaxBytes: int(req.GetMaxBytes())})
 	if err != nil {
 		return nil, gitStatus(err)
 	}

@@ -4,7 +4,7 @@ Cloudfield is self-hosted software. Nothing about you reaches the people who
 publish it unless you sign in to the edge they run, at `auth.cloudfield.ai`
 and `edge.cloudfield.ai`, or at that edge's older addresses
 ([What an edge stores](#what-an-edge-stores)). This page is the privacy
-policy for the Cloudfield Android app (package `io.aether.android`), whether it
+policy for the Cloudfield Android app (package `ai.cloudfield.android`, or `io.aether.android` for the older app that tells you to move), whether it
 came from a GitHub release or from Google Play, for the dashboard the app
 shows, and for that edge. Effective 2026-10-16.
 
@@ -602,7 +602,8 @@ are forgotten.
 team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
-transcripts, sessions, messages, files from your home or logins. A full copy
+transcripts, sessions, messages or logins, and no file from your home but
+the agent files you ask for. A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -611,11 +612,46 @@ wrote yourself in a workspace you still reach: the workspace's name, the
 note's kind, text, cited files and scope, and whether you pinned it for
 yourself. It holds no ids, member names, sessions or commits, and never a
 note another member wrote, even one you pinned. A preference for a workspace
-you no longer reach is left out. Every text is scanned with gitleaks first;
+you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
+`gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
 line:col it matched, never its text. `--only preferences` or `--only notes`
 narrows the file; give a teammate only what they may read. `--dry-run`
 prints what the file would hold and writes nothing.
+
+`--agent-files` and `--agent-memory` add files from your agents'
+directories in your home, from this allow list and nothing else:
+
+| Flag | Agent | Files |
+| --- | --- | --- |
+| `--agent-files` | Claude Code | `~/.claude/CLAUDE.md`, `~/.claude/rules/*.md`, `~/.claude/commands/*.md`, `~/.claude/agents/*.md`, `~/.claude/skills/<name>/*.md` |
+| `--agent-files` | Codex | `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md` |
+| `--agent-memory` | Claude Code | `~/.claude/projects/<project>/memory/*.md` |
+
+No name may start with a dot. No settings, MCP, hook, workflow, login or
+transcript file is on the list, and no other agent has files on it yet.
+A subagent, command or skill (`SKILL.md`) file can carry those settings in
+its YAML frontmatter, the block between `---` lines that starts on its
+first line: `hooks` runs shell commands, `mcpServers` starts MCP servers,
+`permissionMode` can skip permission prompts, `allowed-tools` lets tools
+run without asking, and `initialPrompt` sends a prompt as you when the
+subagent starts a session
+([sub-agents](https://code.claude.com/docs/en/sub-agents),
+[skills](https://code.claude.com/docs/en/skills)). Such a file is left out
+and listed under `left_out` with the key, never its value, and so is one
+whose frontmatter does not end or has a line that is not a plain key at
+column 0 or a value under one (indented, or a `- ` list item). A carriage
+return ends a line, with or without a newline after it. Keys are matched
+ignoring case, `-` and `_`. Codex's `AGENTS.md` has no frontmatter.
+A symlink is never followed, and a file over 256 KiB or not text is not
+taken; each is listed under `left_out`. A file the secret scanner flags is
+left out by its path, never its content. The file stores each as the
+agent, its path inside the agent's directory, its SHA-256 and its lines;
+the dry run lists each file and its size. Agent memory is what Claude Code
+wrote down in your sessions: it can quote repositories, teammates and
+their notes, from workspaces you no longer reach too, so a file holding it
+no longer lists "notes other members wrote" as never included. Both flags
+need the right to launch sessions, as **Files** does.
 
 The server builds the file in memory and does not keep it: nothing of it
 is written to the data directory or your home. Only you can export your data: teammates, admins,
@@ -630,6 +666,19 @@ and a refused export are recorded too, with no target.
 Once written, the file is outside Cloudfield: forgetting a preference or
 removing a note later does not reach it. Delete it yourself.
 
+The dashboard has the same two actions under **Settings → Memory → Export
+and import**. **Export…** shows what the file would hold before **Download**,
+which checks the file's SHA-256 in the browser before saving it.
+**Import…** shows the preview item by item, lets you map each workspace name
+that matches none, or several, of yours, and writes only on **Import**, and only
+what the preview showed: if the server would now do something else, it
+writes nothing and offers **Preview again**. Once the write starts, an item
+can still be skipped or refused on its own; the result lists each. The
+dashboard writes each value from the file as `cloudfield import` does
+below, quoted and with the same escapes, so no two items look alike,
+keeps right-to-left letters in their stored order, and shows the id
+beside a workspace name that two workspaces you reach share.
+
 `cloudfield import FILE` adds a file's preferences and notes as yours. It
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
@@ -643,12 +692,13 @@ nothing is written, and the command asks you to run it again. Past that
 check each item is written on its own, so a duplicate or lost access that
 arrives during the write leaves that item skipped or left out after others
 were added; the result lists each item as added, skipped or left out.
-Each item is one line. Each text, cited file and workspace name, from the
-file or the one it would go to, is shown in double quotes, so no text can
-pass for another part of the line: a preference reads `"Use tabs" in
-"api"`, a note `would add to "backend"` then `convention: "Use bun" files
-"web/package.json" "web/bun.lock"`, with `(scope member)` after the kind
-when it is `member`. A kind `cloudfield memory add` takes and `(scope
+Each item is one line. Each text, cited file, agent file path and
+workspace name, from the file or the one it would go to, is shown in
+double quotes, so no text can pass for another part of the line: a
+preference reads `"Use tabs" in "api"`, a note `would add to "backend"`
+then `convention: "Use bun" files "web/package.json" "web/bun.lock"`, with
+`(scope member)` after the kind when it is `member`, and an agent file
+`would write` then `"~/.claude/CLAUDE.md" (22 bytes)`. A kind `cloudfield memory add` takes and `(scope
 member)` come from fixed sets and are shown bare; any other kind is
 quoted. When `--workspace OLD=<id>` picked the workspace by id, the id
 follows its name, `would add to "dup" (<id>)` or `"Use tabs" in "dup"
@@ -683,6 +733,37 @@ as above.
   `cloudfield workspace list`. An item with no single match is left out;
   the reason reads the same whether or not such a workspace exists. A
   preference for all workspaces needs no match.
+- An agent file is written only when you pass its flag again,
+  `--agent-files` or `--agent-memory`; without it the file is listed as
+  left out. An entry names only the agent and a path the allow list above
+  matches; any other, such as `settings.json`, a path with `..` or a login
+  file, refuses the whole file. A subagent, command or skill whose
+  frontmatter the export would have left out is left out here too, even
+  with `--overwrite`. Each goes to that path in your own home,
+  never through a symlink; a new file gets mode 0644 and the home's owner.
+  The preview lists where, the size, and `would write` or `would replace`.
+  The same content already there is skipped; different content is left
+  out unless `--overwrite`, and so is a file already there that is not
+  valid UTF-8. `--overwrite` replaces a file only if it still holds what
+  the preview showed when checked just before the write; an edit saved
+  after that check, in the same instant as the write, is lost. By default
+  Claude Code loads `CLAUDE.md` and every rule without `paths` frontmatter into
+  every session, and the first 200 lines or 25KB of `MEMORY.md` into
+  every session for its project while auto memory is on; it reads other
+  memory files only when it needs them
+  ([Claude Code: memory](https://code.claude.com/docs/en/memory)). Codex
+  loads the first non-empty of `AGENTS.override.md` and `AGENTS.md` at the
+  start of every run
+  ([Codex: AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)).
+  Every Claude Code session holds each skill's description, and by
+  default Claude can invoke a skill on its own when it is relevant; the
+  skill's full content loads when invoked, and a skill or command can run
+  shell commands then
+  ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Claude
+  delegates to a subagent in `agents/` on its own, from its `description`
+  ([Claude Code: subagents](https://code.claude.com/docs/en/sub-agents)). Import
+  runs nothing, but agent memory can be another person's agent's notes:
+  read the files in the export file before you import.
 - Every text is scanned with gitleaks again, with the workspace name,
   kind and scope the reply would show, and a preference's text once more
   with invisible characters removed, before any other check; an item it
@@ -693,15 +774,16 @@ as above.
   with the store's own reason.
 - A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
   surrogate pair, of another format or version, with
-  more items than an export of that size can hold (53,773 preferences or
-  27,413 notes), or with a key a preference or note does not have, such
-  as an id, is refused whole and nothing is written; the message never
-  quotes the file. A section this server does not know is listed as
-  left alone, by its name in quotes, or as `a section whose name the
-  secret scanner flags`, unquoted and without the name. Import never deletes, replaces or pins anything and never
-  runs anything from the file.
+  more items than an export of that size can hold (53,773 preferences,
+  27,413 notes or 22,795 files), or with a key a preference, note or file
+  does not have, such as an id, is refused whole and nothing is written;
+  the message never quotes the file. A section this server does not know
+  is listed as left alone, by its name in quotes, or as `a section whose
+  name the secret scanner flags`, unquoted and without the name. Import
+  never deletes or pins anything, replaces an agent file only with
+  `--overwrite`, and never runs anything from the file.
 
-Only you can import, into your own preferences and notes; the same callers
+Only you can import, into your own preferences, notes and home; the same callers
 that cannot export cannot import. Each import the server dispatches,
 preview and refused file included, is in the audit history with none of
 its content, and with the file's SHA-256 when the file's bytes decode.

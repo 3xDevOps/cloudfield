@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,8 +151,9 @@ func (h *Host) groupFrozen() bool {
 }
 
 // VM is what the record and the unit say of one VM. Partial is a directory
-// with no record: a create that stopped half way, which only Destroy and
-// End act on.
+// with no record, a create that stopped half way, or with a record from an
+// earlier release that was refused (migrate): only Destroy and End act on
+// it.
 type VM struct {
 	Key          string
 	Partial      bool
@@ -194,6 +196,11 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 		if _, statErr := os.Stat(h.e.dir(key)); errors.Is(statErr, fs.ErrNotExist) {
 			return VM{}, err
 		}
+		vm.Partial = true
+		return vm, nil
+	}
+	if errors.Is(err, errRecordRefused) {
+		slog.Warn("vm runtime: a VM's record was refused; only a destroy acts on it", "vm", key, "error", err)
 		vm.Partial = true
 		return vm, nil
 	}

@@ -61,23 +61,6 @@ func sessionHistory(t *testing.T, e *Engine, run domain.RunID) (string, string) 
 	return trees[0], trees[1]
 }
 
-func objectBytes(t *testing.T, store string) int64 {
-	t.Helper()
-	var total int64
-	err := filepath.WalkDir(filepath.Join(store, "objects"), func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		total += info.Size()
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return total
-}
-
 // orphanForkPoint leaves the workspace repository with no branch or reflog
 // that reaches the fork point, then prunes what nothing reaches.
 func orphanForkPoint(t *testing.T, e *Engine, repo string) {
@@ -318,6 +301,16 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	}
 	if again := objectBytes(t, store); again != shared {
 		t.Fatalf("a second share rewrote the store: %d bytes, then %d", shared, again)
+	}
+	// A store that stops borrowing frees what a VM receive pinned for it.
+	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.shareHistory(ctx, "run1", store, ""); err != nil {
+		t.Fatal(err)
+	}
+	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {
+		t.Fatalf("a store that copied its history in left the held pin %s", pins)
 	}
 
 	// The workspace goes while another workspace's session still shows

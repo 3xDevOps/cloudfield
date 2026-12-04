@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -168,8 +169,43 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
-	if _, err := e.git(ctx, checkout, "fetch", "--quiet", "--no-tags", repo, "+refs/heads/"+branch+":"+ref); err != nil {
+	// The ref update below expects this value, so a fetch that overlapped
+	// another fails instead of moving the ref back. Empty means absent.
+	old, err := e.resolveCheckoutRef(checkout, ref)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	return e.git(ctx, checkout, "rev-parse", "--verify", ref)
+	// The fetch runs in a server-owned repository that writes into the
+	// checkout's object database, so the checkout's config never applies to
+	// it, and the ref is then written without git.
+	scratch, err := os.MkdirTemp("", "cloudfield-fetch-")
+	if err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+		return "", err
+	}
+	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+filepath.Join(checkout, ".git", "objects"))
+	haves := []string{dst.Base}
+	if tip, tipErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+dst.Branch); tipErr == nil {
+		haves = append(haves, tip)
+	}
+	// update-ref refuses an object the checkout lacks, so only the haves it
+	// holds are offered.
+	for i, have := range haves {
+		_, _ = e.gitIn(ctx, scratch, env, "update-ref", "refs/haves/"+strconv.Itoa(i), have)
+	}
+	const fetched = "refs/fetched"
+	if _, err = e.gitIn(ctx, scratch, env, "fetch", "--quiet", "--no-tags", repo, "+refs/heads/"+branch+":"+fetched); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	commit, err := e.gitIn(ctx, scratch, env, "rev-parse", "--verify", fetched)
+	if err != nil {
+		return "", err
+	}
+	if err = e.writeCheckoutRef(checkout, ref, commit, old); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	return commit, nil
 }

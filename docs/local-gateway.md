@@ -933,10 +933,13 @@ execution do not. Claude Code's reporter sends `replace` with `[]` when its
 main agent's turn ends with no background task it waits for: a dialog blocks
 the turn it opens in, so none is open then.
 The pending set is persisted independently from the last execution report and
-survives server restart for still-live sessions. Actual terminated or relaunched
-session lifetimes discard it, as does a move to another account, which starts
-a new agent; stale saved snapshots cannot restore a previous
-lifetime's requests. Persistence errors are returned to the reporter rather than
+survives server restart for still-live sessions. A terminated session's set is
+hidden and never saved. A **Relaunch** that thaws the same frozen Standard
+agent brings its requests back, sudo requests included, with the same ids. A
+Relaunch that starts the agent again from a closed VM's disks, a server
+restart while the session is closed, and a move to another account, which
+starts a new agent, all discard it; stale saved snapshots cannot restore a
+previous lifetime's requests. Persistence errors are returned to the reporter rather than
 announcing input state that was not saved.
 
 Each actual change publishes a durable `run.input` event with payload
@@ -1676,7 +1679,11 @@ anything.
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
 in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
-connector is refused (`-32001`). Every call the server dispatches to the
+connector is refused (`-32001`). `agent_files` and `agent_memory` read or
+write [agent files](privacy.md#portable-export) in the caller's own home
+and need the right to launch sessions (`-32001` without it). A file item's
+`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
@@ -1684,8 +1691,8 @@ member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added item carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
@@ -1693,7 +1700,8 @@ also fails with `-32602`, writing nothing, for a file that is not format
 `cloudfield-export` version 1, is not valid UTF-8, holds more items than
 an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
-not in lowercase as `cloudfield export` writes it; its message never
+not in lowercase as `cloudfield export` writes it, or a file entry off the
+allow list, repeated, or not matching its `sha256`; its message never
 quotes the file. The size, UTF-8 and surrogate checks cover the whole
 file; the item count and key checks cover only the sections it reads. A
 `leave_out` entry that is empty,
@@ -2087,7 +2095,7 @@ hashes - is ever written, and the scratch files are deleted once the patch is
 rendered.
 
 Every server read of a checkout - stats, patch, snapshot, evidence, and the
-staging behind an `aether:` or `wip:` commit - uses the server's own Git
+staging behind a `cloudfield:` or `wip:` commit - uses the server's own Git
 configuration and the `.gitattributes` of the fork point, never the copies in
 the worktree. A file the fork point declares `eol=crlf` is therefore compared
 after the same line-ending conversion that checked it out. A linked worktree
@@ -2123,8 +2131,10 @@ after checkout cleanup. Consecutive unchanged trees do not add duplicate refs.
 Range reads and evidence imports share the snapshot lock with explicit
 deletion. Published interval refs change atomically, and in-flight pins protect
 delivered endpoints across ref or event-publication failures.
-Watch snapshots and cumulative-diff staging bound visible input at 128 MiB
-(evidence keeps its 64 MiB input bound); these limits do not evict history.
+Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
+workspace repository does not already hold (evidence keeps its 64 MiB bound,
+counted the same way); in a VM session both bound every file. These limits do
+not evict history.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
@@ -2416,7 +2426,7 @@ authority.
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
-| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path` and `install_method` absent when the binary could not be probed) |
+| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cloudfield update` only where the `cloudfield` a shell runs, first on `PATH`, is the link beside this binary, else `aether update`) |
 | `update.apply` | `{}` | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
@@ -2901,8 +2911,8 @@ the server snapshot from loading.
   The digest is checked three times: on the download by the user, on the
   root-owned copy by root, on the installed file by the user. Linux and
   Windows are unchanged in kind; the only Linux-visible change is that the
-  banner shows `sudo aether update` before the click instead of a button
-  that fails. On Windows the banner shows `aether update` with "run it from an
+  banner shows `sudo` and `update_command` before the click instead of a button
+  that fails. On Windows the banner shows `update_command` with "run it from an
   elevated terminal (Run as administrator), or reinstall"; there is no sudo.
 - The call waits on the request context only: there is no dialog timeout,
   because a native authorization dialog has none, and a request that closed
@@ -2969,8 +2979,8 @@ the temp directory so it never holds the app directory open), and exits
     as `manual`: the same refusal the command prints, ending in ``re-run as
     `sudo aether update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
-    macOS authorization dialog in: ... (-1713); run `sudo aether update` in
-    a terminal on this Mac``. Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
+    macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
+    a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
     set, Windows, and nothing to install: `already on <latest>, the newest
     release` when neither the server nor the latest release is ahead of
     this build (downloading it over itself would report success for work
