@@ -164,8 +164,16 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
  * Drains only from where rows this read paged in end; any other cursor is an
  * earlier read's or a floor the log may have outgrown, so the head is probed again.
  */
-export function retry(store: RootStore, client: Api = api): Promise<void> {
+function retry(store: RootStore, client: Api): Promise<void> {
   return store.getState().feedReached === 'page' ? drain(store, client) : openFeed(store, client)
+}
+
+/**
+ * The forward read goes first: both reads share the request stamp, so one
+ * runs per click and the other failure stays on screen with its own Retry.
+ */
+export function retryFeed(store: RootStore, client: Api = api): Promise<void> {
+  return store.getState().feedError ? retry(store, client) : olderFeed(store, client)
 }
 
 /**
@@ -234,11 +242,8 @@ async function read(
 ): Promise<boolean> {
   const filters = store.getState().feedFilters
   const forward = until === 0
-  // An older stretch leaves a forward read's failure standing: its gap is still unread.
-  const settle = () => {
-    const s = store.getState()
-    s.setFeedLoading(false, !forward && s.feedGap ? s.feedError : null)
-  }
+  const settle = (error: string | null) =>
+    forward ? store.getState().setFeedLoading(false, error) : store.getState().settleOlderFeed(error)
   let cursor = after
   try {
     for (let page = 0; page < maxPages; page++) {
@@ -247,24 +252,25 @@ async function read(
       if (store.getState().feedRequest !== id) return true
       store.getState().appendFeed(got.events, got.next_seq)
       cursor = got.next_seq
-      if (!got.more || (until > 0 && cursor >= until)) {
-        settle()
-        // Read through to the head, nothing past the cursor is missing.
-        if (forward) {
-          store.getState().setFeedTruncated(false)
-          store.getState().setFeedGap(false)
-        }
+      if (!got.more) {
+        // Read through to the head, which an older read with no upper bound
+        // can also do: nothing past the cursor is missing.
+        if (!forward) store.getState().settleOlderFeed(null)
+        store.getState().setFeedLoading(false)
+        store.getState().setFeedTruncated(false)
+        return true
+      }
+      if (until > 0 && cursor >= until) {
+        settle(null)
         return true
       }
     }
-    settle()
+    settle(null)
     store.getState().setFeedTruncated(true)
-    if (forward) store.getState().setFeedGap(true)
     return true
   } catch (err) {
     if (store.getState().feedRequest === id) {
-      store.getState().setFeedLoading(false, message(err))
-      if (forward) store.getState().setFeedGap(true)
+      settle(message(err))
       return false
     }
     return true

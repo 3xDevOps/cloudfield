@@ -6548,20 +6548,23 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short. A view reads again when
-  the stream reconnects, and retries a failed or cut-short read on the next
-  event applied, so one bad response does not pin the error until the user
-  changes a filter. The error callout carries **Retry**, which runs the same
-  read at once and is disabled while a read is in flight, so a quiet
-  workspace need not wait for an event. Any of these reads goes on from the cursor only once a forward
+  is whole - no read in flight, and no forward read failed or cut short. A
+  view reads again when the stream reconnects, and retries a failed or
+  cut-short forward read on the next event applied, so one bad response does
+  not pin the error until the user changes a filter. Either read goes on from the cursor only once a forward
   page has landed after the current open's probe found the head, since only
   then do the rows on screen run up to it; otherwise it probes the head
   again. "Load older" stays disabled until then, so it never reads under a
   floor the current filters did not find. A read that reaches the log head
-  clears the cut-short notice. A forward read that failed or was cut short
-  leaves the stretch from the cursor to the head unread (`feedGap`); "Load
-  older" keeps that read's error, notice and held cursor standing rather
-  than clearing them, so Retry or the next event still reads the stretch. "Load older" reads the new stretch only, up to where the previous window began,
+  clears the forward failure and the cut-short notice; a "Load older" read
+  on a sparse filter can get there too, since its query has no upper bound.
+  Otherwise "Load older" leaves them standing, because the stretch from the
+  cursor to the head is still unread. Its own failure (`feedOlderError`)
+  is kept apart and shows as "Load older failed: <error>" in the same
+  callout. The callout's **Retry** is disabled while a read is in flight and
+  runs one read per click, the forward one first: the same read the next
+  event would run while the forward failure stands, then the failed "Load
+  older" read from its restored floor. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,

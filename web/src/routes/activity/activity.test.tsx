@@ -87,7 +87,7 @@ function seed() {
     feedLoading: false,
     feedError: null,
     feedTruncated: false,
-    feedGap: false,
+    feedOlderError: null,
     lastSeq: 0,
     route: { name: 'timeline', params: {} },
   })
@@ -514,7 +514,8 @@ describe('activity reader', () => {
 
     // The stretch never loaded, so the floor must not move past it: leaving
     // it advanced would make the next click skip the gap forever.
-    expect(useStore.getState().feedError).toContain('502')
+    expect(useStore.getState().feedOlderError).toContain('502')
+    expect(useStore.getState().feedError).toBeNull()
     expect(useStore.getState().feedFloor).toBe(head - window)
 
     await olderFeed(useStore, client)
@@ -760,7 +761,7 @@ describe('activity reader', () => {
         if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
         if (after < floor) {
           await olderAnswered
-          return { events: olderHistory, next_seq: floor, more: false }
+          return { events: olderHistory, next_seq: floor, more: true }
         }
         if (after === floor) return { events: [firstRow], next_seq: floor + 200, more: true }
         if (failGap) throw new Error('connection reset')
@@ -798,7 +799,7 @@ describe('activity reader', () => {
       workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
         const after = q.after_seq ?? 0
         if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
-        if (after < floor) return { events: olderHistory, next_seq: floor, more: false }
+        if (after < floor) return { events: olderHistory, next_seq: floor, more: true }
         return { events: [], next_seq: after + 200, more: true }
       }),
     })
@@ -814,6 +815,102 @@ describe('activity reader', () => {
 
     useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: cursor + 5000 })
     expect(useStore.getState().feedCursor).toBe(cursor)
+  })
+
+  // The window opens at `floor`: its first page lands, the next forward page
+  // fails while `failGap`, and Load older walks back 500 at a time, stopping
+  // at the previous floor unless `olderToHead` makes it a sparse read that
+  // runs through to the head.
+  function splitLogApi() {
+    const floor = head - window
+    const rows = { first: { ...history[0], seq: floor + 100 }, gap: { ...history[1], id: 'evt_gap', seq: floor + 300 } }
+    const log = { failGap: true, failOlder: false, olderToHead: false }
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) {
+          if (log.failOlder) throw new Error('503 Service Unavailable')
+          const older = after < 3400 ? olderHistory : []
+          if (log.olderToHead) return { events: [...older, rows.first, rows.gap], next_seq: head, more: false }
+          return { events: older, next_seq: after + window, more: true }
+        }
+        if (after === floor) return { events: [rows.first], next_seq: floor + 200, more: true }
+        if (log.failGap) throw new Error('502 Bad Gateway')
+        return { events: [rows.gap], next_seq: head, more: false }
+      }),
+    })
+    return { client, log, floor }
+  }
+
+  it('retries a failed Load older from Retry when the forward read reached the head', async () => {
+    const { client, log, floor } = splitLogApi()
+    log.failGap = false
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Load older failed: 503 Service Unavailable')
+
+    log.failOlder = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client).at(-1)).toBe(floor - window)
+  })
+
+  it('keeps the forward failure apart from Load older\'s and retries the forward read first', async () => {
+    const { client, log, floor } = splitLogApi()
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('502 Bad Gateway')
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText(/Load older failed: 503/)
+    expect(screen.getByRole('alert').textContent).toContain('502 Bad Gateway')
+
+    log.failOlder = false
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await vi.waitFor(() => expect(screen.queryByText(/Load older failed/)).toBeNull())
+    expect(screen.getByRole('alert').textContent).toContain('502 Bad Gateway')
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400)
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(floor + 200)
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText(/Load older failed: 503/)
+    log.failOlder = false
+    log.failGap = false
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(screen.getByRole('alert').textContent).not.toContain('502'))
+    expect(screen.getByRole('alert').textContent).toContain('Load older failed: 503')
+    expect(windowsAsked(client).at(-1)).toBe(floor + 200)
+    expect(useStore.getState().feedCursor).toBe(head)
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(windowsAsked(client).at(-1)).toBe(floor - 2 * window)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400, floor + 100, floor + 300, head + 5])
+  })
+
+  it('clears the forward failure when a sparse Load older read runs through to the head', async () => {
+    const { client, log } = splitLogApi()
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('502 Bad Gateway')
+
+    log.olderToHead = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+
+    await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(useStore.getState().feedCursor).toBe(head)
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(head - window + 300)
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(head + 5)
   })
 
   it('abandons a read the view has already moved on from', async () => {
