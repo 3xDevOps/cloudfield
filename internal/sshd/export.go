@@ -98,14 +98,18 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			}
 			kind := cmp.Or(n.NoteKind, noteKinds[n.Type])
 			item := fmt.Sprintf("%s note in %s, added %s", kind, name, n.CreatedAt.Format(time.DateOnly))
-			holder := domain.MemberID(n.ScopeRef)
-			if n.ScopeKind == store.KnowledgeScopeMember {
-				if holder, err = s.survivor(ctx, holder); err != nil {
-					return protocol.MemberExportResult{}, err
+			// A note's copy names whoever pinned it for themselves, who may
+			// be an admin; the note is still its author's, as before.
+			foreign := false
+			if n.NoteKind == "" && n.ScopeKind == store.KnowledgeScopeMember {
+				holder, survivorErr := s.survivor(ctx, domain.MemberID(n.ScopeRef))
+				if survivorErr != nil {
+					return protocol.MemberExportResult{}, survivorErr
 				}
+				foreign = holder != member
 			}
 			switch {
-			case n.ScopeKind == store.KnowledgeScopeMember && holder != member:
+			case foreign:
 				f.Leave(item, "it is for another member; a version-1 member note is its holder's own")
 			case n.Directive:
 				f.Leave(item, "it is a directive, which expires; version 1 has no expiry")

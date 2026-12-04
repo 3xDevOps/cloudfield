@@ -15,8 +15,9 @@ import (
 )
 
 // The notes a member exports are the live items they typed, in the order
-// they typed them: not a replaced or removed note, nor a teammate's. An
-// item version 1 cannot hold, a member item for someone else among them,
+// they typed them: not a replaced or removed note, nor a teammate's; one
+// an admin pinned for themselves is still theirs. An item version 1
+// cannot hold, a member item for someone else among them,
 // is listed as left out with why. The notes
 // import into a fresh server as they were exported. Importing them again
 // skips a live item as already there, and one since removed, replaced or
@@ -41,6 +42,10 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 	bun := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Use bun in web/; never npm.", Files: []string{"web/package.json"}})
 	add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Scope: protocol.MemoryScopeMember, Text: "Integration tests need Docker running.", Pin: true})
 	squash := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Squash-merge every pull request."})
+	_, admin := addMember(t, one, "Ada", domain.RoleAdmin, false)
+	if _, err := one.db.PinMemory(ctx, one.ws.ID, squash, admin.ID, store.MemoryScopeMember, nil); err != nil {
+		t.Fatal(err)
+	}
 	old := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Run make deps."})
 	deps := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Run make deps before make test.", Supersedes: old})
 	add(bobC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The cache lives in /tmp."})
@@ -81,7 +86,7 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 	want := []portable.Note{
 		{Workspace: name, Kind: "convention", Text: "Use bun in web/; never npm.", Files: []string{"web/package.json"}, Scope: "workspace"},
 		{Workspace: name, Kind: "gotcha", Text: "Integration tests need Docker running.", Files: []string{}, Scope: "member", PinnedForMe: true},
-		{Workspace: name, Kind: "decision", Text: "Squash-merge every pull request.", Files: []string{}, Scope: "workspace"},
+		{Workspace: name, Kind: "decision", Text: "Squash-merge every pull request.", Files: []string{}, Scope: "member"},
 		{Workspace: name, Kind: "gotcha", Text: "Run make deps before make test.", Files: []string{}, Scope: "workspace"},
 		{Workspace: name, Kind: "gotcha", Text: "Pin Go to 1.26.", Files: []string{}, Scope: "workspace"},
 		{Workspace: name, Kind: "gotcha", Text: "Clear the build cache after a Go upgrade.", Files: []string{}, Scope: "workspace"},

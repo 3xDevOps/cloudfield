@@ -31,7 +31,7 @@ type Store interface {
 	SupersedeMemory(ctx context.Context, old string, m *store.Memory, agent bool, vet func(old *store.Memory) error, workspaces []domain.WorkspaceID) (duplicate, movedPin bool, err error)
 	SearchMemory(ctx context.Context, q store.MemoryQuery) ([]*store.Memory, error)
 	TypedKnowledge(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.KnowledgeItem, error)
-	MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (*store.KnowledgeMatch, error)
+	MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, body string, workspaces []domain.WorkspaceID) (*store.KnowledgeMatch, error)
 	DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error)
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
@@ -455,7 +455,7 @@ func (s *Service) Match(ctx context.Context, member domain.MemberID, workspace d
 	if err != nil {
 		return nil, err
 	}
-	return s.cfg.Store.MatchKnowledge(ctx, workspace, text, reach)
+	return s.cfg.Store.MatchKnowledge(ctx, workspace, member, text, reach)
 }
 
 // Pin puts a note into briefs: every member's, or with scope member only

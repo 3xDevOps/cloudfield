@@ -49,13 +49,14 @@ type KnowledgeMatch struct {
 }
 
 // MatchKnowledge is what a note of body in workspace would duplicate or
-// bring back, nil when nothing: a live item version 1 can hold whose text
-// is body's, else the newest removal record of body or superseded or
+// bring back for member, nil when nothing: a live item version 1 can hold
+// for member whose text is body's (a member item only when member holds
+// it, after any merge), else the newest removal record of body or superseded or
 // invalidated item that held body in any version. A note's copy is dated
 // by the note's invalid_at, which removing a later note of its chain
 // leaves alone while it moves updated_at. A non-nil workspaces counts
 // only what lies within it.
-func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (*KnowledgeMatch, error) {
+func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, body string, workspaces []domain.WorkspaceID) (*KnowledgeMatch, error) {
 	reached := `1`
 	var reach []any
 	if workspaces != nil {
@@ -67,7 +68,7 @@ func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, b
 	}
 	hash := MemoryHash(body)
 	args := append([]any{workspace, hash}, reach...)
-	args = append(append(args, workspace, hash, KnowledgeMaxBodyBytes), reach...)
+	args = append(append(args, workspace, hash, member, KnowledgeMaxBodyBytes), reach...)
 	args = append(append(args, workspace, hash), reach...)
 	var m KnowledgeMatch
 	var at int64
@@ -75,8 +76,10 @@ func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, b
 		FROM knowledge_purges i WHERE i.workspace_id = ? AND i.hash = ? AND i.reason = 'removed' AND `+reached+`
 		UNION ALL
 		SELECT 1, i.id, 'live', i.updated_at, '', '' FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+			LEFT JOIN members holder ON holder.id = i.scope_ref
 		WHERE i.workspace_id = ? AND v.hash = ? AND i.note_kind = '' AND i.state IN ('active', 'proposed') AND i.directive = 0
-			AND i.scope_kind IN ('workspace', 'member') AND length(CAST(v.body AS BLOB)) <= ? AND `+reached+`
+			AND (i.scope_kind = 'workspace' OR i.scope_kind = 'member' AND COALESCE(NULLIF(holder.merged_into, ''), i.scope_ref) = ?)
+			AND length(CAST(v.body AS BLOB)) <= ? AND `+reached+`
 		UNION ALL
 		SELECT 0, i.id, i.state, CASE WHEN i.note_kind = '' THEN i.updated_at
 				ELSE COALESCE((SELECT m.invalid_at FROM memory m WHERE m.id = i.id), i.updated_at) END, i.state_by, i.state_reason
