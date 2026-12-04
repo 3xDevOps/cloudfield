@@ -6,6 +6,7 @@ The maintained recipes for verifying what a Cloudfield user does. Read this inde
 
 - `$H launch` started a private instance and `$H doctor <run>` ends with `worth driving`.
 - The instance has member `alice` (`super_admin`, shown as `admin` in the dashboard), workspace `project` from `main`, the clone `<run>/repos/project` with `README.md` and `agent.sh`, and agent `mock` installed with an Enhanced mode.
+- Only after `$H launch --second-member`: member `bob`, a `collaborator` of `project` who joined with an invite code from alice, with his own gateway, his clone `<run>/repos/project-bob` and agent `mock`. A drive reaches him through `bob` (`bob.open`, `bob.rpc`, `bob.cli`, `bob.page`, `bob.shot`, `bob.member_id`), the terminal through `$H cli <run> --as bob -- cloudfield ...`.
 - Never drive an instance this helper did not launch (SKILL.md, "The hard rule").
 
 ## Driving conventions
@@ -46,6 +47,7 @@ Agent `mock` is `acpmock` (`internal/acphost/acpmock/acpmock.go`), a scripted AC
 | `ask permission` | asks to run `rm -rf build` with options `Allow`, `Reject` and an always-allow option; replies `permission: allow`, `permission: reject`, `permission: allow-always` or `permission: cancelled` |
 | `Round invoice totals to cents and keep the tests passing.` | `demo edit` with the plan read, round totals, run the tests, and `test/billing.test.js` in place of `src/logging.js`. It writes `src/billing.js` at the edit step, then asks to run `npm test`, runs it with passing output only after `Allow`, and answers that `npm test` passes. A rejected ask marks `npm test` failed and ends the turn with `The edit is in, but the tests were not run.`; an interrupted ask ends it cancelled. A prompt that starts with it matches, so it also works as the launch task |
 | `ask form` | asks `Which database?`; replies `form: <action> <content JSON>` |
+| `ask an async question` | asks two long questions the way codex-acp 2.13.0 sends Codex's async questions (a form marked `_meta.codex.delivery: "async"`); Cloudfield dismisses them with a `Codex questions dismissed` notice, and it replies `async: cancel` |
 | `wait` | a turn that runs until interrupted, then `Cancelled` |
 | `run: <command>` | runs the command with `sh -c` in the sandbox and replies with its output |
 | `refuse`, `hit the usage limit`, `lose the session` | fail the turn the way an agent's auth error, usage limit or lost session does |

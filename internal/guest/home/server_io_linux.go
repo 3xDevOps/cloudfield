@@ -21,7 +21,7 @@ func writes(flags int) bool {
 	return flags&unix.O_ACCMODE != unix.O_RDONLY || flags&(unix.O_TRUNC|unix.O_APPEND) != 0
 }
 
-func (s *server) Open(_ context.Context, req *guestpb.HomeOpenRequest) (*guestpb.HomeEntryReply, error) {
+func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guestpb.HomeEntryReply, error) {
 	h := req.GetHandle()
 	if h == nil || req.GetPath() == "" {
 		return &guestpb.HomeEntryReply{Errno: int32(unix.EINVAL)}, nil
@@ -46,17 +46,30 @@ func (s *server) Open(_ context.Context, req *guestpb.HomeOpenRequest) (*guestpb
 		_ = f.Close()
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
-	if errno = s.keep(h.GetId(), &openFile{File: f, share: e.share}); errno != 0 {
+	index := e.share.index
+	bound := &guestpb.HomeHandle{Id: h.GetId(), Node: nodeID(&st), Share: &index}
+	if errno = s.keep(bound.GetId(), &openFile{File: f, share: e.share, node: bound.GetNode()}); errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+	}
+	if r, ok := ctx.Value(resultKey{}).(*result); ok {
+		// The guest would write through the handle into the other file
+		// (#1748). Not ESTALE: Linux would run the open again, and its
+		// O_TRUNC would cut what was written since the first run.
+		r.stale = func() any {
+			if _, gone := s.known(bound); gone != 0 {
+				return &guestpb.HomeEntryReply{Errno: int32(unix.EIO)}
+			}
+			return nil
+		}
 	}
 	return &guestpb.HomeEntryReply{Attr: s.attr(&st)}, nil
 }
 
-// openFile is a handle's file and the share it was opened in, whose
-// read-only flag it keeps.
+// openFile is a handle's file, its node and the share it was opened in.
 type openFile struct {
 	*os.File
 	share *share
+	node  uint64
 }
 
 // setattr changes the open file itself, which may have been renamed over
@@ -113,13 +126,34 @@ func (s *server) open(e *entry, flags int, create bool, mode uint32) (*os.File, 
 }
 
 // known returns the file h names when the service opened it.
-func (s *server) known(h *guestpb.HomeHandle) *openFile {
+func (s *server) known(h *guestpb.HomeHandle) (*openFile, syscall.Errno) {
 	if h == nil {
-		return nil
+		return nil, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.handles[h.GetId()]
+	return s.held(h)
+}
+
+// held returns the file the service holds under h's id, and ESTALE when
+// that is another file, or one file reached through another share, than h
+// names. s.mu is held.
+func (s *server) held(h *guestpb.HomeHandle) (*openFile, syscall.Errno) {
+	f := s.handles[h.GetId()]
+	if f != nil && elsewhere(h, f.share, f.node) {
+		return nil, unix.ESTALE
+	}
+	return f, 0
+}
+
+// elsewhere reports whether h names another file than node in sh: two
+// shares of one host file are two files to the guest, each with its own
+// locks. A handle without a node or a share is compared on neither.
+func elsewhere(h *guestpb.HomeHandle, sh *share, node uint64) bool {
+	if h == nil {
+		return false
+	}
+	return h.GetNode() != 0 && h.GetNode() != node || h.Share != nil && h.GetShare() != sh.index
 }
 
 func (s *server) keep(id uint64, f *openFile) syscall.Errno {
@@ -138,14 +172,17 @@ func (s *server) keep(id uint64, f *openFile) syscall.Errno {
 
 // handle returns the file h names, opening p again when the service does
 // not know h, as after a restore; a file gone or replaced since then is
-// stale.
+// stale, as is h when the service holds its id for another file.
 func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errno) {
-	if f := s.known(h); f != nil {
+	switch f, errno := s.known(h); {
+	case errno != 0:
+		return nil, errno
+	case f != nil:
 		return f.File, 0
 	}
 	e, errno := s.resolve(p)
 	if errno != 0 {
-		return nil, stale(errno)
+		return nil, stale(h, errno)
 	}
 	defer e.close()
 	flags := openFlags(h.GetFlags()) &^ (unix.O_TRUNC | unix.O_EXCL)
@@ -156,36 +193,50 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 	}
 	f, errno := s.open(e, flags, false, 0)
 	if errno != 0 {
-		return nil, stale(errno)
+		return nil, stale(h, errno)
 	}
-	if want := h.GetNode(); want != 0 {
-		var st unix.Statx_t
-		errno = withFD(f, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
-		if errno == 0 && nodeID(&st) != want {
-			errno = unix.ESTALE
-		}
-		if errno != 0 {
-			_ = f.Close()
-			return nil, errno
-		}
+	var st unix.Statx_t
+	errno = withFD(f, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
+	node := nodeID(&st)
+	if errno == 0 && elsewhere(h, e.share, node) {
+		errno = unix.ESTALE
+	}
+	if errno != 0 {
+		_ = f.Close()
+		return nil, errno
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if kept := s.handles[h.GetId()]; kept != nil {
+	kept, errno := s.held(h)
+	switch {
+	case errno != 0:
+		_ = f.Close()
+		return nil, errno
+	case kept != nil:
 		_ = f.Close()
 		return kept.File, 0
-	}
-	if len(s.handles) >= maxHandles {
+	case len(s.handles) >= maxHandles:
 		_ = f.Close()
 		return nil, unix.ENFILE
 	}
-	s.handles[h.GetId()] = &openFile{File: f, share: e.share}
+	s.handles[h.GetId()] = &openFile{File: f, share: e.share, node: node}
 	return f, 0
 }
 
-func stale(errno syscall.Errno) syscall.Errno {
-	if errno == unix.ENOENT {
+// stale maps a failure to open h's path again: a file gone is stale, and
+// so, for a handle that names its node, is a path that now holds a
+// symlink, a directory, a special file, or a file where a directory was, a
+// pinned path that leads out of its share, or a program running on the
+// host that a write handle cannot open: whether or not that is the same
+// file, the handle cannot be opened again.
+func stale(h *guestpb.HomeHandle, errno syscall.Errno) syscall.Errno {
+	switch errno {
+	case unix.ENOENT:
 		return unix.ESTALE
+	case unix.ELOOP, unix.EISDIR, unix.ENXIO, unix.ENOTDIR, unix.EXDEV, unix.ETXTBSY:
+		if h.GetNode() != 0 {
+			return unix.ESTALE
+		}
 	}
 	return errno
 }
@@ -249,7 +300,11 @@ func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*gues
 
 func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*guestpb.HomeErrnoReply, error) {
 	s.mu.Lock()
-	f := s.handles[req.GetHandle().GetId()]
+	f, errno := s.held(req.GetHandle())
+	if errno != 0 {
+		s.mu.Unlock()
+		return &guestpb.HomeErrnoReply{Errno: int32(errno)}, nil
+	}
 	delete(s.handles, req.GetHandle().GetId())
 	if f != nil {
 		s.locks.released(f)

@@ -42,7 +42,7 @@ only). "None" means a bad answer is fixed inside the plan.
 | --- | --- | --- | --- | --- |
 | 1 | What systemd 249, 252 and 255 do with `StateDirectory=aether` (and `StateDirectoryMode=0700`) when `/var/lib/aether` is a link: to a live directory, to a missing one, to a directory with mode 0755. | Not known (plan 537-540, 1365-1367); review 01 "Could not check" | Every state where an old unit text runs on a moved host: an old `install` run by hand (plan 1116-1118), the by-hand mount block (the unit is still `aether-server.service` at its `ln` line), the restore steps (link dangling while `/var/lib/cloudfield` is set aside). | systemd replaces the link with an empty directory, or fails the start in a way an old binary's updater cannot recover from, on any of the three. Every old unit text then starts a server on an empty data directory (new database, new host key), and no PR 1 guard runs in an old binary. |
 | 2 | With `cloudfield-server.service` the real file and `aether-server.service` its link: do `systemctl restart/status/show/cat aether-server` work, and the literal calls released binaries make (`systemctl show aether-server --property=...`, `serverupdate/host.go:101-102`; `systemctl restart aether-server`, `host.go:129`; `systemctl cat aether-server`, `cmd/aether-server/update.go:75`)? Is `systemctl enable aether-server` refused? | Plan 1088-1131; task | Step 3's unit exchange; "Downgrade and trial rollback" (plan 1113-1118). | Any of the three literal calls fails through the alias. Every released updater makes them and cannot be changed; the fallback is (c) for the unit name, or keeping `aether-server.service` the real file (today's direction). |
-| 3 | Are drop-ins in `<alias>.service.d/` applied, in both directions? | Not known (plan 537-541, 1126-1128) | Step 3: move `aether-server.service.d/` and leave a link (plan's own fallback). | None. |
+| 3 | Are drop-ins in `<alias>.service.d/` applied, in both directions? | Not known (plan 537-541, 1126-1128); answered by S3 and PR 4's `layout-h/dropin-own-name`: on layout H, yes for a file name the real name's directory lacks, and through a directory link (the installed layout: not tested); for one name in both, only the real name's, in both layouts | Step 3: move `aether-server.service.d/` and leave a link (plan's own fallback); not needed, see S3's result, but step 3 refuses a file name both directories hold. | None. |
 | 4 | Does `journalctl -u <alias>` show the unit's lines? | Plan 541, 1123-1125; `docs/install.md:46` at `v0.10.0` says it reads the real unit only | Release note, docs PR 5. | None. |
 | 5 | What `ps -o comm=`, `top`, `pgrep`, the journal's `_COMM` and `SYSLOG_IDENTIFIER` show for a binary named `cloudfield-server`, run by its own name and through a link. | Decision 5; review 01 #4 | Decision 5 text, release note, monitors advice. | None. |
 | 6 | Can a slice be aliased by a link (`ln -s aether.slice cloudfield.slice`)? | Not known (plan 541-543) | Confirms or refutes "a second slice, not an alias" (plan 1150-1151). | None. |
@@ -554,6 +554,17 @@ Then: if a drop-in under the alias is ignored, step 3 moves
 `aether-server.service.d/` and leaves a link (the plan's own fallback, plan
 1127-1128); PR 4 checks it then applies.
 
+Result (trial 01 and PR 4's harness, 249, 252, 255): this case's two
+drop-ins share the file name `trial.conf`, so only the real name's applies
+in each layout and the design's expectation does not hold as written; a
+drop-in under the alias's directory with a file name the real name's
+directory lacks is read, and so is one through a link at the old
+directory name, on layout H (case `layout-h/dropin-own-name`,
+`DropInPaths`; the installed layout: not tested). The
+running server gets an `Environment=` line from the alias's directory
+(case `layout-h/dropin-setting-takes-effect`); through the directory link:
+not tested.
+
 Cleanup, `/root/trial/s3-clean.sh`:
 
 ```sh
@@ -1023,7 +1034,7 @@ archive's):
 | post-move, `tar czf b.tgz /var/lib/aether` | archive | holds one member: the link `var/lib/aether -> cloudfield` (plan 870-871) |
 | post-move, documented list by old names (`/var/lib/aether/aether.db ...`) | archive | holds `var/lib/aether/aether.db -> cloudfield.db`, a link: **the backup has no database**, silently |
 | pre-move, whole | plan's restore steps (plain directory) | works: real directory, archive's database and key |
-| pre-move, documented list | plan's restore steps (plain directory) | **fails**: tar exits 2, `var/lib/aether: Cannot mkdir: File exists` (the dangling link), nothing restored, every copy-back `cp` fails |
+| pre-move, documented list | plan's restore steps (plain directory) | **fails**: tar exits 2, `var/lib/aether: Cannot mkdir: File exists` (the dangling link; GNU tar 1.35; 1.34 prints `Cannot open: No such file or directory` per file member and `Cannot mkdir: No such file or directory` per directory member, PR 4 case `restore-archive/list-by-whole-directory-steps`), nothing restored, every copy-back `cp` fails |
 | post-move, whole (`/var/lib/cloudfield`) | plan's restore steps | works |
 | post-move, documented list by old names | plan's restore steps | fails as above, and the archive has no database |
 | pre-move, whole and list; post-move, whole | plan's mount-point steps (plain directory for the mount) | works: `aether.db` regular inside the mount, key restored or copied back |
