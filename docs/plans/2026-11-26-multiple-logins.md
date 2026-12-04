@@ -666,8 +666,8 @@ the plan above:
   sign Claude Code in.
 - The mask over the legacy `~/.claude/.config.json` is a plain bind and is
   not inode-checked; the inode check of the other mounts runs once, when the
-  container starts. A session VM checks each file-service mount, the
-  mask and the login's own included, once per boot.
+  container starts. A session VM checks the mask and the login's own
+  file-service mounts once per boot.
 - An Enhanced session's owed continuation prompt is dropped, with a notice
   in the item log, when a person's prompt reaches the conversation first.
   Only a session the server cannot reach, a prompt the agent host reports

@@ -612,8 +612,8 @@ runs in a VM of its own, and a session's login files reach its guest
 through the VM's [file service](vm-guest.md#the-file-service): the server
 decides which login's directory each share serves, resolves the file
 beneath that directory on every request and enforces read-only there.
-Before the session or the sign-in runs, the guest checks that each share
-is mounted at its target and that nothing covers it
+Before the session or the sign-in runs, the guest checks that each of the
+login's shares is mounted at its target and that nothing covers it
 ([vm-guest.md](vm-guest.md#sessions-and-processes)), as Docker checks a
 container's subpath mounts; a launch, move or reopen whose check fails does
 not start. After the check, a session can still run the agent on its own
