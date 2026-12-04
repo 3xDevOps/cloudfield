@@ -2905,7 +2905,8 @@ operator's `--standard-image` pin.
 2. R1, PR 2: the server pulls `cloudfield-*:<its version>` and sweeps both
    repositories. PR 1 merges first.
 3. Floor (decision 6): the old path stops receiving pushes; old tags are
-   never deleted.
+   never deleted. The fallback that pulls the `aether-*` twin at the
+   approved digest when the `cloudfield-*` pull fails is removed here.
 
 **On a live server.** Sessions started before the update keep their
 containers on `aether-standard:<old>`; Docker refuses to remove an image in

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -36,6 +38,33 @@ func ImageAliasOf(aliases []ImageAlias, ref string) (ImageAlias, bool) {
 		return ImageAlias{}, false
 	}
 	return aliases[i], true
+}
+
+// LegacyAtDigest is the Legacy repository at the approved digest, so a pull
+// of it cannot bring in another image than the one the manifest signed.
+func (a ImageAlias) LegacyAtDigest() (string, error) {
+	named, err := reference.ParseNormalizedNamed(a.Legacy)
+	if err != nil {
+		return "", fmt.Errorf("runtime: image reference %s: %w", a.Legacy, err)
+	}
+	return reference.TrimNamed(named).String() + "@" + a.Digest, nil
+}
+
+// pullLegacyAtDigest makes a.Name available from a.Legacy pulled at the
+// approved digest after the pull of a.Name failed with cause.
+func (d *Docker) pullLegacyAtDigest(ctx context.Context, a ImageAlias, cause error) error {
+	legacy, err := a.LegacyAtDigest()
+	if err == nil {
+		err = d.pullRef(ctx, legacy)
+	}
+	if err != nil {
+		return fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+	}
+	if err = d.TagImage(ctx, legacy, a.Name); err != nil {
+		return err
+	}
+	slog.Error("runtime: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
+	return d.keepLegacyName(ctx, a.Name)
 }
 
 // keepLegacyName tags the local image of an approved alias's Name as its

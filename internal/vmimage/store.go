@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/sys/unix"
 
@@ -166,6 +168,9 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
 	img, served, cleanup, err := s.resolve(ctx, ref)
+	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && err != nil {
+		img, served, cleanup, err = s.resolveLegacyAtDigest(ctx, a, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -191,6 +196,21 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 		tags[a.Legacy] = id
 	}
 	return s.writeTags(tags)
+}
+
+// resolveLegacyAtDigest resolves a.Legacy at the approved digest after
+// resolving a.Name failed with cause.
+func (s *Store) resolveLegacyAtDigest(ctx context.Context, a runtime.ImageAlias, cause error) (v1.Image, string, func(), error) {
+	legacy, err := a.LegacyAtDigest()
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("%w; %w", cause, err)
+	}
+	img, served, cleanup, err := s.resolve(ctx, legacy)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+	}
+	slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
+	return img, served, cleanup, nil
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;

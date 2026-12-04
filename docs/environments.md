@@ -49,8 +49,14 @@ pulls or finds at that digest as its `aether-*` name, and takes a missing
 `cloudfield-*` name from a local `aether-*` image at that digest instead of
 pulling it; the session VM image store tags the `aether-*` name when it pulls
 the `cloudfield-*` one at that digest. So a start that cannot read the
-manifest finds the image on the host without a pull. The tag is local and
-never pushed. A change of name between starts keeps your environment and its
+manifest finds the image on the host without a pull. When the
+`cloudfield-*` pull fails (a refusal, a missing package, the network), Docker
+and the VM image store pull `aether-standard@<digest>` (or `aether-browser`) at
+the manifest's digest, never by tag, use it under the `cloudfield-*` name and
+log the failed pull's error with `the old name at the same digest is used
+instead`; when that fails too, the
+session's error names both pulls. A pinned image gets no such fallback. The
+tag is local and never pushed. A change of name between starts keeps your environment and its
 unsaved changes. A container keeps the name it started from; the hourly
 cleanup keeps both names while either is used and removes them together. An
 admin can point the server elsewhere with `--standard-image`; a pinned image

@@ -200,11 +200,23 @@ func (d *Docker) pull(ctx context.Context, ref string) error {
 	if LocalOnlyImage(ref) {
 		return fmt.Errorf("runtime: image %s is built locally and is missing from the daemon", ref)
 	}
-	if a, ok := ImageAliasOf(d.aliases, ref); ok {
+	a, aliased := ImageAliasOf(d.aliases, ref)
+	if aliased {
 		if tagged, err := d.tagAtDigest(ctx, a.Legacy, ref, a.Digest); tagged || err != nil {
 			return err
 		}
 	}
+	err := d.pullRef(ctx, ref)
+	if err != nil && aliased {
+		return d.pullLegacyAtDigest(ctx, a, err)
+	}
+	if err != nil {
+		return err
+	}
+	return d.keepLegacyName(ctx, ref)
+}
+
+func (d *Docker) pullRef(ctx context.Context, ref string) error {
 	rc, err := d.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
@@ -214,7 +226,7 @@ func (d *Docker) pull(ctx context.Context, ref string) error {
 	if _, err := io.Copy(io.Discard, rc); err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
-	return d.keepLegacyName(ctx, ref)
+	return nil
 }
 
 // SysboxRegistered reports whether the daemon lists the sysbox-runc runtime.
