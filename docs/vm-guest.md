@@ -640,6 +640,26 @@ output not read to its end, but only until 128 more processes have exited,
 and once its output was read only its exit code is kept. The main process's
 record it keeps for good. It reaps every orphan.
 
+`Connect` reaches a process that already runs in the VM without starting
+another one: the helper itself connects to the Unix socket the call names
+and keeps the connection under the caller's ID as it keeps a process with
+pipes. `Read` returns what the socket sends as stdout, kept under offsets
+and lossless, so a restarted server or a client reconnected after a save
+reads on from where it was; `Write` sends to the socket; `CloseStdin`
+closes the connection's write side; `Status` reports exit code 0 once the
+socket's peer closed the connection. A socket nobody listens on fails with
+`NOT_FOUND`. The server reaches an agent's or a terminal's keeper
+([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)) this
+way, and asks the supervisor of a command it started (`aether-internal
+dev-exec run`) to start, report on or stop that command, on the
+supervisor's control socket. Before `Connect`, each of those ran a
+process of the 65 MB server binary through `Spawn`, twice for a keeper
+attachment, and a wake that waited over 10 seconds for one in a guest
+short of CPU restarted the agent. A VM keeps the helper it booted with:
+one from before `Connect` answers `UNIMPLEMENTED`, and the server runs
+those processes as before. A supervisor that ended left its exit record
+in a file, which a control process still reads.
+
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
 the main process exits the helper keeps running, kills every process left in

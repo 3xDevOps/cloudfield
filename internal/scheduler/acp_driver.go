@@ -56,8 +56,8 @@ var ErrACPNotRunning = errors.New("scheduler: the Enhanced agent is not running"
 // acpDriver hosts an enhanced run: the container's primary PTY is a login
 // shell, and the agent's ACP server runs beside it under a keeper, a managed
 // exec that owns the adapter's stdio and outlives this server process. The
-// acphost session speaks ACP through a bridge exec attached to the keeper; a
-// later server process attaches anew and adopts the session.
+// acphost session speaks ACP through an attachment to the keeper; a later
+// server process attaches anew and adopts the session.
 type acpDriver struct {
 	s *Scheduler
 
@@ -86,7 +86,8 @@ type waiter struct {
 
 type acpRun struct {
 	session *acphost.Session
-	// exec is the keeper's, bridge the exec keeper attaches through.
+	// exec is the keeper's, bridge the exec keeper attaches through, nil
+	// when the runtime carries the attachment itself.
 	exec     runtime.ManagedExec
 	keeper   *acpkeeper.Client
 	bridge   runtime.ManagedExec
