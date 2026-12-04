@@ -102,8 +102,8 @@ func (s *Server) controllerOf(run domain.RunID) domain.MemberID {
 	return holder.MemberID
 }
 
-// of are run's ask items for the viewer: the open questions they answer,
-// a needs-input one while run waits on it or after it ended, and in
+// of are run's ask items for a viewer who answers its questions: the open
+// ones, a needs-input one while run waits on it or after it ended, and in
 // defaulted those that took their default, live or ended. Each says
 // whether question.answer would admit the viewer's answer now.
 func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.AttentionItem) {
@@ -113,9 +113,9 @@ func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.Attentio
 	ended := run.Status.Terminal()
 	for _, q := range a.byRun[run.ID] {
 		switch {
-		case q.State == protocol.QuestionDefaulted:
-			defaulted = append(defaulted, askItem(run, q, false, a.answers[run.ID] && !ended))
 		case !a.answers[run.ID]:
+		case q.State == protocol.QuestionDefaulted:
+			defaulted = append(defaulted, askItem(run, q, false, !ended))
 		case q.Source == store.QuestionFromNeedsInput && !ended && !waitsOnInput(run):
 		default:
 			toParent := a.toParent(run, q)

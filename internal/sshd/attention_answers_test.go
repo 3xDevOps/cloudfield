@@ -78,7 +78,7 @@ func TestEndedNeedsInputQuestionIsListed(t *testing.T) {
 }
 
 // A default taken in a session a teammate controls is listed to them with
-// a late answer, and to the owner only as what happened.
+// a late answer, and, like its open questions, not to the owner.
 func TestControllerListsTheDefaultsOfTheirSession(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
 	svc := questionService(t, e)
@@ -90,11 +90,11 @@ func TestControllerListsTheDefaultsOfTheirSession(t *testing.T) {
 	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now().Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	for member, answers := range map[domain.MemberID]bool{bob.ID: true, e.member.ID: false} {
-		list := attentionResult(t, e, member)
-		if len(list.Defaulted) != 1 || list.Defaulted[0].Question.ID != asked || list.Defaulted[0].Question.Answers != answers {
-			t.Fatalf("%s lists defaulted %+v, want the question with answers %t", member, list.Defaulted, answers)
-		}
+	if list := attentionResult(t, e, bob.ID); len(list.Defaulted) != 1 || list.Defaulted[0].Question.ID != asked || !list.Defaulted[0].Question.Answers {
+		t.Fatalf("controller lists defaulted %+v, want the question with a late answer", list.Defaulted)
+	}
+	if list := attentionResult(t, e, e.member.ID); len(list.Defaulted) != 0 {
+		t.Fatalf("owner lists defaulted %+v while Bob controls the session, want none", list.Defaulted)
 	}
 }
 

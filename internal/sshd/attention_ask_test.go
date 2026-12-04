@@ -244,8 +244,8 @@ func TestHandedOverQuestionIsTheNewOwners(t *testing.T) {
 	}
 }
 
-// A viewer who owns a session cannot steer it, so its questions are not
-// theirs to answer, and they are not listed to them.
+// A viewer who owns a session cannot steer it, so its questions, open or
+// defaulted, are not theirs to answer and are not listed to them.
 func TestViewerListsNoQuestionsOfTheirSession(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	_, carol := addMember(t, e, "Carol", domain.RoleViewer, false)
@@ -259,6 +259,13 @@ func TestViewerListsNoQuestionsOfTheirSession(t *testing.T) {
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(carol.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr == nil {
 		t.Fatal("viewer's answer was taken")
+	}
+	// Nor is the question's text listed once it took its default.
+	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if list := attentionResult(t, e, carol.ID); len(list.Defaulted) != 0 {
+		t.Fatalf("viewer lists defaulted %+v, want none", list.Defaulted)
 	}
 }
 

@@ -1383,7 +1383,8 @@ never a default. `--urgency` is `blocking`, `soon` (the default) or `fyi`.
 `--in-person` marks a question only a person in the Cloudfield app or the
 `cloudfield` CLI may answer: releases, tags, credentials, repository settings
 and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
-`_`, at most 8 of them.
+`_`, at most 8 of them; `-` alone is refused, as `cloudfield answer` reads
+an answer in words from stdin for it.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1522,8 +1523,9 @@ with **Use the follow-up instead** and **Keep the draft**. Once the launch
 starts a session the question is dismissed; a cancelled, failed or waiting
 launch leaves it in Needs you.
 
-`attention.list` also returns `defaulted`: the questions of the caller's
-sessions, and of the live sessions they control, live or ended, that took
+`attention.list` also returns `defaulted`: the questions the caller answers
+by the same rule, of their sessions and of the live sessions they control,
+live or ended, that took
 their default after `defaulted_since` (RFC 3339), or in the last 24 hours
 without it, and `read_at`, the server's time when the read began, while any
 workspace it read has the setting on. Each ask item's `answers` says whether
