@@ -244,6 +244,8 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 			}{
 				{"newer", "2.1.322", nil, onPath},
 				{"same", "2.1.287", nil, onPath},
+				{"prerelease of the same", "2.1.287-alpha.2", nil, bundled},
+				{"prerelease of a newer", "2.1.322-alpha.1", nil, onPath},
 				{"newer minor", "2.2.0", nil, onPath},
 				{"older", "2.1.250", nil, bundled},
 				{"older minor", "2.0.999", nil, bundled},

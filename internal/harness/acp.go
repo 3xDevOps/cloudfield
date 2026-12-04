@@ -89,7 +89,8 @@ func (p Profile) ACPCommand(adapter []string, cli string) []string {
 	}
 	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
 NR == 1 { for (f = 1; f < NF && $f !~ /^[0-9]+\./; f++); split($f, have, "."); split(min, want, "."); ok = 1
-	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } } }
+	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } }
+	if (n > 3 && $f ~ /-/) ok = 0 }
 END { exit !ok }' 2>/dev/null; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
 	return append([]string{"/bin/sh", "-c", script, "sh", cli, i.CLIVersion}, adapter...)
 }
