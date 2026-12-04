@@ -1222,9 +1222,9 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
-- In CI each shard uploads `playwright-report-<shard>` and
-  `playwright-results-<shard>` for seven days, on success and failure:
-  `gh run download <session-id> -n playwright-report-1`.
+- In CI each shard uploads one artifact, `playwright-<shard>`, for seven
+  days, on success and failure. It holds `playwright-report/` and
+  `test-results/`: `gh run download <session-id> -n playwright-1`.
 
 In CI (`CI` set) a failed test is retried once, on a new server and new
 gateways like any other test; locally nothing is retried. A test that failed
