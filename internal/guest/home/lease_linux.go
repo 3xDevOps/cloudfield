@@ -14,19 +14,30 @@ import (
 // docs/vm-guest.md states the pair.
 const LockLease = 30 * time.Second
 
-// leaseTick is the unit the silence is counted in. Counting ticks, not
-// reading a clock, keeps a stopped or frozen service from lapsing its
-// guest's locks on resume: a ticker drops the ticks it could not deliver.
-const leaseTick = time.Second
+// LockRenewInterval is how often a guest that holds or waits for a lock
+// sends a lock call, LockRenew when it has nothing else to send.
+const LockRenewInterval = 10 * time.Second
 
-// lease counts each tick until stop closes.
-func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}) {
+// The silence is counted in leaseTicks, not read from a clock: a ticker
+// drops the ticks it could not deliver, so a service that stalled counts at
+// most one for the stall. A gap over leaseStall between two ticks it
+// handles is its own stall, during which its guest's calls could not
+// reach it, so the guest is left at least LockRenewInterval to renew.
+const (
+	leaseTick  = time.Second
+	leaseStall = 3 * leaseTick
+	lapseTicks = int(LockLease / leaseTick)
+)
+
+// lease counts each tick, at the time now reads, until stop closes. A
+// tick's own value is the time it was due, not when it came.
+func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() time.Time) {
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticks:
-			s.tick()
+			s.tick(now())
 		}
 	}
 }
@@ -34,12 +45,16 @@ func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}) {
 // tick counts one leaseTick of silence. From LockLease on, it ends every
 // lock the VM holds or a call waits for, as one change of the lock state:
 // one lock_seq and a new generation.
-func (s *server) tick() {
+func (s *server) tick(at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
+		s.silent = min(s.silent, lapseTicks-int(LockRenewInterval/leaseTick)-1)
+	}
+	s.lastTick = at
 	s.silent++
 	held := len(s.locks.records) + len(s.locks.flocks)
-	if s.silent < int(LockLease/leaseTick) || held == 0 && s.waiting.Load() == 0 {
+	if s.silent < lapseTicks || held == 0 && s.waiting.Load() == 0 {
 		return
 	}
 	s.locks.close()

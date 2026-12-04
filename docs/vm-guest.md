@@ -426,11 +426,15 @@ mounted. It is package `internal/guest/home`, API
   server restart. While the server is stopped nothing reads the log.
 - The locks are leased. The service counts, once a second of its own
   running, the time since the lock boot's last lock call: a `Lock`,
-  `Getlk`, `LockRelease` or `LockRenew` that reaches it, whatever the
-  answer. A repeat answered from a kept result, another boot's refused
-  lock call and every other call renew nothing. After `home.LockLease`,
-  30 seconds, while the VM holds a lock or one of its calls waits, the
-  lease lapses: the service ends every lock of the VM, ranges, flocks and
+  `Getlk`, `LockRelease` or `LockRenew` that reaches its handler,
+  whatever the answer. A repeat answered from a kept result or with
+  `EINPROGRESS`, a call refused before its handler, as another boot's
+  lock call is, and every other call renew nothing. A guest that holds or
+  waits for a lock sends a lock call at least every 10 seconds
+  (`home.LockRenewInterval`), `LockRenew` when it has none other. After
+  `home.LockLease`, 30 seconds counted in whole seconds, so 29 to 30
+  seconds after the last renewal, while the VM holds a lock or one of
+  its calls waits, the lease lapses: the service ends every lock of the VM, ranges, flocks and
   those on a read-only share's stand-in, and each wait answers `EAGAIN`
   at its next try, having taken nothing. Handles stay open, and a later
   lock call on one runs as usual. The monitor log gets one line,
@@ -450,11 +454,23 @@ mounted. It is package `internal/guest/home`, API
   primary must hear each other for their link to count as up;
   `TestLockLeaseIsTheHostGrace` fails when they differ.
 - The service counts ticks, not the clock: a ticker drops the ticks a
-  stopped process could not take. A monitor stopped by `SIGSTOP`, frozen,
-  or on a host that suspended counts at most one more tick when it runs
-  again, so its guest, stopped as long, keeps its locks. A guest that
-  Cloud Hypervisor pauses while its monitor runs, as a session Pause
-  does, loses them after 30 seconds.
+  stopped process could not take, so a stall of the service counts as at
+  most one tick. The service does not count its own stall as its guest's
+  silence either. When more than 3 seconds of the monotonic clock pass
+  between two ticks it counts, it was stopped, and its guest's calls
+  could not reach it, so it cuts the silence to leave the guest at least
+  `LockRenewInterval` before a lapse. That covers a monitor stopped by
+  `SIGSTOP` or frozen in its cgroup, as the memory brake does, and one
+  slowed that much by load: the monotonic clock runs on through both.
+  On a host that suspends, the monotonic clock stops with every process,
+  so the service, its ticks and its guest all stop and count on from
+  where they were, as if no time had passed.
+- A session Pause stops the guest in one of two ways (`engine.pause`).
+  A VM without checkout disks is paused by Cloud Hypervisor: the guest
+  sends nothing, the monitor runs, and the locks lapse after the lease.
+  In a VM with checkout disks, the helper freezes only the session's
+  processes and the guest keeps running, so the locks lapse only if the
+  guest stops its renewals while the session is frozen.
 - The memory brake freezes the VM's whole systemd unit through its
   `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
   the monitor, and with it the service, is frozen with the guest and
@@ -467,12 +483,19 @@ mounted. It is package `internal/guest/home`, API
   `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
   a save holds up the next for at most 30 seconds (`memorySaveHold`). A
   save ends the monitor (`engine.save`), which frees the locks at once,
-  and a waiter in another VM takes them. The guard may never save a
-  frozen VM: `memoryCandidates` leaves out a Background session, a VM
-  being saved and one whose save failed in the last 5 minutes, and
-  `saveFits` one whose memory does not fit on the data disk. Such a VM
-  keeps its locks for as long as memory stays short, or until its
-  session is closed.
+  and a waiter in another VM takes them. The save of a frozen VM thaws
+  it, pauses its guest and writes the snapshot with the service running,
+  so a snapshot that takes longer than what is left of the lease lapses
+  the locks before the monitor ends; if that save then fails, the guest resumes without them and
+  learns so from `lock_gen`. At each check `memoryCandidates` leaves out,
+  among others, a run held awake (a Background one among them), a VM
+  being saved, one whose save failed within the last 5 minutes
+  (`memorySaveRetry`), a launch that is neither a TUI nor an Enhanced
+  one, and an Enhanced session with pending items, and `saveFits` one
+  whose memory does not fit on the data disk. A VM left out now can be
+  chosen at a later check. So a frozen VM keeps its locks with no time
+  limit for as long as it stays frozen and no check chooses it for a
+  save, or until its session is closed.
 - A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays

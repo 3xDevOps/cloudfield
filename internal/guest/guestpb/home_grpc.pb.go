@@ -73,9 +73,15 @@ type HomeClient interface {
 	// as a close does.
 	LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
-	// lock of a VM it has heard no lock call from for 30 seconds of its own
-	// running time; any lock call counts. It answers lock_seq and lock_gen
-	// and is never kept.
+	// lock of a VM it has heard no lock call from for 29 to 30 seconds of its
+	// own running time, home.LockLease counted in whole seconds. A lock call
+	// counts only when it reaches its handler: not a repeat answered from a
+	// kept result or with EINPROGRESS, nor one refused before, so the guest
+	// never takes such an answer for a renewal. A guest that holds or waits
+	// for a lock sends a lock call at least every 10 seconds
+	// (home.LockRenewInterval), LockRenew when it has none other. After a
+	// stall of the service itself, it is left at least that long to send
+	// one. LockRenew answers lock_seq and lock_gen and is never kept.
 	LockRenew(ctx context.Context, in *HomeLockRenewRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 }
 
@@ -313,9 +319,15 @@ type HomeServer interface {
 	// as a close does.
 	LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
-	// lock of a VM it has heard no lock call from for 30 seconds of its own
-	// running time; any lock call counts. It answers lock_seq and lock_gen
-	// and is never kept.
+	// lock of a VM it has heard no lock call from for 29 to 30 seconds of its
+	// own running time, home.LockLease counted in whole seconds. A lock call
+	// counts only when it reaches its handler: not a repeat answered from a
+	// kept result or with EINPROGRESS, nor one refused before, so the guest
+	// never takes such an answer for a renewal. A guest that holds or waits
+	// for a lock sends a lock call at least every 10 seconds
+	// (home.LockRenewInterval), LockRenew when it has none other. After a
+	// stall of the service itself, it is left at least that long to send
+	// one. LockRenew answers lock_seq and lock_gen and is never kept.
 	LockRenew(context.Context, *HomeLockRenewRequest) (*HomeErrnoReply, error)
 	mustEmbedUnimplementedHomeServer()
 }

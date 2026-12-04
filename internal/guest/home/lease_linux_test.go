@@ -18,26 +18,71 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 )
 
-const lapse = int(LockLease / leaseTick)
-
 func TestLockLeaseIsTheHostGrace(t *testing.T) {
 	if LockLease != hostproto.Grace {
 		t.Errorf("home.LockLease = %v and hostproto.Grace = %v; docs/vm-guest.md states them as one pair", LockLease, hostproto.Grace)
 	}
 }
 
-// leaseTicks runs s's lease loop for n ticks an hour apart and returns once
-// it has counted them.
-func leaseTicks(s *server, n int) {
+// leaseTicks runs s's lease loop for n ticks a leaseTick apart, as a
+// service that runs on, and returns once it has counted them.
+func leaseTicks(s *server, n int) { leaseTicksAfter(s, leaseTick, n) }
+
+// leaseTicksAfter is leaseTicks with the first tick gap after s's last.
+func leaseTicksAfter(s *server, gap time.Duration, n int) {
+	s.mu.Lock()
+	at := s.lastTick
+	s.mu.Unlock()
+	if at.IsZero() {
+		at = time.Now()
+	}
+	times := make([]time.Time, n)
+	for i := range times {
+		at = at.Add(leaseTick)
+		if i == 0 {
+			at = at.Add(gap - leaseTick)
+		}
+		times[i] = at
+	}
+	next := 0
+	now := func() time.Time { next++; return times[next-1] }
 	ticks, stop, done := make(chan time.Time), make(chan struct{}), make(chan struct{})
-	go func() { s.lease(ticks, stop); close(done) }()
-	at := time.Now()
+	go func() { s.lease(ticks, stop, now); close(done) }()
 	for range n {
-		at = at.Add(time.Hour)
-		ticks <- at
+		ticks <- time.Time{}
 	}
 	close(stop)
 	<-done
+}
+
+// A service that stalled with its guest, as under the memory brake, does
+// not count its own stall as the guest's silence: a holder silent for all
+// but a tick of the lease when the stall began keeps its locks for
+// LockRenewInterval after it, and loses them if it stays silent that long.
+func TestOwnStallLeavesTheGuestARenewal(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	leaseTicksAfter(c.s, time.Hour, 1)
+	leaseTicks(c.s, int(LockRenewInterval/leaseTick)-1)
+	if rng, fl := c.othersTake(); rng || fl {
+		t.Fatalf("within %v of the stall's end the other VM took the range %v, the flock %v; want neither", LockRenewInterval, rng, fl)
+	}
+	leaseTicks(c.s, 1)
+	if rng, fl := c.othersTake(); !rng || !fl {
+		t.Errorf("%v after the stall's end the other VM took the range %v, the flock %v; want both", LockRenewInterval, rng, fl)
+	}
+}
+
+// A gap of leaseStall between ticks is no stall: the count goes on.
+func TestShortGapIsNoStall(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	leaseTicksAfter(c.s, leaseStall, 1)
+	if rng, fl := c.othersTake(); !rng || !fl {
+		t.Errorf("after a gap of %v at the last tick the other VM took the range %v, the flock %v; want both", leaseStall, rng, fl)
+	}
 }
 
 // leaseCase is a VM whose lock boot calls through the service's
@@ -108,13 +153,13 @@ func (c *leaseCase) othersTake() (rng, fl bool) {
 	return rng, fl
 }
 
-// A VM not heard from for LockLease loses every lock it holds, however far
-// apart the ticks came, and keeps its handles. The lapse takes a lock_seq,
-// and the next answer carries the new generation.
+// A VM not heard from for LockLease, in ticks a second apart, loses every
+// lock it holds and keeps its handles. The lapse takes a lock_seq, and the
+// next answer carries the new generation.
 func TestSilentHolderLosesLocksAtLease(t *testing.T) {
 	c := newLeaseCase(t)
 	seq := c.hold()
-	leaseTicks(c.s, lapse-1)
+	leaseTicks(c.s, lapseTicks-1)
 	if rng, fl := c.othersTake(); rng || fl {
 		t.Fatalf("one tick before the lease the other VM took the range %v, the flock %v; want neither", rng, fl)
 	}
@@ -137,7 +182,7 @@ func TestSilentHolderLosesLocksAtLease(t *testing.T) {
 func TestLapseWithNothingHeldChangesNothing(t *testing.T) {
 	c := newLeaseCase(t)
 	_, _, seq := c.call(&guestpb.HomeLockRenewRequest{})
-	leaseTicks(c.s, 2*lapse)
+	leaseTicks(c.s, 2*lapseTicks)
 	if errno, gen, next := c.call(c.f.span(1, unix.F_WRLCK, 0, 0)); errno != 0 || gen != 1 || next != seq+1 {
 		t.Errorf("a lock after a silence with nothing held = %v under generation %d with lock_seq %d; want 0 under 1 with %d", errno, gen, next, seq+1)
 	}
@@ -154,12 +199,12 @@ func TestLockCallsRenew(t *testing.T) {
 		c.f.span(2, unix.F_RDLCK, 5, 5),
 		lockRelease{c.f.whole(2, unix.F_UNLCK)},
 	} {
-		leaseTicks(c.s, lapse-1)
+		leaseTicks(c.s, lapseTicks-1)
 		if errno, gen, _ := c.call(req); errno != 0 || gen != 1 {
 			t.Fatalf("%T = %v under generation %d, want 0 under 1", req, errno, gen)
 		}
 	}
-	leaseTicks(c.s, lapse-1)
+	leaseTicks(c.s, lapseTicks-1)
 	if rng, fl := c.othersTake(); rng || fl {
 		t.Errorf("the other VM took the range %v, the flock %v; want neither", rng, fl)
 	}
@@ -177,12 +222,12 @@ func TestOtherCallsDoNotRenew(t *testing.T) {
 		&guestpb.HomeReadRequest{Path: "0/a.txt", Handle: c.f.h, Size: 5},
 		&guestpb.HomeHandleRequest{Path: "0/dir/login.json", Handle: h},
 	}
-	every := lapse / len(reqs)
+	every := lapseTicks / len(reqs)
 	for _, req := range reqs {
 		leaseTicks(c.s, every)
 		c.must(req)
 	}
-	leaseTicks(c.s, lapse-every*len(reqs))
+	leaseTicks(c.s, lapseTicks-every*len(reqs))
 	if rng, fl := c.othersTake(); !rng || !fl {
 		t.Errorf("the other VM took the range %v, the flock %v; want both", rng, fl)
 	}
@@ -210,7 +255,7 @@ func TestLapseEndsWaiterWithoutTaking(t *testing.T) {
 		done <- syscall.Errno(r.(*guestpb.HomeErrnoReply).GetErrno())
 	}(c.n)
 	untilWaiting(t, c.s, 1, done)
-	leaseTicks(c.s, lapse)
+	leaseTicks(c.s, lapseTicks)
 	_ = lock(t, c.other, c.peer.span(9, unix.F_UNLCK, 0, 0))
 	if errno := <-done; errno != unix.EAGAIN || gen != 2 || len(c.s.locks.records) != 0 {
 		t.Errorf("the wait across the lapse = %v under generation %d with %d records; want EAGAIN under 2 with none", errno, gen, len(c.s.locks.records))
@@ -229,7 +274,7 @@ func TestLapseDropsReadOnlyShareLocks(t *testing.T) {
 	if errno := lock(t, c.s, mine.flock(unix.F_WRLCK)); errno != unix.EAGAIN {
 		t.Fatalf("another open file's flock before the lapse = %v, want EAGAIN", errno)
 	}
-	leaseTicks(c.s, lapse)
+	leaseTicks(c.s, lapseTicks)
 	if l := &c.s.locks; len(l.memfds) != 0 || l.fds != 0 || l.ranges != 0 {
 		t.Errorf("after the lapse: %d memfds, %d fds, %d ranges; want none", len(l.memfds), l.fds, l.ranges)
 	}
@@ -253,14 +298,14 @@ func TestRebootedBootsLocksLapse(t *testing.T) {
 		}
 	}
 	const every = 5
-	for n := range uint64(lapse / every) {
+	for n := range uint64(lapseTicks / every) {
 		refused(n)
 		leaseTicks(c.s, every)
 	}
 	if rng, fl := c.othersTake(); !rng || !fl {
 		t.Errorf("the other VM took the range %v, the flock %v; want both", rng, fl)
 	}
-	refused(uint64(lapse / every))
+	refused(uint64(lapseTicks / every))
 }
 
 // LockRenew is never kept, so renewals while an earlier operation is
@@ -328,10 +373,11 @@ func frozenHolder(t *testing.T, dir string) func() {
 	return kill
 }
 
-// A VM the memory brake freezes keeps its locks, since its service is
-// frozen with it, and the save that ends its monitor frees them at once: a
-// waiter in another VM takes the lock then. SIGSTOP stands in for the
-// freeze of the VM's unit and SIGKILL for the save's end of the monitor.
+// A lock a stopped service holds stays held, and goes when the process
+// ends: a waiter in another VM then takes it. SIGSTOP stands in for the
+// memory brake's freeze of the VM's unit and SIGKILL for the end of the
+// monitor that a save brings. The holder runs no lease ticker; what its
+// lease does across a freeze is TestOwnStallLeavesTheGuestARenewal's.
 func TestWaiterGetsLockAfterFrozenHolderIsSaved(t *testing.T) {
 	dir, _ := lockDir(t)
 	save := frozenHolder(t, dir)

@@ -54,7 +54,7 @@ func Serve(l net.Listener, cfg Config, reserve Reserve) error {
 	defer ticks.Stop()
 	stop := make(chan struct{})
 	defer close(stop)
-	go s.lease(ticks.C, stop)
+	go s.lease(ticks.C, stop, time.Now)
 	k := newKept()
 	return newGRPC(s, k, k.intercept).Serve(l)
 }
@@ -90,9 +90,11 @@ type server struct {
 	// lockSeq numbers the lock calls in the order they ran under mu.
 	lockSeq uint64
 	// lockGen counts from 1 and goes up at each lapse of the lease; silent
-	// is the leaseTicks since the last lock call.
-	lockGen uint64
-	silent  int
+	// is the leaseTicks since the last lock call, lastTick when the last
+	// one was counted.
+	lockGen  uint64
+	silent   int
+	lastTick time.Time
 }
 
 // share holds its source open from the start, as a bind mount would. A
