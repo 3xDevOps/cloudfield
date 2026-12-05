@@ -15,7 +15,7 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory, without connecting to its agent. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
@@ -1675,8 +1675,11 @@ load while the launch attaches. On that line `keeper_exec_ms`,
 each since the one before it, and overlap those two; `keeper_wait_ms`,
 before them, is what the start still waited for the keeper after
 `agent_prep_ms`. A [spare session](enhanced-sessions.md#spare-sessions)
-starts its keeper the same way; the launch that takes the spare over starts
-none.
+starts its keeper the same way, and its `agent start` line ends at
+`initialize_ms`: a spare's agent opens no conversation. The launch that
+takes the spare over starts no keeper, and its `agent start` line has
+`agent_prep_ms` and then goes on at `session_new_ms`, with no keeper part
+and no `initialize_ms`.
 
 | Part | What it covers |
 | --- | --- |
@@ -1726,26 +1729,23 @@ adapter started to answer), `models`, `modes`, `agents` and `register`; a
 restored one's include `resume-transcript`, `session-ready` and `replay`.
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
-logs neither line. It logs one of these, a claim or a miss with what
-differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the launch returning. Of it,
+logs one of these, a claim or a miss with what differed. After a miss the
+launch's own `launch steps` line follows. After a claim an `agent start`
+line follows, for the conversation the spare's agent opens then.
+A claim's `took` runs from finding the spare to the launch returning. Of it,
 `compare` is checking that the spare is the session the launch would
 start, `resume` the start of the spare's vCPUs, `base` bringing its
 checkout to the launch's base, 0 when that had not moved, and `session`
 making the session the launcher's: its branch, its row and the name of the
 branch in its checkout. `waited` is how long the spare was ready before the
-launch. The rest ran after the launch returned, and the line is written
-when it ends: `model_effort` is setting the model and effort on the agent,
-and `prompt` sending the task, until the agent takes it or 1.5 seconds
-pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the
-prompt failed. A launch with no task has neither:
+launch:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> model_effort=<duration> prompt=<duration> prompt_accepted=agent
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration>
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
