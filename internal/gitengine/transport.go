@@ -37,7 +37,9 @@ func (e *Engine) UploadPack(ctx context.Context, ws domain.WorkspaceID, stdin io
 // branch whose tip changed.
 func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error) {
 	before := e.watchedBranchTips(ctx, ws)
+	finish := e.startPush(ws)
 	code, err := e.servePack(ctx, ws, "receive-pack", stdin, stdout, stderr)
+	finish()
 	if err == nil && code == 0 {
 		if repo, rerr := e.existingRepoPath(ws); rerr == nil {
 			e.adoptDefaultBranch(ctx, repo)
@@ -50,6 +52,48 @@ func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin i
 		}
 	}
 	return code, err
+}
+
+type pushesInFlight struct {
+	n    int
+	done chan struct{}
+}
+
+// startPush counts a push into ws as in flight until the returned func
+// runs. It waits for an evidence gc running in ws, whose prune deletes a
+// push's quarantine and every object no ref reaches yet; the gc in turn
+// starts only once no push is counted (pruneEvidence).
+func (e *Engine) startPush(ws domain.WorkspaceID) func() {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.pushes[ws]
+	if p == nil {
+		p = &pushesInFlight{done: make(chan struct{})}
+		e.pushes[ws] = p
+	}
+	p.n++
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if p.n--; p.n == 0 {
+			close(p.done)
+			delete(e.pushes, ws)
+		}
+	}
+}
+
+// pushesDone is nil when no push into ws is in flight, and otherwise closes
+// once none is.
+func (e *Engine) pushesDone(ws domain.WorkspaceID) <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if p := e.pushes[ws]; p != nil {
+		return p.done
+	}
+	return nil
 }
 
 func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {

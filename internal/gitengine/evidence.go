@@ -388,25 +388,42 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	// tries the other, and goes round again until one try succeeds: a
 	// stream of launches leaves the engine locks to try, and a busy engine
 	// lock leaves the moments the workspace has no clone running.
+	// Once it holds them all, it waits for the pushes in flight holding
+	// nothing: a push is counted only while the gc holds the workspace's
+	// lock not at all (startPush).
 	lock := e.repoLock(ws)
 	for {
-		lock.Lock()
-		if e.fileWriteMu.TryLock() {
-			if e.repoMaintenanceMu.TryLock() {
+		for {
+			lock.Lock()
+			if e.fileWriteMu.TryLock() {
+				if e.repoMaintenanceMu.TryLock() {
+					break
+				}
+				e.fileWriteMu.Unlock()
+			}
+			lock.Unlock()
+			e.fileWriteMu.Lock()
+			e.repoMaintenanceMu.Lock()
+			if lock.TryLock() {
 				break
 			}
+			e.repoMaintenanceMu.Unlock()
 			e.fileWriteMu.Unlock()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 		}
-		lock.Unlock()
-		e.fileWriteMu.Lock()
-		e.repoMaintenanceMu.Lock()
-		if lock.TryLock() {
+		pushed := e.pushesDone(ws)
+		if pushed == nil {
 			break
 		}
 		e.repoMaintenanceMu.Unlock()
 		e.fileWriteMu.Unlock()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+		lock.Unlock()
+		select {
+		case <-pushed:
+		case <-ctx.Done():
+			return fmt.Errorf("gitengine: wait for the pushes into %s: %w", ws, ctx.Err())
 		}
 	}
 	defer e.fileWriteMu.Unlock()

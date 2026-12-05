@@ -57,13 +57,20 @@ func pushOverBound(t *testing.T, repo string) string {
 	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
 	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
 	head := commitRandom(t, clone, "big.bin", 100_000)
+	return pushInput(t, clone, before, head, "refs/heads/big")
+}
+
+// pushInput is the receive-pack input of a push from clone creating ref at
+// head, with the objects head has and before does not.
+func pushInput(t *testing.T, clone, before, head, ref string) string {
+	t.Helper()
 	packCmd := exec.Command("git", "-C", clone, "pack-objects", "--revs", "--stdout", "-q")
 	packCmd.Stdin = strings.NewReader(head + "\n^" + before + "\n")
 	pack, err := packCmd.Output()
 	if err != nil {
 		t.Fatalf("git pack-objects: %v", err)
 	}
-	command := strings.Repeat("0", 40) + " " + head + " refs/heads/big\x00report-status\n"
+	command := strings.Repeat("0", 40) + " " + head + " " + ref + "\x00report-status\n"
 	return fmt.Sprintf("%04x%s0000%s", len(command)+4, command, pack)
 }
 
@@ -175,6 +182,75 @@ func TestTheBoundAnIncludedConfigSetsCounts(t *testing.T) {
 	if got, err := e.workspaceBound(t.Context(), repo, defaultPushBound); err != nil || got != 100<<20 {
 		t.Fatalf("bound = %d, %v; want the included 100m", got, err)
 	}
+}
+
+// A member's push in flight lands whole when the evidence gc runs in its
+// workspace: the gc's prune, which deletes the push's quarantine and every
+// object no ref reaches yet, waits for it. Another push meanwhile does not
+// wait for the stalled one.
+func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	ctx := t.Context()
+	clone := filepath.Join(t.TempDir(), "clone")
+	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
+	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
+	head := commitRandom(t, clone, "member.bin", 100_000)
+	input := pushInput(t, clone, before, head, "refs/heads/member")
+	other := commitRandom(t, clone, "other.bin", 100)
+	stdin, client := io.Pipe()
+	var stdout strings.Builder
+	pushed := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", stdin, &stdout, io.Discard)
+		pushed <- pushErr
+	}()
+	if _, err := io.WriteString(client, input[:len(input)/2]); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(incomingLeft(t, repo)) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the push never made its quarantine")
+		}
+	}
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	select {
+	case pruneErr := <-pruned:
+		t.Errorf("the evidence gc ran while a push was in flight: %v", pruneErr)
+	case <-time.After(time.Second):
+	}
+	otherInput := pushInput(t, clone, before, other, "refs/heads/other")
+	var otherOut strings.Builder
+	otherDone := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", strings.NewReader(otherInput), &otherOut, io.Discard)
+		otherDone <- pushErr
+	}()
+	select {
+	case err := <-otherDone:
+		if err != nil || !strings.Contains(otherOut.String(), "ok refs/heads/other") {
+			t.Errorf("the other push failed: %v\n%s", err, otherOut.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the other push waited for the stalled one")
+	}
+	if _, err := io.WriteString(client, input[len(input)/2:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	if err := <-pushed; err != nil {
+		t.Fatalf("ReceivePack: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "ok refs/heads/member") {
+		t.Fatalf("the push failed; receive-pack said:\n%s", stdout.String())
+	}
+	if got := runCheckoutGit(t, repo, "rev-parse", "refs/heads/member"); got != head {
+		t.Fatalf("refs/heads/member = %s, want %s", got, head)
+	}
+	if err := <-pruned; err != nil {
+		t.Fatalf("pruneEvidence: %v", err)
+	}
+	runCheckoutGit(t, repo, "fsck", "--connectivity-only", "--no-dangling")
 }
 
 // A server started with a relative data directory prints the command with
