@@ -973,30 +973,32 @@ func (d *DB) latestRunDiff(ctx context.Context, workspace domain.WorkspaceID, ru
 }
 
 // reportMemory prepares the outcome note a success or failure report
-// writes when it is finalized; a blocked report writes none.
-func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, error) {
+// writes when it is finalized; a blocked report writes none. knowledge is
+// the workspace's knowledge switch.
+func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (note *Memory, knowledge bool, err error) {
 	if report.Outcome != CoordOutcomeSuccess && report.Outcome != CoordOutcomeFailure {
-		return nil, nil
+		return nil, false, nil
 	}
 	// An isolated run writes nothing other runs read.
 	var permission domain.Permission
 	var ownerRole domain.Role
 	var ownerPending bool
-	if err := d.db.QueryRowContext(ctx, `
-		SELECT r.permission, COALESCE(m.role, ''), COALESCE(m.pending, 0)
-		FROM visible_runs r LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
-		WHERE r.id = ?`, report.RunID).Scan(&permission, &ownerRole, &ownerPending); err != nil {
-		return nil, fmt.Errorf("read the permission of session %s: %w", report.RunID, err)
+	if err = d.db.QueryRowContext(ctx, `
+		SELECT r.permission, COALESCE(m.role, ''), COALESCE(m.pending, 0), w.knowledge
+		FROM visible_runs r JOIN workspaces w ON w.id = r.workspace_id
+			LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
+		WHERE r.id = ?`, report.RunID).Scan(&permission, &ownerRole, &ownerPending, &knowledge); err != nil {
+		return nil, false, fmt.Errorf("read the permission of session %s: %w", report.RunID, err)
 	}
 	if permission == domain.PermissionIsolated {
-		return nil, nil
+		return nil, false, nil
 	}
 	// A viewer's sessions only read team memory. Mirror the Push gate that
 	// memory.add applies, so an outcome note is never written for a run whose
 	// owner (for example after a demotion that left the session running) may
 	// not push to the workspace.
 	if ownerPending || ownerRole == domain.RoleViewer || ownerRole == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	body := report.Summary
 	if report.NextAction != "" {
@@ -1004,14 +1006,14 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, er
 	}
 	files, head, err := d.latestRunDiff(ctx, report.WorkspaceID, report.RunID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	body, files = withholdSecret(body, files)
 	return &Memory{
 		WorkspaceID: report.WorkspaceID, Kind: MemoryOutcome, Scope: MemoryScopeWorkspace,
 		Source: MemoryFromReport, SourceRef: report.ID, Title: memoryTitle(string(report.Outcome) + ": " + memoryTitle(body)),
 		Body: body, Files: files, RunID: report.RunID, Commit: head,
-	}, nil
+	}, knowledge, nil
 }
 
 // upsertReportMemory writes the run's outcome note, attributed to the run's

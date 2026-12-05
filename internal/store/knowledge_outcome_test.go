@@ -1,0 +1,120 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// A session keeps one outcome however the knowledge switch moves: a note
+// written before the switch is rewritten in place, a session that reports
+// first with the switch on gets a session outcome only in the knowledge
+// store, reaching what the session reaches, and keeps it after the switch
+// goes off; deleting that session purges it as it purges an outcome note.
+func TestSessionOutcomeFollowsTheSwitch(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	lib := &domain.Workspace{Name: "lib"}
+	if err := db.CreateWorkspace(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	ada := mustCreateMember(t, db)
+	noted, later := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning), mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if err := db.SetRunRepos(ctx, later.ID, []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main", BaseCommit: "abc"}}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(run *domain.Run, summary, key string) *CoordReport {
+		t.Helper()
+		r := &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess, Summary: summary, IdempotencyKey: key}
+		if err := db.AppendCoordReport(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	switchTo := func(on bool) {
+		t.Helper()
+		if err := db.SetWorkspaceKnowledge(ctx, w.ID, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memoryOf := func(run *domain.Run) []string {
+		t.Helper()
+		return columnIDs(t, db, `SELECT body FROM memory WHERE run_id = ?`, run.ID)
+	}
+
+	first := report(noted, "Heron first", "n1")
+	switchTo(true)
+	if second := report(noted, "Heron second", "n2"); second.OutcomeNote.ID != first.OutcomeNote.ID || !second.OutcomeNote.Rewritten {
+		t.Errorf("report after the switch = %+v; want note %s rewritten", second.OutcomeNote, first.OutcomeNote.ID)
+	}
+	if got := memoryOf(noted); !slices.Equal(got, []string{"Heron second"}) {
+		t.Errorf("notes of the session noted before the switch = %v; want its one note rewritten", got)
+	}
+
+	third := report(later, "Heron third", "l1")
+	if third.OutcomeNote != (OutcomeNote{}) || len(memoryOf(later)) != 0 {
+		t.Errorf("report with the switch on wrote note %+v, notes %v; want none", third.OutcomeNote, memoryOf(later))
+	}
+	search := func(workspaces []domain.WorkspaceID) []*KnowledgeItem {
+		t.Helper()
+		items, err := db.SearchKnowledge(ctx, KnowledgeQuery{Workspace: w.ID, Workspaces: workspaces, Words: "heron", Sessions: true, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	if got := search([]domain.WorkspaceID{w.ID}); len(got) != 1 || got[0].ID != first.OutcomeNote.ID {
+		t.Errorf("session search reaching only %s = %v; want only the note, the later session mounts lib", w.Name, got)
+	}
+	found := search([]domain.WorkspaceID{w.ID, lib.ID})
+	if len(found) != 2 {
+		t.Fatalf("session search reaching both = %d items; want 2", len(found))
+	}
+	item := found[0]
+	if item.ID == first.OutcomeNote.ID {
+		item = found[1]
+	}
+	if item.NoteKind != MemoryOutcome || item.Type != KnowledgeFact || item.Trust != KnowledgeTrustAgent || item.Version != 1 ||
+		item.OwnerID != ada.ID || item.Current.AuthorID != ada.ID || item.Current.Harness != "claude" || item.Current.RunID != later.ID ||
+		item.Current.Source != MemoryFromReport || item.Current.SourceRef != third.ID || item.Current.Title != "success: Heron third" {
+		t.Errorf("session outcome = %+v; want version 1 of an agent knowledge outcome from the later session's report", item)
+	}
+
+	switchTo(false)
+	report(later, "Heron fourth", "l2")
+	if len(memoryOf(later)) != 0 {
+		t.Errorf("notes after the switch went off = %v; want none, the session already has its outcome", memoryOf(later))
+	}
+	bodies := map[string]string{}
+	for _, got := range search(nil) {
+		bodies[got.ID] = got.Current.Body
+	}
+	if len(bodies) != 2 || bodies[first.OutcomeNote.ID] != "Heron second" || bodies[item.ID] != "Heron fourth" {
+		t.Errorf("session search = %v; want each session once at its latest report", bodies)
+	}
+
+	for id, want := range map[string]string{
+		item.ID:              item.ID + " is a session outcome; only its session's reports change it",
+		first.OutcomeNote.ID: first.OutcomeNote.ID + " is a team memory note; change it with cloudfield memory",
+	} {
+		if _, err := db.InvalidateKnowledge(ctx, w.ID, id, KnowledgeActive, ada.ID, ada.ID, ""); !errors.Is(err, ErrConflict) || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("withdrawing %s = %v; want a conflict ending %q", id, err, want)
+		}
+	}
+
+	if err := db.DeleteRun(ctx, later.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnIDs(t, db, `SELECT item_id FROM knowledge_versions WHERE item_id = ?`, item.ID); len(got) != 0 {
+		t.Errorf("versions of the deleted session's outcome = %v; want none", got)
+	}
+	if got := columnIDs(t, db, `SELECT item_id FROM knowledge_purges WHERE reason = 'session deleted' AND run_id = ?`, later.ID); !slices.Equal(got, []string{item.ID}) {
+		t.Errorf("purge tombstones = %v; want the session outcome", got)
+	}
+}
