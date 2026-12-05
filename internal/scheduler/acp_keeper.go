@@ -255,8 +255,9 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 	return client, bridge, nil
 }
 
-// reattach takes over the keeper an earlier server process left running.
-func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+// reattach takes over the keeper an earlier server process left running,
+// whose agent has a session open, or with held is initialized and has none.
+func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string, held bool) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	identity := entry.agentExec
 	d.s.mu.Unlock()
@@ -273,10 +274,21 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if state := client.State(); len(state.Initialize) == 0 || len(state.Session) == 0 || state.SessionID == "" {
+	state := client.State()
+	opened := len(state.Session) != 0 && state.SessionID != ""
+	var reason string
+	switch {
+	case len(state.Initialize) == 0:
+		reason = "the server stopped before the agent was initialized"
+	case held && opened:
+		reason = "the agent was asked for a conversation the server did not record"
+	case !held && !opened:
+		reason = "the server stopped before the agent's session opened"
+	}
+	if reason != "" {
 		_ = client.Close()
 		d.stopBridge(entry.runID, bridge)
-		return nil, nil, nil, errors.New("the server stopped before the agent's session opened")
+		return nil, nil, nil, errors.New(reason)
 	}
 	return exec, client, bridge, nil
 }

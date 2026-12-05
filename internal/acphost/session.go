@@ -116,6 +116,10 @@ type Config struct {
 	// Hold makes Start return once the agent is initialized, with no
 	// conversation: Open opens it.
 	Hold bool
+	// Initialized is what the agent answered the initialize of an earlier
+	// server process, as its keeper reported it. The agent is not
+	// initialized again.
+	Initialized json.RawMessage
 }
 
 // TurnState is the session's execution state: working with reason "prompt"
@@ -425,8 +429,19 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 }
 
 func (s *Session) open(ctx context.Context) error {
-	err := s.conn.initialize(ctx)
-	s.part("initialize")
+	var err error
+	if len(s.cfg.Initialized) > 0 {
+		var init initializeResult
+		if err = json.Unmarshal(s.cfg.Initialized, &init); err == nil {
+			err = s.conn.setInfo(init)
+		}
+		if err != nil {
+			err = fmt.Errorf("acphost: take up the agent's initialize result: %w", err)
+		}
+	} else {
+		err = s.conn.initialize(ctx)
+		s.part("initialize")
+	}
 	if err != nil || s.cfg.Hold {
 		return err
 	}
