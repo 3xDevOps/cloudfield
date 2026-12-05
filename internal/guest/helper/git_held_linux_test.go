@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -432,6 +433,26 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		}
 		if after := objectFiles(t, p.store()); !slices.Equal(before, after) {
 			t.Fatalf("a refused capture changed the store's objects from %v to %v", before, after)
+		}
+	})
+
+	t.Run("an old guest's pack past the bound is refused as past the evidence limit", func(t *testing.T) {
+		liar := &lyingGit{oldGuest: true}
+		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
+		// Random bytes do not compress, so the pack passes the bound.
+		f, err := os.Create(filepath.Join(p.checkout, "results.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.CopyN(f, rand.Reader, gitengine.MaxSnapshotInputBytes+1<<20); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.host.CaptureEvidence(heavyContext(t), testRun, "packet-old-over")
+		if !errors.Is(err, gitengine.ErrEvidenceStorageLimit) {
+			t.Fatalf("evidence whose pack passes the bound = %v, want %v", err, gitengine.ErrEvidenceStorageLimit)
 		}
 	})
 

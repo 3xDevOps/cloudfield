@@ -248,7 +248,8 @@ func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into do
 // objects leave quarantine. A guest older than that question would count
 // every blob, so it stages as for a commit, which it does not bound, and
 // sends every object the haves do not reach; the server alone counts the
-// new content, in quarantine. That staging replaces the index a commit
+// new content, in quarantine, and refuses a pack past its bound as past
+// the evidence limit, as a newer guest's is. That staging replaces the index a commit
 // in flight on the guest installs, which then fails if the checkout
 // changed in between. The caller must hold no
 // engine-wide mutex, because it reaches into the guest, and no per-run
@@ -289,9 +290,14 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if err = e.pinBorrowed(ctx, held.repo, run, meta, []string{tree}, haves); err != nil {
 			return "", err
 		}
-		return tree, e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, nil, ErrEvidenceStorageLimit, func(env []string) error {
+		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, nil, ErrEvidenceStorageLimit, func(env []string) error {
 			return check(env, held)
 		})
+		var over *packOverBound
+		if errors.As(err, &over) {
+			return "", fmt.Errorf("%w: %s", ErrEvidenceStorageLimit, over.detail)
+		}
+		return tree, err
 	}
 	if err != nil {
 		return "", vmErr(err)
