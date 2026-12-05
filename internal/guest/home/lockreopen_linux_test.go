@@ -448,6 +448,26 @@ func TestPendingReleaseAcrossALossAndANewRun(t *testing.T) {
 	}
 }
 
+// Another close of the owner sends its own LockRelease while the pending
+// one is sent again; the first answered ends the pending release, so the
+// owner's later calls begin without waiting for the other.
+func TestPendingReleaseEndsAtTheFirstAnswer(t *testing.T) {
+	tab := lockTableFor(t)
+	id := lockID{node: 3, owner: 7}
+	tab.opened(1, 0, 3)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	tab.ownerReleased(testReleasingOwner(tab, id), lockAnswer{run: lockRun, gen: 1, errno: unix.ENOLCK})
+	c, _, err := tab.resending(noWait(), id)
+	if c == nil {
+		t.Fatalf("resending = %v, want the release sent", err)
+	}
+	testReleasingOwner(tab, id)
+	tab.ownerReleased(c, lockAnswer{run: lockRun, seq: 2, gen: 1})
+	if _, err = tab.begin(noWait(), id, 1); err != nil {
+		t.Fatalf("a call of the owner after its release was answered, the other close's still out = %v, want it begun", err)
+	}
+}
+
 // A release sent again that gets no answer ends as any LockRelease without
 // one: it is pending no more, and as the service may still hold the write
 // lock, the recovery fences the file.
