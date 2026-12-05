@@ -328,11 +328,15 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 //
 // The checkout - .git included - is agent-writable, so git never runs with
 // it as its repository and never writes to it: no config, hook or attribute
-// of its own applies. Staging, the tree and the commit are made in a
-// server-owned scratch repository that borrows only the workspace
-// repository, under the fork point's attributes as a diff snapshot is. The
-// checkout's own objects it needs come in through upload-pack from a
-// private scratch repository holding links to the checkout's object files.
+// of its own applies. A private scratch repository, reader, holds links to
+// the checkout's object files; source borrows the workspace repository and
+// receives as a pack the commits the checkout names. work stages and writes
+// the tree under the fork point's attributes, as a diff snapshot does. In a
+// view, work borrows only reader, which the view holds read-only, and the
+// tree comes to source as a pack, where the commit is made. Without one,
+// git would refresh the times of reader's files, which the checkout's share,
+// so work borrows source, the blobs the index names come to source as a
+// pack first, and the commit is made in work.
 // A pack of the new objects, the branch and the index are then written into
 // the checkout's .git through handles opened without following a link, with
 // git's lock files.
@@ -372,11 +376,12 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	// reader holds the checkout's objects and serves them through
-	// upload-pack; source receives them and borrows the workspace
-	// repository; work stages and commits on top of source.
 	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
-	borrows := map[string]string{reader: "", source: "", work: filepath.Join(source, "objects")}
+	staged := reader
+	if e.view == nil {
+		staged = source
+	}
+	borrows := map[string]string{reader: "", source: "", work: filepath.Join(staged, "objects")}
 	if repo != "" {
 		borrows[source] = filepath.Join(repo, "objects")
 	}
@@ -426,23 +431,24 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
 		return "", err
 	}
-	commits, err := e.fetchCheckoutCommits(ctx, reader, source, wanted)
+	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)
 	if err != nil {
 		return "", err
 	}
 	merges = commits[1 : 1+len(merges)]
-	// Staging reads the blobs the index names (line-ending conversion
-	// compares with them), so they are in place before it runs.
-	blobs, err := e.missingIndexBlobs(ctx, checkout, work, index)
-	if err != nil {
-		return "", err
-	}
-	if len(blobs) > 0 {
-		if err = e.fetchFromReader(ctx, reader, source, strings.Join(blobs, "\n")); err != nil {
-			return "", err
+	if e.view == nil {
+		// Line-ending conversion compares with the blobs the index names.
+		blobs, blobsErr := e.missingIndexBlobs(ctx, checkout, work, index)
+		if blobsErr != nil {
+			return "", blobsErr
+		}
+		if len(blobs) > 0 {
+			if err = e.fetchFromReader(ctx, reader, source, blobs, nil); err != nil {
+				return "", err
+			}
 		}
 	}
-	if _, _, err = e.gitWorktreeIn(ctx, false, checkout, work, index, 0, "add", "-A"); err != nil {
+	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
 		return "", err
 	}
 	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
@@ -481,11 +487,18 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	commit, _, err = e.commitTree(ctx, work, tree, parents, message, author, authorDate, signingKey)
+	committer := work
+	if e.view != nil {
+		if err = e.fetchFromReader(ctx, work, source, []string{tree}, commits); err != nil {
+			return "", err
+		}
+		committer = source
+	}
+	commit, _, err = e.commitTree(ctx, committer, tree, parents, message, author, authorDate, signingKey)
 	if err != nil {
 		return "", err
 	}
-	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), committer, []string{commit}, parents)
 	if err != nil {
 		return "", err
 	}
@@ -619,7 +632,7 @@ func (e *Engine) commitParents(ctx context.Context, gitDir *os.Root, work, head 
 // missingIndexBlobs lists the blobs the staged index names that work cannot
 // read: those the checkout holds and no commit of the workspace reaches.
 func (e *Engine) missingIndexBlobs(ctx context.Context, checkout, work, index string) ([]string, error) {
-	staged, _, err := e.gitWorktreeIn(ctx, false, checkout, work, index, -1, "ls-files", "--stage", "-z")
+	staged, _, err := e.gitWorktree(ctx, checkout, work, index, -1, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}

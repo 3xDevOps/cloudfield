@@ -341,8 +341,11 @@ func (e *Engine) listTree(ctx context.Context, dir string, env []string, tree st
 	if collect {
 		w.blobs = make(map[string]treeEntry)
 	}
-	cmd := exec.CommandContext(listCtx, e.cfg.GitPath, "-C", dir, "-c", "safe.directory=*", "-c", "core.quotePath=false",
+	cmd, err := e.repoCommand(listCtx, dir, "-C", dir, "-c", "safe.directory=*", "-c", "core.quotePath=false",
 		"ls-tree", "-r", "-t", "-l", "-z", tree, "--")
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = env
 	if env == nil {
 		cmd.Env = e.gitEnv()
@@ -351,7 +354,7 @@ func (e *Engine) listTree(ctx context.Context, dir string, env []string, tree st
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
 	if w.err != nil {

@@ -73,11 +73,11 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // packObjectList lists, as pack-objects reads them, the objects rev-list
-// finds for revs, in env's object directory, that repo lacks. rev-list can
-// list one repo holds, such as a blob a sparse walk misses when the
-// session moved it to another directory, and the bound must not charge it.
-func (e *Engine) packObjectList(ctx context.Context, repo string, env []string, revs string) (string, error) {
-	listed, err := e.gitInput(ctx, repo, env, []byte(revs), "rev-list", "--objects", "--stdin")
+// finds for revs in source that repo lacks. rev-list can list one repo
+// holds, such as a blob a sparse walk misses when the session moved it to
+// another directory, and the bound must not charge it.
+func (e *Engine) packObjectList(ctx context.Context, source, repo string, env []string, revs string) (string, error) {
+	listed, err := e.gitInput(ctx, source, env, []byte(revs), "rev-list", "--objects", "--stdin")
 	if err != nil {
 		return "", err
 	}
@@ -372,14 +372,16 @@ func (e *Engine) forgetRefusal(key domain.RunID) {
 // repo lacks, as one pack of at most bound bytes. git fetch honours no
 // max-input-size, so index-pack --max-input-size writes the pack and stops
 // at the bound, into a quarantine that is dropped on refusal. The pack leaves
-// out everything reachable from the repository's refs, so a merge of what
-// the repository already holds costs only the merge. guest marks objects
-// from a VM, indexed under the guest-receive limits.
+// out everything reachable from the repository's refs that source holds, so
+// a merge of what the repository already holds costs only the merge. source
+// is read only in its view; the pack moves in only once repo, with it, holds
+// every object head reaches. guest marks objects from a VM, indexed under
+// the guest-receive limits.
 func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64, guest bool) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
-	tips, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)")
+	haves, err := e.sharedTips(ctx, repo, source)
 	if err != nil {
 		return err
 	}
@@ -389,31 +391,23 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
 	}
 	defer func() { _ = os.RemoveAll(quarantine) }()
-	// pack reads the source and the repository, whose refs it walks to leave
-	// out what the repository holds; incoming is where the pack lands.
-	pack, incoming := filepath.Join(quarantine, "pack"), filepath.Join(quarantine, "incoming")
-	for dir, borrowed := range map[string]string{
-		pack:     filepath.Join(source, "objects") + "\n" + objects + "\n",
-		incoming: objects + "\n",
-	} {
-		if err = os.MkdirAll(filepath.Join(dir, "info"), 0o700); err != nil {
-			return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
-		}
-		if err = os.WriteFile(filepath.Join(dir, "info", "alternates"), []byte(borrowed), 0o600); err != nil {
-			return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
-		}
+	if err = os.MkdirAll(filepath.Join(quarantine, "info"), 0o700); err != nil {
+		return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
+	}
+	if err = os.WriteFile(filepath.Join(quarantine, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
 	}
 	var input strings.Builder
 	input.WriteString(head + "\n")
-	for _, tip := range strings.Fields(tips) {
+	for _, tip := range haves {
 		input.WriteString("^" + tip + "\n")
 	}
-	config := []string{"-C", repo, "-c", "safe.directory=*"}
+	config := []string{"-c", "safe.directory=*"}
 	env := e.gitEnv()
 	if guest {
 		config, env = append(config, guestReceiveConfig...), guestReceiveEnv(env)
 	}
-	objectList, err := e.packObjectList(ctx, repo, append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+pack), input.String())
+	objectList, err := e.packObjectList(ctx, source, repo, env, input.String())
 	if err != nil {
 		return fmt.Errorf("gitengine: list objects of session %s: %w", run, err)
 	}
@@ -433,8 +427,11 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		stopPack()
 	})
 	defer idle.Stop()
-	packCmd := exec.CommandContext(packCtx, e.cfg.GitPath, append(slices.Clone(config), "pack-objects", "--stdout", "-q")...)
-	packCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+pack)
+	packCmd, err := e.repoCommand(packCtx, source, append(append([]string{"-C", source}, config...), "pack-objects", "--stdout", "-q")...)
+	if err != nil {
+		return err
+	}
+	packCmd.Env = env
 	packCmd.Stdin = strings.NewReader(objectList)
 	packCmd.WaitDelay = packWaitDelay
 	var packStderr, indexStderr bytes.Buffer
@@ -443,9 +440,10 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	if err != nil {
 		return err
 	}
-	indexArgs := append(slices.Clone(config), "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))
+	indexArgs := append(append([]string{"-C", repo}, config...), "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))
 	indexCmd := exec.CommandContext(packCtx, e.cfg.GitPath, append(indexArgs, fsck...)...)
-	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
+	quarantined := append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+quarantine)
+	indexCmd.Env = quarantined
 	// Once the whole pack has arrived, index-pack's delta resolution has
 	// publishIndexing.
 	counted := &countingReader{r: stream, read: func(eof bool) {
@@ -493,7 +491,12 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s %s", run, indexErr,
 			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
 	}
-	if err = migrateQuarantine(incoming, filepath.Join(objects, "pack")); err != nil {
+	// index-pack checks no links, so this check is what keeps a ref from
+	// naming objects repo lacks.
+	if _, err = e.gitIn(ctx, repo, quarantined, "rev-list", "--objects", "--quiet", head, "--not", "--all"); err != nil {
+		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
+	}
+	if err = migrateQuarantine(quarantine, filepath.Join(objects, "pack")); err != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 	}
 	return nil

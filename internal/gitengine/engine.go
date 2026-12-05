@@ -129,13 +129,10 @@ type Engine struct {
 	view *gitview.Git
 	// viewWrapper, set by tests only, starts in front of view's helper.
 	viewWrapper string
-	// readOnlyObjects, set by tests only, keeps a view's checkout objects
-	// read-only, as a kernel before Linux 5.14 does.
-	readOnlyObjects bool
-	mu              sync.Mutex
-	watches         map[domain.RunID]watcher
-	registry        map[domain.RunID]runInfo
-	closed          bool
+	mu          sync.Mutex
+	watches     map[domain.RunID]watcher
+	registry    map[domain.RunID]runInfo
+	closed      bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -593,7 +590,10 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 	if dir != "" {
 		argv = append([]string{"-C", dir}, argv...)
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, argv...)
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
