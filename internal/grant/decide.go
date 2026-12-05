@@ -95,7 +95,7 @@ var RuleMethods = []string{protocol.MethodRunLaunch, protocol.MethodRunInject, p
 // Assistant's methods reach it).
 var restricted = []string{
 	protocol.MethodTemplateLaunch, protocol.MethodEnvSave, protocol.MethodLaunchDefaultsSet, protocol.MethodRunProtect,
-	protocol.MethodRunHandoff, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
+	protocol.MethodRunHandoff, protocol.MethodRunAdopt, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
 	protocol.MethodAssistantRemember, protocol.MethodAssistantForget,
 }
 
@@ -236,10 +236,8 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if err != nil {
 		return rules(""), fmt.Errorf("grant: read session %s: %w", q.RunID, err)
 	}
-	// A handoff changes MemberID, never HomeMemberID: a received session
-	// stays outside every grant.
-	if run.MemberID != c.Member || run.HomeMemberID != c.Member {
-		return rules("session " + string(run.ID) + " is not the member's own"), nil
+	if run.MemberID != c.Member || run.AdoptionNeeded {
+		return rules("session " + string(run.ID) + " is not the member's own, or they received it and have not adopted it"), nil
 	}
 	a, err := d.Store.DelegateAuthority(ctx, c.Member, run.WorkspaceID)
 	if errors.Is(err, store.ErrNotFound) {

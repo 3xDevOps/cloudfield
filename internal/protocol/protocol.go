@@ -131,6 +131,10 @@ const (
 	MethodWorkspaceOrigin = "workspace.origin"
 	// MethodRunProtect toggles a run's protected flag (owner or admin).
 	MethodRunProtect = "run.protect"
+	// MethodRunAdopt brings a session its owner received by handoff under
+	// their grants (the owner, in person; never a connector or the
+	// assistant).
+	MethodRunAdopt = "run.adopt"
 	// MethodRunArchive hides or restores a finished run; its data is
 	// untouched (same gate as run.delete: Kill).
 	MethodRunArchive = "run.archive"
