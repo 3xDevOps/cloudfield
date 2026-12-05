@@ -323,7 +323,10 @@ launch's pack and adds the timeline note
 
 The server records the pack a launch gives, the bytes on its route, with
 the route, the member it was resolved for, and each item version and
-session it names and why. It records the pack before the agent gets it, and builds the pack again
+session it names and why. It reads the session's owner under the hold,
+so a handoff that lands after the session was created and before the
+launch holds it leaves no record of the previous owner's pack. It
+records the pack before the agent gets it, and builds the pack again
 when a note or rule in it was purged in between. A pack resolved again
 for another member is a new record, even with the same bytes.
 
