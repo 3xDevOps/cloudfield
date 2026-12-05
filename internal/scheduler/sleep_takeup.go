@@ -1,0 +1,121 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+const (
+	// haltedTakeUps is how many halted session VMs run at once while the
+	// server takes them up after a restart.
+	haltedTakeUps = 2
+	// haltedTakeUpTimeout bounds one take-up, and so how long a wake that
+	// arrives during it waits before it reattaches itself.
+	haltedTakeUpTimeout = 30 * time.Second
+)
+
+// takeUpHalted attaches this server to every open session whose VM the last
+// server left halted in memory, so their wakes only run the guest again, as
+// under the server that halted them. It runs behind recovery, the session
+// asleep latest first: that one is the likeliest to be woken soon.
+func (s *Scheduler) takeUpHalted(ctx context.Context) {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	var halted []*supervised
+	for _, e := range s.runs {
+		if e.asleepRunning && e.asleepHalted && !e.asleepHeld {
+			halted = append(halted, e)
+		}
+	}
+	slices.SortFunc(halted, func(a, b *supervised) int { return b.asleepSince.Compare(a.asleepSince) })
+	s.mu.Unlock()
+	var g errgroup.Group
+	g.SetLimit(haltedTakeUps)
+	for _, entry := range halted {
+		g.Go(func() error {
+			if ctx.Err() != nil {
+				return nil
+			}
+			timed, cancel := context.WithTimeout(runtime.WithParts(runtime.WithSteps(ctx)), haltedTakeUpTimeout)
+			defer cancel()
+			working, err := s.takeUpHaltedRun(timed, entry, vms)
+			if err != nil {
+				slog.Warn("scheduler: take up a halted session VM; its wake reattaches to it", "run", entry.runID, "error", err)
+			}
+			if working {
+				if err := s.WakeRun(context.WithValue(ctx, autoWake{}, true), entry.runID, ""); err != nil {
+					slog.Warn("scheduler: wake a halted session whose agent works", "run", entry.runID, "error", err)
+				}
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+// takeUpHaltedRun runs entry's halted VM for as long as it takes to reattach
+// to its agent, and halts it again. The session stays asleep and paused
+// throughout, since when it was, so nothing else reaches into the guest
+// while it runs, and nothing is published or noted. The diff watch is left
+// to the wake: one started on a guest about to halt can find it halted and
+// stay in its retry delay past the wake. A wake that arrives meanwhile
+// waits for the lifecycle lock and then finds the VM held; one already
+// waiting is left to reattach itself. A take-up that fails lets go of what
+// it attached, and the VM stays as recovery left it. working is set when
+// the agent took up work of its own while the guest ran, which nothing
+// would run the VM again for.
+func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms runtime.HaltRuntime) (working bool, err error) {
+	if err = entry.lockLifecycle(ctx); err != nil {
+		return false, err
+	}
+	defer entry.lifecycleMu.Unlock()
+	s.mu.Lock()
+	cid := entry.containerID
+	acpDriven, enhanced := entry.acp && !entry.appServer, entry.acp && entry.launchMode == domain.LaunchACP
+	if s.runs[entry.runID] != entry || !entry.asleepRunning || !entry.asleepHalted || entry.asleepHeld || entry.sleeping || entry.waking != nil ||
+		entry.memorySaving > 0 || entry.memorySaved > 0 || entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		s.mu.Unlock()
+		return false, nil
+	}
+	s.mu.Unlock()
+	if s.vmFrozen(cid) {
+		return false, nil
+	}
+	defer s.needGuest(cid)()
+	cpu := s.markCPU(ctx, cid)
+	err = vms.Unhalt(ctx, cid)
+	runtime.Step(ctx, "resume")
+	if err == nil {
+		if acpDriven {
+			err = s.acp.openRestored(ctx, entry, openTakeUp)
+		}
+		runtime.Step(ctx, "reattach")
+	}
+	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
+	runtime.Step(ctx, "halt")
+	err = errors.Join(err, haltErr)
+	s.mu.Lock()
+	entry.asleepHalted, entry.asleepHeld = haltErr == nil, err == nil
+	s.mu.Unlock()
+	if err != nil {
+		// A wake that found the agent's session still open would stop the
+		// agent to open it anew.
+		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+		defer cancel()
+		return false, s.whileLettingGo(letGoCtx, entry, func() error { return err })
+	}
+	s.startSupervision(entry)
+	runtime.LogSteps(ctx, "scheduler: take-up steps", append([]any{"run", entry.runID}, cpuAttrs(ctx, cpu)...)...)
+	return s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "", nil
+}
