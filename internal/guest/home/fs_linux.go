@@ -101,7 +101,7 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	}
 	raw := fs.NewNodeFS(&node{fsys: fsys, share: -1}, opts)
 	if locks {
-		raw = flushOwners{RawFileSystem: raw, fsys: fsys}
+		raw = rawHooks{RawFileSystem: raw, fsys: fsys}
 	}
 	server, err := fuse.NewServer(raw, dir, &opts.MountOptions)
 	if err == nil {
@@ -129,8 +129,9 @@ type filesystem struct {
 	ops     *ops
 	// locks is nil on a mount without locks.
 	locks *lockTable
-	// flushing maps each FLUSH in flight to its lock owner (flushOwners).
-	flushing sync.Map
+	// flushing maps each FLUSH in flight to its lock owner, writebacks
+	// holds each writeback WRITE in flight (rawHooks).
+	flushing, writebacks sync.Map
 	// With locks, others holds a slot for each call in flight but a waiting
 	// lock call's slice, and waiting one for each slice; blocked counts the
 	// blocking lock requests (lockcall_linux.go).
@@ -259,8 +260,9 @@ type node struct {
 	// the node was created with, or last opened.
 	opened version
 
-	// failedWrites counts the node's Writes that failed, writeErrno the
-	// last one's errno: a writeback learns whether its own did.
+	// failedWrites counts the node's writeback Writes that failed,
+	// writeErrno the last one's errno: a writeback learns whether its own
+	// did. A program's own write(2) that fails fails only that program.
 	failedWrites atomic.Uint64
 	writeErrno   atomic.Int32
 }
@@ -634,7 +636,7 @@ func (f *file) Write(ctx context.Context, data []byte, off int64) (uint32, sysca
 		req := &guestpb.HomeWriteRequest{Path: f.path(), Handle: f.handle, Offset: off, Data: data}
 		r, errno = call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) { return f.fsys.api.Write(ctx, req) })
 	}
-	if errno != 0 {
+	if _, back := f.fsys.writebacks.Load(ctx.(*fuse.Context).Cancel); back && errno != 0 {
 		n := f.inode.Operations().(*node)
 		n.writeErrno.Store(int32(errno))
 		n.failedWrites.Add(1)

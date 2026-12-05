@@ -84,9 +84,10 @@ func TestWriteBackBeforeGivingUpExclusive(t *testing.T) {
 	}
 }
 
-// A writeback that fails, or during which a Write of the file fails, as
-// when the kernel writes a dirty page back through a handle, fails the lock
-// call with that error, unsent: the program keeps what it held.
+// A writeback that fails, or during which a writeback Write of the file
+// fails, as when the kernel writes a dirty page back through a handle,
+// fails the lock call with that error, unsent: the program keeps what it
+// held.
 func TestFailedWriteBackSendsNoLockCall(t *testing.T) {
 	ctx, _ := fuseCtx()
 	for _, tc := range []struct {
@@ -110,7 +111,7 @@ func TestFailedWriteBackSendsNoLockCall(t *testing.T) {
 				return errnoReply(0, seq.Add(1)), nil
 			})
 			f.fsys.writeBack = func(*fs.Inode) syscall.Errno {
-				_, _ = f.Write(ctx, []byte("page"), 0)
+				_ = writeBackWrite(f, []byte("page"), 0)
 				return 0
 			}
 			if errno := tc.take(f); errno != 0 {
@@ -139,6 +140,44 @@ func TestFailedWriteBackSendsNoLockCall(t *testing.T) {
 				t.Errorf("sent %d calls, want the take only", n)
 			}
 		})
+	}
+}
+
+// A program's own write(2) that fails while another owner's unlock waits
+// in its writeback fails that program only: the unlock is sent, as only a
+// writeback's own Writes count against it.
+func TestOwnWriteFailingDuringAWriteBack(t *testing.T) {
+	ctx, _ := fuseCtx()
+	var seq atomic.Uint64
+	f, s := lockMount(t, func(_ context.Context, c fakeCall) (proto.Message, error) {
+		if c.method == "Write" {
+			return &guestpb.HomeWriteReply{Errno: int32(unix.EFBIG)}, nil
+		}
+		return errnoReply(0, seq.Add(1)), nil
+	})
+	other := &file{handle: &guestpb.HomeHandle{Id: 2, Node: 7}, inode: f.inode, fsys: f.fsys}
+	if errno := other.opened(t.Context()); errno != 0 {
+		t.Fatal(errno)
+	}
+	var own syscall.Errno
+	f.fsys.writeBack = func(*fs.Inode) syscall.Errno {
+		_, own = other.Write(ctx, []byte("x"), 1<<50)
+		return 0
+	}
+	if errno := f.Setlk(ctx, 5, write(0, 9), 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := f.Setlk(ctx, 5, unlock(0, 9), 0); errno != 0 {
+		t.Errorf("the unlock = %v, want 0", errno)
+	}
+	if own != unix.EFBIG {
+		t.Errorf("the other handle's write = %v, want EFBIG", own)
+	}
+	if calls := s.sent(); len(calls) != 3 || calls[2].lock().GetType() != unix.F_UNLCK {
+		t.Errorf("sent %v, want the take, the Write and the unlock", calls)
+	}
+	if held := f.believes(5); len(held) != 0 {
+		t.Errorf("the table believes %v held, want nothing", held)
 	}
 }
 

@@ -41,8 +41,8 @@ func everyCall() func(context.Context, fakeCall) (proto.Message, error) {
 }
 
 // Every call through a fenced handle but Flush and Release answers EIO
-// without being sent, and without waiting for a slot: a Write so answered
-// counts as failed, for a writeback.
+// without being sent, and without waiting for a slot: a writeback Write so
+// answered counts as failed, for a writeback; a write(2) does not.
 func TestFencedHandleAnswersEIOUnsent(t *testing.T) {
 	f, s := lockMount(t, everyCall())
 	f.fsys.locks.fence(fileKey{0, 7})
@@ -55,6 +55,7 @@ func TestFencedHandleAnswersEIOUnsent(t *testing.T) {
 	for name, call := range map[string]func() syscall.Errno{
 		"read":      func() syscall.Errno { _, errno := f.Read(ctx, make([]byte, 4), 0); return errno },
 		"write":     func() syscall.Errno { _, errno := f.Write(ctx, []byte("x"), 0); return errno },
+		"writeback": func() syscall.Errno { return writeBackWrite(f, []byte("x"), 0) },
 		"fsync":     func() syscall.Errno { return f.Fsync(ctx, 0) },
 		"fstat":     func() syscall.Errno { return n.Getattr(ctx, f, &attr) },
 		"ftruncate": func() syscall.Errno { return n.Setattr(ctx, f, sizeTo(0), &attr) },

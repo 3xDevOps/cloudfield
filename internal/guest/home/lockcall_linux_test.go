@@ -471,18 +471,31 @@ func TestInterruptedFlockWait(t *testing.T) {
 // flush closes a descriptor as the kernel's FLUSH does, through the
 // mount's raw wrapper, which knows the owner.
 func flush(f *file, owner uint64) syscall.Errno {
-	raw := flushOwners{RawFileSystem: flushTo{f: f}, fsys: f.fsys}
+	raw := rawHooks{RawFileSystem: bridgeTo{f: f}, fsys: f.fsys}
 	return syscall.Errno(raw.Flush(make(chan struct{}), &fuse.FlushIn{LockOwner: owner}))
 }
 
-// flushTo is go-fuse's bridge for one file's FLUSH.
-type flushTo struct {
+// writeBackWrite writes as the kernel writes a cached page back, through
+// the mount's raw wrapper.
+func writeBackWrite(f *file, data []byte, off int64) syscall.Errno {
+	raw := rawHooks{RawFileSystem: bridgeTo{f: f}, fsys: f.fsys}
+	_, status := raw.Writev(make(chan struct{}), &fuse.WriteIn{Offset: uint64(off), WriteFlags: fuse.WRITE_CACHE}, [][]byte{data})
+	return syscall.Errno(status)
+}
+
+// bridgeTo is go-fuse's bridge for one file's FLUSH and WRITE.
+type bridgeTo struct {
 	fuse.RawFileSystem
 	f *file
 }
 
-func (r flushTo) Flush(cancel <-chan struct{}, _ *fuse.FlushIn) fuse.Status {
+func (r bridgeTo) Flush(cancel <-chan struct{}, _ *fuse.FlushIn) fuse.Status {
 	return fuse.Status(r.f.Flush(&fuse.Context{Cancel: cancel}))
+}
+
+func (r bridgeTo) Writev(cancel <-chan struct{}, in *fuse.WriteIn, data [][]byte) (uint32, fuse.Status) {
+	n, errno := r.f.Write(&fuse.Context{Cancel: cancel}, data[0], int64(in.Offset))
+	return n, fuse.Status(errno)
 }
 
 // A close sends a LockRelease for an owner the table has a record of, and

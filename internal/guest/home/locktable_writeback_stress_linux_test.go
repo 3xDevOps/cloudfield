@@ -207,8 +207,8 @@ func (w *wbRun) sent(req *guestpb.HomeLockRequest) {
 }
 
 // writeBack stands for NotifyContent: the kernel writes the dirty page
-// back through a writable handle, as a Write request of its own, and waits
-// for its answer; a failed Write does not fail it.
+// back through a writable handle, as a writeback Write request of its own,
+// and waits for its answer; a failed Write does not fail it.
 func (w *wbRun) writeBack(i *fs.Inode) syscall.Errno {
 	n := i.Operations().(*node)
 	n.mu.Lock()
@@ -222,8 +222,7 @@ func (w *wbRun) writeBack(i *fs.Inode) syscall.Errno {
 	w.mu.Unlock()
 	done := make(chan syscall.Errno, 1)
 	go func() {
-		ctx, _ := fuseCtx()
-		_, errno := w.writers[host].f.Write(ctx, []byte("launder"), 0)
+		errno := writeBackWrite(w.writers[host].f, []byte("launder"), 0)
 		done <- errno
 	}()
 	errno := <-done

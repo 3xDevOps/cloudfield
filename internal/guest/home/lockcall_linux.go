@@ -37,19 +37,29 @@ const (
 	maxBlocked = 256
 )
 
-// flushOwners gives file.Flush the kernel's lock owner of the FLUSH, which
-// go-fuse does not pass on: keyed by the request's cancel channel, which no
-// other request in flight shares, and only while the call runs, since
-// go-fuse reuses requests.
-type flushOwners struct {
+// rawHooks gives file.Flush the kernel's lock owner of the FLUSH, and
+// file.Write whether the kernel writes a cached page back
+// (FUSE_WRITE_CACHE), which go-fuse does not pass on: keyed by the
+// request's cancel channel, which no other request in flight shares, and
+// only while the call runs, since go-fuse reuses requests.
+type rawHooks struct {
 	fuse.RawFileSystem
 	fsys *filesystem
 }
 
-func (r flushOwners) Flush(cancel <-chan struct{}, in *fuse.FlushIn) fuse.Status {
+func (r rawHooks) Flush(cancel <-chan struct{}, in *fuse.FlushIn) fuse.Status {
 	r.fsys.flushing.Store(cancel, in.LockOwner)
 	defer r.fsys.flushing.Delete(cancel)
 	return r.RawFileSystem.Flush(cancel, in)
+}
+
+// Writev is the one go-fuse calls for every WRITE.
+func (r rawHooks) Writev(cancel <-chan struct{}, in *fuse.WriteIn, data [][]byte) (uint32, fuse.Status) {
+	if in.WriteFlags&fuse.WRITE_CACHE != 0 {
+		r.fsys.writebacks.Store(cancel, struct{}{})
+		defer r.fsys.writebacks.Delete(cancel)
+	}
+	return r.RawFileSystem.Writev(cancel, in, data)
 }
 
 // lockOp runs one lock operation until the service answers it other than
@@ -119,7 +129,7 @@ func (f *file) opened(ctx context.Context) syscall.Errno {
 // call; it does for a close. Dropping the file's pages writes each dirty one
 // back through a writable handle and waits for its Write's answer; a lock
 // request's syscall holds no page or inode lock, so its handler can wait. A
-// Write of the file that failed meanwhile fails the lock call.
+// writeback Write of the file that failed meanwhile fails the lock call.
 func (f *file) writeBack() syscall.Errno {
 	n := f.inode.Operations().(*node)
 	failed := n.failedWrites.Load()
