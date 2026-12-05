@@ -549,9 +549,13 @@ func loginOf(id domain.LoginID) domain.LoginID {
 // LoginInUse lists, with the member who owns each, the sessions of agent a
 // removal of an added login or a sign-in again of the default login must
 // wait for: those on it that have not ended, those a move is taking to it,
-// and the subsessions queued or launching on it. Another agent's sessions on
-// the member's default login read other files, so they are not listed. A spare is not listed: nobody can
-// see or end one, so listing it would refuse with nothing to act on.
+// and the subsessions queued or launching with it recorded as their login.
+// A queued subsession that inherits a default login records it as
+// domain.DefaultLogin, not the "" a default-login account holds, so it is
+// not listed for the default login. Another agent's sessions on the
+// member's default login read other files, so they are not listed. A spare
+// is not listed: nobody can see or end one, so listing it would refuse with
+// nothing to act on.
 // Callers hold the launch authorization mutex, under which launches and
 // moves choose their login.
 func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
