@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -552,6 +553,32 @@ func TestHomeLocksWaitsForRecovery(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.Homes, c.Recovered = homes, make(chan struct{}) })
 	wantHomeError(t, controlClient(t, e).Call(protocol.MethodHomeLocks, protocol.HomePathParams{Path: "x"}, nil),
 		protocol.CodeUnavailable, "the server is still taking up the sessions it ran before it restarted; ask again in a moment")
+}
+
+// A host kernel too old to name lock holders is told to the caller with
+// the kernel found; any other failure to read the host's locks stays in
+// the server log.
+func TestHomeLocksNamesAnOldHostKernel(t *testing.T) {
+	t.Parallel()
+	e := newHomeEnv(t)
+	e.seed(t, ".claude/history.db", "db")
+	for _, tc := range []struct {
+		err     error
+		code    int
+		message string
+	}{
+		{fmt.Errorf("wrapped: %w", &hostproc.OldKernelError{Release: "5.10.0-test"}), protocol.CodeDenied,
+			"home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux 5.10.0-test"},
+		{&hostproc.OldKernelError{}, protocol.CodeDenied,
+			"home.locks needs a host kernel of Linux 5.14 or newer; this host's kernel release could not be read"},
+		{errors.New("hostproc: open /proc/locks: permission denied"), protocol.CodeInternal,
+			"could not read the host's locks; the server log has the cause"},
+	} {
+		e.runs.mu.Lock()
+		e.runs.homeLocksErr = tc.err
+		e.runs.mu.Unlock()
+		wantHomeError(t, e.client.Call(protocol.MethodHomeLocks, protocol.HomePathParams{Path: ".claude/history.db"}, nil), tc.code, tc.message)
+	}
 }
 
 func TestHomeLocksRefusesOutsideHome(t *testing.T) {
