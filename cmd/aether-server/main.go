@@ -409,11 +409,17 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	return o
 }
 
+// hostProcess and hostRoot are variables so a test starts serve on a host
+// under a temporary directory.
+var (
+	hostProcess = serverupdate.HostProcess
+	hostRoot    = "/"
+)
+
 func serve(args []string) error {
-	host := serverupdate.HostProcess()
+	host := hostProcess()
 	if host.UnderSystemd() {
 		lowerOOMScore()
-		linkSecondNames(host)
 	}
 	if envname.Getenv(selfupdate.OptOutEnv) == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -444,6 +450,12 @@ func serve(args []string) error {
 		if err := json.Unmarshal([]byte(*o.agentDefinitions), &harnesses); err != nil {
 			return fmt.Errorf("invalid --agent-definitions JSON: %w", err)
 		}
+	}
+	if err := server.CheckDataDir(hostRoot, *o.dataDir, *configPath); err != nil {
+		return err
+	}
+	if host.UnderSystemd() {
+		linkSecondNames(host)
 	}
 	// The last update's swap record is read before the store opens: a
 	// start that has to roll back must do so before this binary migrates

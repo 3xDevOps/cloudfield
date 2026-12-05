@@ -3283,6 +3283,12 @@ CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
 		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
 END;
 `,
+	// v140: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
