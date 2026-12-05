@@ -833,9 +833,11 @@ or rewrite the file from these flags alone by adding --force
 ### Server options
 
 Options live in `/etc/aether/server.conf`; where
-`/etc/cloudfield/server.conf` exists, `serve`, `config` and the edge
-commands given no `--config` read that one instead (the unit's `ExecStart`
-names its file). Updates never rewrite it, and a
+`/etc/cloudfield/server.conf` exists, every command that takes `--config`,
+except `install` and `setup`, reads that one instead when given none. The unit's
+`ExecStart` names `--config /etc/aether/server.conf`; where both files
+exist, pass that `--config` to a command to act on the options the unit's
+server uses. Updates never rewrite it, and a
 rerun of `setup` keeps it unless you pass `--force`, and a rerun of `install`
 that names a different value fails as shown above.
 `cloudfield-server config show` prints each option's value and source, and
@@ -1766,7 +1768,8 @@ members saved; they are sparse disks, so copy them with `tar --sparse` or
 are left out: a recovered server keeps those sessions' branches and history,
 and cannot reopen them.
 Outside the data directory, also back up `/etc/aether/server.conf`, the
-server's options, and `/etc/aether/aether-server.env`, the API keys of
+server's options (and `/etc/cloudfield/server.conf` where it exists, or the
+file a `--config` in the unit names), and `/etc/aether/aether-server.env`, the API keys of
 key-based agents.
 
 With the Docker runtime, a saved environment is an image in the Docker daemon
