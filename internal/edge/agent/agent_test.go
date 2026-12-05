@@ -68,6 +68,8 @@ type fakeEdge struct {
 	// ready's frame in place of the edge.
 	signFrames bool
 	signReady  func(f frameSigner, frame []byte) ([]byte, error)
+	// answerPings answers each ping with a pong, as a relay does.
+	answerPings bool
 	// confirmsClaims is Ready's; set it under mu once the edge runs.
 	confirmsClaims bool
 
@@ -265,6 +267,9 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			e.t.Errorf("server sent an invalid message: %v", err)
 			continue
+		}
+		if _, ok := m.(edgeproto.Ping); ok && e.answerPings {
+			ec.send(edgeproto.Pong{})
 		}
 		select {
 		case ec.msgs <- m:

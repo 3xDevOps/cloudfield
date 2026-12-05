@@ -16,7 +16,7 @@ import (
 func confirmingAgent(t *testing.T, dir string, sshd *fakeSSH, before func(edge *fakeEdge, a *Agent)) (*fakeEdge, *Agent, *edgeControl) {
 	t.Helper()
 	edge := newFakeEdge(t)
-	edge.confirmsClaims = true
+	edge.confirmsClaims, edge.answerPings = true, true
 	a := newAgent(t, edge.srv.URL, dir, sshd)
 	if before != nil {
 		before(edge, a)
@@ -387,8 +387,8 @@ func TestALostAnswerThenTheSameCommandClaims(t *testing.T) {
 	done := attemptAsync(c, code)
 	expect[edgeproto.Claimed](t, ec)
 	_ = ec.c.CloseNow()
-	if err := outcome(t, done); err == nil || !strings.HasSuffix(err.Error(), ". "+claimNotConfirmed) {
-		t.Fatalf("claim whose answer was lost: %v, want it to end with %q", err, claimNotConfirmed)
+	if err := outcome(t, done); err == nil || !strings.HasSuffix(err.Error(), ". "+claimRerun) {
+		t.Fatalf("claim whose answer was lost: %v, want it to end with %q", err, claimRerun)
 	}
 	principal := edgeproto.AccountPrincipal(testOwner)
 	if rec, ok, err := a.state.ClaimCode(); err != nil || !ok || rec.Pending != nil || rec.Claimant == nil || *rec.Claimant != principal ||
@@ -443,7 +443,8 @@ func TestAClaimLeftWaitingIsDroppedAtTheNextConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			principal := edgeproto.AccountPrincipal(testOwner)
-			c.Claimant, c.AttemptsLeft = &principal, c.AttemptsLeft-1
+			c.Claimant, c.ClaimantKey, c.AttemptsLeft = &principal, edge.pub, c.AttemptsLeft-1
+			c.ReservedHash, c.Hash = c.Hash, ""
 			if err := state.write(claimFile, c); err != nil {
 				t.Fatal(err)
 			}

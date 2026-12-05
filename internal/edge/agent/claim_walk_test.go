@@ -249,6 +249,7 @@ func newClaimWalk(t testing.TB, seed uint64, dir string) *claimWalk {
 	w.startServer()
 	w.issue()
 	w.connect()
+	w.settle()
 	return w
 }
 
@@ -284,6 +285,8 @@ func (w *claimWalk) startServer() {
 		}
 		return nil
 	}
+	// A lost claim waits for the walk's next connection, or the stop.
+	a.retryWait = time.Hour
 	ctx, stop := context.WithCancel(context.Background())
 	a.runCtx = ctx
 	w.a, w.stop = a, stop
@@ -363,7 +366,7 @@ func (w *claimWalk) connect() {
 	}
 	w.conn = newScriptConn()
 	s := &session{c: w.conn, edgeKey: w.edge.key, confirmsClaims: w.edge.confirms && !w.old, since: time.Now(), beats: make(chan time.Time, 1),
-		transfers: map[string]chan edgeproto.OwnerTransferResult{}, claims: map[string]chan edgeproto.ClaimResult{}}
+		transfers: map[string]chan edgeproto.OwnerTransferResult{}, claims: map[string]chan edgeproto.ClaimResult{}, settled: make(chan struct{})}
 	w.s = s
 	if w.old {
 		w.oldReconcile(s, state)
@@ -1569,6 +1572,22 @@ func TestClaimWalkCases(t *testing.T) {
 				w.fail("claim once the edge dropped the owner: %v", err)
 			}
 		}},
+		{"omp 5: without a new connection in time, the claimant is not told to run the command again", func(w *claimWalk) {
+			w.a.retryWait = time.Millisecond
+			w.claim(alice)
+			w.deliverNext()
+			w.disconnect("the connection dropped")
+			err := w.lastClaimEnded()
+			if err == nil || !strings.HasSuffix(err.Error(), claimNotReconnected) || strings.Contains(err.Error(), rerunAdvice) {
+				w.fail("claim whose answer was lost, with no new connection: %v; want it to end with %q", err, claimNotReconnected)
+			}
+			w.reap()
+			w.connect()
+			w.settle()
+			w.claim(alice)
+			w.settle()
+			w.owned(alice)
+		}},
 		{"omp 6: a removal as the answer is applied leaves the edge state unclaimed", func(w *claimWalk) {
 			w.claim(alice)
 			w.deliverNext()
@@ -1625,14 +1644,24 @@ func TestClaimWalkCases(t *testing.T) {
 // The helpers below do what the agent's session does at that point.
 
 // reconcile is what Agent.session runs as the server enrolls on s.
-func reconcile(w *claimWalk, s *session, state string) error { return w.a.reconcileOwner(s, state) }
+func reconcile(w *claimWalk, s *session, state string) error { return w.a.reconcile(s, state) }
 
 // endSession is what Agent.session does once s ends with cause.
-func endSession(w *claimWalk, _ *session, _ error) { w.a.setLive(nil) }
+func endSession(w *claimWalk, s *session, cause error) {
+	s.end(cause)
+	w.a.setLive(nil)
+}
 
 // serverReadsPong is what Agent.serve does with a pong on s.
-func serverReadsPong(*claimWalk, *session) {}
+func serverReadsPong(_ *claimWalk, s *session) { s.settle() }
 
 // sessionSettled reports whether the edge applied what the server sent
 // as s enrolled.
-func sessionSettled(*session) bool { return true }
+func sessionSettled(s *session) bool {
+	select {
+	case <-s.settled:
+		return true
+	default:
+		return false
+	}
+}

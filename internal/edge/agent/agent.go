@@ -72,7 +72,11 @@ type Config struct {
 
 const (
 	handshakeTimeout = 10 * time.Second
-	writeTimeout     = 10 * time.Second
+	// claimRetryWait bounds how long a claim whose answer was lost waits
+	// for the next connection to reconcile the edge: the client waits 20
+	// seconds for its claim, of which handshakeTimeout may be spent.
+	claimRetryWait = 5 * time.Second
+	writeTimeout   = 10 * time.Second
 	// maxSeenGrants bounds the replay cache: an edge cannot grow the
 	// server's memory without limit by opening connections.
 	maxSeenGrants = 4096
@@ -97,6 +101,7 @@ type Agent struct {
 	directoryRefresh          time.Duration
 	homeInterval              time.Duration
 	carriedGrace              time.Duration
+	retryWait                 time.Duration
 
 	// slots holds one entry per relayed SSH or claim connection, and
 	// httpSlots one per http connection.
@@ -171,6 +176,7 @@ func New(cfg Config) (*Agent, error) {
 		directoryRefresh: directoryRefresh,
 		homeInterval:     edgeproto.RegionalMeasureInterval,
 		carriedGrace:     edgeproto.CarriedGrace,
+		retryWait:        claimRetryWait,
 		slots:            make(chan struct{}, edgeproto.MaxSSHConnsPerServer),
 		httpSlots:        make(chan struct{}, edgeproto.MaxHTTPConnsPerServer),
 		conns:            make(map[*relayConn]struct{}),

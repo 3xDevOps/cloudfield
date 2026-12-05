@@ -32,8 +32,11 @@ func (a *Agent) claimAttempt(opened *session, grant edgeproto.Grant) func(code s
 		}
 		var reports uint64
 		err := a.state.attemptClaim(code, grant.Account, opened.edgeKey, time.Now(), confirmConn, func(admin string) error {
-			if err := claim(admin); err != nil || confirm {
-				return err
+			if err := claim(admin); err != nil {
+				return admissionRefused{err}
+			}
+			if confirm {
+				return nil
 			}
 			s, r, err := a.liveSession()
 			if err != nil {
@@ -43,7 +46,12 @@ func (a *Agent) claimAttempt(opened *session, grant edgeproto.Grant) func(code s
 			return s.send(edgeproto.Claimed{ConnID: grant.ConnID, Owner: edgeproto.AccountPrincipal(grant.Account)})
 		})
 		if err == nil && confirm {
-			err = a.confirmClaim(opened, grant)
+			// No code is issued while the claim waits, so the record still
+			// holds the code it reserved.
+			var rec ClaimCode
+			if rec, _, err = a.state.ClaimCode(); err == nil {
+				err = a.confirmClaim(opened, grant, rec.ReservedHash)
+			}
 		}
 		if err != nil {
 			slog.Warn("edge: refused claim", "conn", grant.ConnID, "error", err)
@@ -62,15 +70,27 @@ func (a *Agent) claimAttempt(opened *session, grant edgeproto.Grant) func(code s
 	}
 }
 
-// claimNotConfirmed ends the refusal of a claim whose answer was lost.
-// The client prints the same line after a claim connection that ended
-// without an answer.
-const claimNotConfirmed = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+// admissionRefused is why the server did not admit a claimant: nothing
+// was reported to the edge.
+type admissionRefused struct{ err error }
+
+func (e admissionRefused) Error() string { return e.err.Error() }
+
+func (e admissionRefused) Unwrap() error { return e.err }
+
+// claimRerun ends the refusal of a claim whose answer was lost, once the
+// edge has applied what the server's next control connection told it.
+const claimRerun = "The claim was not confirmed; run the same command again."
+
+// claimNotReconnected ends it when the server has not connected to the
+// edge again within the claim's wait.
+const claimNotReconnected = "The claim was not confirmed, and the server has not connected to the edge again yet; " +
+	"the same command claims with this code once `cloudfield-server edge status` on the server shows it connected."
 
 // errClaimDropped is why a claim the claim record no longer holds, with
 // the pin unchanged, records no owner.
 var errClaimDropped = errors.New("the claim no longer waits for the edge: `cloudfield-server edge leave` ran, " +
-	"or the owner removed this server at the edge, which cancels the claim code; no owner is recorded")
+	"the owner removed this server at the edge, or a new claim code was issued, which cancels the code; no owner is recorded")
 
 // dropped is why the claim through the edge holding key, which the claim
 // record no longer holds, records no owner.
@@ -90,13 +110,8 @@ func (a *Agent) dropped(key ed25519.PublicKey) error {
 // answers only on the control connection that carried the report, and
 // only while it is the server's current one, so the claim waits for s
 // alone: once s is no longer live, or no answer came within
-// handshakeTimeout, the answer is lost. The claim then stops waiting, its
-// code stays reserved for its account, s is closed, and the claimant is
-// told to run the same command again. An edge that stored the claim
-// refuses a claim connection to a server it records an owner for, so the
-// next connection, which finds this server without one, tells it the
-// server is ownerless first.
-func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant) error {
+// handshakeTimeout, the answer is lost, and s is closed.
+func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant, hash string) error {
 	answer := s.awaitClaim(grant.ConnID)
 	var lost error
 	live, changed := a.watchLive()
@@ -109,9 +124,9 @@ func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant) error {
 		defer timeout.Stop()
 		select {
 		case r := <-answer:
-			return a.claimAnswered(s, r)
+			return a.claimAnswered(s, grant, hash, r)
 		case <-changed:
-			lost = errors.New("the control connection that carried the claim's report to the edge ended before the edge answered")
+			lost = fmt.Errorf("the control connection that carried the claim's report to the edge ended before the edge answered: %w", s.endCause())
 		case <-timeout.C:
 			lost = fmt.Errorf("the edge did not answer the claim within %s, so the server reconnects to it", handshakeTimeout)
 		}
@@ -120,49 +135,130 @@ func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant) error {
 	s.stopAwaitingClaim(grant.ConnID)
 	select {
 	case r := <-answer:
-		return a.claimAnswered(s, r)
+		return a.claimAnswered(s, grant, hash, r)
 	default:
 	}
-	return a.claimLost(s.edgeKey, grant.ConnID, lost)
+	return a.claimLost(s, grant, hash, lost)
 }
 
 // claimAnswered applies r, the answer of the edge s is enrolled with, to
-// the claim waiting for it.
-func (a *Agent) claimAnswered(s *session, r edgeproto.ClaimResult) error {
+// the claim on grant's connection. When the edge recorded the claim and
+// the server cannot record its owner, s is closed: the next connection
+// tells the edge the server is ownerless.
+func (a *Agent) claimAnswered(s *session, grant edgeproto.Grant, hash string, r edgeproto.ClaimResult) error {
+	a.mu.Lock()
+	reports := a.edgeReports
+	a.mu.Unlock()
 	applied, refused, err := a.state.resolvePending(s.edgeKey, r)
 	switch {
+	case err != nil && r.Error == "":
+		_ = s.c.CloseNow()
+		return a.claimLost(s, grant, hash, fmt.Errorf("the edge recorded the claim, and the server failed to record its owner: %w", err))
 	case err != nil:
 		return fmt.Errorf("apply the edge's answer to the claim on %s: %w", r.ConnID, err)
 	case !applied:
-		return a.claimLost(s.edgeKey, r.ConnID, fmt.Errorf("the edge answered the claim for %s account %s, not for the claim waiting", r.Owner.Provider, r.Owner.Subject))
+		return a.claimLost(s, grant, hash, fmt.Errorf("the edge answered the claim for %s account %s, not for the claim waiting", r.Owner.Provider, r.Owner.Subject))
 	case refused != nil:
 		return refused
 	}
-	if err := a.setEdgeState(edgeproto.StateClaimed); err != nil {
+	// A state recorded since reports, as by an Unenroll, is newer than
+	// this claim.
+	if err := a.setClaimed(reports); err != nil {
 		slog.Warn("edge: write edge state after claim", "conn", r.ConnID, "error", err)
 	}
 	return nil
 }
 
-// claimLost stops the claim on connID waiting for the edge holding key,
-// whose answer is lost, and returns why it records no owner. A claim the
-// next control connection already stopped waiting is lost the same way;
-// one whose claim record is gone was cancelled.
-func (a *Agent) claimLost(key ed25519.PublicKey, connID string, lost error) error {
-	removed, err := a.state.removePendingIf(key, connID)
+// claimLost stops the claim on grant's connection, which waited for the
+// edge s is enrolled with and whose answer is lost, and returns why it
+// records no owner and what the claimant does next. An edge that stored
+// the claim refuses a claim connection to a server it records an owner
+// for until the server's next connection tells it the server is
+// ownerless, so the claimant is told to run the same command again only
+// once a later connection's edge applied what reconcile sent it; the
+// claim waits up to retryWait for that.
+func (a *Agent) claimLost(s *session, grant edgeproto.Grant, hash string, lost error) error {
+	if _, err := a.state.removePendingIf(s.edgeKey, grant.ConnID); err != nil {
+		return err
+	}
+	owner := edgeproto.AccountPrincipal(grant.Account)
+	if err := a.cannotRerun(s.edgeKey, owner, hash, lost); err != nil {
+		return err
+	}
+	reconciled := a.reconciledAfter(s)
+	if err := a.cannotRerun(s.edgeKey, owner, hash, lost); err != nil {
+		return err
+	}
+	next := claimRerun
+	if !reconciled {
+		next = claimNotReconnected
+	}
+	return fmt.Errorf("%w; no owner is recorded, and the claim code stays reserved for this account. %s", lost, next)
+}
+
+// cannotRerun returns why the claim by owner through the edge holding
+// key, whose answer was lost, cannot run again with its code, whose hash
+// is hash: the server has an owner, the claim record no longer reserves
+// that code for it, the code is used up or expired, or another claim with
+// it waits for the edge. It returns nil when the claim can run again.
+func (a *Agent) cannotRerun(key ed25519.PublicKey, owner edgeproto.Principal, hash string, lost error) error {
+	if err := a.state.checkPinned(key); err != nil {
+		return err
+	}
+	o, err := a.state.Owner()
 	if err != nil {
 		return err
 	}
-	if !removed {
-		_, kept, err := a.state.ClaimCode()
-		if err != nil {
-			return err
+	if o != nil {
+		return fmt.Errorf("%w; the server has since been claimed by %s account %s", lost, o.Provider, o.Subject)
+	}
+	c, ok, err := a.state.ClaimCode()
+	switch {
+	case err != nil:
+		return err
+	case !ok || c.Claimant == nil || *c.Claimant != owner || !c.ClaimantKey.Equal(key):
+		return a.dropped(key)
+	case !c.Usable(time.Now()):
+		return fmt.Errorf("%w; no owner is recorded, and the claim code has no attempts left or has expired, so the same command cannot claim with it; "+
+			"claim with a new code from `sudo cloudfield-server edge claim-code --admin <member id>`", lost)
+	case c.ReservedHash != hash:
+		return a.dropped(key)
+	case c.waiting(key) != nil:
+		return fmt.Errorf("%w; no owner is recorded, and another claim with this code waits for the edge to confirm it", lost)
+	}
+	return nil
+}
+
+// reconciledAfter waits, up to retryWait, for a control connection that
+// replaced lost and whose edge answered the ping reconcile sent after it
+// reconciled the owner, and reports whether one did. It returns false
+// when the server stops first.
+func (a *Agent) reconciledAfter(lost *session) bool {
+	a.mu.Lock()
+	run := a.runCtx
+	a.mu.Unlock()
+	var stopping <-chan struct{}
+	if run != nil {
+		stopping = run.Done()
+	}
+	timeout := time.NewTimer(a.retryWait)
+	defer timeout.Stop()
+	for {
+		live, changed := a.watchLive()
+		var settled <-chan struct{}
+		if live != nil && live != lost {
+			settled = live.settled
 		}
-		if !kept {
-			return a.dropped(key)
+		select {
+		case <-settled:
+			return true
+		case <-changed:
+		case <-timeout.C:
+			return false
+		case <-stopping:
+			return false
 		}
 	}
-	return fmt.Errorf("%w; no owner is recorded, and the claim code stays reserved for this account. %s", lost, claimNotConfirmed)
 }
 
 // dropLostClaim stops a claim this server left waiting for the edge s is

@@ -87,25 +87,41 @@ func (h *harness) claimAsync(c *client, code string) <-chan error {
 	return done
 }
 
-// advice is the line a claim whose answer was lost ends with, from the
-// server or the client.
-const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+// serverAdvice is the line a claim whose answer was lost ends with from
+// the server, once the edge dropped any owner it recorded; clientAdvice
+// the client's, after a claim connection that ended without an answer.
+const (
+	serverAdvice = "The claim was not confirmed; run the same command again."
+	clientAdvice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+)
 
-// notConfirmed fails unless err is a claim that ended with advice.
+// notConfirmed fails unless err is a claim that ended with either advice.
 func notConfirmed(t *testing.T, err error) {
 	t.Helper()
-	if err == nil || !strings.HasSuffix(err.Error(), advice) {
-		t.Fatalf("claim whose answer was lost: %v, want it to end with %q", err, advice)
+	if err == nil || !strings.HasSuffix(err.Error(), serverAdvice) && !strings.HasSuffix(err.Error(), clientAdvice) {
+		t.Fatalf("claim whose answer was lost: %v, want it to end with %q or %q", err, serverAdvice, clientAdvice)
 	}
 }
 
-// claimAgain waits for s to be connected, then claims it as c with code,
-// as running the same command again does.
+// claimAgain waits for s to be connected and the edge to record no owner
+// for it, then claims it as c with code, as running the same command
+// again does.
 func (h *harness) claimAgain(t *testing.T, c *client, s *serverNode, code string) {
 	t.Helper()
 	eventually(t, "the server connected", func() error {
 		if !s.agent.Connected() {
 			return errors.New("not connected")
+		}
+		return nil
+	})
+	eventually(t, "the edge records no owner", func() error {
+		srv, err := h.edgeStore().Server(context.Background(), s.id)
+		switch {
+		case errors.Is(err, edgestore.ErrNotFound):
+		case err != nil:
+			return err
+		case srv.Owner != nil:
+			return fmt.Errorf("owner %s", srv.Owner.Login)
 		}
 		return nil
 	})
@@ -449,9 +465,13 @@ func TestLostAnswerThenTheSameCommandClaims(t *testing.T) {
 	waitFor(t, "the edge's answer", answered)
 	h.waitEdgeOwner(t, s, &alice)
 	err := waitFor(t, "claim result", done)
-	notConfirmed(t, err)
-	if !strings.Contains(err.Error(), "the edge did not answer the claim within 10s") {
-		t.Fatalf("claim whose answer was lost: %v, want the timeout named", err)
+	if err == nil || !strings.Contains(err.Error(), "the edge did not answer the claim within 10s") || !strings.HasSuffix(err.Error(), serverAdvice) {
+		t.Fatalf("claim whose answer was lost: %v, want the timeout named, then %q", err, serverAdvice)
+	}
+	// The server told the claimant to run the command again only once
+	// the edge had dropped the owner it recorded.
+	if o := h.edgeOwner(s.id); o != nil {
+		t.Fatalf("the edge still records %s %s as the owner when the claimant is told to run the command again", o.Provider, o.Subject)
 	}
 	if p, err := s.state().PendingClaim(); err != nil || p != nil {
 		t.Fatalf("claim still waiting after the timeout: %+v, %v", p, err)

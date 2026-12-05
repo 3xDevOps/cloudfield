@@ -84,6 +84,11 @@ type session struct {
 	// claims holds, by claim connection id, each claim waiting for the
 	// edge's answer.
 	claims map[string]chan edgeproto.ClaimResult
+	// settled is closed at the first pong, which the edge sends after it
+	// applied what reconcile sent. ended is why the session ended, nil
+	// while it runs.
+	settled chan struct{}
+	ended   error
 	// regional is the latest measurement of the edge and its regional
 	// relays, nil before the first. excluded are the relays the server
 	// could not attach a connection at since chooseRegional began its
@@ -464,7 +469,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	}
 	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, confirmsClaims: ready.ConfirmsClaims,
 		beats: make(chan time.Time, 1), measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{},
-		claims: map[string]chan edgeproto.ClaimResult{}}
+		claims: map[string]chan edgeproto.ClaimResult{}, settled: make(chan struct{})}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
 	}
@@ -477,7 +482,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 				" (with the service's --config <file>, if it has one) if edge-url there still names "+a.origin), "edge", a.origin, "replacement", n.Replacement, "date", n.Date, "first_use", e.pinned)
 		}
 	}
-	if err = a.reconcileOwner(s, ready.State); err != nil {
+	if err = a.reconcile(s, ready.State); err != nil {
 		return time.Since(start), err
 	}
 	// Live only now: a transfer's report must follow the owner reported
@@ -499,11 +504,50 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		close(recorded)
 	}()
 	err = a.serve(ctx, sctx, s)
+	s.end(err)
 	// The disconnected status the caller writes must land after the last
 	// heartbeat.
 	stop()
 	<-recorded
 	return time.Since(start), err
+}
+
+// reconcile runs reconcileOwner, then pings: the edge handles a
+// connection's messages in order, so its pong says it applied what
+// reconcileOwner sent, and settles s.
+func (a *Agent) reconcile(s *session, state string) error {
+	if err := a.reconcileOwner(s, state); err != nil {
+		return err
+	}
+	return s.send(edgeproto.Ping{})
+}
+
+// settle records that the edge applied what reconcile sent on s.
+func (s *session) settle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.settled:
+	default:
+		close(s.settled)
+	}
+}
+
+// end records err as why s ended.
+func (s *session) end(err error) {
+	s.mu.Lock()
+	s.ended = err
+	s.mu.Unlock()
+}
+
+// endCause is why s ended.
+func (s *session) endCause() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended == nil {
+		return errors.New("the connection ended")
+	}
+	return s.ended
 }
 
 // reconcileOwner makes the edge's record of this server's owner, state,
@@ -774,6 +818,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			}
 		case edgeproto.Pong:
 			s.answered(time.Now())
+			s.settle()
 		case edgeproto.Open:
 			a.open(s, m)
 		case edgeproto.DeviceRevoked:
@@ -816,7 +861,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 // session.
 func (a *Agent) unenrolled(key ed25519.PublicKey) error {
 	a.closeRelayed()
-	if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(key, false)); err != nil {
+	if err := errors.Join(a.state.forgetClaim(key, false), a.setEdgeState(edgeproto.StateUnclaimed)); err != nil {
 		return err
 	}
 	return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")

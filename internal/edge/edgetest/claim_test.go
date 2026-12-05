@@ -120,7 +120,11 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := a.claimCode(t, time.Now())
-	notConfirmed(t, waitFor(t, "claim result", h.claimAsync(al, code)))
+	err = waitFor(t, "claim result", h.claimAsync(al, code))
+	notConfirmed(t, err)
+	if cause := "ownership report refused: internal error"; !strings.Contains(err.Error(), cause) {
+		t.Fatalf("claim the edge's database failed: %v, want %q before the advice", err, cause)
+	}
 	h.agreeOn(t, a, nil)
 	members, err := a.db.ListMembers(ctx)
 	if err != nil || len(members) != 1 || members[0].Role != domain.RoleSuperAdmin {
