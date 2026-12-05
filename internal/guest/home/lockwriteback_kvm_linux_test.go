@@ -214,7 +214,7 @@ func TestKVMSlowWriteBackBeforeAnUnlock(t *testing.T) {
 					if oerr != nil {
 						return oerr
 					}
-					defer f.Close()
+					defer func() { _ = f.Close() }()
 					if ferr := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); ferr != nil {
 						return ferr
 					}
