@@ -1001,11 +1001,10 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 	}
 }
 
-// On a terminal, the Console choice reaches the server and the terminal: an
-// added login's agent.login.add carries console, and the default login's
-// terminal gets the Console command, which a refused terminal prints to
-// paste. Only a sign-in without the Console says it signs in with a
-// subscription.
+// On a terminal, an added login's agent.login.add carries the Console
+// choice. Only a sign-in without the Console says it signs in with a
+// subscription. TestIntegrationAgentLoginDefaultOwnTab covers the default
+// login's Console command.
 func TestSignInOnTerminalRunsTheChosenSignIn(t *testing.T) {
 	refused := &protocol.Error{Code: protocol.CodeInvalidState, Message: "test: refused"}
 	add := &fakeReply{err: refused}
@@ -1023,12 +1022,6 @@ func TestSignInOnTerminalRunsTheChosenSignIn(t *testing.T) {
 		}
 		if want := map[bool]string{false: note}[console]; out.String() != want {
 			t.Errorf("adding a login, console %v printed %q; want %q", console, out.String(), want)
-		}
-	}
-	for console, command := range map[bool]string{true: "claude auth login --console", false: "claude auth login"} {
-		var out bytes.Buffer
-		if err := signInOnTerminal(&out, claude, "", console); err == nil || !strings.HasSuffix(err.Error(), "then paste:\n"+command) {
-			t.Errorf("the default login, console %v = %v; want the terminal refused with %q to paste", console, err, command)
 		}
 	}
 }
