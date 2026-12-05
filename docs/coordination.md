@@ -435,7 +435,11 @@ record repeats the notice. Claude's idle-wake waiter claims its session in
 `$TMPDIR/aether-hook-<session>-claude-woken.json`, which no other hook writes. At
 Stop it wakes for unread mail not in that record, even mail a hook announced
 during the turn. pi, OMP, and OpenCode add context per model call without
-keeping it, so their notices repeat.
+keeping it, so their notices repeat. OpenCode's plugin gives its `context`
+helper 4 s. If the helper fails or times out, that model call runs without the
+notice and the plugin logs `[aether mailbox]` with the error in OpenCode's log.
+The helper only reads the session's status, so the mail stays unread and the
+next call announces it.
 
 Wake admission rechecks the live session, including protection and control. A
 session that is protected or controlled by a member keeps its mail; ending
