@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,7 +90,7 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 		if ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID); err == nil {
 			g.Questions = ws.Questions
 		}
-		g.Parent = cmp.Or(string(r.ParentRunID), string(s.spareParent(run)))
+		g.Parent = string(r.ParentRunID)
 		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
 	return g

@@ -162,8 +162,9 @@ the checkout ([terminal.md](terminal.md)).
 
 A launch waits for a session VM to boot and for the agent to start. With
 `session-runtime vm`, the server skips that wait by keeping **spare
-sessions**: a session VM with its checkout and a started agent, and no
-task. A launch that a spare matches becomes that spare. No member can see a
+sessions**: a session VM with its checkout and an agent that is started
+and has opened no conversation. A launch that a spare matches becomes that
+spare. No member can see a
 spare. It is in no session list, count, notification or event, and
 `cloudfield kill <session-id>` of one answers that the session is not found.
 On **Insights → System** it is in nobody's list of sandboxes or container
@@ -204,14 +205,20 @@ by its member, among the largest storage owners.
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot
   and sandbox (image, user, mounts, environment, secrets, installed agent
-  programs and agent command). The launch returns the spare's session,
-  makes its branch, named after the task, sets its `--model` and `--effort`
-  on the running agent and sends the task as the agent's first prompt. The
-  agent is not started again.
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the waiting agent opens its
+  conversation (ACP `session/new`), in the checkout as it is then and with
+  the instructions, memory brief and MCP server a launch without a spare
+  sends; the server sets the mode, `--model` and `--effort` and sends the
+  task as the agent's first prompt. A message you send meanwhile reaches
+  the agent after the task. The agent's process is not started again,
+  unless it refuses the conversation: then the server starts it again in
+  the same VM, as a launch without a spare starts it.
 - **A base that moved.** The spare started at the base of the launch
   before it. When your launch's base is a later commit of the same branch,
   the claim brings the spare's checkout those commits and fast-forwards it
-  before the task reaches the agent. The session records your launch's
+  before the agent opens its conversation. The session records your launch's
   base, and its changes count from there. Its fork point stays the spare's
   base, as for a session that pulled newer work, so a single file's diff in
   **Files** also shows what the base branch changed in that file in
@@ -241,36 +248,35 @@ by its member, among the largest storage owners.
 A spare never serves another member, account or workspace: the claim
 compares all three with the launch, checks your access to the workspace
 again, and your launch has passed the checks of the account's share before
-it looks for a spare. A spare holds no conversation: its agent has had no
-prompt.
+it looks for a spare. A spare holds no conversation: the server asks its
+agent for none (ACP `session/new`) before the claim. What an agent's
+process does before it is asked is the agent's own, and was read for three
+of them, below.
 
-What follows from an agent that started before the launch:
+What follows from an agent whose process started before the launch:
 
-- The [team memory brief](memory.md#what-sessions-see-automatically) and the
-  date in the agent's instructions are from the spare's start, up to 2
-  hours before your launch.
-- The agent read the repository's instruction files and its git state at
-  the spare's base. After a claim that moved the base, the checkout is
-  newer than what the agent read when it started.
-- Your own Claude Code `SessionStart` hooks run when a spare starts, and
-  your `SessionEnd` hooks when a spare nobody claimed is removed. Such a
-  spare is removed as it is: the server commits nothing in its checkout and
-  publishes nothing of it, so what its hooks or agent committed goes with
-  it. A spare whose hooks committed is a miss for a launch whose base
-  moved.
-- What the agent reads from your home when it starts, such as
-  `~/.claude/settings.json` (hooks), `~/.claude.json` (MCP servers) and
-  `~/.claude/CLAUDE.md`, is as it was at the spare's start. The claim does
-  not compare these files, so a change made after the spare started first
-  applies to the session after the claimed one.
+- What the agent's process reads when it starts, before any conversation,
+  is from the spare's start, up to 2 hours before your launch. Claude
+  Code's adapter (0.86.0) reads nothing of your home or the checkout then:
+  Claude Code itself starts with the conversation, so `~/.claude/settings.json`
+  (hooks), `~/.claude.json` (MCP servers), `~/.claude/CLAUDE.md` and the
+  repository's instruction files are read at the claim, and your
+  `SessionStart` hooks run then. oh-my-pi (17.3.8) reads its settings in
+  your home and the checkout's project settings when its process starts,
+  and reads the project settings again for each conversation. Codex's
+  adapter (2.13.0) starts `codex app-server` when it is initialized; what
+  that program reads then was not checked. pi, OpenCode, Gemini CLI and
+  Cursor were not checked. The claim does not compare these files.
+- A spare nobody claimed is removed as it is: the server commits nothing in
+  its checkout and publishes nothing of it. A spare whose checkout has a
+  commit of its own is a miss for a launch whose base moved.
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cloudfield sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
   fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
-  every session branch has, at what the spare's hooks committed, if
-  anything. The agent started on the local branch `cloudfield/run-<id>`,
-  which the claim renames in the checkout before the task reaches the
-  agent.
+  every session branch has. The checkout's local branch is
+  `cloudfield/run-<id>` until the claim renames it, before the agent opens
+  its conversation.
 - The server makes a spare only while 1 GiB is available for it above its
   other memory reserves. What a spare then holds is not measured
   ([install.md](install.md#server-prerequisites)). The tool caches a spare
@@ -278,11 +284,18 @@ What follows from an agent that started before the launch:
   ([vm-guest.md](vm-guest.md#kernel-command-line)).
 
 On a bare-metal test host with a scripted agent, a launch that claimed a
-spare returned in 36 to 88 ms, of which running the VM again took 2 to
-8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
-with no spare returned in 592 to 612 ms, and its agent took the first
-message 0.17 to 0.19 s after that. Bringing a checkout one commit ahead
-took 77 to 99 ms.
+spare returned in 25 to 50 ms, of which running the VM again took 2 to
+8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
+launch with no spare in 516 to 704 ms. Bringing a checkout one commit ahead
+took 77 to 99 ms. A claim with a task and a model returned in 25 to 50 ms,
+whether the agent answered the task at once or sent nothing for 3 s.
+
+What the launch does not wait for is the agent's own: opening the
+conversation. The scripted agent opens one at once. Made to take 1.8 s, as
+oh-my-pi took on a production host, the claimed session's agent had its
+task 1.87 s after the launch began, and the agent of a launch with no spare
+2.7 s after: on that test host a VM boots and the scripted agent starts in
+0.8 s. On the production host those take about 7 of a launch's 9 seconds.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
@@ -776,6 +789,9 @@ one the memory brake froze does: the server waits 3 seconds for the keeper
 to confirm the detach and 1 second for it to take the ack of the last output
 recorded, then lets go as a killed server would
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)).
+A VM asleep in memory is not asked: the server lets go of its agent at once,
+as a killed server would
+([failure-handling.md](failure-handling.md#sessions-in-vms)).
 A killed one can, rarely, record twice the agent output it logged in the
 instant before it died. A server killed
 after it recorded a new turn but before the turn's prompt reached the keeper
@@ -1015,7 +1031,15 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

@@ -113,10 +113,13 @@ func (i runInfo) events(key domain.RunID) (run domain.RunID, scope, repo domain.
 type Engine struct {
 	cfg           Config
 	checkoutsRoot *os.Root
-	mu            sync.Mutex
-	watches       map[domain.RunID]watcher
-	registry      map[domain.RunID]runInfo
-	closed        bool
+	// noExecDir is an empty folder the server owns, given to work-tree git
+	// as its exec path and PATH, so a git it would start finds nothing.
+	noExecDir string
+	mu        sync.Mutex
+	watches   map[domain.RunID]watcher
+	registry  map[domain.RunID]runInfo
+	closed    bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -127,10 +130,8 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
-	// indexCopyLocks, under mu, are held for reading by every git that reads
-	// one of a run's checkout index copies; older copies go only under a
-	// write lock that TryLock got.
-	indexCopyLocks map[domain.RunID]*sync.RWMutex
+	// runStoreLocks holds, under mu, each run's snapshot store locks.
+	runStoreLocks map[domain.RunID]*storeLocks
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.
@@ -154,9 +155,9 @@ type Engine struct {
 	// heldPins caches, under mu, the objects each session's held pin keeps;
 	// a session's set changes only under its repository's fence.
 	heldPins map[domain.RunID]map[string]bool
-	// alternatesMu makes a snapshot store's alternates check and rewrite one
-	// step, so a checkout read cannot undo the switch that shares a store.
-	alternatesMu sync.Mutex
+	// recordedPinned names, under mu, by directory name, the workspace
+	// repositories whose histories' recorded trees this engine has pinned.
+	recordedPinned map[string]bool
 	// vmReceiveMu guards vmReceiveReserved, the bytes concurrent receives of
 	// VM objects have promised to write but not yet freed. Each receive counts
 	// against it so several at once cannot jointly spend past the free-disk
@@ -172,6 +173,9 @@ type Engine struct {
 	pruneCtx           context.Context
 	cancelPrunes       context.CancelFunc
 	prunesRunning      sync.WaitGroup
+	// compactBatchBytes and compactBudget bound CompactWorkspaceRepos.
+	compactBatchBytes int64
+	compactBudget     time.Duration
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
@@ -210,10 +214,16 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: open checkouts root: %w", err)
 	}
+	noExecDir, err := os.MkdirTemp(filepath.Dir(filepath.Clean(cfg.CheckoutsDir)), ".git-noexec-")
+	if err != nil {
+		_ = checkoutsRoot.Close()
+		return nil, fmt.Errorf("gitengine: create an empty exec folder: %w", err)
+	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
 	return &Engine{
 		cfg:                cfg,
 		checkoutsRoot:      checkoutsRoot,
+		noExecDir:          noExecDir,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
@@ -221,8 +231,11 @@ func New(cfg Config) (*Engine, error) {
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		heldPins:           make(map[domain.RunID]map[string]bool),
+		recordedPinned:     make(map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
+		compactBatchBytes:  compactBatchBytes,
+		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
@@ -250,10 +263,11 @@ func (e *Engine) Close() error {
 	}
 	e.prunesRunning.Wait()
 	e.preparing.Wait()
+	err := os.Remove(e.noExecDir)
 	if e.checkoutsRoot != nil {
-		return e.checkoutsRoot.Close()
+		err = errors.Join(err, e.checkoutsRoot.Close())
 	}
-	return nil
+	return err
 }
 
 // InitWorkspaceRepo creates the workspace's bare repo (git init --bare) and
@@ -565,7 +579,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
 // receive.autoGC is false. These come last so Config.GitConfig and the
-// caller's settings cannot turn them back on.
+// caller's settings cannot turn them back on; CompactWorkspaceRepos packs
+// loose objects at server start instead.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),

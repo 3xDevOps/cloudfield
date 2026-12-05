@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -137,6 +138,9 @@ type Config struct {
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
+	// ImageAliases are the standard and browser images this server runs that
+	// its signed release manifest also publishes under an aether-* name.
+	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
@@ -172,7 +176,12 @@ type Config struct {
 	// HarnessUpdateDisabled stops pre-launch updates of shipped harnesses
 	// installed in the member home.
 	HarnessUpdateDisabled bool
+	// CaptureBootLimit is the most a boot of a stopped VM to commit its work
+	// takes: the VM runtime's wait for its guest's helper to answer. Zero
+	// sets no limit.
+	CaptureBootLimit time.Duration
 	// Test-only overrides: turnTail of defaultTurnTail,
+	// captureAnswer of captureAnswerWait,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends, and
@@ -180,6 +189,7 @@ type Config struct {
 	sleepAnyAgent        bool
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
+	captureAnswer        time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
@@ -356,10 +366,16 @@ type Scheduler struct {
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
-	// Guarded by mu. captureBootGate lets one such boot run at a time; a
-	// waiter can leave on its context.
+	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
 	captureBootGate chan struct{}
+	// holds holds each run some path holds (runHold). captureFailed holds
+	// the error of each run's capture job that failed after its starter
+	// stopped waiting for it, for the run's next capture. captureBooting
+	// is the job that holds captureBootGate. Guarded by mu.
+	holds          map[domain.RunID]*runHold
+	captureFailed  map[domain.RunID]error
+	captureBooting *captureJob
 	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
 	// is retried before its backoff is recorded. A waiter can leave on its
 	// context.
@@ -531,7 +547,10 @@ type supervised struct {
 	cleanupError string
 	done         chan struct{}
 	doneOnce     sync.Once
-	waitStarted  bool
+	// kept, made by a delete that waits for done, closes when a failed
+	// capture keeps the sandbox instead. Guarded by Scheduler.mu.
+	kept        chan struct{}
+	waitStarted bool
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
@@ -902,6 +921,9 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.RunContainerTTL == 0 {
 		cfg.RunContainerTTL, frozenTTL = DefaultRunContainerTTL, defaultFrozenTTL
 	}
+	if cfg.captureAnswer <= 0 {
+		cfg.captureAnswer = captureAnswerWait
+	}
 	if cfg.ExitProbeTimeout <= 0 {
 		cfg.ExitProbeTimeout = defaultExitProbeTimeout
 	}
@@ -1125,12 +1147,18 @@ func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	s.superCancel()
 	s.mu.Unlock()
-	s.closeGitHubOAuth()
-	s.wg.Wait()
-	s.acp.shutdown()
-	s.appServer.shutdown()
-	s.flushPendingRunTitles()
-	return s.DetachDevelopmentTerminals()
+	step := func(name, waitsOn string, fn func()) {
+		_ = stoplog.Step("scheduler: "+name, waitsOn, func() error {
+			fn()
+			return nil
+		})
+	}
+	step("github sign-ins", "GitHub sign-ins under way to end", s.closeGitHubOAuth)
+	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, and the start of an Enhanced session's agent", s.wg.Wait)
+	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
+	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
+	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
+	return stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals)
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

@@ -371,6 +371,49 @@ cloudfield workspace origin --workspace myproject --clear
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
 
+### Push bound
+
+Each workspace's repository on the server is
+`<data-dir>/repos/<workspace-id>.git`. A member's `git push` over SSH sends
+it at most 2 GiB of compressed pack. The bound is git's
+`receive.maxInputSize`: it limits the bytes one push sends, not how much the
+repository grows, which can be more, as when git completes a thin pack with
+objects the repository already holds. A session's publish of its branch
+does not use this setting; a VM session's publish still copies at most
+4 GiB of new commits at a time.
+
+Over the bound, a push prints git's refusal, then the pack's size, the bound
+and the command that raises it. git's own lines name no size for a push of
+fewer than `receive.unpackLimit` objects (100 by default), as below, which it
+unpacks; a larger push, which it indexes, can show one there. The server
+reads the rest of the refused pack to count it, for at most 30 seconds; a
+count cut short reads `at least <size> bytes`:
+
+```
+remote: fatal: pack exceeds maximum allowed size
+error: remote unpack failed: unpack-objects abnormal exit
+To <remote>
+ ! [remote rejected] HEAD -> main (unpacker error)
+error: failed to push some refs to '<remote>'
+cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push sends to this workspace. To raise it, an operator runs on the server:
+  sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+The command names the repository as one shell argument, quoted when the
+data directory's path needs it. It uses `sudo` because the default install
+runs the server as root and keeps the data directory private to it; on an
+install that runs the server as another user, run it as that user. To set
+the bound for one workspace, run it
+on the server with a byte count (git's `k`, `m` and `g` suffixes work; `0`
+removes the bound):
+
+```sh
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 4g
+```
+
+Only the workspace repository's own config counts: the server's git reads no
+system or global config.
+
 Do not put a credential in the address (`https://user:token@host/...`);
 git credentials belong in your environment home
 ([environment-home.md](environment-home.md)). The
@@ -706,6 +749,9 @@ lists exactly what is shared.
   picks one. A session that cannot move fails with `account share revoked:
   <owner> revoked access to their account; no other account can run <agent>`, or
   another reason [security.md](security.md#account-sharing) lists.
+  Revoking does not sign the login out: a session on the share could read it,
+  and a copy taken then may keep working until the agent's vendor ends that
+  sign-in.
 - An agent you defined with `cloudfield agent add` runs only on your own account. A
   shared account shows it disabled as **Your account only**.
 - An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace

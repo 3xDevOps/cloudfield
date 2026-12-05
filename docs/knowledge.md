@@ -1,0 +1,92 @@
+# Knowledge
+
+The knowledge store is replacing [team memory](memory.md). It holds the
+workspace's **rules**, what every session in their scope must or must not
+do, written once in full and kept as versions, beside today's team memory
+notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowledge-layer.md).
+
+**Not switched on yet.** The methods below exist on the server, but no
+command, skill text, MCP tool or dashboard page reaches them yet, no
+capability list names them, and the dashboard gateways' `/api/v1/` refuses
+them. No session is given a rule yet:
+the brief a session starts with is still team memory's. Until the release
+that delivers rules is switched on, use them only to try the store on a
+private instance.
+
+## Items
+
+An **item** is one entry in the store. It has a type, a scope, a state, a
+trust level and versions; every change to its text adds a version and keeps
+the earlier ones.
+
+| Type | What it is |
+| --- | --- |
+| `rule` | What agents must or must not do, up to 2 KiB |
+| directive | A rule that expires within 24 hours, such as "hold merges to main" |
+| `knowledge`, `decision` | Today's team memory notes, copied with their ids |
+
+**Scope** is where a rule applies: `workspace` (the default), `repository`
+(a repository name), `path` (newline-joined globs), `member` (one member's
+sessions) or `run` (one session).
+
+**State** is `proposed`, `active`, `superseded`, `invalidated` (withdrawn
+or rejected) or `expired`. A directive past its expiry reads as expired at
+once; the server marks it so within a minute.
+
+Team memory notes are still written, pinned, unpinned and removed with
+`cloudfield memory`, whose commands and output are unchanged. The knowledge
+methods read notes but refuse to change one.
+
+## Who may do what
+
+| Action | Who |
+| --- | --- |
+| Read items | Every member who reaches the workspace, and their sessions |
+| Write or propose a rule | A collaborator or admin; a session, as a proposal only |
+| Make a workspace, repository or path rule active, edit, supersede or restore it | A workspace admin |
+| The same for a `member` rule | That member, or a workspace admin |
+| The same for a `run` rule | The session's owner, or a workspace admin |
+| Withdraw an active rule | Whoever may make it active now; approving or writing it earlier is not enough |
+| Reject a proposal | Whoever may make it active, or its author |
+
+A rule written by a person who may make it active is active at once;
+anyone else's is a proposal. `propose` always writes a proposal, and never
+changes an active rule. A rule no person approved, in any state, is seen by
+the session that proposed it and by members, never by another session. A
+session cannot activate, edit, withdraw or restore anything, and an
+isolated session cannot write at all. No connector can call these methods.
+A rule for a session needs a writer who reaches every workspace that
+session mounts, and reaches only readers who do.
+
+A refusal, error code -32001, names the rule:
+
+```
+knowledge.activate: permission denied: a collaborator may propose a workspace rule; a workspace admin makes it active (knowledge.activate kn-7vdys4dfm4 at the version reviewed, docs/knowledge.md)
+```
+
+A text, `scope_ref` or withdrawal `reason` holding a secret gitleaks
+finds, a NUL byte, or a `<team-memory` or `<cloudfield-context`,
+`-preferences`, `-reference` or `-handoff` tag is refused. A session writes
+at most 20 notes and items in all. A rule whose text, directive flag and
+scope equal an active rule's, or a proposal the same person wrote from the
+same session, is refused with error code -32003 naming that rule.
+
+## Methods
+
+A member's SSH connection serves every method below; the session socket
+serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
+`knowledge.write` and `knowledge.propose`.
+
+| Method | Parameters | What it does |
+| --- | --- | --- |
+| `knowledge.list` | `type`, `state`, `limit` | List items, newest first. `type: "preference"` lists the caller's own private preferences, to them only, `state` `active` (the default) or `stopped` |
+| `knowledge.search` | `words`, `type`, `sessions`, `limit` | List active items matching any word, best first; `sessions: true` searches session outcomes only |
+| `knowledge.show` | `id` | An item and every version of it |
+| `knowledge.write` | `type: "rule"`, `text`, `scope`, `scope_ref`, `directive`, `expires_at` | Write a rule or directive; with `id` and `expected_version`, write the next version of that rule |
+| `knowledge.propose` | as `knowledge.write` | Write a rule that waits for a person |
+| `knowledge.activate` | `id`, `version` | Make the reviewed version of a proposal active |
+| `knowledge.supersede` | `id`, `text`, `directive`, `expires_at` | Replace an active rule with a new one in its scope, such as a hold with a go |
+| `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
+| `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
+
+Every method takes `workspace_id`; a session's calls use its own workspace.

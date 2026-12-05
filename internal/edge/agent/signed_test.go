@@ -162,8 +162,8 @@ func trustKey(state *State, key ed25519.PublicKey) error {
 	if err != nil {
 		return err
 	}
-	since, sinceErr := state.SignedSince(key)
-	return state.Trust(key, was, since, sinceErr)
+	since, frames, sinceErr := state.Signs(key)
+	return state.Trust(key, was, since, frames, sinceErr)
 }
 
 // A later edge's notices verify as sent: after the edge proved its key, a
@@ -299,10 +299,10 @@ func TestTrustRefusesWhatChangedSinceItWasShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	const changed = "changed since edge trust showed them"
-	if err := state.Trust(key, nil, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
+	if err := state.Trust(key, nil, time.Time{}, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
 		t.Fatalf("trust shown no pin = %v, want refused", err)
 	}
-	if err := state.Trust(key, key, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
+	if err := state.Trust(key, key, time.Time{}, time.Time{}, nil); err == nil || !strings.Contains(err.Error(), changed) {
 		t.Fatalf("trust shown no record = %v, want refused", err)
 	}
 	if since, err := state.SignedSince(key); err != nil || since.IsZero() {

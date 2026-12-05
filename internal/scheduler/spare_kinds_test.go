@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -8,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -86,6 +89,7 @@ func TestAClaimSendsTheInstructionsAnAgentWithoutASystemPromptIsOwed(t *testing.
 	if err != nil || run.ID != spare {
 		t.Fatalf("the launch made %v, %v; want the spare %s", run, err, spare)
 	}
+	e.opened(t, spare)
 	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}))
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
 		t.Fatalf("prompts %+v, want the task with the instructions", prompts)
@@ -174,17 +178,9 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	if vm.spec.Env[coordtransport.SubsessionEnv] != "1" {
 		t.Fatalf("%s is %q in the spare, want 1", coordtransport.SubsessionEnv, vm.spec.Env[coordtransport.SubsessionEnv])
 	}
-	// The spare's agent is the one whose instructions name the lead.
-	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
-	var agent *acpWire
-	for _, exec := range rt.all() {
-		meta, _ := exec.wire.sessionNew(t)
-		if system, _ := meta["systemPrompt"].(map[string]any); system["append"] == instructions {
-			agent = &exec.wire
-		}
-	}
-	if agent == nil {
-		t.Fatalf("no agent started with instructions that name the lead %s", parent.ID)
+	agent := e.agentOf(t, rt.all(), spare)
+	if opened := agent.conversations(); opened != 0 {
+		t.Fatalf("the waiting spare's agent was told of %d conversations, want none before a launch claims it", opened)
 	}
 	second, err := e.subsession(t, parent, "second", spare, movedBaseCommit)
 	if err != nil {
@@ -193,9 +189,38 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	if second.ID != spare || second.ParentRunID != parent.ID || second.BaseCommit != movedBaseCommit {
 		t.Fatalf("the subsession is %s of %s at %s, want the spare %s of %s at the lead's newer commit", second.ID, second.ParentRunID, second.BaseCommit, spare, parent.ID)
 	}
+	e.opened(t, spare)
+	// The conversation the claim opens is the subsession's: its
+	// instructions name the lead.
+	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
+	meta, _ := agent.sessionNew(t)
+	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.conversations() != 1 {
+		t.Fatalf("the claimed spare's agent opened its conversation with %v, want once with instructions that name the lead %s", meta, parent.ID)
+	}
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"review"}) {
 		t.Fatalf("prompts %+v, want the subsession's task", prompts)
 	}
+}
+
+// agentOf returns what the server wrote to the agent in run's sandbox.
+func (e *testEnv) agentOf(t *testing.T, agents []*acpExec, run domain.RunID) *acpWire {
+	t.Helper()
+	cid := e.cid(t, run)
+	for _, exec := range agents {
+		if exec.identity.ContainerID == cid {
+			return &exec.wire
+		}
+	}
+	t.Fatalf("no agent started in the sandbox of %s", run)
+	return nil
+}
+
+// conversations returns how many conversations the server had the agent
+// open.
+func (w *acpWire) conversations() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return bytes.Count(w.data.Bytes(), []byte(`"method":"`+acp.AgentMethodSessionNew+`"`))
 }
 
 // A subsession whose spare differs by its launch is told so at once, while

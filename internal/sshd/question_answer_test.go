@@ -14,11 +14,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+// questionStates returns the states run.question events carried, in order,
+// once they stop arriving.
+func questionStates(t *testing.T, e *testEnv) func() []string {
+	t.Helper()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunQuestion}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	return func() []string {
+		var states []string
+		for {
+			select {
+			case ev := <-sub.Events():
+				states = append(states, ev.Payload.(events.RunQuestionPayload).State)
+			case <-time.After(200 * time.Millisecond):
+				return states
+			}
+		}
+	}
+}
 
 type noOverlaps struct{}
 
@@ -278,10 +301,16 @@ func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {
 	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
 		t.Fatal(err)
 	}
+	states := questionStates(t, e)
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
 		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "session_unavailable: the agent is not running") ||
 		!strings.Contains(perr.Message, "is open again") {
 		t.Fatalf("answer the terminal did not take = %v, want the failure and the question open again", perr)
+	}
+	// Needs you never hears of an answer that did not reach the session,
+	// so the card that sent it stays to show why.
+	if got := states(); len(got) != 1 || got[0] != protocol.QuestionOpen {
+		t.Fatalf("run.question states = %v, want only open", got)
 	}
 	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionOpen {
 		t.Fatalf("question = %+v, %v; want open", q, err)
@@ -308,9 +337,13 @@ func TestNeedsInputAnswerWithUncertainDeliveryStaysAnswered(t *testing.T) {
 	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
 		t.Fatal(err)
 	}
+	states := questionStates(t, e)
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
 		!strings.Contains(perr.Message, "may have reached the session") {
 		t.Fatalf("answer with an uncertain delivery = %v, want it called uncertain", perr)
+	}
+	if got := states(); len(got) != 1 || got[0] != protocol.QuestionAnswered {
+		t.Fatalf("run.question states = %v, want answered once delivery settled", got)
 	}
 	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionAnswered {
 		t.Fatalf("question = %+v, %v; want answered", q, err)

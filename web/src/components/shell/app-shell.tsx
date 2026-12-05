@@ -16,7 +16,7 @@ import { UpdateCenter } from '@/components/update-banner'
 import { AppBadge, useBadging } from '@/lib/app-badge'
 import { useIsMobile } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { useAttentionFeed } from '@/routes/needs-you/attention'
+import { useAttentionFeed, useQuestionRefresh } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
@@ -56,7 +56,7 @@ export function AppShell() {
         </main>
         <AssistantPanel />
       </div>
-      {(mobile || badge) && <AttentionFeed />}
+      {mobile || badge ? <AttentionFeed /> : <QuestionFeed />}
       {mobile && <PhoneTabBar />}
       <CommandPalette />
       <PaletteDialogs />
@@ -73,5 +73,11 @@ export function AppShell() {
 /** Keeps the attention list fresh for the tab bar and the badge without re-rendering the shell on each change. */
 function AttentionFeed() {
   useAttentionFeed()
+  return null
+}
+
+/** Without the feed, a desktop still reads the list on each question event, which moves no session. */
+function QuestionFeed() {
+  useQuestionRefresh()
   return null
 }

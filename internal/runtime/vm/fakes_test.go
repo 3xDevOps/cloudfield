@@ -317,6 +317,10 @@ type fakeUnits struct {
 	refuseResumes  int
 	rebootOnResume bool
 	resumeWrites   string
+	// resumeHold, when set, holds each resume until it is closed, and
+	// stopHangs a Stop with a context until that context ends.
+	resumeHold chan struct{}
+	stopHangs  bool
 	// cgroups is the cgroup root, which holds a memory.current, a
 	// memory.stat, a cgroup.freeze, a memory.max, a cpu.weight and a
 	// cgroup.procs for each running unit. proc is /proc, with the stat and maps of each
@@ -409,6 +413,7 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	if vmm != nil {
 		vmm.failResume, vmm.refuseResumes, vmm.rebootOnResume, vmm.resumeWrites = u.failResume, u.refuseResumes, u.rebootOnResume, u.resumeWrites
+		vmm.resumeHold = u.resumeHold
 	}
 	if err != nil {
 		return err
@@ -446,7 +451,14 @@ func (u *fakeUnits) writeProc(name string, pid int, args []string) error {
 	)
 }
 
-func (u *fakeUnits) Stop(_ context.Context, name string) error {
+func (u *fakeUnits) Stop(ctx context.Context, name string) error {
+	u.mu.Lock()
+	hangs := u.stopHangs && ctx.Done() != nil
+	u.mu.Unlock()
+	if hangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if vmm := u.active[name]; vmm != nil {
@@ -535,6 +547,7 @@ type fakeVMM struct {
 	refuseResumes  int
 	rebootOnResume bool
 	resumeWrites   string
+	resumeHold     chan struct{}
 	events         string
 	killed         atomic.Bool
 }
@@ -558,6 +571,16 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		endpoint := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 		body, _ := io.ReadAll(r.Body)
+		v.mu.Lock()
+		hold := v.resumeHold
+		v.mu.Unlock()
+		if endpoint == "vm.resume" && hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.calls = append(v.calls, endpoint)

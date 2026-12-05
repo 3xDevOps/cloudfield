@@ -170,8 +170,11 @@ type MemoryPinParams struct {
 	Scope       string `json:"scope,omitempty"`
 }
 
+// MemoryPinResult is the pinned note. Warnings name what failed after the
+// pin was stored.
 type MemoryPinResult struct {
-	Item MemoryItem `json:"item"`
+	Item     MemoryItem `json:"item"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 type MemoryUnpinParams struct {
@@ -179,8 +182,11 @@ type MemoryUnpinParams struct {
 	ID          string `json:"id"`
 }
 
+// MemoryUnpinResult is the unpinned note. Warnings name what failed after
+// the unpin was stored.
 type MemoryUnpinResult struct {
-	Item MemoryItem `json:"item"`
+	Item     MemoryItem `json:"item"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 // MemoryRmParams deletes one note by ID, or every note RunID wrote.
@@ -190,6 +196,9 @@ type MemoryRmParams struct {
 	RunID       string `json:"run_id,omitempty"`
 }
 
+// MemoryRmResult is the deleted notes. Warnings name what failed after
+// they were deleted.
 type MemoryRmResult struct {
-	IDs []string `json:"ids"`
+	IDs      []string `json:"ids"`
+	Warnings []string `json:"warnings,omitempty"`
 }

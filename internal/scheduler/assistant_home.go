@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 )
 
 // assistantSignIns are the sign-in files of the assistant's agents, the only
@@ -47,24 +48,6 @@ func readSignInFile(root *os.Root, rel string) ([]byte, error) {
 	}
 	return root.ReadFile(rel)
 }
-
-// assistantLoginKeys are the keys each sign-in file may hold, with the keys
-// allowed inside an object value; a scalar key has none. Claude Code also
-// reads a gateway URL, MCP tokens and plugin secrets from its file, and Codex
-// other auth modes from its own.
-var assistantLoginKeys = map[string]map[string][]string{
-	".claude/.credentials.json": {
-		"claudeAiOauth": {"accessToken", "refreshToken", "expiresAt", "refreshTokenExpiresAt", "scopes", "subscriptionType", "rateLimitTier", "clientId"},
-	},
-	".codex/auth.json": {
-		"auth_mode":      nil,
-		"OPENAI_API_KEY": nil,
-		"tokens":         {"id_token", "access_token", "refresh_token", "account_id"},
-		"last_refresh":   nil,
-	},
-}
-
-var codexAuthModes = []string{`"chatgpt"`, `"apikey"`}
 
 // sweepAssistantHome deletes everything in the assistant home but each
 // agent's sign-in file and, with sessions, what assistantSessions keeps. Only
@@ -104,7 +87,7 @@ func (s *Scheduler) sweepAssistantHome(ctx context.Context, home string, session
 }
 
 // prepareAssistantHome sweeps the assistant home for a start, rewrites each
-// sign-in file to assistantLoginKeys and writes Claude Code's onboarding
+// sign-in file to signinfile.Fields and writes Claude Code's onboarding
 // state. It reports what it removed from the sign-in files.
 func (s *Scheduler) prepareAssistantHome(ctx context.Context, member domain.MemberID) ([]string, error) {
 	home := AssistantHomeDir(s.cfg.AssistantDir, member)
@@ -117,8 +100,8 @@ func (s *Scheduler) prepareAssistantHome(ctx context.Context, member domain.Memb
 	}
 	defer func() { _ = root.Close() }()
 	var removed []string
-	for _, rel := range slices.Sorted(maps.Keys(assistantLoginKeys)) {
-		dropped, err := sanitizeAssistantLogin(root, rel, assistantLoginKeys[rel])
+	for _, rel := range slices.Sorted(maps.Keys(signinfile.Fields)) {
+		dropped, err := sanitizeAssistantLogin(root, rel, signinfile.Fields[rel])
 		if err != nil {
 			return nil, err
 		}
@@ -176,45 +159,19 @@ func sanitizeAssistantLogin(root *os.Root, rel string, allow map[string][]string
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: read the assistant's %s: %w", rel, err)
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil || fields == nil {
+	fields, dropped, err := signinfile.Keep(data, allow)
+	if errors.Is(err, signinfile.ErrNotObject) {
 		if err = root.Remove(rel); err != nil {
 			return nil, fmt.Errorf("scheduler: delete the assistant's %s: %w", rel, err)
 		}
 		return []string{"the whole file, which is not a JSON object"}, nil
 	}
-	var dropped []string
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		inner, ok := allow[key]
-		switch {
-		case !ok:
-			dropped = append(dropped, key)
-			delete(fields, key)
-		case key == "auth_mode" && !slices.Contains(codexAuthModes, string(fields[key])):
-			dropped = append(dropped, "auth_mode "+string(fields[key]))
-			delete(fields, key)
-		case inner != nil:
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(fields[key], &obj) != nil || obj == nil {
-				dropped = append(dropped, key)
-				delete(fields, key)
-				continue
-			}
-			for name := range obj {
-				if !slices.Contains(inner, name) {
-					dropped = append(dropped, key+"."+name)
-					delete(obj, name)
-				}
-			}
-			if fields[key], err = json.Marshal(obj); err != nil {
-				return nil, fmt.Errorf("scheduler: encode the assistant's %s: %w", rel, err)
-			}
-		}
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: encode the assistant's %s: %w", rel, err)
 	}
 	if len(dropped) == 0 {
 		return nil, nil
 	}
-	slices.Sort(dropped)
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: encode the assistant's %s: %w", rel, err)

@@ -20,6 +20,8 @@ test('adds a subscription login and shows what was added with its switches live'
   await openAgents(page, alice)
   await startAdd(page, 'team-max')
   const dialog = signInDialog(page)
+  await expect(dialog.locator('.xterm-rows')).toContainText('stand-in claude: started as: claude auth login')
+  await expect(dialog.locator('.xterm-rows')).not.toContainText('--console')
   await expect(dialog.getByText(/If you do not finish, it stops in about 1[45] minutes and adds nothing\./)).toBeVisible()
   await pasteCode(dialog, 'sub-ada')
   await expect(dialog.getByRole('heading', { name: 'Added team-max' })).toBeVisible({ timeout: 60_000 })
@@ -89,8 +91,9 @@ test('a sign-in left running is offered again after a reload, and returns to it'
 test('a Console login is added unshared and says why', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
-  await startAdd(page, 'api')
+  await startAdd(page, 'api', 'Anthropic Console')
   const dialog = signInDialog(page)
+  await expect(dialog.locator('.xterm-rows')).toContainText('stand-in claude: started as: claude auth login --console')
   await pasteCode(dialog, 'console-api')
   await expect(dialog.getByRole('heading', { name: 'Added api' })).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByRole('status').first()).toContainText('Console · api@example.com · Test Org')
@@ -105,7 +108,7 @@ for (const [ending, text] of [
   test(`a sign-in ending ${ending.split('-')[0]} shows the server's refusal in the dialog and adds nothing`, async ({ page, aether }) => {
     const alice = await memberWithStandIn(aether, 'alice')
     await openAgents(page, alice)
-    await startAdd(page, 'refused')
+    await startAdd(page, 'refused', ending.startsWith('apikey') ? 'Anthropic Console' : 'Claude subscription')
     const dialog = signInDialog(page)
     await pasteCode(dialog, ending)
     const alert = dialog.getByRole('alert').filter({ hasText: 'nothing was added' })

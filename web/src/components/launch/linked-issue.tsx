@@ -27,3 +27,22 @@ export function OfferedIssue({ draft, offered, onUse }: { draft: LinearLink | nu
     </Callout>
   )
 }
+
+/** A follow-up from Needs you offered while a draft is open: the person uses it or keeps the draft. */
+export function OfferedFollowUp({ onUse, onKeep }: { onUse: () => void; onKeep: () => void }) {
+  return (
+    <Callout
+      tone="neutral"
+      role="status"
+      title="Your unfinished session draft was kept."
+      actions={(
+        <>
+          <Button type="button" size="sm" variant="secondary" onClick={onUse}>Use the follow-up instead</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onKeep}>Keep the draft</Button>
+        </>
+      )}
+    >
+      Your follow-up from Needs you was not loaded. Using it replaces the draft's task, repository and linked issue.
+    </Callout>
+  )
+}

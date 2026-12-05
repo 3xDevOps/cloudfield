@@ -463,7 +463,7 @@ describe('Claude Code logins', () => {
     expect(useStore.getState().headerPrimaries).toBe(1)
     expect(api.agentLoginResult).toHaveBeenCalledWith('claude', 'lgn-spare000001', expect.any(AbortSignal))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Return to the sign-in' }))
-    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add', login: 'lgn-spare000001' })
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add', login: 'lgn-spare000001', name: 'spare', replaces: null, console: false })
     act(() => useSignInDialog.setState({ target: null }))
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Cancel sign-in' }))

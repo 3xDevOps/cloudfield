@@ -73,7 +73,7 @@ func TestKVMHaltedVMSavesAsItStandsAndWakes(t *testing.T) {
 		t.Fatalf("save a halted VM: %v", err)
 	}
 	saveTook := time.Since(saving)
-	saved, err := e.savedMemory(key)
+	saved, err := e.savedMemory(context.Background(), key)
 	if up, upErr := e.running(t.Context(), key); err != nil || saved == 0 || upErr != nil || up {
 		t.Fatalf("the saved VM holds %d bytes on disk (%v) and runs %v (%v)", saved, err, up, upErr)
 	}

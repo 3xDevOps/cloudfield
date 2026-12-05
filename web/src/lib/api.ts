@@ -14,6 +14,7 @@ import type {
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  QuestionAnswerResult,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -63,7 +64,7 @@ import type {
   MemoryAddParams,
   MemoryAddResult,
   MemoryBriefResult,
-  MemoryItem,
+  MemoryPinResult,
   MemoryRmResult,
   MemoryScope,
   MemorySearchParams,
@@ -103,7 +104,7 @@ import type {
   MemberExportResult,
   MemberImportParams,
   MemberImportResult,
-  PortableSection,
+  MemberExportParams,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -142,6 +143,7 @@ import type {
   ServerCapacity,
   Host,
   HostMode,
+  ServerLiveSessionLimit,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -575,9 +577,9 @@ export const api = {
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
   /** Without a scope the note keeps its own, as `aether memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
-    call<{ item: MemoryItem }>('memory.pin', { workspace_id: workspaceID, id, scope }),
+    call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
-    call<{ item: MemoryItem }>('memory.unpin', { workspace_id: workspaceID, id }),
+    call<MemoryPinResult>('memory.unpin', { workspace_id: workspaceID, id }),
   memoryRm: (workspaceID: string, id: string) => call<MemoryRmResult>('memory.rm', { workspace_id: workspaceID, id }),
   accountShare: (memberID: string) =>
     call<unknown>('account.share', { member_id: memberID }),
@@ -739,7 +741,10 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
@@ -894,6 +899,9 @@ export const api = {
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
     call<ServerRunLimits>('server.run_limits', params),
+  /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
+  serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
+    call<ServerLiveSessionLimit>('server.live_session_limit', params),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -1087,7 +1095,7 @@ export const api = {
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
@@ -1139,7 +1147,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
-  memberExport: (params: { only: PortableSection[]; dry_run?: boolean }) => call<MemberExportResult>('member.export', params),
+  memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),

@@ -713,14 +713,20 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if contextErr := ctx.Err(); contextErr != nil {
 		return contextErr
 	}
-	if removeErr := e.cfg.RemoveCheckout(ctx, checkout); removeErr != nil {
+	// The checkout goes after every git reading its index copy; the store
+	// locks are let go before the fence, which a fence holder may take them
+	// under.
+	unlock := e.holdIndexCopies(run)
+	removeErr := e.cfg.RemoveCheckout(ctx, checkout)
+	unlock()
+	if removeErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, removeErr)
 	}
 	e.mu.Lock()
 	delete(e.captureIDs, run)
 	e.mu.Unlock()
-	if removeErr := os.Remove(meta); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, removeErr)
+	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
+		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}
 	// A held pin made between the unpin and the store's removal would
 	// outlive both.
@@ -736,7 +742,10 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if unpinErr := e.unpinHistory(ctx, run, lender); unpinErr != nil {
 		return fmt.Errorf("gitengine: release the fork point of session %s: %w", run, unpinErr)
 	}
-	if removeErr := os.RemoveAll(store); removeErr != nil {
+	unlock = e.holdIndexCopies(run)
+	removeErr = os.RemoveAll(store)
+	unlock()
+	if removeErr != nil {
 		return fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, removeErr)
 	}
 	return nil
@@ -792,12 +801,13 @@ func (e *Engine) requireSnapshotTree(ctx context.Context, store, id string) erro
 // removed checkout and is left as it is: a checkout read racing that removal
 // must not point it at objects that are about to go.
 func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string, error) {
-	e.alternatesMu.Lock()
-	defer e.alternatesMu.Unlock()
+	locks := e.storeLocksOf(run)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
-	_, objects, err := e.checkoutGitFiles(checkout)
+	objects, err := e.checkoutGitFiles(checkout)
 	if err != nil {
 		return "", err
 	}
