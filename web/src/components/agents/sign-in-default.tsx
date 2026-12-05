@@ -168,7 +168,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
     // Only a recorded account counts as the same: a read that found none (a configuration file too large to read, say) proves nothing.
     const unchanged = !!before && !!login && before.kind === login.kind
-      && ((!!before.organization_id && before.organization_id === login.organization_id) || (!!before.email && before.email === login.email))
+      && before.organization_id === login.organization_id && before.email === login.email && !!(before.organization_id || before.email)
     const mismatch = chosen && login ? kindMismatch(chosen, login.kind) : null
     return (
       <>

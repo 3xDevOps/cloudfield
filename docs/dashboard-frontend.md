@@ -7640,7 +7640,7 @@ sign-in may have written), and an alert says what Cloudfield found in which file
 for a subscription read after the Console it also says Cloudfield cannot
 tell which of a subscription and a saved API key Claude Code uses. After a
 switch, a default login read back with the kind it had in the list at
-**Start sign-in**, and the same non-empty organization id or email, turns the callout needs-you with
+**Start sign-in**, and the same organization id and email, at least one of them recorded, turns the callout needs-you with
 "Your default login did not change: …", after the kind alert when the kind
 is not the one chosen, and puts **Start again** beside
 **Done**, since the terminal's exit carries no result. A default

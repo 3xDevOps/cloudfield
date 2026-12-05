@@ -890,6 +890,15 @@ describe('sign-in dialog: switching the default login', () => {
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(3)
   })
 
+  it('does not call the login unchanged when the same email reads back in another organization', async () => {
+    const ada = { ...fallback, email: 'ada@example.test', organization_id: 'org-personal' }
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [ada, work] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Claude subscription', { ...ada, organization_id: 'org-team' })
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+  })
+
   it('does not call the login unchanged when neither read recorded an account to compare', async () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
