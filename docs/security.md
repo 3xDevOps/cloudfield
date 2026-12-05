@@ -329,8 +329,9 @@ back. Each view copies the host's mounts as it starts, so on a host with
 more than 3,000 mounts every start logs `serve: this host has <n> mounts`. A
 server that does not run as root, or runs in a container whose profile
 forbids mounts, cannot set up a view and needs
-`cloudfield-server config set git-view false`. With it off, every start
-logs `staging git is not confined` and `cloudfield-server status` says so.
+`cloudfield-server config set git-view false`. With it off, staging git
+is no longer limited to the checkout's own objects, every start logs
+`staging git is not confined` and `cloudfield-server status` says so.
 A session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers
