@@ -151,6 +151,11 @@ func newCLIUser(t *testing.T, aether, addr, keyPath string) *cliUser {
 // makes beside it are on no PATH entry, so it proves no name but aether.
 func (u *cliUser) name() string { return selfupdate.CommandName(u.aether) }
 
+// named is text with each command it names called by name.
+func (u *cliUser) named(text string) string {
+	return strings.ReplaceAll(text, "cloudfield ", u.name()+" ")
+}
+
 func (u *cliUser) cli(args ...string) (stdout, stderr string, code int) {
 	u.t.Helper()
 	return u.run("", u.aether, args...)
@@ -355,17 +360,17 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	t.Logf("$ cloudfield agent login claude --as work </dev/null\n%s", stderr)
 	_, stderr, code = ada.cli("agent", "login", "codex", "--as", "work")
 	t.Logf("$ cloudfield agent login codex --as work </dev/null\n%s", stderr)
-	if code == 0 || !strings.Contains(stderr, "only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n") {
+	if code == 0 || !strings.Contains(stderr, ada.named("only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n")) {
 		t.Fatalf("agent login codex --as work without a terminal = %d %q", code, stderr)
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
 	t.Logf("$ cloudfield agent login claude --as=\n%s", shown)
-	if code == 0 || shown != ada.name()+": --as needs a name: cloudfield agent login claude --as <name>\n" {
+	if code == 0 || shown != ada.name()+ada.named(": --as needs a name: cloudfield agent login claude --as <name>\n") {
 		t.Fatalf("agent login claude --as= on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "codex", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login codex --attach lgn-test1\n%s", shown)
-	if code == 0 || shown != ada.name()+": only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
+	if code == 0 || shown != ada.name()+ada.named(": only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n") {
 		t.Fatalf("agent login codex --attach on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
@@ -399,8 +404,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	shown, code = ada.onTerminal(map[string]string{"Paste code here": "test-code\r"}, "agent", "login", "claude", "--as", "work")
 	t.Logf("$ cloudfield agent login claude --as work\n%s", shown)
 	if code != 0 || !strings.Contains(shown, "added login work: subscription, plan max, ada@work.example.test, organisation Test Org\n"+
-		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n"+
-		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n") {
+		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n")+
+		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n")) {
 		t.Fatalf("agent login claude --as work on a terminal = %d:\n%s", code, shown)
 	}
 	rt.mu.Lock()
@@ -440,7 +445,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}{
 		{[]string{"rename", "work", "job"}, "renamed login work to job\n"},
 		{[]string{"order", "job", "default"}, "login order: 1 job, 2 default\n"},
-		{[]string{"auto", "job", "off"}, "login job: used only when you name it with cloudfield session --agent claude --login job\n"},
+		{[]string{"auto", "job", "off"}, ada.named("login job: used only when you name it with cloudfield session --agent claude --login job\n")},
 		{[]string{"share", "job", "off"}, "login job: only your own sessions run on it; Cloudfield moves teammates' sessions off it, and stops those no other login can run\n"},
 	} {
 		out, stderr, code := ada.cli(append([]string{"agent", "logins"}, step.args...)...)
@@ -459,11 +464,11 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		args []string
 		err  string
 	}{
-		{[]string{"rename", "nope", "x"}, `you have no login named "nope"; cloudfield agent logins lists yours`},
+		{[]string{"rename", "nope", "x"}, ada.named(`you have no login named "nope"; cloudfield agent logins lists yours`)},
 		{[]string{"order", "job"}, "login_ids must name each of your logins once, default included"},
 		{[]string{"rename", "job", "Bad Name"}, `login name "Bad Name": use lowercase letters, digits and '-', starting with a letter or digit`},
 		{[]string{"remove", "default", "--yes"}, "the default login is the one in your home; it is not renamed or removed here"},
-		{[]string{"remove", "job"}, "--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove job --yes"},
+		{[]string{"remove", "job"}, ada.named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove job --yes")},
 	} {
 		_, stderr, code := ada.cli(append([]string{"agent", "logins"}, refused.args...)...)
 		t.Logf("$ cloudfield agent logins %s\n%s", strings.Join(refused.args, " "), stderr)
@@ -491,7 +496,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	rt.mu.Unlock()
 	shown = ada.closedAt("Paste code here", "agent", "login", "claude", "--as", "later")
 	t.Logf("$ cloudfield agent login claude --as later   (terminal closed at the prompt)\n%s", shown)
-	attach := regexp.MustCompile(`return to it with: (cloudfield agent login claude --attach (lgn-[a-z0-9]+))\n`).FindStringSubmatch(shown)
+	attach := regexp.MustCompile(`return to it with: (` + ada.name() + ` agent login claude --attach (lgn-[a-z0-9]+))\n`).FindStringSubmatch(shown)
 	if attach == nil {
 		t.Fatalf("agent login claude --as later printed no command to return to the sign-in:\n%s", shown)
 	}
@@ -508,8 +513,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	shown, code = ada.onTerminal(map[string]string{"Paste code here": "test-reattach-code\r"}, "agent", "login", "claude", "--attach", attach[2])
 	t.Logf("$ %s\n%s", attach[1], shown)
 	if code != 0 || !strings.Contains(shown, "added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
-		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n"+
-		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n") {
+		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n")+
+		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n")) {
 		t.Fatalf("%s = %d:\n%s", attach[1], code, shown)
 	}
 	rt.mu.Lock()
@@ -521,8 +526,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	t.Logf("$ %s   (again, after it ended)\n%s", attach[1], shown)
 	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+", which runs in a sandbox of its own; follow its prompts\n"+
 		"added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
-		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n"+
-		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n" {
+		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n")+
+		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n") {
 		t.Fatalf("%s after the sign-in ended = %d:\n%s", attach[1], code, shown)
 	}
 }
@@ -543,7 +548,7 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	ada := newCLIUser(t, aether, srv.addr, e.keyPath)
 
 	_, stderr, code := ada.cli("session", "on no login", "--agent", "claude", "--mode", "background", "--login", "nope")
-	if code == 0 || !strings.Contains(stderr, `--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
+	if code == 0 || !strings.Contains(stderr, ada.named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`)) {
 		t.Fatalf("session --login nope = %d %q", code, stderr)
 	}
 	if _, err := srv.srv.Store().ShareAccount(ctx, e.bo.id, e.ada.id); err != nil {
@@ -557,7 +562,7 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 		}
 	}
 	_, stderr, code = ada.cli("session", "on my own account", "--agent", "claude", "--mode", "background", "--account", string(e.ada.id), "--login", "nope")
-	if code == 0 || !strings.Contains(stderr, `--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
+	if code == 0 || !strings.Contains(stderr, ada.named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`)) {
 		t.Fatalf("session --account ada --login nope = %d %q", code, stderr)
 	}
 	out, stderr, code := ada.cli("session", "on the second login", "--agent", "claude", "--mode", "background", "--login", "second")
@@ -796,8 +801,8 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
 	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
 		"the sign-in runs in a terminal tab of its own, never in one already open. "+
-		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
-		"Then run cloudfield agent login claude again\n") {
+		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
+		ada.named("Then run cloudfield agent login claude again\n")) {
 		t.Fatalf("agent login claude at the tab limit = %d:\n%s", code, shown)
 	}
 	if main, shells, _ := rt.typed(); main != "" || shells != 7 {
@@ -862,8 +867,8 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	t.Logf("$ cloudfield agent add claude --enhanced   (six tabs open)\n%s", shown)
 	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
 		"the install runs in a terminal tab of its own, never in one already open. "+
-		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
-		"Then run cloudfield agent add claude --enhanced again\n") {
+		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
+		ada.named("Then run cloudfield agent add claude --enhanced again\n")) {
 		t.Fatalf("agent add claude --enhanced at the tab limit = %d:\n%s", code, shown)
 	}
 	if main, shells, _ := rt.typed(); main != "" || shells != 8 {

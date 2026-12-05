@@ -84,7 +84,7 @@ func TestLoginIDResolvesTheCallersOwnLogin(t *testing.T) {
 	if id, err := loginID(logins, "lgn-test1"); err != nil || id != "lgn-test1" {
 		t.Fatalf("loginID(an id) = %q, %v; want the id", id, err)
 	}
-	if _, err := loginID(logins, "personal"); err == nil || err.Error() != `you have no login named "personal"; cloudfield agent logins lists yours` {
+	if _, err := loginID(logins, "personal"); err == nil || err.Error() != named(`you have no login named "personal"; cloudfield agent logins lists yours`) {
 		t.Fatalf("loginID(personal) = %v; want the names it takes", err)
 	}
 
@@ -114,7 +114,7 @@ func unlinked(t *testing.T) {
 func TestAgentLoginRefusesAnEmptyAs(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--as="}, {"claude", "--as", ""}} {
-		if err := agentLogin(args); err == nil || err.Error() != "--as needs a name: cloudfield agent login claude --as <name>" {
+		if err := agentLogin(args); err == nil || err.Error() != named("--as needs a name: cloudfield agent login claude --as <name>") {
 			t.Errorf("agentLogin(%q) = %v; want the empty name refused before any sign-in", args, err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestAgentLoginRefusesAnEmptyAs(t *testing.T) {
 func TestAgentLoginRefusesAddedLoginsOfAnotherAgentBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"codex", "--as", "work"}, {"codex", "--attach", "lgn-test1"}} {
-		if err := agentLogin(args); err == nil || err.Error() != "only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login" {
+		if err := agentLogin(args); err == nil || err.Error() != named("only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login") {
 			t.Errorf("agentLogin(%q) = %v; want the refusal before any connection", args, err)
 		}
 	}
@@ -156,7 +156,7 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	if got, want := errOut.String(), "cli: write terminal header: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if got, want := out.String(), addedWork; got != want {
+	if got, want := out.String(), named(addedWork); got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 }
@@ -184,7 +184,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != addedWork || errOut.Len() != 0 {
+	if out.String() != named(addedWork) || errOut.Len() != 0 {
 		t.Errorf("stdout %q, stderr %q; want the added login alone", out.String(), errOut.String())
 	}
 
@@ -221,19 +221,19 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 	}{
 		{protocol.AgentLogin{Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", Automatic: true, Shared: true},
 			"added login work: subscription, plan max, ada@work.example.test\n" +
-				"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n" +
-				"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n"},
+				named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n") +
+				named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n")},
 		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true, Shared: true},
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
-				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
-				"Use for shares is on: teammates you share your account with can be served by it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins share my-console off\n"},
+				named("Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n") +
+				named("Use for shares is on: teammates you share your account with can be served by it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins share my-console off\n")},
 		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true},
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
-				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
-				"Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n"},
+				named("Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n") +
+				named("Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n")},
 		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"},
 			"added login quiet: subscription\n" +
-				"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share quiet on\n"},
+				named("Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share quiet on\n")},
 	} {
 		var out bytes.Buffer
 		if err := signInEnded(&out, "claude", "lgn-test1", &tc.login, nil); err != nil {
@@ -267,7 +267,7 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	var opened atomic.Int32
 	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
-	if err == nil || err.Error() != "the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1" {
+	if err == nil || err.Error() != named("the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1") {
 		t.Errorf("followSignIn = %v; want the command to run again", err)
 	}
 	if got, want := errOut.String(), "cli: terminal: store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment\n"+
@@ -333,7 +333,7 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 			t.Errorf("agentLogin(%q) = %v; want it parsed and on its way to the server", args, err)
 		}
 	}
-	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>") {
+	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>")) {
 		t.Errorf("agentLogin without an agent = %v; want the usage", err)
 	}
 }
@@ -430,13 +430,13 @@ func TestAddRefusedNamesTheRunningSignInsAttachLine(t *testing.T) {
 	for _, tc := range []struct{ message, want string }{
 		{`the sign-in of login "work" (lgn-test1) is still running; finish it first`,
 			"rpc error -32003: the sign-in of login \"work\" (lgn-test1) is still running; finish it first\n" + ends +
-				"to finish it sooner, return to it with:\n  cloudfield agent login claude --attach lgn-test1"},
+				named("to finish it sooner, return to it with:\n  cloudfield agent login claude --attach lgn-test1")},
 		{`the sign-in of login "lgn-old" (lgn-test2) is still running; finish it first`,
 			"rpc error -32003: the sign-in of login \"lgn-old\" (lgn-test2) is still running; finish it first\n" + ends +
-				"to finish it sooner, return to it with:\n  cloudfield agent login claude --attach lgn-test2"},
+				named("to finish it sooner, return to it with:\n  cloudfield agent login claude --attach lgn-test2")},
 		{`the sign-in of login "work" is still running; finish it first`,
 			"rpc error -32003: the sign-in of login \"work\" is still running; finish it first\n" + ends +
-				"to finish it sooner, run the cloudfield agent login claude --attach <login-id> line it printed when it started"},
+				named("to finish it sooner, run the cloudfield agent login claude --attach <login-id> line it printed when it started")},
 	} {
 		err := addRefused(&protocol.Error{Code: protocol.CodeConflict, Message: tc.message}, "claude")
 		if err == nil || err.Error() != tc.want {
@@ -485,7 +485,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if out.String() != addedWork || opened.Load() != 1 {
+	if out.String() != named(addedWork) || opened.Load() != 1 {
 		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
 	}
 }
@@ -504,7 +504,7 @@ func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", lost, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if got, want := out.String(), addedWork; got != want || dialed.Load() != 1 {
+	if got, want := out.String(), named(addedWork); got != want || dialed.Load() != 1 {
 		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed.Load(), want)
 	}
 	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
@@ -538,7 +538,7 @@ func TestFollowSignInNamesTheAttachCommandWhileASignInRuns(t *testing.T) {
 	case err := <-done:
 		want := "protocol: read response: EOF; asking again on a new connection: no result after 50ms\n" +
 			"the sign-in of login lgn-test1 may still be running on the server; return to it with:\n" +
-			"  cloudfield agent login claude --attach lgn-test1"
+			named("  cloudfield agent login claude --attach lgn-test1")
 		if err == nil || err.Error() != want {
 			t.Errorf("followSignIn = %v; want %q", err, want)
 		}
@@ -600,7 +600,7 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if out.String() != addedWork || dialed.Load() != 1 || opened.Load() != 1 {
+	if out.String() != named(addedWork) || dialed.Load() != 1 || opened.Load() != 1 {
 		t.Errorf("stdout %q after %d opens and %d new connections; want the added login after one of each", out.String(), opened.Load(), dialed.Load())
 	}
 }
@@ -658,7 +658,7 @@ func redialTo(fresh *protocol.Client, dialed *atomic.Int32) func(context.Context
 func askingAgain(limit string) string {
 	return "protocol: read response: EOF\n" +
 		"the connection went before the result of login lgn-test1 arrived; asking for it on a new connection for up to " + limit + "; Ctrl-C stops asking\n" +
-		"return to the sign-in with: cloudfield agent login claude --attach lgn-test1\n"
+		named("return to the sign-in with: cloudfield agent login claude --attach lgn-test1\n")
 }
 
 // closedAddr is a local address nothing listens on.
@@ -730,24 +730,24 @@ func TestLaunchLoginSendsAnIDAsGiven(t *testing.T) {
 	if id, err := launchLogin(list, "m-ada", "claude", "m-ada", "work"); err != nil || id != "lgn-test1" {
 		t.Errorf("launchLogin(work) = %q, %v; want its id", id, err)
 	}
-	if _, err := launchLogin(list, "m-ada", "claude", "", "nope"); err == nil || err.Error() != `--login: you have no login named "nope"; cloudfield agent logins lists yours` {
+	if _, err := launchLogin(list, "m-ada", "claude", "", "nope"); err == nil || err.Error() != named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
 		t.Errorf("launchLogin(nope) = %v", err)
 	}
 }
 
 func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
-	if got, want := signInCommand("claude", "--as", "two words"), "cloudfield agent login claude --as 'two words'"; got != want {
+	if got, want := signInCommand("cfd", "claude", "--as", "two words"), "cfd agent login claude --as 'two words'"; got != want {
 		t.Errorf("signInCommand = %q, want %q", got, want)
 	}
-	if got, want := attachCommand("claude", "lgn-test1;true"), "cloudfield agent login claude --attach 'lgn-test1;true'"; got != want {
+	if got, want := attachCommand("cfd", "claude", "lgn-test1;true"), "cfd agent login claude --attach 'lgn-test1;true'"; got != want {
 		t.Errorf("attachCommand = %q, want %q", got, want)
 	}
 	unlinked(t)
 	for args, want := range map[string]string{
-		"two words|--as=":            "--as needs a name: cloudfield agent login 'two words' --as <name>",
-		"two words|--attach=":        "--attach needs the login id cloudfield agent login 'two words' --as printed",
-		"two words|--as=work":        "only Claude Code keeps added logins, so two words has none; cloudfield agent login 'two words' signs in its one login",
-		"claude;true|--attach=lgn-x": "only Claude Code keeps added logins, so claude;true has none; cloudfield agent login 'claude;true' signs in its one login",
+		"two words|--as=":            named("--as needs a name: cloudfield agent login 'two words' --as <name>"),
+		"two words|--attach=":        named("--attach needs the login id cloudfield agent login 'two words' --as printed"),
+		"two words|--as=work":        named("only Claude Code keeps added logins, so two words has none; cloudfield agent login 'two words' signs in its one login"),
+		"claude;true|--attach=lgn-x": named("only Claude Code keeps added logins, so claude;true has none; cloudfield agent login 'claude;true' signs in its one login"),
 	} {
 		if err := agentLogin(strings.Split(args, "|")); err == nil || err.Error() != want {
 			t.Errorf("agentLogin(%q) = %v; want %q", args, err, want)
@@ -758,7 +758,7 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 func TestAgentLoginRefusesADashBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--"}, {"-"}, {"--", "claude"}} {
-		if err := agentLogin(args); err == nil || err.Error() != "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>" {
+		if err := agentLogin(args); err == nil || err.Error() != named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>") {
 			t.Errorf("agentLogin(%q) = %v; want the usage, as before --as", args, err)
 		}
 	}
@@ -896,7 +896,7 @@ func TestRemoveLoginAsksBeforeRemoving(t *testing.T) {
 		err     string
 		removes bool
 	}{
-		{answer: "\n", out: asked, err: "cloudfield agent logins remove: nothing was removed"},
+		{answer: "\n", out: asked, err: named("cloudfield agent logins remove: nothing was removed")},
 		{answer: "y\n", out: asked + removed, removes: true},
 		{yes: true, out: removed, removes: true},
 	} {
@@ -925,7 +925,7 @@ func TestRemoveLoginWithoutATerminalNeedsYes(t *testing.T) {
 	os.Stdin = null
 	t.Cleanup(func() { os.Stdin = stdin; _ = null.Close() })
 	err = removeLogin([]string{"work"})
-	if err == nil || err.Error() != "--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove work --yes" {
+	if err == nil || err.Error() != named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove work --yes") {
 		t.Fatalf("removeLogin without a terminal = %v; want --yes asked for before connecting", err)
 	}
 }
@@ -933,7 +933,7 @@ func TestRemoveLoginWithoutATerminalNeedsYes(t *testing.T) {
 // A lone --yes names no login, and the default login is the server's to
 // refuse: neither is asked about.
 func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
-	if err := removeLogin([]string{"--yes"}); err == nil || err.Error() != "usage: cloudfield agent logins remove <login> [--yes]" {
+	if err := removeLogin([]string{"--yes"}); err == nil || err.Error() != named("usage: cloudfield agent logins remove <login> [--yes]") {
 		t.Fatalf("removeLogin --yes = %v; want the usage", err)
 	}
 	remove := &fakeReply{}
@@ -971,6 +971,9 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 		}}},
 		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
 	})
+	if cli.SelfCommand() == "cloudfield" {
+		t.Fatal("this binary is named cloudfield, so a command handed to the human cannot be told from one the caller runs")
+	}
 	for _, tc := range []struct {
 		args []string
 		want string

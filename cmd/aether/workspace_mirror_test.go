@@ -10,7 +10,7 @@ import (
 )
 
 func TestWorkspaceMirrorUsage(t *testing.T) {
-	if err := workspaceMirror(nil); err == nil || err.Error() != workspaceMirrorUsage {
+	if err := workspaceMirror(nil); err == nil || err.Error() != named(workspaceMirrorUsage) {
 		t.Fatalf("workspaceMirror(nil) = %v, want %q", err, workspaceMirrorUsage)
 	}
 	if err := workspaceMirror([]string{"unknown"}); err == nil || !strings.Contains(err.Error(), "unknown workspace mirror command") {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"golang.org/x/term"
@@ -50,7 +51,7 @@ func init() {
 
 func runAgent(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield agent <add|list|models|login|logins|remove>")
+		return errors.New(named("usage: cloudfield agent <add|list|models|login|logins|remove>"))
 	}
 	switch args[0] {
 	case "add":
@@ -72,7 +73,7 @@ func runAgent(args []string) error {
 
 func agentRemove(args []string) error {
 	if len(args) != 1 || args[0] == "" {
-		return fmt.Errorf("usage: cloudfield agent remove <name>")
+		return errors.New(named("usage: cloudfield agent remove <name>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var result protocol.AgentRemoveResult
@@ -95,7 +96,7 @@ func agentRemove(args []string) error {
 func agentList(args []string) error {
 	jsonOut := len(args) == 1 && args[0] == "--json"
 	if len(args) > 0 && !jsonOut {
-		return fmt.Errorf("usage: cloudfield agent list [--json]")
+		return errors.New(named("usage: cloudfield agent list [--json]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var list protocol.AgentListResult
@@ -161,7 +162,7 @@ func printAgents(w io.Writer, agents []protocol.AgentInfo) error {
 func agentModels(args []string) error {
 	const usage = "usage: cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]"
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	params := protocol.AgentModelsParams{Name: args[0]}
 	fs := newFlagSet("agent models")
@@ -172,7 +173,7 @@ func agentModels(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var result protocol.AgentModelsResult
@@ -253,10 +254,10 @@ func parseAgentAdd(args []string) (agentAddOptions, error) {
 	const usage = "usage: cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]"
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return agentAddOptions{}, fmt.Errorf("%w\n%s", err, usage)
+		return agentAddOptions{}, fmt.Errorf("%w\n%s", err, named(usage))
 	}
 	if name == "" {
-		return agentAddOptions{}, errors.New(usage)
+		return agentAddOptions{}, errors.New(named(usage))
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for i, path := range login {
@@ -346,7 +347,7 @@ func agentAdd(args []string) error {
 			}
 		}
 		if !interactive {
-			_, err = fmt.Fprintf(os.Stdout, "sign in with: cloudfield agent login %s\n", selected.Name)
+			_, err = fmt.Fprintf(os.Stdout, named("sign in with: cloudfield agent login %s\n"), selected.Name)
 		}
 		return err
 	}
@@ -422,7 +423,7 @@ func installShippedAgent(w io.Writer, agent protocol.AgentInfo, enhanced bool) e
 // its shell with the error on screen.
 func installInOwnTab(out io.Writer, agent protocol.AgentInfo, enhanced bool) error {
 	script := agentInstallScript(agent, enhanced)
-	again := "cloudfield agent add " + shellquote.Quote(agent.Name)
+	again := cli.SelfCommand() + " agent add " + shellquote.Quote(agent.Name)
 	if enhanced {
 		again += " --enhanced"
 	}

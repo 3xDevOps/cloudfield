@@ -20,8 +20,8 @@ func TestWorkspaceImportRefusesBeforeDialing(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"workspace", "import"}, workspaceImportUsage},
-		{[]string{"workspace", "import", "https://gitlab.com/acme/app.git"}, "is not a GitHub repository; from another Git host, run cloudfield workspace add"},
+		{[]string{"workspace", "import"}, named(workspaceImportUsage)},
+		{[]string{"workspace", "import", "https://gitlab.com/acme/app.git"}, named("is not a GitHub repository; from another Git host, run cloudfield workspace add")},
 		{[]string{"workspace", "import", filepath.Join(empty, "missing")}, filepath.Join(empty, "missing")},
 		{[]string{"workspace", "import", empty}, "not a git repository"},
 	} {
@@ -65,7 +65,7 @@ func TestImportAgainRefetchesAFailedGitHubImport(t *testing.T) {
 
 	replies[protocol.MethodWorkspaceMirrorRefresh].answer(protocol.WorkspaceMirrorResult{Enabled: true, Status: "offline", LastError: "dial tcp: timeout"})
 	err := resumeGitHubImport(fakeControlMethods(t, replies), &out, []protocol.Workspace{ws})
-	if err == nil || !strings.Contains(err.Error(), "dial tcp: timeout") || !strings.Contains(err.Error(), "cloudfield workspace mirror refresh --workspace ws1") {
+	if err == nil || !strings.Contains(err.Error(), "dial tcp: timeout") || !strings.Contains(err.Error(), named("cloudfield workspace mirror refresh --workspace ws1")) {
 		t.Fatalf("err = %v, want the fetch error and the refresh command", err)
 	}
 }
@@ -81,6 +81,30 @@ func TestImportGitHubURLOfALocalCloneNeedsNoMirror(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, "already added as workspace ws1 api") || !strings.Contains(got, "local clone") || !strings.Contains(got, "mirror configure --workspace ws1") {
 		t.Fatalf("output = %q, want the local-clone note and the configure command", got)
+	}
+}
+
+// The link line the refusal gives is run on this machine, so it names the
+// command that runs this binary.
+func TestImportOfANameTakenNamesTheLocalLinkCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-app", Name: "app"}}}},
+	})
+	root := filepath.Join(t.TempDir(), "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", root}, {"-C", root, "commit", "-q", "--allow-empty", "-m", "seed"}} {
+		cmd := exec.Command("git", append([]string{"-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	err := importClone(root, "")
+	if want := "link this clone to it: " + cli.SelfCommand() + " link "; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("importClone = %v, want the refusal with %q", err, want)
 	}
 }
 
