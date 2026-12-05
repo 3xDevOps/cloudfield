@@ -273,48 +273,95 @@ func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
 	}
 }
 
+// refusalHeld launches a Background run whose task's sign-in is refused and
+// returns while the refusal's callback looks up the sign-in. release lets
+// the callback go on and waits until it has passed the failure reason.
+func refusalHeld(t *testing.T) (e *testEnv, run *domain.Run, entry *supervised, release func()) {
+	t.Helper()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, _ = newBackgroundEnv(t, enhancedAgent, true, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	inLogin, released := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	block := func(domain.RunID) {
+		if strings.Contains(string(debug.Stack()), ").runLogin(") && !held.Swap(true) {
+			close(inLogin)
+			<-released
+		}
+	}
+	hook.Store(&block)
+	run = e.launchBackground(t, enhancedAgent, acpmock.PromptRefuse)
+	<-inLogin
+	// turnState, which follows the reason in the callback, clears it.
+	e.sched.mu.Lock()
+	entry = e.sched.runs[run.ID]
+	entry.authRefused = errors.New("turn state reached")
+	e.sched.mu.Unlock()
+	return e, run, entry, func() {
+		close(released)
+		waitFor(t, "the refusal's turn state", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return entry.authRefused == nil
+		})
+	}
+}
+
 // A stopped agent's refused sign-in, read once a move has published the
 // replacement, is not the reason the replacement's own failure ends the run
 // with.
 func TestBackgroundLateRefusalSkipsTheReplacementsReason(t *testing.T) {
 	t.Parallel()
-	hook := &atomic.Pointer[func(domain.RunID)]{}
-	e, _ := newBackgroundEnv(t, enhancedAgent, true, func(cfg *Config) {
-		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
-	})
-	inLogin, release := make(chan struct{}), make(chan struct{})
-	var held atomic.Bool
-	block := func(domain.RunID) {
-		if strings.Contains(string(debug.Stack()), ").runLogin(") && !held.Swap(true) {
-			close(inLogin)
-			<-release
-		}
-	}
-	hook.Store(&block)
-	run := e.launchBackground(t, enhancedAgent, acpmock.PromptRefuse)
-	<-inLogin
-	// The refusal's callback looks up the sign-in; meanwhile the move takes
-	// its agent off the run and publishes the replacement.
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	entry.authRefused = errors.New("turn state reached")
-	e.sched.mu.Unlock()
+	e, run, entry, release := refusalHeld(t)
 	e.sched.acp.mu.Lock()
 	e.sched.acp.runs[run.ID].stopping = true
 	delete(e.sched.acp.runs, run.ID)
 	e.sched.acp.mu.Unlock()
 	next := &acpRun{}
 	e.sched.acp.setRun(run.ID, next)
-	close(release)
-	waitFor(t, "the refusal's turn state", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		return entry.authRefused == nil
-	})
+	release()
 	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
 	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
 		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
+// An agent that ended the run before its refusal's callback had the reason,
+// as a refused continuation does, ends it saying how to sign in.
+func TestBackgroundRefusalAfterTheAgentsOwnEndSaysHowToSignIn(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	r := e.sched.acp.current(run.ID)
+	e.sched.acp.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The end stops the agent first; its session's end waits for the
+	// callback, up to the stop grace.
+	waitFor(t, "the agent stopping", func() bool { return e.sched.acp.stopping(r) })
+	release()
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
+	}
+}
+
+// A move that claimed the run before its agent's refusal had the reason
+// keeps the reason off the run.
+func TestBackgroundRefusalDuringAMoveSkipsTheRun(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	release()
+	e.sched.mu.Lock()
+	reason := entry.failReason
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	if reason != "" {
+		t.Fatalf("failure reason %q during the move; want none", reason)
 	}
 }
 

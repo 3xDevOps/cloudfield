@@ -951,8 +951,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	entry.runUser = ""
 	// The exit, usage limit and input requests were the old container's; the
-	// sidecar that names the new one must not carry them.
-	entry.exitObserved, entry.exitCode, entry.usageLimit = false, 0, ""
+	// sidecar that names the new one must not carry them, nor the run its
+	// agent's failure.
+	entry.exitObserved, entry.exitCode, entry.failReason, entry.usageLimit = false, 0, "", ""
 	entry.inputPublishPending = entry.inputPublishPending || len(entry.pendingInputs) != 0
 	entry.pendingInputs = nil
 	dropSudoLocked(entry, "the session moved to another account's sandbox, so this command's request was withdrawn")
