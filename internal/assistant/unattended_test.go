@@ -124,7 +124,7 @@ func (s grantedStore) DelegateAuthority(context.Context, domain.MemberID, domain
 }
 
 func (grantedStore) QuestionByID(_ context.Context, id string) (*store.Question, error) {
-	return &store.Question{ID: id, RunID: "run-1", Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}}, nil
+	return &store.Question{ID: id, RunID: "run-1", State: protocol.QuestionOpen, Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}}, nil
 }
 
 type passRecorder struct {

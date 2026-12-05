@@ -65,6 +65,9 @@ func TestAssistantAnswersAQuestionOnce(t *testing.T) {
 	if err != nil || q.AnsweredBy != e.member.ID || q.AnsweredThrough != "Assistant under grant grant-1 v2" {
 		t.Fatalf("question = %+v, %v; want it answered by the member's Assistant under grant-1 v2", q, err)
 	}
+	if msg := e.srv.questionClosed(t.Context(), q).Message; !strings.Contains(msg, "through Assistant under grant grant-1 v2") {
+		t.Fatalf("a person's late answer is told %q, want it to name the Assistant's grant", msg)
+	}
 	if _, perr := answer(pass, granted); perr == nil || perr.Code != protocol.CodeConflict ||
 		!strings.Contains(perr.Message, "your Assistant's answer to question "+granted+" is already done since") {
 		t.Fatalf("second answer = %v, want delegate_actions to refuse it as done", perr)

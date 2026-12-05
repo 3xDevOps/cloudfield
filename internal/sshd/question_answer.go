@@ -335,6 +335,9 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 			name = m.DisplayName
 		}
 		msg += " by " + name
+		if q.AnsweredThrough != "" {
+			msg += " through " + q.AnsweredThrough
+		}
 	}
 	switch q.State {
 	case protocol.QuestionDefaulted:
