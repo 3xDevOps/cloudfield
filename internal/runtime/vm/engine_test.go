@@ -853,7 +853,7 @@ func TestPauseFreezesTheSessionOfAVMWithACheckoutDisk(t *testing.T) {
 }
 
 func TestAFailedSessionFreezeLeavesTheSessionRunning(t *testing.T) {
-	for _, cause := range []error{context.DeadlineExceeded, errors.ErrUnsupported} {
+	for _, cause := range []error{context.DeadlineExceeded, errors.ErrUnsupported, guest.ErrNotFrozen} {
 		h := newHarness(t)
 		h.createWithCheckoutDisk("run-a")
 		g := h.guest("run-a")

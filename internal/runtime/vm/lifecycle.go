@@ -683,9 +683,9 @@ func (e *engine) resume(ctx context.Context, key string) error {
 }
 
 // freezeSession records the freeze first, so a server that dies mid-call
-// reads the session as paused and Resume thaws it. A freeze that fails is
-// thawed back, as runc thaws a failed pause, so the session runs on; only a
-// thaw that fails too leaves it read as paused.
+// reads the session as paused and Resume thaws it. A freeze the guest did
+// not answer is thawed back, as runc thaws a failed pause, so the session
+// runs on; only a thaw that fails too leaves it read as paused.
 func (e *engine) freezeSession(ctx context.Context, rec *record) error {
 	h, err := e.helper(rec.Key)
 	if err != nil {
@@ -698,6 +698,12 @@ func (e *engine) freezeSession(ctx context.Context, rec *record) error {
 	freezeCtx, cancel := context.WithTimeout(ctx, sessionFreezeTimeout)
 	err = h.FreezeSession(freezeCtx, true)
 	cancel()
+	if errors.Is(err, guest.ErrNotFrozen) {
+		// No thaw can fail this back into a session that reads paused,
+		// which nothing could resume: the scheduler takes it for running.
+		rec.Frozen = false
+		return errors.Join(err, e.store(rec))
+	}
 	if err != nil {
 		return errors.Join(err, e.thawSession(context.WithoutCancel(ctx), rec))
 	}

@@ -47,6 +47,10 @@ var (
 	ErrNotFound = errors.New("guest: no such process")
 	// ErrNoSocket reports a Unix socket in the VM that nobody listens on.
 	ErrNoSocket = errors.New("guest: nobody listens on the socket")
+	// ErrNotFrozen reports a freeze of the session the helper answered
+	// with a failure. It thaws back a freeze that does not complete, so the
+	// session runs on; a freeze nobody answered may have taken hold.
+	ErrNotFrozen = errors.New("the session runs on")
 )
 
 // SetupError reports a setup script that exited nonzero; the main process
@@ -483,18 +487,21 @@ func (c *Client) Thaw(ctx context.Context, id string) (bool, error) {
 
 // FreezeSession freezes or thaws every process of the session; either is
 // idempotent. A helper from before the call fails with
-// errors.ErrUnsupported: a VM keeps the helper it booted with.
+// errors.ErrUnsupported: a VM keeps the helper it booted with. A freeze the
+// helper answers with a failure fails with ErrNotFrozen.
 func (c *Client) FreezeSession(ctx context.Context, frozen bool) error {
 	_, err := retry(ctx, func() (*guestpb.FreezeSessionReply, error) {
 		return c.api.FreezeSession(ctx, &guestpb.FreezeSessionRequest{Frozen: frozen})
 	})
-	if status.Code(err) == codes.Unimplemented {
+	switch code := status.Code(err); {
+	case code == codes.OK:
+		return nil
+	case code == codes.Unimplemented:
 		return fmt.Errorf("guest: freeze the session: the VM's helper predates it; restart the session: %w", errors.ErrUnsupported)
+	case frozen && code != codes.DeadlineExceeded && code != codes.Canceled && code != codes.Unavailable:
+		return fmt.Errorf("guest: freeze the session: %w: %w", err, ErrNotFrozen)
 	}
-	if err != nil {
-		return fmt.Errorf("guest: freeze the session: %w", err)
-	}
-	return nil
+	return fmt.Errorf("guest: freeze the session: %w", err)
 }
 
 // BrowserSpec is the development browser's companion: its process, whose
