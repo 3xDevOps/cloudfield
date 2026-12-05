@@ -464,6 +464,9 @@ type Workspace struct {
 	// Questions lets its sessions ask their owners questions that wait
 	// in a list instead of stopping them; off by default.
 	Questions bool
+	// Knowledge lets its sessions reach the knowledge methods; off, the
+	// old brief, by default (docs/knowledge.md).
+	Knowledge bool
 	CreatedAt time.Time
 }
 

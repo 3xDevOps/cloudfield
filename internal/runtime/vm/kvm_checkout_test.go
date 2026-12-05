@@ -132,7 +132,7 @@ func (h *checkoutHost) session(t *testing.T, ws domain.WorkspaceID, key, base st
 	t.Helper()
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(key)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

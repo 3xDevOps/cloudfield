@@ -783,6 +783,7 @@ type fakeGit struct {
 	baseCommits   map[domain.RunID]string
 	bases         map[domain.RunID]string
 	origins       map[domain.RunID]string
+	copied        map[domain.RunID]bool
 	createErr     error
 	publishErr    error
 	removeErr     error
@@ -804,6 +805,7 @@ func newFakeGit(root string) *fakeGit {
 		baseCommits: make(map[domain.RunID]string),
 		bases:       make(map[domain.RunID]string),
 		origins:     make(map[domain.RunID]string),
+		copied:      make(map[domain.RunID]bool),
 		authors:     make(map[domain.RunID][]domain.GitIdentity),
 		signed:      make(map[domain.RunID][]bool),
 	}
@@ -813,11 +815,11 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 }
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin, false)
 }
 
-func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
 }
 
 func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
@@ -866,7 +868,7 @@ func (g *fakeGit) releasedSpares() []domain.RunID {
 	return slices.Clone(g.released)
 }
 
-func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
+func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string, copyObjects bool) (string, string, error) {
 	hook := g.createHook
 	if hook != nil {
 		hook(run)
@@ -882,6 +884,7 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	}
 	branch := "aether/run-" + string(run)
 	g.baseCommits[run] = baseCommit
+	g.copied[run] = copyObjects
 	g.bases[run] = baseBranch
 	g.origins[run] = origin
 	return path, branch, nil

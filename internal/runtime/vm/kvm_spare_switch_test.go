@@ -82,7 +82,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 			hostGit(t, clone, "push", "--quiet", "origin", "main")
 			base := hostGit(t, repo, "rev-parse", "main")
 
-			checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, spare, base, "main", "")
+			checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, spare, base, "main", "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 			lead := hostGit(t, repo, "rev-parse", leadBranch)
 			differ := len(strings.Split(hostGit(t, repo, "diff", "--name-only", base, lead), "\n"))
 
-			coldCheckout, coldBranch, err := h.git.CreateRunCheckoutAt(t.Context(), ws, cold, lead, leadBranch, "a task", "")
+			coldCheckout, coldBranch, err := h.git.CreateRunCheckoutAt(t.Context(), ws, cold, lead, leadBranch, "a task", "", true)
 			if err != nil {
 				t.Fatal(err)
 			}

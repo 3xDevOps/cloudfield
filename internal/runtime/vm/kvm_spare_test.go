@@ -30,7 +30,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	repo := filepath.Join(h.repos, string(ws)+".git")
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), key) })
-	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "")
+	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

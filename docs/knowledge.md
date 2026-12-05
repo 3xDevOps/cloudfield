@@ -13,6 +13,17 @@ the brief a session starts with is still team memory's. Until the release
 that delivers rules is switched on, use them only to try the store on a
 private instance.
 
+Each workspace has a **knowledge switch**, off for every workspace, old
+and new. While it is off, every knowledge method a session calls is
+refused with error code -32002, for example
+`knowledge.propose: knowledge is not switched on in this workspace`. A
+workspace admin turns it on with `workspace.settings` and
+`"knowledge": true` (`false` turns it off); no command or dashboard
+control does yet. Send it only to a server that has the switch: a server
+from before it ignores `knowledge` and, given no other setting in the
+call, resets message-others to everyone. A member's own calls over SSH
+are not gated by it.
+
 ## Items
 
 An **item** is one entry in the store. It has a type, a scope, a state, a
