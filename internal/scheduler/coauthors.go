@@ -259,23 +259,11 @@ func (s *Scheduler) RecordSteer(ctx context.Context, run domain.RunID, actor dom
 	}
 }
 
-// RecordHandoff credits the outgoing owner of a run and rewrites what the
-// container reads. Ownership is what separates the author from the
-// co-authors, so a transfer swaps two lines at once: the member who just
-// gave the run away joins the steerers, and the one who took it stops
-// being credited as their own co-author.
-func (s *Scheduler) RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID) {
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		slog.Warn("scheduler: resolve run after handoff", "run", run, "error", err)
-		return
-	}
-	s.addSteerer(ctx, r, from)
-	s.refreshCoAuthors(ctx, r.ID)
-}
-
 // RecordHandoffOperation applies the co-author phase of one durable handoff.
-// Both the steerer row and its deterministic timeline entry are idempotent,
+// Ownership is what separates the author from the co-authors, so a transfer
+// swaps two lines at once: the member who just gave the run away joins the
+// steerers, and the one who took it stops being credited as their own
+// co-author. Both the steerer row and its deterministic timeline entry are idempotent,
 // so a retry after either write boundary converges without duplicate credit.
 func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)

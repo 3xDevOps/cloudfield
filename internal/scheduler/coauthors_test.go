@@ -241,7 +241,9 @@ func TestHandoffRewritesTheCoAuthorList(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
 		t.Fatalf("TransferRun: %v", err)
 	}
-	e.sched.RecordHandoff(t.Context(), run.ID, e.member.ID)
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, e.member.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation: %v", err)
+	}
 
 	// Bob owns the run now and the agent still commits as Ada, so Bob is
 	// who those commits have to credit.
@@ -379,7 +381,9 @@ func TestGitIdentityChangeReachesARunTakenOverInAHandoff(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
 		t.Fatalf("TransferRun: %v", err)
 	}
-	e.sched.RecordHandoff(t.Context(), run.ID, e.member.ID)
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, e.member.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation: %v", err)
+	}
 	want := []string{"Co-authored-by: Bob Steer <bob@example.com>"}
 	if got := coord.trailers(run.ID); !slices.Equal(got, want) {
 		t.Fatalf("co-authors after the handoff = %v, want %v", got, want)

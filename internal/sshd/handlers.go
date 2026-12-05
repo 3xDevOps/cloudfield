@@ -1022,10 +1022,6 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	return struct{}{}, nil
 }
 
-type handoffOperationRecorder interface {
-	RecordHandoffOperation(context.Context, domain.RunID, domain.MemberID, string, time.Time) error
-}
-
 const handoffReplayInterval = 5 * time.Second
 
 func (s *Server) recordHandoffContext(ctx context.Context, operationID string, run *domain.Run, actor, from, to domain.MemberID, outbox store.HandoffOutboxStore) {
@@ -1127,13 +1123,9 @@ func (s *Server) processHandoffOutbox(ctx context.Context, h *store.HandoffOutbo
 		h.TimelineState = store.HandoffTimelinePublished
 	}
 	if h.CoauthorState == store.HandoffCoauthorPending {
-		if recorder, ok := s.cfg.Runs.(handoffOperationRecorder); ok {
-			if err := recorder.RecordHandoffOperation(ctx, h.RunID, h.FromMemberID, h.ID, h.CreatedAt); err != nil {
-				slog.Warn("sshd: apply handoff co-author", "operation", h.ID, "error", err)
-				return
-			}
-		} else {
-			s.cfg.Runs.RecordHandoff(ctx, h.RunID, h.FromMemberID)
+		if err := s.cfg.Runs.RecordHandoffOperation(ctx, h.RunID, h.FromMemberID, h.ID, h.CreatedAt); err != nil {
+			slog.Warn("sshd: apply handoff co-author", "operation", h.ID, "error", err)
+			return
 		}
 		if err := outbox.MarkHandoffCoauthor(ctx, h.ID); err != nil {
 			slog.Warn("sshd: mark handoff co-author", "operation", h.ID, "error", err)
