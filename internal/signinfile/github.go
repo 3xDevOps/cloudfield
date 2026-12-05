@@ -1,8 +1,10 @@
 package signinfile
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 
 	"gopkg.in/yaml.v3"
@@ -41,12 +43,18 @@ func GitHubFields(data []byte) (fields map[string]json.RawMessage, dropped []str
 			fields, dropped, err = nil, nil, errNotGitHubYAML
 		}
 	}()
+	// One document, as gh reads it: GitHubHosts would write the first alone
+	// and drop the rest.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if yaml.Unmarshal(data, &doc) != nil {
+	switch err := dec.Decode(&doc); {
+	case errors.Is(err, io.EOF):
+		return nil, nil, nil
+	case err != nil:
 		return nil, nil, errNotGitHubYAML
 	}
-	if doc.Kind == 0 {
-		return nil, nil, nil
+	if !errors.Is(dec.Decode(new(yaml.Node)), io.EOF) {
+		return nil, nil, errNotGitHubYAML
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || !plainTree(doc.Content[0], 1) {
 		return nil, nil, errNotGitHubYAML

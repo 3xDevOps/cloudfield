@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,8 +33,9 @@ type importedLogin struct {
 }
 
 // importSeam answers what an import asks of the scheduler: the sessions on
-// the member's default login, and the added logins it imports, refusing
-// the names in kept as the scheduler refuses a login the member has.
+// the member's home or default login, and the added logins it imports,
+// refusing the names in kept as the scheduler refuses a login the member
+// has.
 type importSeam struct {
 	LoginSignIns
 	mu    sync.Mutex
@@ -42,7 +44,7 @@ type importSeam struct {
 	added []importedLogin
 }
 
-func (f *importSeam) LoginInUse(context.Context, domain.Account) (map[domain.RunID]domain.MemberID, error) {
+func (f *importSeam) HomeInUse(context.Context, domain.MemberID) (map[domain.RunID]domain.MemberID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.inUse, nil
@@ -72,6 +74,8 @@ type importEnv struct {
 	member  *domain.Member
 	home    string
 	c       *protocol.Client
+	// linearCheck runs while Linear checks a key.
+	linearCheck atomic.Pointer[func()]
 }
 
 func newImportEnv(t *testing.T) *importEnv {
@@ -85,7 +89,11 @@ func newImportEnv(t *testing.T) *importEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env := &importEnv{}
 	linearAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hook := env.linearCheck.Load(); hook != nil {
+			(*hook)()
+		}
 		_, _ = w.Write([]byte(`{"data":{"viewer":{"name":"Alice L","organization":{"name":"Acme","urlKey":"acme"},"assignedIssues":{"nodes":[]}}}}`))
 	}))
 	t.Cleanup(linearAPI.Close)
@@ -101,7 +109,8 @@ func newImportEnv(t *testing.T) *importEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &importEnv{testEnv: e, homes: homes, keys: keys, notices: notices, seam: seam, member: alice, home: home, c: controlAs(t, e, key)}
+	*env = importEnv{testEnv: e, homes: homes, keys: keys, notices: notices, seam: seam, member: alice, home: home, c: controlAs(t, e, key)}
+	return env
 }
 
 // preview is the server's preview of importing content.

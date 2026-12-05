@@ -72,7 +72,7 @@ func TestImportLoginsPreviewsThenWrites(t *testing.T) {
 	if out.String() != wantPreview+wantDone {
 		t.Fatalf("output =\n%s\nwant\n%s", out.String(), wantPreview+wantDone)
 	}
-	if err == nil || err.Error() != "1 sign-in of 5 failed; the others were written" {
+	if err == nil || err.Error() != "1 sign-in of 5 failed; 3 written, 1 skipped" {
 		t.Fatalf("err = %v, want the failed sign-in counted", err)
 	}
 	if len(srv.sent) != 2 || !srv.sent[0].DryRun || srv.sent[1].DryRun || srv.sent[1].Plan != "plan-test" || srv.sent[1].Passphrase != pass || string(srv.sent[1].Content) != "sealed-test" {

@@ -65,16 +65,93 @@ func Open(sealed []byte, passphrase string) (Payload, error) {
 	if err != nil {
 		return Payload{}, ErrOpen
 	}
+	notSignIns := errors.New("the file opened but does not hold sign-ins as cloudfield export --logins writes them")
+	if err = noRepeatedNames(plain); err != nil {
+		return Payload{}, fmt.Errorf("%w: %w", notSignIns, err)
+	}
 	var p Payload
 	dec := json.NewDecoder(bytes.NewReader(plain))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.More() {
-		return Payload{}, errors.New("the file opened but does not hold sign-ins as cloudfield export --logins writes them")
+	if dec.Decode(&p) != nil {
+		return Payload{}, notSignIns
+	}
+	if _, err = dec.Token(); !errors.Is(err, io.EOF) {
+		return Payload{}, notSignIns
 	}
 	if err = Check(p); err != nil {
 		return Payload{}, err
 	}
+	for i, in := range p.SignIns {
+		p.SignIns[i].Fields = canonical(in)
+	}
 	return p, nil
+}
+
+// noRepeatedNames refuses JSON in which one object names a member twice,
+// at any depth: a decoder keeps only one of them, so a checked value could
+// stand in for one that is written.
+func noRepeatedNames(data []byte) error {
+	type level struct {
+		names map[string]bool // nil in an array
+		name  bool            // the next token of an object is a name
+	}
+	var levels []*level
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errors.New("it is not JSON")
+		}
+		n := len(levels)
+		if n > 0 && levels[n-1].names != nil && levels[n-1].name && tok != json.Delim('}') {
+			name, _ := tok.(string)
+			if levels[n-1].names[name] {
+				return errors.New("an object in it names one member twice")
+			}
+			levels[n-1].names[name], levels[n-1].name = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			levels = append(levels, &level{names: map[string]bool{}, name: true})
+			continue
+		case json.Delim('['):
+			levels = append(levels, &level{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			levels = levels[:n-1]
+		}
+		if n = len(levels); n > 0 && levels[n-1].names != nil {
+			levels[n-1].name = true
+		}
+	}
+}
+
+// canonical is a checked sign-in's fields as Keep or a string encodes
+// them anew, so what is written is what was checked, never the file's own
+// bytes.
+func canonical(in SignIn) map[string]json.RawMessage {
+	var allow map[string][]string
+	switch in.Agent {
+	case Claude:
+		allow = Fields[ClaudeFile]
+	case Codex:
+		mode, _ := CodexMode(object(in.Fields))
+		allow = CodexFields(mode)
+	default:
+		out := make(map[string]json.RawMessage, len(in.Fields))
+		for name, raw := range in.Fields {
+			var s string
+			_ = json.Unmarshal(raw, &s)
+			out[name], _ = json.Marshal(s)
+		}
+		return out
+	}
+	kept, _, _ := Keep(object(in.Fields), allow)
+	return kept
 }
 
 // Check refuses a payload of another format, and one naming an agent,
@@ -89,11 +166,11 @@ func Check(p Payload) error {
 	for _, in := range p.SignIns {
 		key := [2]string{in.Agent, in.Slot}
 		if seen[key] {
-			return fmt.Errorf("the file holds the %s sign-in %q twice", in.Agent, in.Slot)
+			return fmt.Errorf("the file holds the %q sign-in %q twice", in.Agent, in.Slot)
 		}
 		seen[key] = true
 		if err := checkSignIn(in); err != nil {
-			return fmt.Errorf("the %s sign-in %q: %w", in.Agent, in.Slot, err)
+			return fmt.Errorf("the %q sign-in %q: %w", in.Agent, in.Slot, err)
 		}
 	}
 	return nil
@@ -211,7 +288,9 @@ func CodexKind(fields map[string]json.RawMessage) string {
 
 // LoginFile is the login file file names, with fields in place of every
 // field of the file's list: the other fields of current, a JSON object,
-// stay. A current that is empty or no JSON object gives fields alone.
+// stay. A current that is empty or no JSON object gives fields alone. A
+// Codex file gets the auth_mode fields resolve to, so a selector it keeps,
+// such as a personal access token, does not choose another login.
 func LoginFile(file string, current []byte, fields map[string]json.RawMessage) ([]byte, error) {
 	var out map[string]json.RawMessage
 	if json.Unmarshal(current, &out) != nil || out == nil {
@@ -221,6 +300,15 @@ func LoginFile(file string, current []byte, fields map[string]json.RawMessage) (
 		delete(out, name)
 	}
 	maps.Copy(out, fields)
+	if file == CodexFile {
+		mode, err := CodexMode(object(fields))
+		if err != nil {
+			return nil, err
+		}
+		if out["auth_mode"], err = json.Marshal(mode); err != nil {
+			return nil, err
+		}
+	}
 	return json.MarshalIndent(out, "", "  ")
 }
 

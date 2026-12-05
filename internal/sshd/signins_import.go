@@ -64,14 +64,21 @@ func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID
 	}
 	sum := sha256.Sum256(p.Content)
 	out := protocol.MemberSignInsImportResult{SHA256: hex.EncodeToString(sum[:]), ExportedAt: payload.ExportedAt, Format: payload.Format}
+	if p.Overwrite {
+		// Spares mount the home and no member can end them.
+		s.cfg.Runs.DropSpares(ctx, member, true)
+	}
+	var present []bool
 	var err error
-	if out.SignIns, err = s.planSignIns(ctx, member, payload.SignIns, p.Overwrite); err != nil {
+	if out.SignIns, present, err = s.planSignIns(ctx, member, payload.SignIns, p.Overwrite); err != nil {
 		return nil, rpcError(err)
 	}
 	plan, err := json.Marshal(struct {
+		SHA256    string
 		SignIns   []protocol.MemberSignInImport
+		Present   []bool
 		Overwrite bool
-	}{out.SignIns, p.Overwrite})
+	}{out.SHA256, out.SignIns, present, p.Overwrite})
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -93,7 +100,9 @@ func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID
 	if err = s.auditSignIns(ctx, member, method, out.SHA256); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: nothing was imported, since its audit entry could not be written: %w", method, err))
 	}
-	s.writeSignIns(ctx, member, payload.SignIns, out.SignIns, p.Overwrite)
+	if perr = s.writeSignIns(ctx, member, payload.SignIns, out.SignIns, present); perr != nil {
+		return nil, perr
+	}
 	return out, nil
 }
 
@@ -136,13 +145,19 @@ func signInLabel(in signinfile.SignIn) protocol.MemberSignInImport {
 	return out
 }
 
-// planSignIns is what an import would do with each sign-in. A sign-in
-// already at a home login place is skipped without overwrite, and with it
-// while any container mounts the member's home logins.
-func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, overwrite bool) ([]protocol.MemberSignInImport, error) {
+// planSignIns is what an import would do with each sign-in, and whether
+// each place already holds a sign-in. A sign-in already at a home login
+// place is skipped without overwrite, and with it while any session or
+// terminal mounts the member's home or default login.
+func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, overwrite bool) ([]protocol.MemberSignInImport, []bool, error) {
 	out := make([]protocol.MemberSignInImport, 0, len(ins))
+	held := make([]bool, len(ins))
 	var inUse *string
-	for _, in := range ins {
+	hasHome, err := s.cfg.Homes.HasHome(member)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, in := range ins {
 		it := signInLabel(in)
 		skip := func(reason string) { it.Outcome, it.Reason = protocol.SignInSkip, reason }
 		switch file, home := homeSignInFiles[in.Agent]; {
@@ -153,17 +168,22 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 			}
 		case home:
 			it.Outcome = protocol.SignInWrite
-			present, err := s.homeSignInPresent(member, file)
+			if !hasHome {
+				skip("you have no home on this server yet; it is made when you first start a session or your environment terminal here")
+				break
+			}
+			present, readErr := s.homeSignInPresent(member, file)
+			held[i] = present
 			switch {
-			case err != nil:
-				skip(err.Error())
+			case readErr != nil:
+				skip(readErr.Error())
 			case present && !overwrite:
 				skip("you are signed in here; --overwrite replaces it")
 			case present:
 				if inUse == nil {
-					reason, err := s.homeLoginsInUse(ctx, member)
-					if err != nil {
-						return nil, err
+					reason, useErr := s.homeLoginsInUse(ctx, member)
+					if useErr != nil {
+						return nil, nil, useErr
 					}
 					inUse = &reason
 				}
@@ -178,17 +198,26 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 				skip("this server has no Linear integration")
 				break
 			}
-			switch _, err := svc.Key(member); {
-			case errors.Is(err, api.ErrNotConnected):
-			case err != nil:
-				skip(err.Error())
-			case !overwrite:
+			connected, keyErr := linearConnected(svc, member)
+			held[i] = connected
+			switch {
+			case keyErr != nil:
+				skip(keyErr.Error())
+			case connected && !overwrite:
 				skip("you connected Linear here; --overwrite replaces the key")
 			}
 		}
 		out = append(out, it)
 	}
-	return out, nil
+	return out, held, nil
+}
+
+func linearConnected(svc LinearService, member domain.MemberID) (bool, error) {
+	_, err := svc.Key(member)
+	if errors.Is(err, api.ErrNotConnected) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // addedSignInRefusal is why an added Claude Code login of the file would
@@ -231,13 +260,14 @@ func githubSignedIn(data []byte) (bool, error) {
 }
 
 // homeLoginsInUse is why member's home logins cannot be overwritten now:
-// the sessions on their default login, theirs and teammates', and their
-// environment terminal, which mount them; empty when none does.
+// their sessions, on any login, which mount their home, teammates'
+// sessions on their default login, and their environment terminal; empty
+// when none does.
 func (s *Server) homeLoginsInUse(ctx context.Context, member domain.MemberID) (string, error) {
 	if s.cfg.LoginSignIns == nil {
 		return "this server cannot tell which sessions mount your logins, so --overwrite is refused", nil
 	}
-	inUse, err := s.cfg.LoginSignIns.LoginInUse(ctx, domain.AccountOf(member))
+	inUse, err := s.cfg.LoginSignIns.HomeInUse(ctx, member)
 	if err != nil {
 		return "", err
 	}
@@ -270,73 +300,110 @@ func (s *Server) homeLoginsInUse(ctx context.Context, member domain.MemberID) (s
 	return "in use by " + strings.Join(parts, " and ") + "; end them to overwrite it", nil
 }
 
+// errSignInChanged fails a sign-in whose place changed after the plan was
+// checked.
+var errSignInChanged = errors.New("this sign-in here changed since the preview, so it was left as it is; run the import again")
+
 // writeSignIns writes each sign-in planned to be written, and marks one
-// that fails. Home logins are written under the launch authorization lock,
-// so no session or terminal starts to mount one meanwhile.
-func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, out []protocol.MemberSignInImport, overwrite bool) {
+// that fails; held is whether each place held a sign-in when planned. Under
+// the launch authorization lock, which a role change and a removal take,
+// it checks the member may still launch sessions, then writes home logins
+// and adds logins, so no session or terminal starts to mount one meanwhile.
+// Linear is connected after, since Linear checks the key first.
+func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, out []protocol.MemberSignInImport, held []bool) *protocol.Error {
+	const method = protocol.MethodMemberSignInsImport
 	fail := func(i int, err error) { out[i].Outcome, out[i].Reason = protocol.SignInFailed, err.Error() }
-	func() {
+	if perr := func() *protocol.Error {
 		s.authorizationMu.Lock()
 		defer s.authorizationMu.Unlock()
+		if perr := s.requireIn(ctx, member, permissions.Launch, "", method); perr != nil {
+			perr.Message += "; nothing was imported"
+			return perr
+		}
 		inUse := ""
-		if overwrite && slices.ContainsFunc(out, func(it protocol.MemberSignInImport) bool { return it.Outcome == protocol.SignInWrite }) {
-			reason, err := s.homeLoginsInUse(ctx, member)
-			if err != nil {
-				reason = err.Error()
+		for i := range out {
+			if out[i].Outcome == protocol.SignInWrite && held[i] {
+				reason, err := s.homeLoginsInUse(ctx, member)
+				if err != nil {
+					reason = err.Error()
+				}
+				inUse = reason
+				break
 			}
-			inUse = reason
 		}
 		for i, in := range ins {
-			if out[i].Outcome != protocol.SignInWrite {
-				continue
-			}
-			file := homeSignInFiles[in.Agent]
-			err := s.cfg.Homes.WriteCredential(member, file, signInFileLimit, func(current []byte) ([]byte, error) {
-				present := len(current) > 0
-				if file == signinfile.GitHubFile {
-					var err error
-					if present, err = githubSignedIn(current); err != nil {
-						return nil, err
+			switch out[i].Outcome {
+			case protocol.SignInWrite:
+				file := homeSignInFiles[in.Agent]
+				if err := s.cfg.Homes.WriteCredential(member, file, signInFileLimit, homeSignInWrite(in, file, held[i], inUse)); err != nil {
+					fail(i, err)
+				}
+			case protocol.SignInAdd:
+				credentials, err := signinfile.LoginFile(signinfile.ClaudeFile, nil, in.Fields)
+				if err == nil {
+					var login domain.AgentLogin
+					login, err = s.cfg.LoginSignIns.ImportLogin(ctx, member, signinfile.Claude, in.Slot, credentials, recordedAccount(in.Account), false)
+					if err == nil {
+						via, _, _ := auditVia(ctx)
+						s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
 					}
 				}
-				if present && !overwrite {
-					return nil, errors.New("you signed in here since the preview; it was kept")
+				if err != nil {
+					fail(i, err)
 				}
-				if present && inUse != "" {
-					return nil, errors.New(inUse)
-				}
-				if file == signinfile.GitHubFile {
-					return signinfile.GitHubHosts(current, in.Fields)
-				}
-				return signinfile.LoginFile(file, current, in.Fields)
-			})
-			if err != nil {
-				fail(i, err)
 			}
 		}
-	}()
+		return nil
+	}(); perr != nil {
+		return perr
+	}
 	for i, in := range ins {
-		switch out[i].Outcome {
-		case protocol.SignInConnect:
+		if out[i].Outcome != protocol.SignInConnect {
+			continue
+		}
+		svc := s.cfg.Services.Linear
+		connected, err := linearConnected(svc, member)
+		if err == nil && connected != held[i] {
+			err = errSignInChanged
+		}
+		if err == nil {
 			var key string
 			_ = json.Unmarshal(in.Fields["api_key"], &key)
-			if _, err := s.cfg.Services.Linear.Connect(ctx, member, key); err != nil {
-				fail(i, err)
-			}
-		case protocol.SignInAdd:
-			credentials, err := signinfile.LoginFile(signinfile.ClaudeFile, nil, in.Fields)
-			if err == nil {
-				var login domain.AgentLogin
-				login, err = s.cfg.LoginSignIns.ImportLogin(ctx, member, signinfile.Claude, in.Slot, credentials, recordedAccount(in.Account), false)
-				if err == nil {
-					via, _, _ := auditVia(ctx)
-					s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
-				}
-			}
-			if err != nil {
-				fail(i, err)
+			_, err = svc.Connect(ctx, member, key)
+		}
+		if err == nil {
+			err = s.linearKeyStillMembers(ctx, member, method)
+		}
+		if err != nil {
+			fail(i, err)
+		}
+	}
+	return nil
+}
+
+// homeSignInWrite is what a home sign-in writes over the file's current
+// content. It refuses when the file holds a sign-in and did not when
+// planned, or the other way round, and when it holds one while inUse says
+// what mounts it.
+func homeSignInWrite(in signinfile.SignIn, file string, held bool, inUse string) func(current []byte) ([]byte, error) {
+	return func(current []byte) ([]byte, error) {
+		present := len(current) > 0
+		if file == signinfile.GitHubFile {
+			var err error
+			if present, err = githubSignedIn(current); err != nil {
+				return nil, err
 			}
 		}
+		if present != held {
+			return nil, errSignInChanged
+		}
+		if present && inUse != "" {
+			return nil, errors.New(inUse)
+		}
+		if file == signinfile.GitHubFile {
+			return signinfile.GitHubHosts(current, in.Fields)
+		}
+		return signinfile.LoginFile(file, current, in.Fields)
 	}
 }
 

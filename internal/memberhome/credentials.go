@@ -47,13 +47,14 @@ func checkCredential(name string, limit int64) error {
 }
 
 // WriteCredential writes one of the vendor credential files of member's
-// home in place, under the home's lock: write gets what the file holds,
-// nil when it is absent, and returns what to write.
+// existing home in place, under the home's lock: write gets what the file
+// holds, nil when it is absent, and returns what to write. It never makes
+// the home.
 func (m *Manager) WriteCredential(member domain.MemberID, name string, limit int64, write func(current []byte) ([]byte, error)) error {
 	if err := checkCredential(name, limit); err != nil {
 		return err
 	}
-	root, err := m.openHome(member)
+	root, err := m.openExistingHome(member)
 	if err != nil {
 		return err
 	}

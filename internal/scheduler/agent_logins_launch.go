@@ -551,6 +551,33 @@ func loginOf(id domain.LoginID) domain.LoginID {
 // Callers hold the launch authorization mutex, under which launches and
 // moves choose their login.
 func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error) {
+	return s.sessionsUsing(ctx, func(r *domain.Run, kept bool) bool {
+		return r.Account() == account && (kept || !r.Spare)
+	}, func(to domain.Account) bool { return to == account }, func(c *domain.ChildReservation) bool {
+		return (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account
+	})
+}
+
+// HomeInUse lists, with the member who owns each, the sessions that mount
+// member's home or their default login: every session that has not ended
+// or keeps its container with member's home, spares included, whatever
+// login it spends; teammates' sessions on member's default login; those a
+// move is taking to it; and the subsessions queued or launching for
+// member or on their account. Callers hold the launch authorization mutex.
+func (s *Scheduler) HomeInUse(ctx context.Context, member domain.MemberID) (map[domain.RunID]domain.MemberID, error) {
+	account := domain.AccountOf(member)
+	return s.sessionsUsing(ctx, func(r *domain.Run, _ bool) bool {
+		return r.HomeMember() == member || r.Account() == account
+	}, func(to domain.Account) bool { return to == account }, func(c *domain.ChildReservation) bool {
+		return c.OwnerID == member || c.AccountID == member
+	})
+}
+
+// sessionsUsing lists the sessions run matches, among those that have not
+// ended and those that keep their container (kept), the sessions moving to
+// an account to matches, and the subsessions queued or launching that
+// child matches.
+func (s *Scheduler) sessionsUsing(ctx context.Context, run func(r *domain.Run, kept bool) bool, to func(domain.Account) bool, child func(*domain.ChildReservation) bool) (map[domain.RunID]domain.MemberID, error) {
 	// Before recovery has rebuilt the live sessions and read every retained
 	// container's record, a retained container on the login could go unseen.
 	select {
@@ -570,14 +597,14 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if r.Account() == account && !r.Spare {
+		if run(r, false) {
 			inUse[r.ID] = r.MemberID
 		}
 	}
 	var moving, held []domain.RunID
 	s.mu.Lock()
 	for id, entry := range s.runs {
-		if entry.accountSwap != nil && entry.accountSwap.to() == account {
+		if entry.accountSwap != nil && to(entry.accountSwap.to()) {
 			moving = append(moving, id)
 		}
 		if entry.containerID != "" {
@@ -600,7 +627,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 			// Not named: it may be a teammate's session.
 			return nil, fmt.Errorf("a kept session container's session could not be read, so it may still mount this login: %w", getErr)
 		}
-		if r.Account() == account {
+		if run(r, true) {
 			inUse[id] = r.MemberID
 		}
 	}
@@ -613,7 +640,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 				return nil, listErr
 			}
 			for _, c := range reserved {
-				if (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account {
+				if child(c) {
 					inUse[c.RunID] = c.OwnerID
 				}
 			}

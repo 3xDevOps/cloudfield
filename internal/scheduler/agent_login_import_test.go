@@ -75,3 +75,37 @@ func TestAnImportedLoginIsOnlyAdded(t *testing.T) {
 		t.Fatalf("the default login was touched: %q", data)
 	}
 }
+
+// A home is in use while any session mounts it, whatever login the session
+// spends: one on an added login and one on a teammate's account mount it as
+// much as one on the default login. A teammate's session on the member's
+// default login uses the member's login, not their home.
+func TestHomeInUseCountsEverySessionOnTheHome(t *testing.T) {
+	e := newLoginShareEnv(t)
+	ctx := t.Context()
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	onAdded := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.Login, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	borrowed := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.owner.ID, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	for _, r := range []*domain.Run{onAdded, borrowed} {
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inUse, err := e.sched.HomeInUse(ctx, e.member.ID)
+	if err != nil || len(inUse) != 2 || inUse[onAdded.ID] != e.member.ID || inUse[borrowed.ID] != e.member.ID {
+		t.Fatalf("Ada's home is in use by %v, %v; want her sessions on her added login and on Grace's account", inUse, err)
+	}
+	inUse, err = e.sched.HomeInUse(ctx, e.owner.ID)
+	if err != nil || len(inUse) != 1 || inUse[borrowed.ID] != e.member.ID {
+		t.Fatalf("Grace's home and default login are in use by %v, %v; want Ada's session on her account alone", inUse, err)
+	}
+}

@@ -46,17 +46,8 @@ func init() {
 		if perr != nil {
 			return out, perr
 		}
-		// member.remove can finish while Linear validates the key, after
-		// its own key deletion. The key is saved by now, so this check
-		// sees the removal or the removal deletes the key.
-		if _, err := s.cfg.Store.GetMember(ctx, member); err != nil {
-			if delErr := s.disconnectLinear(member); delErr != nil {
-				err = errors.Join(err, delErr)
-			}
-			if errors.Is(err, store.ErrNotFound) {
-				return nil, rpcError(fmt.Errorf("linear.connect: member no longer exists: %w", err))
-			}
-			return nil, rpcError(fmt.Errorf("linear.connect: could not confirm the member still exists: %w", err))
+		if err := s.linearKeyStillMembers(ctx, member, protocol.MethodLinearConnect); err != nil {
+			return nil, rpcError(err)
 		}
 		return out, nil
 	})
@@ -87,6 +78,24 @@ func init() {
 		issue, err := svc.Issue(ctx, m, identifier)
 		return protocolLinearIssue(issue), err
 	}))
+}
+
+// linearKeyStillMembers deletes the Linear key just saved for member when
+// member is no longer one. member.remove can finish while Linear validates
+// the key, after its own key deletion. The key is saved by now, so this
+// check sees the removal or the removal deletes the key.
+func (s *Server) linearKeyStillMembers(ctx context.Context, member domain.MemberID, method string) error {
+	_, err := s.cfg.Store.GetMember(ctx, member)
+	if err == nil {
+		return nil
+	}
+	if delErr := s.disconnectLinear(member); delErr != nil {
+		err = errors.Join(err, delErr)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%s: member no longer exists: %w", method, err)
+	}
+	return fmt.Errorf("%s: could not confirm the member still exists: %w", method, err)
 }
 
 func protocolLinearStatus(s api.Status) protocol.LinearStatusResult {

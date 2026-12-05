@@ -1027,8 +1027,10 @@ exports. A wrong passphrase and a damaged file give the same error,
 `the passphrase is wrong or the file is damaged`. A file that names an
 agent, slot or field outside the table above, holds a field of another
 type, a sign-in with no key or token, or one sign-in twice, is refused whole
-before anything is written; the error names the field, never a value. Each
-login file is built from the named fields alone.
+before anything is written; the error names the field, never a value. So
+is a file in which one JSON object names a member twice, at any depth, or
+that holds anything after its sign-ins. Each login file is built from the
+named fields alone, encoded anew.
 
 Where each sign-in goes:
 
@@ -1037,38 +1039,54 @@ Where each sign-in goes:
   container that mounts it keeps the same file. A missing file is created
   mode 0600, owned like your home, with missing folders. The file's fields
   replace those of the list; the rest of the file here, such as Claude
-  Code's MCP tokens, stays. In `~/.config/gh/hosts.yml` only the
+  Code's MCP tokens, stays. Codex's `auth_mode` is set to the imported
+  login's, so a personal access token or Bedrock key kept in the file does
+  not choose another login. In `~/.config/gh/hosts.yml` only the
   `github.com` entry is replaced; other hosts stay, and a `hosts.yml` that
-  is not the YAML gh writes is left alone, with the reason.
+  is not the YAML gh writes, such as one of several documents, is left
+  alone, with the reason. The import never makes your home: with none here
+  yet, made when you first start a session or your environment terminal,
+  these are left out (`you have no home on this server yet; ...`).
 - **An added Claude Code login** is only ever added, as a sign-in adds one:
   its kind is read from its bytes and must be a subscription, it records
   the account the file says, it is off for shares and last in the order,
   and the audit history records `agent.login.added` with its id. A login
   you have with its name, or of the email and organisation the file gives
   it, keeps it out; `--overwrite` does not apply.
-- **Linear** goes through `linear.connect`: Linear must accept the key
-  before it is saved.
+- **Linear** goes the way of `linear.connect`: Linear must accept the key
+  before it is saved, and a member removed meanwhile keeps none.
 
 A sign-in already here is kept: a non-empty login file, a `github.com` entry
 with a token, or a saved Linear key (`you are signed in here; --overwrite
 replaces it`). An empty file, such as the placeholder a teammate's shared
 account is mounted over, is no sign-in. `--overwrite` replaces one, except a
-home login while any of your sessions, your environment terminal or a
-teammate's session on your account is on your default login, since those
-mount it: `in use by your sessions <run-id> ...; end them to overwrite it`.
+home login while anything mounts your home or your default login: any
+session of yours, on whatever login or account, including one kept after
+it ended; your environment terminal; a teammate's session on your default
+login; or a subsession queued for you or on your account. Sessions the
+server keeps ready for your next launches are ended first. Otherwise:
+`in use by your sessions <run-id> ...; end them to overwrite it`.
 
 The import does what its preview showed: the confirming call carries the
-preview's plan, and when what the server would do has changed meanwhile it
-writes nothing and says `what this server would do changed since the
-preview, so nothing was imported; run the import again to see the new
-preview`. Before writing anything the server tells you on your devices and
-in Slack, as it does of an export: "Your sign-ins were imported", the time,
-how the call came, and what to do if it was not you. When it cannot look
-up your devices, or cannot write the audit entry, nothing is imported. Then
-each sign-in succeeds or fails alone, and a failure undoes none before it;
-`cloudfield import --logins` prints each, the logins that move it wrote
-(`moved here: ...`, stop using them on the old server), and fails naming
-how many failed. For a commit signing key on this server, run
+preview's plan, which holds the file's SHA-256, what would be done with
+each sign-in, and whether each place held a sign-in. When that has changed
+meanwhile it writes nothing and says `what this server would do changed
+since the preview, so nothing was imported; run the import again to see
+the new preview`. Before writing anything the server tells you on your
+devices and in Slack, as it does of an export: "Your sign-ins were
+imported", the time, how the call came, and what to do if it was not you.
+When it cannot look up your devices, or cannot write the audit entry,
+nothing is imported; when Slack refuses the notice the import goes on and
+`cloudfield import --logins` prints `slack notice failed: <error>`. Just
+before writing, under the lock a role change and a removal take, the
+server checks again that you may launch sessions, and writes nothing when
+you no longer may. Then each sign-in succeeds or fails alone, and a failure
+undoes none before it; a place signed in or out since the plan is left as
+it is (`this sign-in here changed since the preview, ...`), as is one that
+came into use. `cloudfield import --logins` prints each, the logins that
+move it wrote (`moved here: ...`, stop using them on the old server), and
+fails naming how many failed, were written and were skipped. For a commit
+signing key on this server, run
 `cloudfield github connect`; the old server's key stays on your GitHub
 account until you remove it there.
 

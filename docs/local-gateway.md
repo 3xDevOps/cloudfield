@@ -1747,12 +1747,16 @@ same rights and refusals as the export. A file over 1 MiB, not at scrypt
 work factor 18, that the passphrase does not open, or that names anything
 outside the sign-ins file's lists fails with `-32602` and writes nothing. A
 dry run returns each sign-in's `outcome`, `write`, `add`, `connect` or
-`skip` with a `reason`, and the `plan`; a write sends that `plan` and is
-refused (`-32003`) when what the server would do changed. Before writing
-it notifies the member as the export does, and writes its security entry
-with the file's SHA-256 as the target; when either fails nothing is
-written. A sign-in that then fails has `outcome` `failed` and the error as
-`reason`. A dry run and a refused call are audited with the same target,
+`skip` with a `reason`, and the `plan`, a digest of the file's SHA-256,
+each outcome and whether each place held a sign-in; a write sends that
+`plan` and is refused (`-32003`) when any of it changed. Before writing it
+notifies the member as the export does, and writes its security entry
+with the file's SHA-256 as the target; when the device lookup or that
+entry fails nothing is written, and when Slack refuses the notice the
+write goes on and returns `slack_error`. It then checks again, under the
+lock a role change and a removal take, that the member may launch
+sessions (`-32001` and nothing written when not). A sign-in that then
+fails has `outcome` `failed` and the error as `reason`. A dry run and a refused call are audited with the same target,
 not as security entries. The call waits while the server encrypts or opens
 another sign-ins file.
 

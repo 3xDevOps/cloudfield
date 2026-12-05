@@ -1,7 +1,9 @@
 package memberhome
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,6 +135,10 @@ func TestWriteCredentialWritesInPlace(t *testing.T) {
 	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	err = manager.WriteCredential("member-0", claudeCredentialPath, 1024, func([]byte) ([]byte, error) { return []byte("{}"), nil })
+	if has, _ := manager.HasHome("member-0"); !errors.Is(err, fs.ErrNotExist) || has {
+		t.Fatalf("a write for a member with no home = %v, home made %v; want refused, none made", err, has)
 	}
 	home, err := manager.Path("member-1")
 	if err != nil {

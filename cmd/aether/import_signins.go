@@ -95,13 +95,14 @@ func importSignIns(c *protocol.Client, content []byte, overwrite, dryRun, yes bo
 // that move were written, and what is left to do here.
 func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult) error {
 	var b strings.Builder
-	wrote, failed := 0, 0
+	wrote, skipped, failed := 0, 0, 0
 	var moved []string
 	github := false
 	for _, s := range res.SignIns {
 		b.WriteString(signInLine(s, false))
 		switch s.Outcome {
 		case protocol.SignInSkip:
+			skipped++
 		case protocol.SignInFailed:
 			failed++
 		default:
@@ -127,7 +128,7 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 		return err
 	}
 	if failed > 0 {
-		return fmt.Errorf("%s of %d failed; the others were written", counted(failed, "sign-in"), len(res.SignIns))
+		return fmt.Errorf("%s of %d failed; %d written, %d skipped", counted(failed, "sign-in"), len(res.SignIns), wrote, skipped)
 	}
 	return nil
 }

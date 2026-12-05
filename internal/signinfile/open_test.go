@@ -159,8 +159,21 @@ func TestLoginFilesKeepWhatTheFileDoesNotCarry(t *testing.T) {
 	}
 	codex := map[string]json.RawMessage{"OPENAI_API_KEY": json.RawMessage(`"made-up-key"`)}
 	if out, err = LoginFile(CodexFile, []byte(`{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up-old"}}`), codex); err != nil ||
-		string(out) != "{\n  \"OPENAI_API_KEY\": \"made-up-key\"\n}" {
+		string(out) != "{\n  \"OPENAI_API_KEY\": \"made-up-key\",\n  \"auth_mode\": \"apikey\"\n}" {
 		t.Fatalf("a Codex file switching login = %s, %v; want the other login's fields gone", out, err)
+	}
+	for _, current := range []string{`{"personal_access_token":"made-up-pat"}`, `{"auth_mode":"personalAccessToken","personal_access_token":"made-up-pat"}`} {
+		out, err = LoginFile(CodexFile, []byte(current), codex)
+		if mode, modeErr := CodexMode(out); err != nil || modeErr != nil || mode != CodexAPIKey {
+			t.Fatalf("over %s, the Codex file %s uses %q (%v, %v); want the imported API key", current, out, mode, err, modeErr)
+		}
+	}
+	chatgpt := map[string]json.RawMessage{"tokens": json.RawMessage(`{"refresh_token":"made-up-refresh"}`)}
+	if out, err = LoginFile(CodexFile, []byte(`{"bedrock_api_key":"made-up-bedrock"}`), chatgpt); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _ := CodexMode(out); mode != CodexChatGPT {
+		t.Fatalf("over a Bedrock key, the Codex file %s uses %q; want the imported ChatGPT sign-in", out, mode)
 	}
 	hosts := "ghe.example.com:\n    user: other\n    oauth_token: made-up-ghe\ngithub.com:\n    user: old\n    oauth_token: made-up-old\n    users:\n        old:\n            oauth_token: made-up-old\n"
 	gh := map[string]json.RawMessage{"oauth_token": json.RawMessage(`"made-up-gh"`), "user": json.RawMessage(`"octo-test"`)}
@@ -178,5 +191,48 @@ func TestLoginFilesKeepWhatTheFileDoesNotCarry(t *testing.T) {
 	}
 	if _, err = GitHubHosts([]byte("github.com: &a\n  user: x\n"), gh); err == nil {
 		t.Fatal("a hosts.yml gh does not write was rewritten")
+	}
+	two := []byte("github.com:\n    user: old\n    oauth_token: made-up-old\n---\nghe.example.com:\n    oauth_token: made-up-ghe\n")
+	if _, _, err = GitHubFields(two); err == nil {
+		t.Fatal("a hosts.yml of two documents was read")
+	}
+	if _, err = GitHubHosts(two, gh); err == nil {
+		t.Fatal("a hosts.yml of two documents was rewritten, dropping the second")
+	}
+	if out, err = GitHubHosts([]byte("# made-up comment\n"), gh); err != nil || !strings.Contains(string(out), "made-up-gh") {
+		t.Fatalf("a hosts.yml of a comment alone = %q, %v", out, err)
+	}
+}
+
+// What Open returns is what Check checked: an object naming a member twice,
+// at any depth, and anything after the payload are refused, and each field
+// is encoded anew. An agent's name is quoted in an error.
+func TestOpenWritesOnlyWhatItChecked(t *testing.T) {
+	plain, err := json.Marshal(testPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, file := range map[string][]byte{
+		"a repeated nested name": bytes.Replace(plain, []byte(`{"refreshToken":"made-up-refresh"`), []byte(`{"refreshToken":{"made-up":1},"refreshToken":"made-up-refresh"`), 1),
+		"a repeated field":       bytes.Replace(plain, []byte(`"fields":{"api_key"`), []byte(`"fields":{"api_key":{"made-up":1},"api_key"`), 1),
+		"a trailing bracket":     append(bytes.Clone(plain), ']'),
+		"a second payload":       append(bytes.Clone(plain), plain...),
+	} {
+		if bytes.Equal(file, plain) {
+			t.Fatalf("%s: the test did not change the payload", name)
+		}
+		if _, err = Open(sealPlain(t, file, WorkFactor), testPassphrase); err == nil || strings.Contains(err.Error(), "made-up") {
+			t.Errorf("%s: Open = %v; want refused, quoting no value", name, err)
+		}
+	}
+	spaced := bytes.Replace(plain, []byte(`{"refreshToken":"made-up-refresh","scopes":["user:inference"]}`), []byte(`{ "refreshToken" : "made-up-refresh" , "scopes" : [ "user:inference" ] }`), 1)
+	p, err := Open(sealPlain(t, spaced, WorkFactor), testPassphrase)
+	if err != nil || string(p.SignIns[0].Fields["claudeAiOauth"]) != `{"refreshToken":"made-up-refresh","scopes":["user:inference"]}` {
+		t.Fatalf("Open = %s, %v; want the fields encoded anew", p.SignIns[0].Fields["claudeAiOauth"], err)
+	}
+	odd := testPayload()
+	odd.SignIns[4].Agent = "made\x1b[2Jup"
+	if err = Check(odd); err == nil || strings.ContainsRune(err.Error(), '\x1b') {
+		t.Fatalf("Check = %q; want the agent's name quoted", err)
 	}
 }

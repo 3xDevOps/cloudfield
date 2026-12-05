@@ -43,6 +43,8 @@ type informPush struct {
 	told         []push.Notice
 	failing      bool
 	slackFailing bool
+	// then runs once a notice is told, as if meanwhile.
+	then func()
 }
 
 func (p *informPush) Inform(_ context.Context, _ domain.MemberID, topic string, n push.Notice) (sinkErr, err error) {
@@ -50,6 +52,9 @@ func (p *informPush) Inform(_ context.Context, _ domain.MemberID, topic string, 
 	defer p.mu.Unlock()
 	if p.failing {
 		return nil, errors.New("push service unreachable in this test")
+	}
+	if p.then != nil {
+		defer p.then()
 	}
 	p.told = append(p.told, push.Notice{Title: topic + ": " + n.Title, Body: n.Body})
 	if p.slackFailing {
