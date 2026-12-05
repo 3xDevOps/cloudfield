@@ -52,6 +52,9 @@ type connIdentity struct {
 // its grant.
 type connIdentityKey struct{}
 
+// ownConnKey carries the transport a request arrived on.
+type ownConnKey struct{}
+
 func (s *Server) identityStore() (store.IdentityStore, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
 	if !ok {
@@ -974,20 +977,30 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 	}
 }
 
-// closeConnsAfterReply closes the connections match picks, except those
-// with the caller's own member and device, which close once the caller
-// has the reply. watchDevice closes a revoked device's connection within
-// revalidateInterval even if that reply's write never returns.
+// closeConnsAfterReply closes the connections match picks, except the
+// caller's own, which closes once the caller has the reply. watchDevice
+// closes a revoked device's connection within revalidateInterval even if
+// that reply's write never returns.
 func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
-	own, ok := ctx.Value(connIdentityKey{}).(connIdentity)
-	isOwn := func(id connIdentity) bool { return ok && id.member == own.member && id.device == own.device }
-	s.closeConns(func(id connIdentity) bool { return match(id) && !isOwn(id) })
-	if !ok || !match(own) {
-		return
+	own, _ := ctx.Value(ownConnKey{}).(net.Conn)
+	var doomed []net.Conn
+	closeOwn := false
+	s.mu.Lock()
+	for c, id := range s.connIdentities {
+		switch {
+		case !match(id):
+		case c == own:
+			closeOwn = true
+		default:
+			doomed = append(doomed, c)
+		}
 	}
-	closeOwn := func() { s.closeConns(func(id connIdentity) bool { return match(id) && isOwn(id) }) }
-	if !deferUntilResponded(ctx, closeOwn) {
-		closeOwn()
+	s.mu.Unlock()
+	for _, c := range doomed {
+		_ = c.Close()
+	}
+	if closeOwn && !deferUntilResponded(ctx, func() { _ = own.Close() }) {
+		_ = own.Close()
 	}
 }
 
