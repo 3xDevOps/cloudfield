@@ -370,6 +370,14 @@ type Scheduler struct {
 	// capture found the checkout gone or gave up on its VM, for the reason
 	// they are interrupted with. Guarded by mu.
 	evidenceUnavailable map[domain.RunID]string
+	// publishRefused holds what the bound refused of the last publish of a
+	// run that has not ended, for the run's rows once it ends: none when
+	// that publish succeeded. publishRetrying is whether a pass is retrying
+	// ended runs' refused publishes. Both are guarded by publishRefusedMu,
+	// which may be taken under mu.
+	publishRefused   map[domain.RunID][]domain.PublishRefusal
+	publishRetrying  bool
+	publishRefusedMu sync.Mutex
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
@@ -1012,7 +1020,9 @@ func New(cfg Config) (*Scheduler, error) {
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
+		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 	}
+	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
 		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
 	}
@@ -1125,6 +1135,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	if s.cfg.CheckoutTTL > 0 {
 		s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
 	}
+	s.goRetryRefusedPublishes(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
 		s.cfg.cachesSwept()
@@ -1158,6 +1169,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			if s.cfg.CheckoutTTL > 0 {
 				s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
 			}
+			s.goRetryRefusedPublishes(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.goCloseIdleRuns()
 			s.sweepScratch(ctx)

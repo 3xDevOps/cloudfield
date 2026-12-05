@@ -784,8 +784,18 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				}
 				st.Failed = fmt.Errorf("%w; %s", st.Failed, signIn)
 				if oneShot {
+					// The sign-in lookup can outlast a move's stop grace: the
+					// reason is the run's only while this agent is, or ended
+					// the run itself and no replacement is published. d.mu
+					// takes no other lock, so it is held inside the
+					// scheduler's for the check and the write together.
 					d.s.mu.Lock()
-					entry.failReason = acpTurnFailedReason + st.Failed.Error()
+					d.mu.Lock()
+					now := d.runs[entry.runID]
+					if now == r && !r.stopping || r.ended && (now == r || now == nil) {
+						entry.failReason = acpTurnFailedReason + st.Failed.Error()
+					}
+					d.mu.Unlock()
 					d.s.mu.Unlock()
 				}
 			}
