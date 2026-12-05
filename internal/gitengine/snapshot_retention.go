@@ -209,7 +209,10 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 			return false, statErr
 		}
 	}
-	if err = os.RemoveAll(store); err != nil {
+	unlock := e.holdIndexCopies(run)
+	err = os.RemoveAll(store)
+	unlock()
+	if err != nil {
 		return false, fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, err)
 	}
 	return true, nil
@@ -311,8 +314,9 @@ func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 // runs between real paths because git resolves it from the store's real
 // objects directory. One that git does not follow leaves the store as it was.
 func (e *Engine) switchAlternates(ctx context.Context, store, repo string, key domain.RunID) error {
-	e.alternatesMu.Lock()
-	defer e.alternatesMu.Unlock()
+	locks := e.storeLocksOf(key)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if repo == "" {
 		if err := os.Remove(alternates); err != nil && !errors.Is(err, fs.ErrNotExist) {
