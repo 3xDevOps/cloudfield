@@ -120,7 +120,7 @@ describe('knowledge page, Rules tab', () => {
     expect(screen.getByRole('button', { name: 'Write rule' })).toBeDefined()
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Proposals', 'Directives', 'Rules'])
     expect(buttons('make fmt-check')).toEqual(['Edit', 'Withdraw'])
-    expect(buttons('Hold merges')).toEqual(['Replace with a go', 'Edit', 'Withdraw'])
+    expect(buttons('Hold merges')).toEqual(['Send a go', 'Edit', 'Withdraw'])
     expect(buttons('Name the lock')).toEqual(['Approve', 'Edit', 'Reject'])
   })
 
@@ -187,9 +187,9 @@ describe('knowledge page, Rules tab', () => {
     const knowledgeShow = vi.fn<Api['knowledgeShow']>(async () => ({ item: hold }))
     render(<KnowledgeRoute params={{}} client={client({ knowledgeSupersede, knowledgeShow })} />)
     await screen.findByRole('list', { name: 'Directives' })
-    fireEvent.click(within(row('Hold merges')).getByRole('button', { name: 'Replace with a go' }))
+    fireEvent.click(within(row('Hold merges')).getByRole('button', { name: 'Send a go' }))
     fireEvent.change(within(row('Hold merges')).getByRole('textbox', { name: 'Go' }), { target: { value: 'Go: merges are open.' } })
-    fireEvent.click(within(row('Hold merges')).getByRole('button', { name: 'Replace with a go' }))
+    fireEvent.click(within(row('Hold merges')).getByRole('button', { name: 'Send a go' }))
     await waitFor(() => expect(knowledgeSupersede).toHaveBeenCalledWith({
       workspace_id: on.id, id: hold.id, text: 'Go: merges are open.', directive: true, expires_at: '2099-12-05T20:00:00.75Z',
     }))
@@ -362,12 +362,39 @@ describe('knowledge page, Rules tab', () => {
     expect(screen.queryByText('No active rules in this workspace.')).toBeNull()
   })
 
-  it('says what a go is, and puts Replace with a go beside Edit and Withdraw as their equal', async () => {
+  it('says what a go is, and puts Send a go beside Edit and Withdraw as their equal', async () => {
     seed(alice, 'admin')
     render(<KnowledgeRoute params={{}} client={client()} />)
     await screen.findByRole('list', { name: 'Directives' })
     expect(within(screen.getByRole('region', { name: 'Directives' })).getByText(/A go is a directive that lifts a hold before it expires\./)).toBeDefined()
-    const replace = within(row('Hold merges')).getByRole('button', { name: 'Replace with a go' })
+    const replace = within(row('Hold merges')).getByRole('button', { name: 'Send a go' })
     expect(replace.className).toBe(within(row('Hold merges')).getByRole('button', { name: 'Edit' }).className)
   })
+
+  it('sends no further run.get for a failed session lookup while run events arrive, on the page or in the form', async () => {
+    seed(bob, 'collaborator')
+    const gone = item({ id: 'kn-run0000002', scope: 'run', scope_ref: 'run_gone', approved_by: alice.id, body: 'Keep the deleted branch.' })
+    const runGet = vi.fn<Api['runGet']>(async () => { throw new ApiError(404, 'store: not found', -32004) })
+    render(<KnowledgeRoute params={{}} client={client({ runGet }, { active: [gone], proposed: [] })} />)
+    await screen.findByRole('list', { name: 'Rules' })
+    await waitFor(() => expect(runGet).toHaveBeenCalledWith('run_gone'))
+    const storm = async () => {
+      for (let i = 0; i < 3; i++) {
+        act(() => useStore.getState().upsertRun(run({ id: `run_busy${i}`, member_id: alice.id })))
+        await act(async () => { await new Promise((r) => setTimeout(r, 350)) })
+      }
+    }
+    await storm()
+    expect(runGet.mock.calls.filter(([id]) => id === 'run_gone')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Propose rule' }))
+    const form = within(screen.getByRole('region', { name: 'Write a rule' }))
+    fireEvent.click(form.getByRole('combobox', { name: 'Applies to' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
+    fireEvent.change(form.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_typo' } })
+    await waitFor(() => expect(runGet).toHaveBeenCalledWith('run_typo'))
+    await storm()
+    expect(runGet.mock.calls.filter(([id]) => id === 'run_typo')).toHaveLength(1)
+    expect(form.getByRole('button', { name: 'Propose rule' })).toBeDefined()
+  }, 10_000)
 })

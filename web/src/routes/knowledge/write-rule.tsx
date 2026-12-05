@@ -42,14 +42,18 @@ export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client,
   const [error, setError] = useState<string | null>(null)
   const refLabel = scopes.find((s) => s.value === scope)?.ref
   const [owners, setOwners] = useState<Record<string, string>>({})
+  const [failed, setFailed] = useState('')
   const session = scope === 'run' ? ref.trim() : ''
+  // A failed id is not asked again on run events, only once it is typed anew.
+  if (failed !== '' && failed !== session) setFailed('')
+  const known = session ? runOwner(session) ?? owners[session] : undefined
   useEffect(() => {
-    if (!session || runOwner(session) !== undefined || session in owners) return
+    if (!session || known !== undefined || session === failed) return
     const timer = setTimeout(() => {
-      client.runGet(session).then((run) => setOwners((o) => ({ ...o, [session]: run.member_id })), () => {})
+      client.runGet(session).then((run) => setOwners((o) => ({ ...o, [session]: run.member_id })), () => setFailed(session))
     }, 300)
     return () => clearTimeout(timer)
-  }, [session, runOwner, owners, client])
+  }, [session, known, failed, client])
   const writes = actor.role !== null && mayDecide({ scope, scope_ref: scope === 'run' ? session : ref }, actor, (id) => runOwner(id) ?? owners[id])
   const verb = writes ? 'Write rule' : 'Propose rule'
 

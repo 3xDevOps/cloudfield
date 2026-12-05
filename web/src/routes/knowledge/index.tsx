@@ -81,6 +81,7 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
   const runs = useStore((s) => s.runs)
   const [fetched, setFetched] = useState<Record<string, string>>({})
   const asked = useRef(new Set<string>())
+  const failed = useRef(new Set<string>())
   const runOwner = useCallback((id: string) => runs[id]?.member_id ?? fetched[id], [runs, fetched])
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [writing, setWriting] = useState(false)
@@ -89,6 +90,7 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
 
   const read = useCallback(async () => {
     const at = ++reads.current
+    failed.current.clear()
     try {
       const [active, proposed] = await Promise.all([client.knowledgeRules(workspaceID, 'active'), client.knowledgeRules(workspaceID, 'proposed')])
       if (at === reads.current) setLoad({ kind: 'ready', active: active.items, proposed: proposed.items })
@@ -123,10 +125,13 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
   useEffect(() => {
     for (const item of items) {
       const id = item.scope === 'run' ? item.scope_ref : undefined
-      if (!id || runs[id] || asked.current.has(id)) continue
+      if (!id || runs[id] || asked.current.has(id) || failed.current.has(id)) continue
       asked.current.add(id)
-      // A failed lookup is asked again at the next read.
-      client.runGet(id).then((run) => setFetched((f) => ({ ...f, [id]: run.member_id })), () => asked.current.delete(id))
+      // A failed lookup is asked again after the next read, not on each run event.
+      client.runGet(id).then((run) => setFetched((f) => ({ ...f, [id]: run.member_id })), () => {
+        asked.current.delete(id)
+        failed.current.add(id)
+      })
     }
   }, [items, runs, client])
 

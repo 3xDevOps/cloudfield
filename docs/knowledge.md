@@ -132,13 +132,13 @@ approver or proposer, expiry and id. A collaborator sees proposals last.
 | **Edit** | A rule or directive | `knowledge.write` with `id` and the version shown |
 | **Edit** | A proposal | `knowledge.propose` with `id` and the version shown, so it stays a proposal |
 | **Withdraw** | A rule or directive, or your own proposal | `knowledge.invalidate`, with an optional reason |
-| **Replace with a go** | A directive | `knowledge.supersede` with the go you type, as a directive expiring when the one it replaces would have |
+| **Send a go** | A directive | `knowledge.supersede` with the go you type, as a directive expiring when the one it replaces would have |
 | **Approve** | A proposal | `knowledge.activate` at the version shown |
 | **Reject** | Someone else's proposal | `knowledge.invalidate`, with an optional reason |
 
 A button shows only where [Who may do what](#who-may-do-what) lets you
 act; a refusal shows the server's error as it is. **Withdraw**, **Reject**
-and **Replace with a go** first read the item again, and refuse with
+and **Send a go** first read the item again, and refuse with
 "changed since this page read it" if its state or version moved: the
 server's `knowledge.invalidate` and `knowledge.supersede` take no version,
 so a change in the moment between that read and the call is not caught.

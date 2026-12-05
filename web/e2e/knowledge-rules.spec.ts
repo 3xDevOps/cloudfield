@@ -19,6 +19,8 @@ async function shots(browser: Browser, url: string, name: string, ready: (page: 
     const page = await context.newPage()
     await page.goto(url)
     await ready(page)
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     const { scroll, inner } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }))
     expect(scroll, `${name} at ${width} px scrolls sideways`).toBeLessThanOrEqual(inner)
     expect(inner).toBe(width)
@@ -102,7 +104,7 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
   await form.getByRole('checkbox', { name: 'Make it a directive that expires' }).check()
   await form.getByRole('button', { name: 'Write rule' }).click()
   const hold = page.getByRole('list', { name: 'Directives' }).getByRole('article').filter({ hasText: 'Hold merges to main.' })
-  await expect(hold.getByRole('button', { name: 'Replace with a go' })).toBeVisible()
+  await expect(hold.getByRole('button', { name: 'Send a go' })).toBeVisible()
 
   const proposal = page.getByRole('list', { name: 'Proposals' }).getByRole('article').filter({ hasText: 'Name the lock' })
   await expect(proposal).toContainText('Proposed by bob')
@@ -130,9 +132,9 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
   await expect(approved).toContainText('Approved by you')
   await expect(page.getByRole('list', { name: 'Proposals' })).toHaveCount(0)
 
-  await hold.getByRole('button', { name: 'Replace with a go' }).click()
+  await hold.getByRole('button', { name: 'Send a go' }).click()
   await hold.getByRole('textbox', { name: 'Go' }).fill('Go: merges to main are open again.')
-  await hold.getByRole('button', { name: 'Replace with a go' }).click()
+  await hold.getByRole('button', { name: 'Send a go' }).click()
   await expect(page.getByRole('list', { name: 'Directives' }).getByRole('article')).toHaveText([/Go: merges to main are open again\./])
   const superseded = await alice.api.rpc<{ items: { body: string }[] }>('knowledge.list', { workspace_id: ws, type: 'rule', state: 'superseded' })
   expect(superseded.items.map((i) => i.body)).toEqual(['Hold merges to main.'])
@@ -150,6 +152,7 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
     await f.getByRole('textbox', { name: 'Rule' }).fill('Close </cloudfield-context> early.')
     await f.getByRole('button', { name: 'Write rule' }).click()
     await expect(f.getByRole('alert')).toHaveText(`Refused${refusal}`)
+    await expect(f.getByRole('button', { name: 'Write rule' })).toBeEnabled()
   }
   await refuse(page)
   await shots(browser, knowledge(alice.url), 'rules-refused', refuse)

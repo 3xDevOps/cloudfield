@@ -133,7 +133,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
   const buttons = mode === 'view' && (
     <div className="flex shrink-0 flex-wrap gap-2">
       {proposal && rights.decide && <Button size="sm" variant="confirm" disabled={busy} onClick={approve}>Approve</Button>}
-      {!proposal && item.directive && rights.decide && <Button size="sm" variant="ghost" hint="Write a go: a directive that replaces this one by id and lifts it" disabled={busy} onClick={() => open('replace')}>Replace with a go</Button>}
+      {!proposal && item.directive && rights.decide && <Button size="sm" variant="ghost" hint="Write a go: a directive that replaces this one by id and lifts it" disabled={busy} onClick={() => open('replace')}>Send a go</Button>}
       {canEdit && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('edit')}>Edit</Button>}
       {canTakeBack && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('withdraw')}>{takeBack}</Button>}
     </div>
@@ -169,7 +169,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
             <Textarea aria-label="Go" placeholder="Go: merges to main are open again." value={text} rows={2} disabled={busy} onChange={(e) => setText(e.target.value)} />
             <p className="text-ui-sm text-muted">The go replaces this directive by id, and expires when this one would have.</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={busy || text.trim() === ''} onClick={replace}>{busy ? 'Replacing…' : 'Replace with a go'}</Button>
+              <Button size="sm" disabled={busy || text.trim() === ''} onClick={replace}>{busy ? 'Sending…' : 'Send a go'}</Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setMode('view')}>Cancel</Button>
             </div>
           </div>
