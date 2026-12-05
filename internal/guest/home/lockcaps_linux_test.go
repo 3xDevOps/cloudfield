@@ -361,19 +361,12 @@ func TestWaitingSlicesAreCapped(t *testing.T) {
 	}
 }
 
-// Past maxBlocked blocking lock requests the next is tried once without
-// waiting: it takes a free lock, and answers ENOLCK at once when the lock
-// is taken, sending no wait; reads, non-blocking lock calls and unlocks
-// still go, and once the waits end a blocking request is served again.
+// Past maxBlocked blocking lock requests the next answers ENOLCK at once,
+// unsent; reads, non-blocking lock calls and unlocks still go, and once the
+// waits end a blocking request is served again.
 func TestBlockedLockRequestsAreCapped(t *testing.T) {
 	release := make(chan struct{})
-	held := heldAnswers(release)
-	f, s := lockMount(t, func(ctx context.Context, c fakeCall) (proto.Message, error) {
-		if l := c.lock(); c.method == "Lock" && !l.GetWait() && (l.GetOwner() == 1 || l.GetFlock()) {
-			return errnoReply(unix.EAGAIN, 0), nil
-		}
-		return held(ctx, c)
-	})
+	f, s := lockMount(t, heldAnswers(release))
 	ctx, _ := fuseCtx()
 	waits := make(chan syscall.Errno, maxBlocked)
 	for i := range maxBlocked {
@@ -396,20 +389,8 @@ func TestBlockedLockRequestsAreCapped(t *testing.T) {
 			t.Errorf("%s = %v, want ENOLCK", what, errno)
 		}
 	}
-	for _, c := range s.sent()[before:] {
-		if c.lock().GetWait() {
-			t.Errorf("a request past the cap sent a wait: %v", c.req)
-		}
-	}
-	if n := len(s.sent()); n != before+2 {
-		t.Errorf("the requests past the cap sent %d calls, want one try each", n-before)
-	}
-	go func() { got <- f.Setlkw(ctx, 4, write(60, 69), 0) }()
-	if errno := answeredWithin(t, "a blocking request for a free lock past the cap", got); errno != 0 {
-		t.Errorf("a blocking request for a free lock past the cap = %v, want 0", errno)
-	}
-	if held := f.believes(4); len(held) != 1 || held[0].typ != unix.F_WRLCK {
-		t.Errorf("the table believes %v, want the write lock", held)
+	if n := len(s.sent()); n != before {
+		t.Errorf("the requests past the cap sent %d calls", n-before)
 	}
 	go func() {
 		got <- f.Setlk(ctx, 3, write(40, 49), 0)
@@ -435,5 +416,52 @@ func TestBlockedLockRequestsAreCapped(t *testing.T) {
 	}
 	if errno := f.Setlkw(ctx, 1, write(20, 29), 0); errno != 0 {
 		t.Errorf("a blocking request after the waits ended = %v, want 0", errno)
+	}
+}
+
+// A blocking flock conversion past maxBlocked sends nothing: the service
+// drops the held flock of a conversion it refuses, so even a try would
+// leave the program with no flock.
+func TestBlockedConversionPastTheCapKeepsTheFlock(t *testing.T) {
+	release := make(chan struct{})
+	held := heldAnswers(release)
+	var seq atomic.Uint64
+	f, s := lockMount(t, func(ctx context.Context, c fakeCall) (proto.Message, error) {
+		if l := c.lock(); c.method == "Lock" && l.GetFlock() && l.GetType() == unix.F_WRLCK {
+			return errnoReply(unix.EAGAIN, 1000+seq.Add(1)), nil
+		}
+		return held(ctx, c)
+	})
+	ctx, _ := fuseCtx()
+	if errno := f.Setlk(ctx, 0, flockOf(unix.F_RDLCK), fuse.FUSE_LK_FLOCK); errno != 0 {
+		t.Fatal(errno)
+	}
+	waits := make(chan syscall.Errno, maxBlocked)
+	for i := range maxBlocked {
+		go func() { waits <- f.Setlkw(ctx, uint64(1000+i), read(0, 9), 0) }()
+	}
+	for deadline := time.Now().Add(10 * time.Second); f.fsys.blocked.Load() < maxBlocked; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d requests blocked after 10s, want %d", f.fsys.blocked.Load(), maxBlocked)
+		}
+	}
+	untilSent(t, s, 1+maxWaiters)
+	before := len(s.sent())
+	got := make(chan syscall.Errno, 1)
+	go func() { got <- f.Setlkw(ctx, 0, flockOf(unix.F_WRLCK), fuse.FUSE_LK_FLOCK) }()
+	if errno := answeredWithin(t, "a blocking conversion past the cap", got); errno != syscall.ENOLCK {
+		t.Errorf("a blocking conversion past the cap = %v, want ENOLCK", errno)
+	}
+	if n := len(s.sent()); n != before {
+		t.Errorf("the conversion past the cap sent %d calls, want none", n-before)
+	}
+	if held := f.believesFlock(); len(held) != 1 || held[0].typ != unix.F_RDLCK {
+		t.Errorf("the table believes the flock %v, want it still shared", held)
+	}
+	close(release)
+	for range maxBlocked {
+		if errno := answeredWithin(t, "a wait", waits); errno != 0 {
+			t.Errorf("a wait = %v", errno)
+		}
 	}
 }

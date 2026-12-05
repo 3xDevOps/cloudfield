@@ -29,12 +29,11 @@ const (
 // With locks, at most otherCalls calls other than waiting lock slices are in
 // flight, and at most maxWaiters slices, so a renewal always finds one of
 // the service's maxStreams streams. Past maxBlocked blocking lock requests
-// the next is tried once without waiting, and answers ENOLCK if the lock is
-// taken; past maxWritingBack lock calls waiting for their file's writeback,
-// the next answers ENOLCK at once, unsent. Each of them holds a go-fuse
-// request until another request of the mount is read, and some 9,000 would
-// use up the mount's 8 MiB of requests in flight, which would stop go-fuse
-// reading any.
+// the next answers ENOLCK at once; past maxWritingBack lock calls waiting
+// for their file's writeback, the next answers ENOLCK at once, unsent. Each
+// of them holds a go-fuse request until another request of the mount is
+// read, and some 9,000 would use up the mount's 8 MiB of requests in
+// flight, which would stop go-fuse reading any.
 const (
 	otherCalls = maxStreams - maxWaiters - 1
 	maxBlocked = 256
@@ -187,9 +186,6 @@ func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock
 	if wait {
 		if f.fsys.blocked.Add(1) > maxBlocked {
 			f.fsys.blocked.Add(-1)
-			if errno := f.setlk(ctx, owner, lk, flock, false); errno != unix.EAGAIN {
-				return errno
-			}
 			return syscall.ENOLCK
 		}
 		defer f.fsys.blocked.Add(-1)
