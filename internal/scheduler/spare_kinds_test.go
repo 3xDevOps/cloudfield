@@ -426,3 +426,53 @@ func TestASubsessionThatFindsTheCachesBusyClaimsItsSpareOnceTheyAreFree(t *testi
 		t.Fatalf("the subsession is %s in VM %s, want its spare %s in VM %s", second.ID, e.cid(t, spare), spare, vm)
 	}
 }
+
+// The permission tier decides whether a checkout holds its own object files
+// (createCheckouts), and is part of a spare's kind: a spare is made with its
+// tier's checkout, and only a launch of that tier claims it.
+func TestASpareHasItsTiersCheckoutAndOnlyThatTierClaimsIt(t *testing.T) {
+	saved := serverUnprivileged
+	serverUnprivileged = false
+	t.Cleanup(func() { serverUnprivileged = saved })
+	// An Isolated session is behind the egress proxy.
+	e, _ := newSpareEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	copied := func(run domain.RunID) bool {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		return e.git.copied[run]
+	}
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	own := e.waitSpare(t)
+	if !copied(own) {
+		t.Fatalf("the default tier's spare %s shares its object files with the workspace's repository", own)
+	}
+	first := e.launchClaude(t, "say pong isolated", isolated)
+	if first.ID == own || copied(first.ID) {
+		t.Fatalf("the Isolated launch is %s with its own object files %v, want a session other than the default tier's spare %s that shares them", first.ID, copied(first.ID), own)
+	}
+	e.opened(t, first.ID)
+	var shared domain.RunID
+	waitFor(t, "a spare of each tier", func() bool {
+		if e.spare() == "" {
+			return false
+		}
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for target, slot := range e.sched.members[e.member.ID].slots {
+			if target.permission == domain.PermissionIsolated && len(slot.spares) > 0 {
+				shared = slot.spares[0].run
+			}
+		}
+		return shared != ""
+	})
+	if copied(shared) {
+		t.Fatalf("the Isolated tier's spare %s holds its own object files", shared)
+	}
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != own {
+		t.Fatalf("the default tier's launch is %s, want its spare %s", run.ID, own)
+	}
+	if run := e.launchClaude(t, "say pong isolated again", isolated); run.ID != shared {
+		t.Fatalf("the Isolated launch is %s, want its spare %s", run.ID, shared)
+	}
+}
