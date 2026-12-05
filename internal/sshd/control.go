@@ -323,6 +323,10 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}
+	if perr := s.grantBackstop(ctx, member, method, params); perr != nil {
+		s.auditCall(ctx, member, method, params, nil, perr, false)
+		return nil, perr
+	}
 	note := new(auditNote)
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
 	result, rpcErr := handler(s, ctx, member, params)

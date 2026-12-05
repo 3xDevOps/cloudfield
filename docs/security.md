@@ -445,7 +445,8 @@ What it does not protect:
   Your sessions hold your home: a `cloudfield` CLI login or a connector token
   an agent finds there is yours, and the server cannot tell its call from one
   you made. With a CLI login it can also export your sign-ins with a
-  passphrase it picks, your Linear key and added Claude Code logins included
+  passphrase it picks, your Linear key and added Claude Code logins included,
+  and import a login of its own into your login places
   ([privacy.md](privacy.md#sign-ins)). Keep CLI logins and connector tokens
   out of the homes and workspace secrets your sessions mount.
 - Any program on a tailnet device the server knows as yours, including
@@ -692,7 +693,10 @@ home's login, which it already held: Cloudfield then still shows the
 session on the added login, and the session reaches no other member's
 login.
 
-Only the member signs a login in. `agent.login.add`, `agent.login.result`,
+Only the member signs a login in, or imports one from a sign-ins file
+they made (`cloudfield import --logins`,
+[privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off
+for shares, and refuses anything but a subscription sign-in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
 assistant cannot`, and its tools offer no `agent.login` method. No connector

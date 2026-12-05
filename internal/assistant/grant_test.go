@@ -48,7 +48,7 @@ func TestPauseLeavesWhatAutoApprovalCoversToACard(t *testing.T) {
 		}})
 	t.Cleanup(func() { _ = svc.Close() })
 	m := svc.member("m1")
-	m.origin = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"control"})
+	m.origin, m.running = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"control"}), "entry-1"
 	err := svc.approver(m)(t.Context(), protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session run-1",
 		Params: []byte(`{"run_id":"run-1"}`)})
 	if pe := (*protocol.Error)(nil); !errors.As(err, &pe) || !strings.HasPrefix(pe.Message, "Waiting for approval as card ") {
