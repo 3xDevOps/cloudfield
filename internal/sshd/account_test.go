@@ -437,6 +437,57 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}
 }
 
+// A launch whose account share is revoked while it waits for admission is
+// refused and creates no run.
+func TestLaunchRejectsAccountRevokeCompletedWhileWaitingForAdmission(t *testing.T) {
+	t.Parallel()
+	checked := make(chan struct{})
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Mirrors = warmingMirrors{&mirrorRPCFake{}, func(domain.WorkspaceID) { close(checked) }}
+	})
+	ctx := t.Context()
+	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
+	if _, err := e.store.ShareAccount(ctx, e.member.ID, grantee.ID); err != nil {
+		t.Fatalf("share account: %v", err)
+	}
+	params := launchParams(t, e.ws.ID, e.member.ID)
+	e.srv.authorizationMu.Lock()
+	admit := sync.OnceFunc(e.srv.authorizationMu.Unlock)
+	var perr *protocol.Error
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, perr = e.srv.runLaunch(ctx, grantee.ID, params)
+	}()
+	defer func() {
+		admit()
+		<-ended
+	}()
+	select {
+	case <-checked:
+	case <-ended:
+		t.Fatalf("launch ended before it passed its first access check: %+v", perr)
+	case <-time.After(time.Minute):
+		t.Fatal("launch did not pass its first access check within a minute")
+	}
+	if _, err := e.store.RevokeAccountShare(ctx, e.member.ID, grantee.ID); err != nil {
+		t.Fatalf("revoke account share: %v", err)
+	}
+	admit()
+	<-ended
+
+	if perr == nil ||
+		perr.Code != protocol.CodeDenied ||
+		!strings.Contains(perr.Message, "has not shared") {
+		t.Fatalf("launch after its share was revoked while it waited = %+v, want account denial", perr)
+	}
+	for _, call := range e.runs.Calls() {
+		if strings.HasPrefix(call, "launch:") {
+			t.Fatalf("scheduler calls after denied launch = %v, want no launch", e.runs.Calls())
+		}
+	}
+}
+
 // Once retained-run admission enters Runs.Relaunch, a steering-policy revoke
 // waits for that admission boundary instead of returning while it is in flight.
 func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
