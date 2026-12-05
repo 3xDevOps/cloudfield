@@ -159,42 +159,45 @@ func (h dirHolds) String() string {
 // dataDir has no host key and one of asides, where the restore steps set
 // the live data aside, holds one; or dataDir has a database without a host
 // key and other holds one. The refusal lists what each of them holds.
-// dataDir holding both, or a dataDir this process may not search and so
-// cannot create anything in, is not checked further. Otherwise a failed
-// lookup leaves its answer unknown: the check refuses with the error when
-// either answer in dataDir could make a guard refuse, and whenever a lookup
-// in other or asides failed, giving dataDir's failed lookup first.
+// A dataDir this process may not search, and so cannot create anything in,
+// is not checked further. Otherwise a failed lookup leaves its answer
+// unknown, and the check looks only where a guard that dataDir's answers
+// leave possible needs to: other's database while dataDir may lack one,
+// asides while dataDir may lack the key, and other's key while dataDir may
+// lack the key and may hold a database. It starts when no guard can refuse
+// whatever the unknown answers are, and otherwise refuses with the first
+// failed lookup, dataDir's first, before the refusal that lists them.
 func checkPlace(dataDir, other string, asides []string) error {
 	if _, err := os.Stat(dataDir + "/."); errors.Is(err, fs.ErrPermission) {
 		return nil
 	}
 	here := lookIn(dataDir)
-	if here.database != "" && here.key {
-		return nil
-	}
+	newDatabase, newKey := here.database == "", !here.key
+	splitName := newKey && (here.database != "" || here.databaseErr != nil)
 	there := dirHolds{dir: other}
-	if a, err := os.Stat(dataDir); err != nil || !sameFile(a, other) {
+	if a, err := os.Stat(dataDir); (newDatabase || splitName) && (err != nil || !sameFile(a, other)) {
 		there = lookBeside(other)
 	}
-	besideErr := cmp.Or(there.databaseErr, there.keyErr)
+	lookupErr := cmp.Or(here.databaseErr, here.keyErr, there.databaseErr, there.keyErr)
 	var setAside []dirHolds
 	asideKey := false
 	for _, dir := range asides {
-		h := lookBeside(dir)
-		besideErr = cmp.Or(besideErr, h.databaseErr, h.keyErr)
-		if h.exists {
-			setAside = append(setAside, h)
-			asideKey = asideKey || h.key
+		if newKey {
+			h := lookBeside(dir)
+			lookupErr = cmp.Or(lookupErr, h.databaseErr, h.keyErr)
+			if h.exists {
+				setAside = append(setAside, h)
+			}
+			asideKey = asideKey || h.key || h.keyErr != nil
 		}
 	}
-	newDatabase, newKey := here.database == "", !here.key
-	databaseElsewhere := newDatabase && there.database != ""
-	keyElsewhere := newKey && (asideKey || (!newDatabase || here.databaseErr != nil) && there.key)
-	if besideErr != nil || (databaseElsewhere || keyElsewhere) && (here.databaseErr != nil || here.keyErr != nil) {
-		return fmt.Errorf("check data-dir: %w", cmp.Or(here.databaseErr, here.keyErr, besideErr))
-	}
+	databaseElsewhere := newDatabase && (there.database != "" || there.databaseErr != nil)
+	keyElsewhere := newKey && (asideKey || splitName && (there.key || there.keyErr != nil))
 	if !databaseElsewhere && !keyElsewhere {
 		return nil
+	}
+	if lookupErr != nil {
+		return fmt.Errorf("check data-dir: %w", lookupErr)
 	}
 	var made string
 	switch {

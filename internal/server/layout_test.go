@@ -260,53 +260,129 @@ func TestCheckDataDirReportsALookupThatFailed(t *testing.T) {
 	}
 }
 
-func TestCheckDataDirRefusesWhereALookupLeavesAGuardUnanswered(t *testing.T) {
+// The data directory's database and host key are each present, absent or
+// unknown, and each cell needs only some other lookups: guard (a) the other
+// name's database while the database is not present, guard (e) the set-aside
+// keys while the key is not present, and the split-name refusal the other
+// name's key while the key is not present and the database is not absent.
+// Each cell has a case where every lookup it does not need fails, and one
+// where a lookup it needs fails. aether is the data directory, cloudfield the
+// other name and cloudfield.before-restore a set-aside directory.
+func TestCheckDataDirCountsOnlyTheLookupsAGuardNeeds(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a directory without search permission")
 	}
-	const key = "ssh/host_ed25519_key"
+	const (
+		live  = "var/lib/aether/"
+		other = "var/lib/cloudfield/"
+		aside = "var/lib/cloudfield.before-restore/"
+		key   = "ssh/host_ed25519_key"
+	)
+	denied := func(path string) string { return "check data-dir: stat ROOT/" + path + ": permission denied" }
 	for _, tc := range []struct {
 		name    string
 		dataDir string
-		setup   func(t *testing.T, root string)
-		locked  []string
-		refusal string
+		files   []string
+		// lockedDatabase names directories whose aether.db is a link into a
+		// directory this process may not search.
+		lockedDatabase []string
+		locked         []string
+		// want is empty for a start, "refusal" for the refusal that lists
+		// what it found, and otherwise the error.
+		want string
 	}{
-		{"key directory not searchable, database under the other name", "/var/lib/cloudfield", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield/ssh/")
-		}, []string{"var/lib/cloudfield/ssh"}, "check data-dir: stat ROOT/var/lib/cloudfield/" + key + ": permission denied"},
-		{"database a link into a directory not searchable, key set aside", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "locked/aether.db", "var/lib/aether/ssh/", "var/lib/cloudfield.before-restore/"+key)
-			linkLayout(t, root, filepath.Join(root, "locked/aether.db"), "var/lib/aether/aether.db")
-		}, []string{"locked"}, "check data-dir: stat ROOT/var/lib/aether/aether.db: permission denied"},
-		{"data directory not searchable on a plain host", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key)
-		}, []string{"var/lib/aether"}, ""},
-		{"data directory and a set-aside directory not searchable", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield.before-restore/cloudfield.db")
-		}, []string{"var/lib/aether", "var/lib/cloudfield.before-restore"}, ""},
-		{"live data whole, set-aside directory not searchable", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield.before-restore/cloudfield.db")
-		}, []string{"var/lib/cloudfield.before-restore"}, ""},
+		{"database and key present: every other lookup fails", live,
+			[]string{live + "aether.db", live + key, other + "ssh/", aside + "cloudfield.db"}, []string{other}, []string{other + "ssh", aside}, ""},
+		{"database and key present: round 2 finding 2, set-aside directory not searchable", live,
+			[]string{live + "aether.db", live + key, aside + "cloudfield.db"}, nil, []string{aside}, ""},
+
+		{"database present, key absent: other's and set-aside databases fail", live,
+			[]string{live + "aether.db", aside}, []string{other, aside}, nil, ""},
+		{"database present, key absent: other's key fails", live,
+			[]string{live + "aether.db", other + "ssh/"}, nil, []string{other + "ssh"}, denied(other + key)},
+		{"database present, key absent: set-aside key fails", live,
+			[]string{live + "aether.db", aside + "ssh/"}, nil, []string{aside + "ssh"}, denied(aside + key)},
+
+		{"database present, key unknown: other's and set-aside databases fail", live,
+			[]string{live + "aether.db", live + "ssh/", aside}, []string{other, aside}, []string{live + "ssh"}, ""},
+		{"database present, key unknown: key under the other name", live,
+			[]string{live + "aether.db", live + "ssh/", other + key}, nil, []string{live + "ssh"}, denied(live + key)},
+
+		{"database absent, key present: round 3 finding 4, set-aside directory not searchable", live,
+			[]string{live + key, aside + "cloudfield.db"}, nil, []string{aside}, ""},
+		{"database absent, key present: other's key and every set-aside lookup fail", live,
+			[]string{live + key, other + "ssh/", aside + "cloudfield.db"}, nil, []string{other + "ssh", aside}, ""},
+		{"database absent, key present: database under the other name, set-aside directory not searchable", live,
+			[]string{live + key, other + "cloudfield.db", aside + "cloudfield.db"}, nil, []string{aside}, "refusal"},
+		{"database absent, key present: other's database fails", live,
+			[]string{live + key}, []string{other}, nil, denied(other + "aether.db")},
+
+		{"database and key absent: other's key and set-aside database fail", live,
+			[]string{live, other + "ssh/", aside}, []string{aside}, []string{other + "ssh"}, ""},
+		{"database and key absent: other's database fails", live,
+			[]string{live}, []string{other}, nil, denied(other + "aether.db")},
+		{"database and key absent: set-aside key fails", live,
+			[]string{live, aside + "ssh/"}, nil, []string{aside + "ssh"}, denied(aside + key)},
+
+		{"database absent, key unknown: other's key and set-aside database fail", live,
+			[]string{live + "ssh/", other + "ssh/", aside}, []string{aside}, []string{live + "ssh", other + "ssh"}, ""},
+		{"database absent, key unknown: round 2 finding 1, database under the other name", "/var/lib/cloudfield",
+			[]string{live + "aether.db", other + "ssh/"}, nil, []string{other + "ssh"}, denied(other + key)},
+		{"database absent, key unknown: key set aside", live,
+			[]string{live + "ssh/", aside + key}, nil, []string{live + "ssh"}, denied(live + key)},
+
+		{"database unknown, key present: other's key and every set-aside lookup fail", live,
+			[]string{live + key, other + "ssh/", aside + "cloudfield.db"}, []string{live}, []string{other + "ssh", aside}, ""},
+		{"database unknown, key present: database under the other name", live,
+			[]string{live + key, other + "cloudfield.db"}, []string{live}, nil, denied(live + "aether.db")},
+
+		{"database unknown, key absent: set-aside database fails", live,
+			[]string{live + "ssh/", aside}, []string{live, aside}, nil, ""},
+		{"database unknown, key absent: round 2 finding 1, key set aside", live,
+			[]string{live + "ssh/", aside + key}, []string{live}, nil, denied(live + "aether.db")},
+		{"database unknown, key absent: key under the other name", live,
+			[]string{live, other + key}, []string{live}, nil, denied(live + "aether.db")},
+
+		{"database and key unknown: set-aside database fails", live,
+			[]string{live + "ssh/", aside}, []string{live, aside}, []string{live + "ssh"}, ""},
+		{"database and key unknown: database under the other name", live,
+			[]string{live + "ssh/", other + "cloudfield.db"}, []string{live}, []string{live + "ssh"}, denied(live + "aether.db")},
+
+		{"data directory not searchable on a plain host", live,
+			[]string{live + "aether.db", live + key}, nil, []string{live}, ""},
+		{"data directory and a set-aside directory not searchable", live,
+			[]string{live + "aether.db", live + key, aside + "cloudfield.db"}, nil, []string{live, aside}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			tc.setup(t, root)
-			for _, p := range tc.locked {
-				locked := filepath.Join(root, p)
-				if err := os.Chmod(locked, 0); err != nil {
+			mkLayout(t, root, tc.files...)
+			locked := tc.locked
+			if tc.lockedDatabase != nil {
+				mkLayout(t, root, "locked/aether.db")
+				locked = append(locked, "locked")
+			}
+			for _, dir := range tc.lockedDatabase {
+				mkLayout(t, root, dir)
+				linkLayout(t, root, filepath.Join(root, "locked/aether.db"), dir+"aether.db")
+			}
+			for _, p := range locked {
+				dir := filepath.Join(root, p)
+				if err := os.Chmod(dir, 0); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			}
 			err := CheckDataDir(root, filepath.Join(root, tc.dataDir), "/etc/aether/server.conf")
-			if tc.refusal == "" {
+			switch want := strings.ReplaceAll(tc.want, "ROOT", root); {
+			case want == "":
 				if err != nil {
 					t.Fatalf("refused: %v", err)
 				}
-				return
-			}
-			if want := strings.ReplaceAll(tc.refusal, "ROOT", root); err == nil || err.Error() != want {
+			case want == "refusal":
+				if err == nil || !strings.HasPrefix(err.Error(), "refusing to start: ") {
+					t.Fatalf("got %v, want the refusal that lists what it found", err)
+				}
+			case err == nil || err.Error() != want:
 				t.Fatalf("got %v, want %q", err, want)
 			}
 		})

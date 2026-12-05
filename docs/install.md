@@ -1977,17 +1977,18 @@ make a new database or host key and the data is somewhere else:
 - `data-dir` holds a database and no `ssh/host_ed25519_key`, and the other
   directory holds one.
 
-The refusal says what a start would make, then lists what each of those
-directories holds: its database with the modification time, and whether
-`ssh/host_ed25519_key` is there. A new host key means every member's
+The refusal says what a start would make, then lists what each directory
+it looked in holds: its database with the modification time, and whether
+`ssh/host_ed25519_key` is there. It looks in the set-aside directories only
+while `data-dir` has no host key. A new host key means every member's
 client reports a host key change and the edge sees a new server. It also
 says when a start on the database under the other name would make a new
 host key. A lookup that fails for another reason than a missing file
-refuses with its error where its answer could make one of these refusals,
-unless `data-dir` holds both the database and the key, or the user may
-not search `data-dir` at all, such as a non-root `status` on the mode
-0700 directory: nothing can be made there, so these refusals pass and
-the check for an unmounted data disk above still runs.
+refuses with its error only where its answer could make one of these
+refusals. Where the user may not search `data-dir` at all, such as a
+non-root `status` on the mode 0700 directory, nothing can be made there,
+so these refusals pass and the check for an unmounted data disk above
+still runs.
 
 Do not start the server, and do not point `data-dir` at whichever
 directory holds a database, until the refusal's cause is undone. systemd
