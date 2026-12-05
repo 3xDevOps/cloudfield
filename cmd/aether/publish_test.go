@@ -42,7 +42,7 @@ func TestPublishPushesThenOpensAPullRequest(t *testing.T) {
 	if got := out.String(); got != want {
 		t.Fatalf("publish printed %q\nwant %q", got, want)
 	}
-	if got := notes.String(); got != "1 uncommitted change is not pushed; cloudfield message r1 asks the agent to commit them\n" {
+	if got := notes.String(); got != named("1 uncommitted change is not pushed; cloudfield message r1 asks the agent to commit them\n") {
 		t.Fatalf("publish notes = %q", got)
 	}
 	expected := `"expected":{"branch":"aether/run-x","head":"1a2b3c4d5e6f"}`
@@ -89,7 +89,7 @@ func TestPublishRefusesAFinishedRunAndNamesReopen(t *testing.T) {
 	c, replies := publishControl(t, nil)
 	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "completed", WorkspaceID: "ws1"}})
 	err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", "")
-	if err == nil || !strings.Contains(err.Error(), "cloudfield reopen r1, then cloudfield publish r1") || !strings.Contains(err.Error(), "cloudfield pull r1") {
+	if err == nil || !strings.Contains(err.Error(), named("cloudfield reopen r1, then cloudfield publish r1")) || !strings.Contains(err.Error(), named("cloudfield pull r1")) {
 		t.Fatalf("publish error = %v", err)
 	}
 	for _, m := range []string{protocol.MethodRunGitStatus, protocol.MethodRunGitPush, protocol.MethodRunPRCreate} {
@@ -105,7 +105,7 @@ func TestPublishWithNoCommitBeyondBaseNamesUncommittedChanges(t *testing.T) {
 		want    string
 	}{
 		{[]protocol.RunGitChange{{Path: "a.go", Worktree: "M"}, {Path: "notes.txt", Untracked: true}},
-			`session r1's branch aether/run-x has no commit beyond its base base000, and 2 changes are uncommitted; publish pushes commits only. Ask the agent to commit (cloudfield message r1 "commit your changes"), then run cloudfield publish r1 again`},
+			named(`session r1's branch aether/run-x has no commit beyond its base base000, and 2 changes are uncommitted; publish pushes commits only. Ask the agent to commit (cloudfield message r1 "commit your changes"), then run cloudfield publish r1 again`)},
 		{nil, "session r1's branch aether/run-x has no commit beyond its base base000; nothing to publish"},
 	} {
 		c, replies := publishControl(t, nil)

@@ -33,10 +33,10 @@ func runClose(args []string) error {
 	force := fs.Bool("force", false, "close without asking even with close warnings, as answering yes does")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, closeUsage)
+		return fmt.Errorf("%w\n%s", err, named(closeUsage))
 	}
 	if runID == "" || (*outcome != "merged" && *outcome != "abandoned") {
-		return errors.New(closeUsage)
+		return errors.New(named(closeUsage))
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	return withControl(func(c *protocol.Client) error {
@@ -82,7 +82,7 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
-			return fmt.Errorf("cloudfield close: %s was not closed", runID)
+			return fmt.Errorf(named("cloudfield close: %s was not closed"), runID)
 		}
 		acknowledged = shown
 	}

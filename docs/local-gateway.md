@@ -333,7 +333,8 @@ device is signed in to that edge as. `online`, only for
 `server-registration`, lists the other servers of that account the edge
 sees online, each as the edge's server list reports it: a server
 reinstalled under a new id shows up there while the link still names the
-old one, and the message names `cloudfield link --from-edge <id>`.
+old one, and the message names `cfd link --from-edge <id>`, with the CLI's name chosen
+as [install.md](install.md#what-gets-installed-where) says.
 
 A link with an address carries `edge_path` only when a dial fails on both
 paths, with the edge path's layer. A failure on a connection already open

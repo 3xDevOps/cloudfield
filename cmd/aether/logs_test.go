@@ -430,7 +430,7 @@ func TestLogsFollowNamesAttachForAStandardSession(t *testing.T) {
 		t.Error("opened a conversation stream on a Standard session")
 		return nil, protocol.ACPStreamResponse{}, io.EOF
 	})
-	if err == nil || !strings.Contains(err.Error(), "cloudfield attach r1 --read-only") || out.Len() != 0 {
+	if err == nil || !strings.Contains(err.Error(), named("cloudfield attach r1 --read-only")) || out.Len() != 0 {
 		t.Fatalf("logs --follow on a Standard session = %v, printed %q", err, out.String())
 	}
 }

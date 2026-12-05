@@ -497,7 +497,16 @@ func requireLogins(info protocol.ServerInfoResult, flag string) error {
 	if slices.Contains(info.Features, protocol.FeatureLogins) {
 		return nil
 	}
-	return fmt.Errorf("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with cloudfield server update", flag, info.ServerVersion, protocol.FeatureLogins)
+	return fmt.Errorf("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with %s", flag, info.ServerVersion, protocol.FeatureLogins, serverUpdateCommand(info))
+}
+
+// serverUpdateCommand is the server update for the member in info to run,
+// or to hand to a super admin, whose machine may have no cfd.
+func serverUpdateCommand(info protocol.ServerInfoResult) string {
+	if cli.ServerAdmin(info) {
+		return cli.SelfCommand() + " server update"
+	}
+	return "cloudfield server update"
 }
 
 func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error) {

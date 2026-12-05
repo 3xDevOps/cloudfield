@@ -56,7 +56,7 @@ func runSlack(args []string) error {
 			return nil
 		})
 	}
-	return errors.New(slackUsage)
+	return errors.New(named(slackUsage))
 }
 
 func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
@@ -70,7 +70,7 @@ func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 	}
 	_, _ = fmt.Fprintf(w, "Slack bot  %s in workspace %s, %s\n", cmp.Or(st.Bot, "(unknown yet)"), cmp.Or(st.Team, "(unknown yet)"), state)
 	if st.Link == nil {
-		_, _ = fmt.Fprintln(w, "Your link  none; link your Slack account with: cloudfield slack link")
+		_, _ = fmt.Fprintln(w, named("Your link  none; link your Slack account with: cloudfield slack link"))
 		return nil
 	}
 	linked, err := time.Parse(time.RFC3339, st.Link.LinkedAt)
@@ -78,7 +78,7 @@ func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 		return fmt.Errorf("slack.status: linked_at: %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "Your link  Slack user %s, since %s\n", st.Link.UserID, linked.Local().Format(time.DateOnly))
-	_, _ = fmt.Fprintln(w, "Unlink it: cloudfield slack unlink")
+	_, _ = fmt.Fprintln(w, named("Unlink it: cloudfield slack unlink"))
 	return nil
 }
 

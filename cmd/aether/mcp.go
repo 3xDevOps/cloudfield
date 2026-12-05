@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -49,7 +50,7 @@ func runMCP(args []string) error {
 			return nil
 		})
 	}
-	return errors.New(mcpUsage)
+	return errors.New(named(mcpUsage))
 }
 
 func olderServer(err error) error {
@@ -100,7 +101,7 @@ func printConnectors(w io.Writer, list protocol.ConnectorListResult, code *proto
 		return err
 	}
 	if list.UniversalURL != "" && connectorURL != list.UniversalURL {
-		_, _ = fmt.Fprintf(w, "To use the one URL %s instead, link a GitHub account: cloudfield member link --github <login>\n", list.UniversalURL)
+		_, _ = fmt.Fprintf(w, named("To use the one URL %s instead, link a GitHub account: cloudfield member link --github <login>\n"), list.UniversalURL)
 	}
 	return printConnected(w, list, connectorURL, code == nil, now)
 }
@@ -150,19 +151,19 @@ func printConnected(w io.Writer, list protocol.ConnectorListResult, connectorURL
 		}
 	}
 	if len(own) > 0 && connectorURL == list.UniversalURL {
-		_, _ = fmt.Fprintf(w, "Move %s to the universal URL: connect again at %s, then cloudfield mcp revoke <id>\n", strings.Join(own, ", "), list.UniversalURL)
+		_, _ = fmt.Fprintf(w, named("Move %s to the universal URL: connect again at %s, then cloudfield mcp revoke <id>\n"), strings.Join(own, ", "), list.UniversalURL)
 	}
 	if (len(own) > 0 || ownPath) && signIn {
-		_, _ = fmt.Fprintln(w, "Reconnecting one at the server's own URL asks for a code: cloudfield mcp code")
+		_, _ = fmt.Fprintln(w, named("Reconnecting one at the server's own URL asks for a code: cloudfield mcp code"))
 	}
-	_, _ = fmt.Fprintln(w, "Remove one: cloudfield mcp revoke <id>")
+	_, _ = fmt.Fprintln(w, named("Remove one: cloudfield mcp revoke <id>"))
 	return nil
 }
 
 // noticeLine is what the edge says about the address connector c was
 // added at, and what to do.
 func noticeLine(c protocol.Connector) string {
-	revoke := "cloudfield mcp revoke " + c.ID
+	revoke := cli.SelfCommand() + " mcp revoke " + c.ID
 	if c.Notice.State == edgeproto.NoticeRetired {
 		if c.Notice.URL == "" {
 			return "retired: remove it in the app, then: " + revoke

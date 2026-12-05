@@ -134,6 +134,19 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		miss("record the launch's permission prompts choice: " + err.Error())
 		return nil, nil
 	}
+	// The open that gives the claimed session its first conversation does
+	// so under the session's ownership. The claim takes it here, under the
+	// session's lifecycle lock, with a try that never waits: nothing holds
+	// the ownership of a spare not yet claimed.
+	if s.packsIn(ws) {
+		release, holdErr := s.tryHoldOwnership(run.ID)
+		if holdErr != nil {
+			miss("hold its ownership: " + holdErr.Error())
+			return nil, nil
+		}
+		s.keepLaunchHold(run.ID, release)
+		defer s.dropLaunchHold(run.ID)
+	}
 	// The branch is made last before the row is claimed with it: until
 	// then the workspace's repository shows nothing of the spare, and the
 	// removal of a spare whose claim stops here deletes the branch.
@@ -198,6 +211,9 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			}
 		}
 		if err == nil {
+			err = s.claimPack(ctx, entry, run, ws, profile)
+		}
+		if err == nil {
 			readied := time.Since(switching) - switched
 			// The agent, which waits initialized, opens its conversation
 			// now, as a new session's does, without holding the launch.
@@ -225,6 +241,24 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	run.Status = domain.RunRunning
 	s.leaveIfRevoked(ctx, entry, run)
 	return s.freshen(ctx, run), nil
+}
+
+// claimPack gives the session a launch claimed its context pack before
+// the launch returns, as a cold launch's provision resolves it, under
+// the knowledge switch the launch read in ws.
+func (s *Scheduler) claimPack(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, profile harness.Profile) error {
+	packed := s.packsIn(ws)
+	var pack *contextPack
+	if packed {
+		var err error
+		if pack, err = s.resolvePack(ctx, run, acpChannel(profile), nil); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	entry.packed, entry.launchPack = packed, pack
+	s.mu.Unlock()
+	return nil
 }
 
 // spareFor compares sp with the session a cold launch would make of launch

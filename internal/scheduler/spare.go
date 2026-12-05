@@ -442,7 +442,7 @@ func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.Workspace
 		return ""
 	}
 	// What cannot be read here fails the launch.
-	_, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, task, opts.Model, opts.Effort)
+	_, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, false, task, opts.Model, opts.Effort)
 	if err != nil {
 		return ""
 	}

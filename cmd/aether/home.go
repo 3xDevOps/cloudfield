@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ func init() {
 
 func runHome(args []string) error {
 	if len(args) != 2 || args[0] != "locks" {
-		return fmt.Errorf("usage: cloudfield home locks <path>")
+		return errors.New(named("usage: cloudfield home locks <path>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		return homeLocks(c, args[1], os.Stdout)

@@ -25,7 +25,7 @@ import type { Api } from '@/lib/api'
 import type { UpdateApplyResult, UpdateBuildStatus, UpdateStatus } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
-import { useIsSuperAdmin } from '@/store/hooks'
+import { useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import { applyClientUpdate, installTarget, type ClientApply } from '@/store/updates'
 
 /**
@@ -169,6 +169,7 @@ export function CliBanner({
   serverBehind: boolean
 }) {
   const superAdmin = useIsSuperAdmin()
+  const cli = useCommandName()
   const latest = update.cli.latest ?? ''
   const dismissed = useStore((s) => s.dismissedUpdates.cli)
   const apply = useStore((s) => s.clientApply)
@@ -202,7 +203,7 @@ export function CliBanner({
   const serverFirst = update.server_first === true
   const serverHint = superAdmin
     ? serverFirst || serverBehind
-      ? 'Update the server first, from its row above or with cloudfield server update; this client updates after it.'
+      ? `Update the server first, from its row above or with ${cli} server update; this client updates after it.`
       : ''
     : serverFirst
       ? 'Update the server first: ask an admin to run cloudfield server update. This client updates after it.'
@@ -306,7 +307,7 @@ export function CliBanner({
           <div className="space-y-1.5">
             <p className={cn(verbatim, 'text-state-failed')}>{flow.error}</p>
             <p className="text-muted">Rebuild it yourself:</p>
-            <CopyableCommand command="cloudfield gui build" />
+            <CopyableCommand command={`${cli} gui build`} />
           </div>
         )}
       </div>

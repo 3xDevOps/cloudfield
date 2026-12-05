@@ -329,7 +329,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	}
 	tui := *m.run
 	tui.Mode, tui.ACP = domain.LaunchTUI, false
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid))
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), false, nil)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}

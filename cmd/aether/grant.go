@@ -34,7 +34,7 @@ func init() {
 
 func runGrant(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: " + strings.ReplaceAll(grantUsage, "\n", "\n       "))
+		return errors.New(named("usage: " + strings.ReplaceAll(grantUsage, "\n", "\n       ")))
 	}
 	switch args[0] {
 	case "show":
@@ -47,7 +47,7 @@ func runGrant(args []string) error {
 		return grantCeiling(args[1:])
 	case "pause", "resume":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: cloudfield grant %s", args[0])
+			return fmt.Errorf(named("usage: cloudfield grant %s"), args[0])
 		}
 		return withControl(func(c *protocol.Client) error { return delegatePause(c, os.Stdout, args[0] == "pause") })
 	default:
@@ -59,7 +59,7 @@ func grantShow(args []string) error {
 	fs := newFlagSet("grant show")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield grant show [--workspace <name>]")
+		return errors.New(named("usage: cloudfield grant show [--workspace <name>]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		ws, err := resolveWorkspace(c, *workspace)
@@ -80,7 +80,7 @@ func grantShow(args []string) error {
 		if got.Pause == nil {
 			fmt.Println("pause      off")
 		} else {
-			fmt.Printf("pause      on since %s, from %s; every grant is stopped until cloudfield grant resume\n",
+			fmt.Printf(named("pause      on since %s, from %s; every grant is stopped until cloudfield grant resume\n"),
 				got.Pause.PausedAt.Local().Format(time.DateTime), got.Pause.Via)
 		}
 		return nil
@@ -94,7 +94,7 @@ func grantSet(args []string) error {
 	allow := fs.String("allow", "", "comma-separated capabilities, such as observe,answer.questions")
 	expires := fs.String("expires", "", "when the grant ends: an RFC3339 time or a duration such as 72h (default: never)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *workspace == "" || *allow == "" {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	var until *time.Time
 	if *expires != "" {
@@ -130,7 +130,7 @@ func grantRevoke(args []string) error {
 	fs := newFlagSet("grant revoke")
 	workspace := fs.String("workspace", "", "workspace ID or name")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *workspace == "" {
-		return errors.New("usage: cloudfield grant revoke --workspace <name>")
+		return errors.New(named("usage: cloudfield grant revoke --workspace <name>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		ws, err := resolveWorkspace(c, *workspace)
@@ -151,7 +151,7 @@ func grantCeiling(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	set := fs.String("set", "", "comma-separated capabilities any grant in the workspace may hold; workspace admins only")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return errors.New("usage: cloudfield grant ceiling [--workspace <name>] [--set <capability>[,...]]")
+		return errors.New(named("usage: cloudfield grant ceiling [--workspace <name>] [--set <capability>[,...]]"))
 	}
 	change := false
 	fs.Visit(func(f *flag.Flag) { change = change || f.Name == "set" })
@@ -181,7 +181,7 @@ func delegatePause(c *protocol.Client, w io.Writer, pause bool) error {
 		if err := c.Call(protocol.MethodDelegatePause, struct{}{}, &res); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(w, "paused since %s: every grant is stopped until cloudfield grant resume\n", res.Pause.PausedAt.Local().Format(time.DateTime))
+		_, err := fmt.Fprintf(w, named("paused since %s: every grant is stopped until cloudfield grant resume\n"), res.Pause.PausedAt.Local().Format(time.DateTime))
 		return err
 	}
 	var res protocol.DelegateResumeResult

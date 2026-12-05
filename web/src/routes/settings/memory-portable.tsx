@@ -20,7 +20,7 @@ import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview, useGatewayBinding } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 /** portable.MaxBytes: the server refuses a larger file whole. */
 const maxFileBytes = 4 << 20
@@ -213,6 +213,7 @@ function refusesRecipe(err: unknown): boolean {
 
 export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved }: { client: Api; signIns: boolean; onClose: () => void; onSaved: (saved: Saved) => void }) {
   const [only, setOnly] = useState<PortableSection[]>(sectionRows.map((r) => r.section))
+  const cli = useCommandName()
   const [answer, setAnswer] = useState<{ asked: MemberExportParams; result?: MemberExportResult; error?: unknown } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -356,7 +357,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const help = (section: PortableSection, text: string): ReactNode => {
     if (section !== 'recipe' || !plan || !only.includes(section) || plan.recipe) return text
     if (recipeLeftOut) return `Left out: ${escapeInvisible(recipeLeftOut.reason)}`
-    return <>No {recipePath} yet; <Code>cloudfield env draft</Code> writes one.</>
+    return <>No {recipePath} yet; <Code>{cli} env draft</Code> writes one.</>
   }
   const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
@@ -507,6 +508,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const { options, named } = useWorkspaceOptions()
+  const cli = useCommandName()
   const [content, setContent] = useState<string | null>(null)
   const [fileNames, setFileNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
@@ -691,12 +693,12 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {title === 'Environment recipe' && list.some((it) => it.outcome === 'add') && (
                 <p className="text-ui-sm text-muted">
                   {done
-                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>cloudfield terminal</Code> and save with <Code>cloudfield env save</Code>.</>
+                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>{cli} terminal</Code> and save with <Code>{cli} env save</Code>.</>
                     : 'Read it in the export file first.'}
                 </p>
               )}
               {title === 'Environment recipe' && list.some((it) => it.reason?.startsWith('a different file is already there')) && (
-                <p className="text-ui-sm text-muted">The dashboard does not replace a recipe. <Code>cloudfield import</Code> with <Code>--overwrite</Code> on this file does, after its own preview.</p>
+                <p className="text-ui-sm text-muted">The dashboard does not replace a recipe. <Code>{cli} import</Code> with <Code>--overwrite</Code> on this file does, after its own preview.</p>
               )}
               <InsetList aria-label={title}>
                 {list.slice(0, limit).map((it) => (

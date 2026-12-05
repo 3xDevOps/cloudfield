@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,7 +42,7 @@ func runSSH(args []string) error {
 		return err
 	}
 	if _, err = exec.LookPath("ssh"); err != nil {
-		return fmt.Errorf("cloudfield ssh runs the system ssh client: %w", err)
+		return fmt.Errorf(named("cloudfield ssh runs the system ssh client: %w"), err)
 	}
 	// Ctrl-C belongs to ssh, which shares this terminal: without a handler
 	// here the default action would end this process before ssh reported
@@ -62,7 +63,7 @@ func runSSH(args []string) error {
 func sshArgv(args []string) ([]string, error) {
 	parsed, err := cli.ParseSSHArgs(args)
 	if err != nil {
-		return nil, fmt.Errorf("%w\n%s", err, sshUsage)
+		return nil, fmt.Errorf("%w\n%s", err, named(sshUsage))
 	}
 	run, err := cli.RunHostID(parsed.Host)
 	if err != nil {
@@ -116,7 +117,7 @@ func sshStdio(host string) error {
 
 func runSSHConfig(args []string) error {
 	if len(args) != 0 {
-		return fmt.Errorf("usage: cloudfield ssh-config")
+		return errors.New(named("usage: cloudfield ssh-config"))
 	}
 	result, err := cli.InstallSSHConfig()
 	if err != nil {

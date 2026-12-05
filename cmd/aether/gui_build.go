@@ -85,7 +85,7 @@ func guiBuildTo(args []string, events io.Writer) error {
 		return errors.New("--zip and --source are mutually exclusive")
 	}
 	if *zipPath != "" && runtime.GOOS != "windows" {
-		return fmt.Errorf("--zip installs the prebuilt Windows desktop app; on %s, run cloudfield gui build without it", runtime.GOOS)
+		return fmt.Errorf(named("--zip installs the prebuilt Windows desktop app; on %s, run cloudfield gui build without it"), runtime.GOOS)
 	}
 	// With --json stdout carries the phase lines and nothing else, so the
 	// build's own output and every note move to stderr.

@@ -28,7 +28,7 @@ func init() {
 func runDevice(args []string) error {
 	const usage = "usage: cloudfield device <list|approve <code or device-id>|revoke <device-id>>"
 	if len(args) < 1 {
-		return fmt.Errorf("%s", usage)
+		return errors.New(named(usage))
 	}
 	switch {
 	case args[0] == "list" && len(args) == 1:
@@ -38,7 +38,7 @@ func runDevice(args []string) error {
 	case args[0] == "revoke" && len(args) == 2:
 		return deviceChange(protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: args[1]}, "revoked")
 	}
-	return fmt.Errorf("%s", usage)
+	return errors.New(named(usage))
 }
 
 // deviceList prints your devices, or every member's for an admin.

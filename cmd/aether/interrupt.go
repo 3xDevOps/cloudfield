@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,7 +21,7 @@ func init() {
 
 func runInterrupt(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: cloudfield interrupt <session-id>")
+		return errors.New(named("usage: cloudfield interrupt <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		return interruptSession(c, os.Stdout, args[0])

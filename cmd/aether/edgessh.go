@@ -40,7 +40,7 @@ var systemSSH = func(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	case errors.As(err, &exit):
 		return exit.ExitCode()
 	default:
-		_, _ = fmt.Fprintln(stderr, "cloudfield edge-ssh:", err)
+		_, _ = fmt.Fprintln(stderr, named("cloudfield edge-ssh:"), err)
 		return 255
 	}
 }
@@ -67,7 +67,7 @@ func edgeSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return systemSSH(args, stdin, stdout, stderr)
 	}
 	fail := func(err error) int {
-		_, _ = fmt.Fprintln(stderr, "cloudfield edge-ssh:", err)
+		_, _ = fmt.Fprintln(stderr, named("cloudfield edge-ssh:"), err)
 		return 255
 	}
 	// Git probes with -G and, on failure, passes no options at all.
@@ -84,11 +84,11 @@ func edgeSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	link, ok := cfg.ByServerID(serverID)
 	if !ok {
-		return fail(fmt.Errorf("no link has server id %s; link it with: cloudfield link %s", serverID, serverID))
+		return fail(fmt.Errorf(named("no link has server id %s; link it with: cloudfield link %s"), serverID, serverID))
 	}
 	code, err := cli.RunRemote(context.Background(), link, parsed.User, parsed.Command, stdin, stdout, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "cloudfield edge-ssh:", err)
+		_, _ = fmt.Fprintln(stderr, named("cloudfield edge-ssh:"), err)
 	}
 	return code
 }

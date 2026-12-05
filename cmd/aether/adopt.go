@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -19,7 +20,7 @@ func init() {
 
 func runAdopt(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: cloudfield adopt <session-id>")
+		return errors.New(named("usage: cloudfield adopt <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		if err := c.Call(protocol.MethodRunAdopt, protocol.RunIDParams{RunID: args[0]}, nil); err != nil {
