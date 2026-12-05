@@ -242,34 +242,31 @@ func (e *testEnv) waitTerminal(t *testing.T, run domain.RunID) *domain.Run {
 	return got
 }
 
-// A sleeping VM that cannot wake, because its restore fails or admission
-// refuses the wake, ends asleep, its work in the stopped VM: the capture
-// boots the VM to commit it, and stops it again.
+// A sleeping VM that cannot wake, and whose saved state is gone, ends
+// asleep, its work in the stopped VM: the capture boots the VM to commit
+// it, and stops it again.
 func TestEndingAVMThatCannotWakeBootsItToCommit(t *testing.T) {
 	t.Parallel()
-	for _, why := range []string{"restore", "admission"} {
-		for _, how := range []string{"kill", "close"} {
-			t.Run(why+" "+how, func(t *testing.T) {
-				t.Parallel()
-				endAVMThatCannotWake(t, why, how)
-			})
-		}
+	for _, how := range []string{"kill", "close"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			endAVMThatCannotWake(t, how)
+		})
 	}
 }
 
-func endAVMThatCannotWake(t *testing.T, why, how string) {
+// endAVMThatCannotWake ends, by how, a sleeping session whose restore
+// failed and dropped its saved state, as the VM runtime drops one whose
+// guest wrote its disks: nothing is left to keep.
+func endAVMThatCannotWake(t *testing.T, how string) {
 	e, vr, _, capture := newVMEnv(t, nil)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	c := e.container(t, run.ID)
-	if why == "admission" {
-		vr.refuse.Store(true)
-	} else {
-		vr.saveMu.Lock()
-		vr.restoreErr = errors.New("restore: monitor exited")
-		vr.saveMu.Unlock()
-	}
+	vr.saveMu.Lock()
+	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
+	vr.saveMu.Unlock()
 	if err := e.end(t, run.ID, how); err != nil {
 		t.Fatalf("%s of a VM that cannot wake: %v", how, err)
 	}
@@ -364,7 +361,7 @@ func TestDeletingAStoppedVMCommitsItsWorkFirst(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")
@@ -403,7 +400,7 @@ func TestFailingCaptureBootsKeepTheCheckoutUntilTheVMIsGone(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")

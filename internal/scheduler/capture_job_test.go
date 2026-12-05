@@ -19,9 +19,9 @@ func neverAnswers(ctx context.Context) error {
 	return fmt.Errorf("vm runtime: helper of VM run did not answer: guest: info: %w", ctx.Err())
 }
 
-// sleepingVMThatCannotWake is a sleeping session whose VM cannot wake, so
-// ending it boots the VM to commit its work; that boot gives up after
-// limit.
+// sleepingVMThatCannotWake is a sleeping session whose VM cannot wake and
+// whose saved state the failed restore dropped, so ending it boots the VM
+// to commit its work; that boot gives up after limit.
 func sleepingVMThatCannotWake(t *testing.T, limit time.Duration) (*testEnv, *checkoutVMs, *vmCheckoutGit, domain.RunID) {
 	t.Helper()
 	e, vr, vg, _ := newVMEnv(t, func(cfg *Config) {
@@ -32,7 +32,7 @@ func sleepingVMThatCannotWake(t *testing.T, limit time.Duration) (*testEnv, *che
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	return e, vr, vg, run.ID
 }

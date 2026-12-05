@@ -41,6 +41,9 @@ type saveRuntime struct {
 	// restoreLate fails a restore only after it deleted the saved state
 	// and started the guest, as a failed clock set does.
 	restoreLate bool
+	// restoreLoses fails a restore that drops the saved state, as the VM
+	// runtime does once the guest wrote its disks.
+	restoreLoses bool
 	// restoreHang holds a restore until its ctx ends, keeping the saved
 	// state, as a restore that never gets an answer from its VM does.
 	restoreHang bool
@@ -97,7 +100,14 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 	return r.commands[id]
 }
 
-func (r *saveRuntime) SavedMemory(context.Context, runtime.ID) (uint64, error) { return 0, nil }
+func (r *saveRuntime) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	if r.saved[id] == "" {
+		return 0, nil
+	}
+	return 1 << 20, nil
+}
 
 func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
 	r.mu.Lock()
@@ -154,7 +164,7 @@ func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
 		return ctx.Err()
 	}
 	err, late, saved := r.restoreErr, r.restoreLate, r.saved[id]
-	if err == nil || late {
+	if err == nil || late || r.restoreLoses {
 		delete(r.saved, id)
 	}
 	r.saveMu.Unlock()
@@ -648,7 +658,8 @@ func TestKillingOrClosingASleepingVMWakesItFirst(t *testing.T) {
 	}
 }
 
-// A kill whose wake fails still ends the run.
+// A kill whose wake fails, and whose saved state the failed restore
+// dropped, still ends the run.
 func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -656,7 +667,7 @@ func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	sr.saveMu.Lock()
-	sr.restoreErr = errors.New("restore: monitor exited")
+	sr.restoreErr, sr.restoreLoses = errors.New("restore: monitor exited"), true
 	sr.saveMu.Unlock()
 	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Kill of a VM that cannot wake: %v", err)

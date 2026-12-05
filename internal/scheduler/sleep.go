@@ -69,6 +69,8 @@ type SleepState struct {
 	Saved       bool
 	InMemory    bool
 	Waking      bool
+	// WakingSince is when the wake under way began.
+	WakingSince *time.Time
 	WakeError   string
 	// WakeErrorSince is when the wakes that failed without a break began,
 	// nil when they began before this server started.
@@ -87,6 +89,9 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	}
 	since := entry.asleepSince
 	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil}
+	if waking := entry.wakingSince; entry.waking != nil {
+		state.WakingSince = &waking
+	}
 	if entry.wakeErr != nil {
 		state.WakeError = entry.wakeErr.Error()
 		if entry.wakeFailures > 0 {
@@ -281,6 +286,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		done := make(chan struct{})
 		entry.waking = done
+		entry.wakingSince = time.Now().UTC()
 		entry.wakeTries++
 		cid, try := entry.containerID, entry.wakeTries
 		s.mu.Unlock()
@@ -292,6 +298,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			limit += time.Duration(saved/restoreRate) * time.Second
 		}
 		wakeCtx, cancel := context.WithTimeout(timed, limit)
+		s.mu.Lock()
+		entry.wakeBy, _ = wakeCtx.Deadline()
+		s.mu.Unlock()
 		runtime.Step(wakeCtx, "wait_for_save")
 		cpu := s.markCPU(wakeCtx, cid)
 		how, err := s.wakeLive(wakeCtx, entry)
@@ -304,7 +313,10 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
-		entry.waking = nil
+		entry.waking, entry.wakingSince, entry.wakeBy = nil, time.Time{}, time.Time{}
+		if load := new(saveLoadFailure); errors.As(err, &load) {
+			entry.loadErr = load.bootError()
+		}
 		// A wake a shutdown cut short has not failed, and leaves the failure
 		// before it standing: the next server wakes the session.
 		if err == nil || s.superCtx.Err() == nil {
@@ -464,12 +476,13 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 func (s *Scheduler) recordAwake(entry *supervised) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	asleepSince, memorySaved := entry.asleepSince, entry.memorySaved
+	asleepSince, memorySaved, loadErr := entry.asleepSince, entry.memorySaved, entry.loadErr
 	entry.asleepSince = time.Time{}
 	entry.quietFrom = time.Now().UTC()
 	entry.memorySaved = 0
+	entry.loadErr = ""
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		entry.asleepSince, entry.memorySaved = asleepSince, memorySaved
+		entry.asleepSince, entry.memorySaved, entry.loadErr = asleepSince, memorySaved, loadErr
 		return fmt.Errorf("record the wake: %w", err)
 	}
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
@@ -1013,7 +1026,7 @@ func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since
-	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
+	entry.wakeErr, entry.wakeErrSince, entry.loadErr = nil, time.Time{}, ""
 	entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.memorySaved = 0
