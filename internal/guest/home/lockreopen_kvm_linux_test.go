@@ -80,6 +80,14 @@ func TestKVMHandleSurvivesANewServiceRun(t *testing.T) {
 	if err := os.Rename(tmp, filepath.Join(share, "b.txt")); err != nil {
 		t.Fatal(err)
 	}
+	// The guest hears the new run from a call that names no handle: heard
+	// from the answer to a lock call, the call out counts as a lock possibly
+	// held, which the new run lost, and every lock call waits for the
+	// recovery G3 runs.
+	var st unix.Statfs_t
+	if err := unix.Statfs(filepath.Join(mnt, "0"), &st); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := fcntlLock(fa, unix.F_SETLK, unix.F_WRLCK); err != nil {
 		t.Fatalf("a write lock through a descriptor opened before the new run = %v, want it taken", err)
