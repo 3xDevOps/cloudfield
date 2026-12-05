@@ -1,0 +1,456 @@
+# PR #2142 proof on a session-VM host (<vm>, Ubuntu 24.04, /dev/kvm)
+# Tree main 9affda88e96a8b05e3f9b71e13e11bb98033096d
+# Script: /tmp/proof2142/scripts/proof2142.sh, run as: sudo bash proof2142.sh <main-tree> main "E F"
+
+# PR #2142 proof (main, scenarios E F ) on a session-VM host
+== preflight
+tree: /home/proof/p2142/main
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.Baul1G/bin/ ./cmd/aether-server ./cmd/aether ./cmd/proofclient
+[exit 0 after 14 s]
+$ go build -o /var/lib/cloudfield-proof/run.Baul1G/bin/acp-mock ./internal/acphost/acpmock/agent
+[exit 0 after 1 s]
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+[exit 0 after 0 s]
+== data directory on XFS with reflink
+$ truncate -s 128G /var/lib/cloudfield-proof/run.Baul1G/data.xfs
+[exit 0 after 0 s]
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.Baul1G/data.xfs
+[exit 0 after 0 s]
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.Baul1G/data.xfs -> /dev/loop0
+$ mount -o discard /dev/loop0 /var/lib/cloudfield-proof/run.Baul1G/mnt
+[exit 0 after 1 s]
+== server
+$ /var/lib/cloudfield-proof/run.Baul1G/bin/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.Baul1G/server-options --data-dir /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield is on XFS with reflink ... done in 40ms
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+[exit 0 after 0 s]
+cloud-hypervisor: /usr/local/bin/cloud-hypervisor
+$ /var/lib/cloudfield-proof/run.Baul1G/bin/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.Baul1G/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} --run-sleep-after 1m --vm-unload-after 0 --poll-interval 5s \&
+started server main: pid 52278, log /var/lib/cloudfield-proof/run.Baul1G/server-main.log
+$ /var/lib/cloudfield-proof/run.Baul1G/bin/cloudfield version
+cloudfield dev (unknown)
+[exit 0 after 0 s]
+== member alice, workspace proof
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.Baul1G/alice/home/.ssh/id_ed25519
+[exit 0 after 0 s]
+$ cloudfield link 127.0.0.1:22222 --name alice
+[started 2026-12-05T10:17:03Z]
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:TnrLdT/siIaAT4HfzoBgnMctSH2Oa0KOwbcJXzCZ9Q8) - added to /var/lib/cloudfield-proof/run.Baul1G/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+[exit 0 after 0 s]
+$ cloudfield workspace add proof --base main
+workspace ws-vmfbfy9jrc proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.Baul1G/repo
+[started 2026-12-05T10:17:03Z]
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-vmfbfy9jrc.git
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.Baul1G/repo push aether main
+[started 2026-12-05T10:17:03Z]
+To ssh://127.0.0.1:22222/ws-vmfbfy9jrc.git
+ * [new branch]      main -> main
+[exit 0 after 0 s]
+workspace ws-vmfbfy9jrc, repository /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/repos/ws-vmfbfy9jrc.git
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/homes/mem-j11b030x7z/.local/bin
+total 16928
+-rwxr-xr-x 1 1000 1000 17326669 Dec  5 10:17 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  5 10:17 codex
+[exit 0 after 0 s]
+== launch one Enhanced session per scenario, each writes an uncommitted file
+$ cloudfield session run\ echo\ uncommitted-E\ \>\ /workspace/proof-work-E.txt\;\ echo\ work-E-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-pw82ftwg0w running
+turn of run-pw82ftwg0w (scenario E) ended after 3 s
+recorded unit aether-vm-run-pw82ftwg0w.service
+recorded unit aether-vm-run-tkze1ahmtq.service
+$ cloudfield session run\ echo\ uncommitted-F\ \>\ /workspace/proof-work-F.txt\;\ echo\ work-F-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-979mw6pgct running
+turn of run-979mw6pgct (scenario F) ended after 2 s
+recorded unit aether-vm-run-979mw6pgct.service
+recorded unit aether-vm-run-ekp6g7m4cc.service
+== wait for every session to fall asleep, saved to disk
+$ cloudfield sessions run-pw82ftwg0w
+[started 2026-12-05T10:19:33Z]
+run        run-pw82ftwg0w
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-05T10:19:07.532992036Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-vmfbfy9jrc)
+branch     cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+scenario E: session run-pw82ftwg0w, VM directory /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/snapshot
+total 571288
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 10:19 config.json
+571108 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 10:19 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     174952 Dec  5 10:19 state.json
+[exit 0 after 0 s]
+$ cloudfield sessions run-979mw6pgct
+[started 2026-12-05T10:19:33Z]
+run        run-979mw6pgct
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-05T10:19:07.533196934Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-vmfbfy9jrc)
+branch     cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+scenario F: session run-979mw6pgct, VM directory /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot
+total 586940
+     8 -rw------- 1 1879048194 1879048194       5096 Dec  5 10:19 config.json
+586756 -rw------- 1 1879048194 1879048194 9311354880 Dec  5 10:19 memory-ranges
+   176 -rw------- 1 1879048194 1879048194     177665 Dec  5 10:19 state.json
+[exit 0 after 0 s]
+recorded unit aether-vm-run-fdtn55kve6.service
+-- stand-in: /usr/local/bin/cloud-hypervisor wrapped so a start without --restore (the capture boot) exits 1; a --restore start runs the real binary
+$ mv /usr/local/bin/cloud-hypervisor /usr/local/bin/cloud-hypervisor.proof-real
+[exit 0 after 0 s]
+$ cat /usr/local/bin/cloud-hypervisor
+#!/bin/sh
+for a in "$@"; do [ "$a" = --restore ] && exec /usr/local/bin/cloud-hypervisor.proof-real "$@"; done
+echo "proof stand-in: cloud-hypervisor refuses this boot" >&2
+exit 1
+[exit 0 after 0 s]
+== scenario E: session run-pw82ftwg0w, its saved state cannot load and its capture boot fails
+-- stand-in: Cloud Hypervisor's saved state /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/snapshot/state.json overwritten with 11 bytes of invalid JSON
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/snapshot
+total 571288
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 10:19 config.json
+571108 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 10:19 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     174952 Dec  5 10:19 state.json
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/snapshot
+total 571120
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 10:19 config.json
+571108 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 10:19 memory-ranges
+     4 -rw------- 1 1879048192 1879048192         11 Dec  5 10:19 state.json
+[exit 0 after 0 s]
+$ proofclient check run-pw82ftwg0w abandoned
+[started 2026-12-05T10:19:33Z]
+{"runs":[{"run_id":"run-pw82ftwg0w","warnings":[],"merged_pull_request":false,"idle_since":"2026-12-05T10:18:03Z"}]}
+[exit 0 after 1 s]
+-- aether_stop_session, acknowledge false
+$ proofclient stop run-pw82ftwg0w abandoned false
+[started 2026-12-05T10:19:34Z]
+[call run.close_check {"run_ids":["run-pw82ftwg0w"],"outcome":"abandoned"} -> ok after 2ms]
+[call server.info  -> ok after 0s]
+[call run.close {"run_id":"run-pw82ftwg0w","outcome":"abandoned"} -> rpc error -32603: scheduler: session run-pw82ftwg0w: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring; close it acknowledging this to end it without its saved memory after 351ms]
+aether_stop_session {"acknowledge":false,"outcome":"abandoned","run_id":"run-pw82ftwg0w"} -> is_error=true after 354ms
+scheduler: session run-pw82ftwg0w: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring; close it acknowledging this to end it without its saved memory
+[exit 0 after 0 s]
+$ proofclient check run-pw82ftwg0w abandoned
+[started 2026-12-05T10:19:34Z]
+{"runs":[{"run_id":"run-pw82ftwg0w","warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:18:03Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-pw82ftwg0w
+[started 2026-12-05T10:19:34Z]
+{"run":{"id":"run-pw82ftwg0w","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-E \u003e /workspace/proof-work-E.txt; echo work-E-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"needs-attention","reason":"turn ended without a report","state":"waiting","status_seq":4,"cause":"turn-end","liveness":{"transport":"unknown"},"paused":false,"asleep_since":"2026-12-05T10:19:07.532992036Z","asleep_saved":true,"wake_error":"wake the session: restore the saved session: vm runtime: VM run-pw82ftwg0w stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002995s: \u003cvmm\u003e ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.003330s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:04 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:34.365896614Z","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w","created_at":"2026-12-05T10:17:03Z","started_at":"2026-12-05T10:18:02Z","finished_at":null,"status_changed_at":"2026-12-05T10:18:03Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:17:03Z"}}
+[exit 0 after 0 s]
+-- aether_stop_session, acknowledge true
+$ proofclient stop run-pw82ftwg0w abandoned true
+[started 2026-12-05T10:19:34Z]
+[call run.close_check {"run_ids":["run-pw82ftwg0w"],"outcome":"abandoned"} -> ok after 2ms]
+[call run.get {"run_id":"run-pw82ftwg0w"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"abandoned","run_id":"run-pw82ftwg0w"} -> is_error=true after 5ms
+closing session run-pw82ftwg0w over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-pw82ftwg0w --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring"}]}}
+[exit 0 after 0 s]
+$ proofclient check run-pw82ftwg0w abandoned
+[started 2026-12-05T10:19:34Z]
+{"runs":[{"run_id":"run-pw82ftwg0w","warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:18:03Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-pw82ftwg0w
+[started 2026-12-05T10:19:34Z]
+{"run":{"id":"run-pw82ftwg0w","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-E \u003e /workspace/proof-work-E.txt; echo work-E-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"needs-attention","reason":"turn ended without a report","state":"waiting","status_seq":4,"cause":"turn-end","liveness":{"transport":"unknown"},"paused":false,"asleep_since":"2026-12-05T10:19:07.532992036Z","asleep_saved":true,"wake_error":"wake the session: restore the saved session: vm runtime: VM run-pw82ftwg0w stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002995s: \u003cvmm\u003e ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.003330s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:04 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:34.365896614Z","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w","created_at":"2026-12-05T10:17:03Z","started_at":"2026-12-05T10:18:02Z","finished_at":null,"status_changed_at":"2026-12-05T10:18:03Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:17:03Z"}}
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w
+total 2186260
+   4540 -rw------- 1 root       root       34359738368 Dec  5 10:18 cache.img
+      0 -rw------- 1 root       root                 0 Dec  5 10:19 console.log
+      0 prw------- 1 root       root                 0 Dec  5 10:19 console.pipe
+   6416 -rw------- 1 root       root       36507222016 Dec  5 10:19 data.img
+      4 -rw------- 1 1879048192 1879048192         374 Dec  5 10:19 events.json
+  84012 -r--r--r-- 6 root       root         101711872 Dec  5 10:18 helper.img
+      0 srwxr-xr-x 1 1879048192 1879048192           0 Dec  5 10:19 home.sock
+      4 -rw------- 1 root       root              3030 Dec  5 10:19 launch.json
+      4 -rw-r--r-- 1 root       root               797 Dec  5 10:19 monitor.log
+     12 -rw-r--r-- 1 root       root             12145 Dec  5 10:19 monitor.log.1
+   4296 -rw-r--r-- 1 root       root           3670016 Dec  5 10:19 root.img
+2086956 -r--r--r-- 6 root       root       68719476736 Dec  5 10:17 root.img.sha256-8ec5d3321a48b2a5b58f30eccde44bd1e63405fd442017dac5f1f484b471c79c.base
+      0 drwx------ 2 root       root                64 Dec  5 10:19 snapshot
+     16 -rw------- 1 root       root             13603 Dec  5 10:19 vm.json
+      0 lrwxrwxrwx 1 root       root                79 Dec  5 10:18 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/home.sock
+      0 lrwxrwxrwx 1 root       root                99 Dec  5 10:18 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/scheduler/omp-broker/run-pw82ftwg0w/broker.sock
+      0 lrwxrwxrwx 1 root       root                80 Dec  5 10:18 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/sign/6a267b02dd60/agent.sock
+      0 lrwxrwxrwx 1 root       root                84 Dec  5 10:18 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/coord/run-pw82ftwg0w/coord3.sock
+[exit 0 after 0 s]
+-- the person: cloudfield close --outcome abandoned --force
+$ cloudfield close run-pw82ftwg0w --outcome abandoned --force
+[started 2026-12-05T10:19:34Z]
+Before closing run-pw82ftwg0w:
+  cleanup_pending: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-pw82ftwg0w stopped while restoring
+cloudfield: rpc error -32603: scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting
+monitor.log:
+proof stand-in: cloud-hypervisor refuses this boot
+[exit 1 after 1 s]
+$ cloudfield sessions run-pw82ftwg0w
+[started 2026-12-05T10:19:35Z]
+run            run-pw82ftwg0w
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-05T10:19:07.532992036Z; its container is stopped until cloudfield reopen run-pw82ftwg0w wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-pw82ftwg0w stopped while restoring monitor.log: cloud-hypervisor:   0.002995s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.003330s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:04 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T10:19:34.365896614Z
+workspace      proof (ws-vmfbfy9jrc)
+branch         cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w
+state          abandoned
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ proofclient check run-pw82ftwg0w abandoned
+[started 2026-12-05T10:19:35Z]
+{"runs":[{"run_id":"run-pw82ftwg0w","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:19:34Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-pw82ftwg0w
+[started 2026-12-05T10:19:35Z]
+{"run":{"id":"run-pw82ftwg0w","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-E \u003e /workspace/proof-work-E.txt; echo work-E-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"abandoned","reason":"closed; retained container","status_seq":5,"paused":false,"asleep_since":"2026-12-05T10:19:07.532992036Z","wake_error":"wake the session: restore the saved session: vm runtime: VM run-pw82ftwg0w stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002995s: \u003cvmm\u003e ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.003330s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:04 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:34.365896614Z","container_retained_until":"2027-01-04T10:19:34.716225325Z","cleanup_pending":true,"cleanup_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w","created_at":"2026-12-05T10:17:03Z","started_at":"2026-12-05T10:18:02Z","finished_at":"2026-12-05T10:19:34Z","status_changed_at":"2026-12-05T10:19:34Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:17:03Z"}}
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w
+total 2186344
+   4516 -rw------- 1 root       root       34359738368 Dec  5 10:19 cache.img
+      0 -rw------- 1 root       root                 0 Dec  5 10:19 console.log
+      0 prw------- 1 root       root                 0 Dec  5 10:19 console.pipe
+   6416 -rw------- 1 root       root       36507222016 Dec  5 10:19 data.img
+  84012 -r--r--r-- 6 root       root         101711872 Dec  5 10:18 helper.img
+      0 srwxr-xr-x 1 1879048192 1879048192           0 Dec  5 10:19 home.sock
+      8 -rw------- 1 root       root              6045 Dec  5 10:19 launch.json
+      4 -rw-r--r-- 1 root       root                51 Dec  5 10:19 monitor.log
+      4 -rw-r--r-- 1 root       root               797 Dec  5 10:19 monitor.log.1
+    116 -r--r--r-- 6 root       root          16777216 Dec  5 10:19 program-0.img
+   4296 -rw-r--r-- 1 root       root           3670016 Dec  5 10:19 root.img
+2086956 -r--r--r-- 6 root       root       68719476736 Dec  5 10:17 root.img.sha256-8ec5d3321a48b2a5b58f30eccde44bd1e63405fd442017dac5f1f484b471c79c.base
+     16 -rw------- 1 root       root             13699 Dec  5 10:19 vm.json
+      0 lrwxrwxrwx 1 root       root                79 Dec  5 10:19 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-pw82ftwg0w/home.sock
+      0 lrwxrwxrwx 1 root       root                99 Dec  5 10:19 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/scheduler/omp-broker/run-pw82ftwg0w/broker.sock
+      0 lrwxrwxrwx 1 root       root                80 Dec  5 10:19 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/sign/6a267b02dd60/agent.sock
+      0 lrwxrwxrwx 1 root       root                84 Dec  5 10:19 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/coord/run-pw82ftwg0w/coord3.sock
+[exit 0 after 0 s]
+-- branch of run-pw82ftwg0w: cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w
+$ git -C /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/repos/ws-vmfbfy9jrc.git log --format=%H\ %s --stat -n 3 refs/heads/cloudfield/run-run-echo-uncommitted-e-workspace-pw82ftwg0w
+59336feee73581aa86429c27b2133225088f47ea seed
+
+ README.md |  1 +
+ agent.sh  | 13 +++++++++++++
+ 2 files changed, 14 insertions(+)
+[exit 0 after 0 s]
+-- server log lines naming run-pw82ftwg0w
+2026/12/05 10:18:02 INFO scheduler: launch steps run=run-pw82ftwg0w total_ms=59116.3 admission_ms=8.7 base_ms=1.1 checkout_ms=21.9 cache_lock_ms=0.2 plan_ms=56691.1 image_ms=3.3 disks_ms=208 checkout_disk_ms=189.5 prepare_ms=70.7 helper_disk_ms=1037.7 network_ms=31.4 unit_ms=107.1 hypervisor_ms=14.6 guest_boot_ms=481.4 guest_setup_ms=111.5 setup_user_ms=42.6 setup_git_ms=43.2 helper_boot_ms=43 boot_kernel_ms=286.1 boot_root_ms=26 boot_system_ms=8.3 boot_volumes_ms=68.2 boot_programs_ms=0 boot_checkouts_ms=24 boot_network_ms=1.1 boot_cgroups_ms=1.1 boot_sockets_ms=1.6 boot_swap_ms=35.9 boot_damon_ms=0.4 agent_ms=82.7
+2026/12/05 10:18:03 INFO scheduler: agent start run=run-pw82ftwg0w host_cpu_some_avg10=0.1 running_vms=1 vm_cpu_ms=567 vm_cpu_wait_ms=17 total_ms=59297.9 admission_ms=8.7 base_ms=1.1 checkout_ms=21.9 cache_lock_ms=0.2 plan_ms=56691.1 image_ms=3.3 disks_ms=208 checkout_disk_ms=189.5 prepare_ms=70.7 helper_disk_ms=1037.7 network_ms=31.4 unit_ms=107.1 hypervisor_ms=14.6 guest_boot_ms=481.4 guest_setup_ms=111.5 setup_user_ms=42.6 setup_git_ms=43.2 helper_boot_ms=43 boot_kernel_ms=286.1 boot_root_ms=26 boot_system_ms=8.3 boot_volumes_ms=68.2 boot_programs_ms=0 boot_checkouts_ms=24 boot_network_ms=1.1 boot_cgroups_ms=1.1 boot_sockets_ms=1.6 boot_swap_ms=35.9 boot_damon_ms=0.4 agent_ms=82.7 agent_start_ms=193.7 agent_prep_ms=8.4 keeper_wait_ms=65.4 keeper_exec_ms=86.6 keeper_ready_ms=20.7 bridge_ms=24.4 initialize_ms=80.1 session_new_ms=1.4 mode_ms=3.2 prompt_ms=35 prompt_accepted=agent
+2026/12/05 10:19:08 INFO connection closed run=run-pw82ftwg0w cause="peer connection closed"
+2026/12/05 10:19:34 INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=run-pw82ftwg0w attempt=1 host_cpu_some_avg10=0.01 running_vms=3 error="wake the session: restore the saved session: vm runtime: VM run-pw82ftwg0w stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002995s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.003330s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk" total_ms=349.4 wait_for_save_ms=0.4 admission_ms=7.5 network_ms=54.1 unit_ms=57.8 restore_ms=210.1 saved_state_ms=2.8
+2026/12/05 10:19:34 WARN scheduler: commit closed TUI run run=run-pw82ftwg0w error="gitengine: session run-pw82ftwg0w: vm runtime: VM run-pw82ftwg0w: guest: the VM is not running"
+2026/12/05 10:19:34 WARN scheduler: publish closed TUI run run=run-pw82ftwg0w error="gitengine: session run-pw82ftwg0w: vm runtime: VM run-pw82ftwg0w: guest: the VM is not running"
+2026/12/05 10:19:35 WARN scheduler: the boot to commit a stopped VM's work failed run=run-pw82ftwg0w error="scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting\nmonitor.log:\nproof stand-in: cloud-hypervisor refuses this boot"
+2026/12/05 10:19:35 WARN scheduler: retain run after evidence capture failure run=run-pw82ftwg0w attempt=1 retry_at=2026-12-05T10:34:35.254Z error="scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-pw82ftwg0w stopped while booting\nmonitor.log:\nproof stand-in: cloud-hypervisor refuses this boot"
+== scenario F: session run-979mw6pgct, its saved state is gone and its capture boot fails
+-- stand-in: /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot moved aside, so a close finds no saved state
+$ mv /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot.proof-gone
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct
+total 2186352
+   4540 -rw------- 1 root       root       34359738368 Dec  5 10:18 cache.img
+      4 -rw------- 1 root       root                65 Dec  5 10:18 console.log
+      0 prw------- 1 root       root                 0 Dec  5 10:18 console.pipe
+   6388 -rw------- 1 root       root       36507222016 Dec  5 10:19 data.img
+      4 -rw------- 1 1879048194 1879048194        3142 Dec  5 10:19 events.json
+  84012 -r--r--r-- 6 root       root         101711872 Dec  5 10:18 helper.img
+      0 srwxr-xr-x 1 1879048194 1879048194           0 Dec  5 10:18 home.sock
+      8 -rw------- 1 root       root              6048 Dec  5 10:18 launch.json
+     16 -rw-r--r-- 1 root       root             12290 Dec  5 10:19 monitor.log
+    116 -r--r--r-- 6 root       root          16777216 Dec  5 10:19 program-0.img
+   4292 -rw-r--r-- 1 root       root           3670016 Dec  5 10:19 root.img
+2086956 -r--r--r-- 6 root       root       68719476736 Dec  5 10:17 root.img.sha256-8ec5d3321a48b2a5b58f30eccde44bd1e63405fd442017dac5f1f484b471c79c.base
+      0 drwx------ 2 root       root                64 Dec  5 10:19 snapshot.proof-gone
+     16 -rw------- 1 root       root             13834 Dec  5 10:19 vm.json
+      0 lrwxrwxrwx 1 root       root                79 Dec  5 10:18 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/home.sock
+      0 lrwxrwxrwx 1 root       root                99 Dec  5 10:18 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/scheduler/omp-broker/run-979mw6pgct/broker.sock
+      0 lrwxrwxrwx 1 root       root                80 Dec  5 10:18 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/sign/6a267b02dd60/agent.sock
+      0 lrwxrwxrwx 1 root       root                84 Dec  5 10:18 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/coord/run-979mw6pgct/coord3.sock
+[exit 0 after 0 s]
+$ proofclient check run-979mw6pgct abandoned
+[started 2026-12-05T10:19:35Z]
+{"runs":[{"run_id":"run-979mw6pgct","warnings":[],"merged_pull_request":false,"idle_since":"2026-12-05T10:18:06Z"}]}
+[exit 0 after 0 s]
+-- aether_stop_session, acknowledge false
+$ proofclient stop run-979mw6pgct abandoned false
+[started 2026-12-05T10:19:35Z]
+[call run.close_check {"run_ids":["run-979mw6pgct"],"outcome":"abandoned"} -> ok after 2ms]
+[call server.info  -> ok after 0s]
+[call run.close {"run_id":"run-979mw6pgct","outcome":"abandoned"} -> rpc error -32603: scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting
+monitor.log:
+proof stand-in: cloud-hypervisor refuses this boot after 773ms]
+aether_stop_session {"acknowledge":false,"outcome":"abandoned","run_id":"run-979mw6pgct"} -> is_error=true after 777ms
+scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting
+monitor.log:
+proof stand-in: cloud-hypervisor refuses this boot
+[exit 0 after 1 s]
+$ proofclient check run-979mw6pgct abandoned
+[started 2026-12-05T10:19:36Z]
+{"runs":[{"run_id":"run-979mw6pgct","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:19:35Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-979mw6pgct
+[started 2026-12-05T10:19:36Z]
+{"run":{"id":"run-979mw6pgct","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-F \u003e /workspace/proof-work-F.txt; echo work-F-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"abandoned","reason":"closed; retained container","status_seq":5,"paused":false,"asleep_since":"2026-12-05T10:19:07.533196934Z","wake_error":"wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:05 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:35.47118584Z","container_retained_until":"2027-01-04T10:19:35.665894086Z","cleanup_pending":true,"cleanup_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct","created_at":"2026-12-05T10:18:05Z","started_at":"2026-12-05T10:18:06Z","finished_at":"2026-12-05T10:19:35Z","status_changed_at":"2026-12-05T10:19:35Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:18:05Z"}}
+[exit 0 after 0 s]
+-- aether_stop_session, acknowledge true
+$ proofclient stop run-979mw6pgct abandoned true
+[started 2026-12-05T10:19:36Z]
+[call run.close_check {"run_ids":["run-979mw6pgct"],"outcome":"abandoned"} -> ok after 2ms]
+[call run.get {"run_id":"run-979mw6pgct"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"abandoned","run_id":"run-979mw6pgct"} -> is_error=true after 5ms
+closing session run-979mw6pgct over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-979mw6pgct --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting"}]}}
+[exit 0 after 0 s]
+$ proofclient check run-979mw6pgct abandoned
+[started 2026-12-05T10:19:36Z]
+{"runs":[{"run_id":"run-979mw6pgct","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:19:35Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-979mw6pgct
+[started 2026-12-05T10:19:36Z]
+{"run":{"id":"run-979mw6pgct","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-F \u003e /workspace/proof-work-F.txt; echo work-F-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"abandoned","reason":"closed; retained container","status_seq":5,"paused":false,"asleep_since":"2026-12-05T10:19:07.533196934Z","wake_error":"wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:05 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:35.47118584Z","container_retained_until":"2027-01-04T10:19:35.665894086Z","cleanup_pending":true,"cleanup_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct","created_at":"2026-12-05T10:18:05Z","started_at":"2026-12-05T10:18:06Z","finished_at":"2026-12-05T10:19:35Z","status_changed_at":"2026-12-05T10:19:35Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:18:05Z"}}
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct
+total 2186324
+   4516 -rw------- 1 root       root       34359738368 Dec  5 10:19 cache.img
+      0 -rw------- 1 root       root                 0 Dec  5 10:19 console.log
+      0 prw------- 1 root       root                 0 Dec  5 10:19 console.pipe
+   6388 -rw------- 1 root       root       36507222016 Dec  5 10:19 data.img
+  84012 -r--r--r-- 6 root       root         101711872 Dec  5 10:18 helper.img
+      0 srwxr-xr-x 1 1879048194 1879048194           0 Dec  5 10:19 home.sock
+      8 -rw------- 1 root       root              6048 Dec  5 10:19 launch.json
+      4 -rw-r--r-- 1 root       root                51 Dec  5 10:19 monitor.log
+     16 -rw-r--r-- 1 root       root             12290 Dec  5 10:19 monitor.log.1
+    116 -r--r--r-- 6 root       root          16777216 Dec  5 10:19 program-0.img
+   4292 -rw-r--r-- 1 root       root           3670016 Dec  5 10:19 root.img
+2086956 -r--r--r-- 6 root       root       68719476736 Dec  5 10:17 root.img.sha256-8ec5d3321a48b2a5b58f30eccde44bd1e63405fd442017dac5f1f484b471c79c.base
+      0 drwx------ 2 root       root                64 Dec  5 10:19 snapshot.proof-gone
+     16 -rw------- 1 root       root             13699 Dec  5 10:19 vm.json
+      0 lrwxrwxrwx 1 root       root                79 Dec  5 10:19 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/home.sock
+      0 lrwxrwxrwx 1 root       root                99 Dec  5 10:19 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/scheduler/omp-broker/run-979mw6pgct/broker.sock
+      0 lrwxrwxrwx 1 root       root                80 Dec  5 10:19 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/sign/6a267b02dd60/agent.sock
+      0 lrwxrwxrwx 1 root       root                84 Dec  5 10:19 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/coord/run-979mw6pgct/coord3.sock
+[exit 0 after 0 s]
+-- the person: cloudfield close --outcome abandoned --force
+$ cloudfield close run-979mw6pgct --outcome abandoned --force
+[started 2026-12-05T10:19:36Z]
+Before closing run-979mw6pgct:
+  cleanup_pending: Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting
+session run-979mw6pgct abandoned
+work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting
+[exit 0 after 0 s]
+$ cloudfield sessions run-979mw6pgct
+[started 2026-12-05T10:19:36Z]
+run            run-979mw6pgct
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-05T10:19:07.533196934Z; its container is stopped until cloudfield reopen run-979mw6pgct wakes it
+wake failed    wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:05 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T10:19:35.47118584Z
+workspace      proof (ws-vmfbfy9jrc)
+branch         cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct
+state          abandoned
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ proofclient check run-979mw6pgct abandoned
+[started 2026-12-05T10:19:36Z]
+{"runs":[{"run_id":"run-979mw6pgct","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting"}],"merged_pull_request":false,"idle_since":"2026-12-05T10:19:35Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-979mw6pgct
+[started 2026-12-05T10:19:36Z]
+{"run":{"id":"run-979mw6pgct","workspace_id":"ws-vmfbfy9jrc","member_id":"mem-j11b030x7z","account_member_id":"mem-j11b030x7z","task":"run echo uncommitted-F \u003e /workspace/proof-work-F.txt; echo work-F-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-j11b030x7z","acp":true,"status":"abandoned","reason":"closed; retained container","status_seq":5,"paused":false,"asleep_since":"2026-12-05T10:19:07.533196934Z","wake_error":"wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 10:20:05 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T10:19:35.47118584Z","container_retained_until":"2027-01-04T10:19:35.665894086Z","cleanup_pending":true,"cleanup_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct","created_at":"2026-12-05T10:18:05Z","started_at":"2026-12-05T10:18:06Z","finished_at":"2026-12-05T10:19:35Z","status_changed_at":"2026-12-05T10:19:35Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"59336feee73581aa86429c27b2133225088f47ea","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T10:18:05Z"}}
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct
+total 2186324
+   4516 -rw------- 1 root       root       34359738368 Dec  5 10:19 cache.img
+      0 -rw------- 1 root       root                 0 Dec  5 10:19 console.log
+      0 prw------- 1 root       root                 0 Dec  5 10:19 console.pipe
+   6388 -rw------- 1 root       root       36507222016 Dec  5 10:19 data.img
+  84012 -r--r--r-- 6 root       root         101711872 Dec  5 10:18 helper.img
+      0 srwxr-xr-x 1 1879048194 1879048194           0 Dec  5 10:19 home.sock
+      8 -rw------- 1 root       root              6048 Dec  5 10:19 launch.json
+      4 -rw-r--r-- 1 root       root                51 Dec  5 10:19 monitor.log
+     16 -rw-r--r-- 1 root       root             12290 Dec  5 10:19 monitor.log.1
+    116 -r--r--r-- 6 root       root          16777216 Dec  5 10:19 program-0.img
+   4292 -rw-r--r-- 1 root       root           3670016 Dec  5 10:19 root.img
+2086956 -r--r--r-- 6 root       root       68719476736 Dec  5 10:17 root.img.sha256-8ec5d3321a48b2a5b58f30eccde44bd1e63405fd442017dac5f1f484b471c79c.base
+      0 drwx------ 2 root       root                64 Dec  5 10:19 snapshot.proof-gone
+     16 -rw------- 1 root       root             13699 Dec  5 10:19 vm.json
+      0 lrwxrwxrwx 1 root       root                79 Dec  5 10:19 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/home.sock
+      0 lrwxrwxrwx 1 root       root                99 Dec  5 10:19 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/scheduler/omp-broker/run-979mw6pgct/broker.sock
+      0 lrwxrwxrwx 1 root       root                80 Dec  5 10:19 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/sign/6a267b02dd60/agent.sock
+      0 lrwxrwxrwx 1 root       root                84 Dec  5 10:19 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/coord/run-979mw6pgct/coord3.sock
+[exit 0 after 0 s]
+-- branch of run-979mw6pgct: cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct
+$ git -C /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/repos/ws-vmfbfy9jrc.git log --format=%H\ %s --stat -n 3 refs/heads/cloudfield/run-run-echo-uncommitted-f-workspace-979mw6pgct
+59336feee73581aa86429c27b2133225088f47ea seed
+
+ README.md |  1 +
+ agent.sh  | 13 +++++++++++++
+ 2 files changed, 14 insertions(+)
+[exit 0 after 0 s]
+-- server log lines naming run-979mw6pgct
+2026/12/05 10:18:06 INFO scheduler: launch steps run=run-979mw6pgct total_ms=1376.5 base_ms=2.6 admission_ms=6.8 checkout_ms=27.5 cache_lock_ms=15.5 plan_ms=60.9 image_ms=3.5 disks_ms=262.1 checkout_disk_ms=43.4 prepare_ms=77.1 helper_disk_ms=0.2 network_ms=31.7 unit_ms=102.2 hypervisor_ms=15.6 guest_boot_ms=491.7 guest_setup_ms=111.1 setup_user_ms=42.9 setup_git_ms=40.7 helper_boot_ms=31.4 boot_kernel_ms=288.7 boot_root_ms=26.2 boot_system_ms=10.1 boot_volumes_ms=66.9 boot_programs_ms=3.2 boot_checkouts_ms=28.4 boot_network_ms=1.7 boot_cgroups_ms=1 boot_sockets_ms=1.1 boot_swap_ms=33.4 boot_damon_ms=0.4 agent_ms=79.4
+2026/12/05 10:18:06 INFO scheduler: agent start run=run-979mw6pgct host_cpu_some_avg10=0.91 running_vms=3 vm_cpu_ms=628 vm_cpu_wait_ms=19 total_ms=1570.2 base_ms=2.6 admission_ms=6.8 checkout_ms=27.5 cache_lock_ms=15.5 plan_ms=60.9 image_ms=3.5 disks_ms=262.1 checkout_disk_ms=43.4 prepare_ms=77.1 helper_disk_ms=0.2 network_ms=31.7 unit_ms=102.2 hypervisor_ms=15.6 guest_boot_ms=491.7 guest_setup_ms=111.1 setup_user_ms=42.9 setup_git_ms=40.7 helper_boot_ms=31.4 boot_kernel_ms=288.7 boot_root_ms=26.2 boot_system_ms=10.1 boot_volumes_ms=66.9 boot_programs_ms=3.2 boot_checkouts_ms=28.4 boot_network_ms=1.7 boot_cgroups_ms=1 boot_sockets_ms=1.1 boot_swap_ms=33.4 boot_damon_ms=0.4 agent_ms=79.4 agent_start_ms=207 agent_prep_ms=8.8 keeper_wait_ms=73.3 keeper_exec_ms=86.5 keeper_ready_ms=23.6 bridge_ms=23.5 initialize_ms=85.7 session_new_ms=2.3 mode_ms=2.2 prompt_ms=34.7 prompt_accepted=agent
+2026/12/05 10:19:08 INFO connection closed run=run-979mw6pgct cause="peer connection closed"
+2026/12/05 10:19:35 INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=run-979mw6pgct attempt=1 host_cpu_some_avg10=0.01 running_vms=3 error="wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk" total_ms=25.7 wait_for_save_ms=0.4 admission_ms=7.2 saved_state_ms=4.5
+2026/12/05 10:19:35 WARN scheduler: wake a sleeping session to end it; its VM holds no saved state, so it ends without it run=run-979mw6pgct error="wake the session: restore the saved session: vm runtime: saved VM configuration: open /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-979mw6pgct/snapshot/config.json: no such file or directory; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk"
+2026/12/05 10:19:35 WARN scheduler: commit closed TUI run run=run-979mw6pgct error="gitengine: session run-979mw6pgct: vm runtime: VM run-979mw6pgct: guest: the VM is not running"
+2026/12/05 10:19:35 WARN scheduler: publish closed TUI run run=run-979mw6pgct error="gitengine: session run-979mw6pgct: vm runtime: VM run-979mw6pgct: guest: the VM is not running"
+2026/12/05 10:19:36 WARN scheduler: the boot to commit a stopped VM's work failed run=run-979mw6pgct error="scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting\nmonitor.log:\nproof stand-in: cloud-hypervisor refuses this boot"
+2026/12/05 10:19:36 WARN scheduler: retain run after evidence capture failure run=run-979mw6pgct attempt=1 retry_at=2026-12-05T10:34:36.205Z error="scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-979mw6pgct stopped while booting\nmonitor.log:\nproof stand-in: cloud-hypervisor refuses this boot"
+$ mv -f /usr/local/bin/cloud-hypervisor.proof-real /usr/local/bin/cloud-hypervisor
+[exit 0 after 0 s]
+cloud-hypervisor restored at /usr/local/bin/cloud-hypervisor
+== session VM units before teardown
+$ systemctl list-units --all --plain --no-legend aether-vm-\*
+aether-vm-run-ekp6g7m4cc.service loaded active running /var/lib/cloudfield-proof/run.Baul1G/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-ekp6g7m4cc
+aether-vm-run-fdtn55kve6.service loaded active running /var/lib/cloudfield-proof/run.Baul1G/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-fdtn55kve6
+aether-vm-run-tkze1ahmtq.service loaded active running /var/lib/cloudfield-proof/run.Baul1G/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.Baul1G/mnt/cloudfield/vm/run-tkze1ahmtq
+[exit 0 after 0 s]
+transcript: /var/lib/cloudfield-proof/run.Baul1G/transcript.txt
+== teardown
+$ kill -TERM 52278
+[exit 0 after 0 s]
+stopped server main (pid 52278)
+$ systemctl stop aether-vm-run-pw82ftwg0w.service
+Failed to stop aether-vm-run-pw82ftwg0w.service: Unit aether-vm-run-pw82ftwg0w.service not loaded.
+[exit 5 after 0 s]
+$ systemctl stop aether-vm-run-tkze1ahmtq.service
+[exit 0 after 0 s]
+$ systemctl stop aether-vm-run-979mw6pgct.service
+Failed to stop aether-vm-run-979mw6pgct.service: Unit aether-vm-run-979mw6pgct.service not loaded.
+[exit 5 after 0 s]
+$ systemctl stop aether-vm-run-ekp6g7m4cc.service
+[exit 0 after 0 s]
+$ systemctl stop aether-vm-run-fdtn55kve6.service
+[exit 0 after 0 s]
+units stopped by recorded name: aether-vm-run-pw82ftwg0w.service aether-vm-run-tkze1ahmtq.service aether-vm-run-979mw6pgct.service aether-vm-run-ekp6g7m4cc.service aether-vm-run-fdtn55kve6.service 
+$ umount /var/lib/cloudfield-proof/run.Baul1G/mnt
+[exit 0 after 0 s]
+$ losetup -d /dev/loop0
+[exit 0 after 0 s]
+data directory removed; kept: /var/lib/cloudfield-proof/run.Baul1G/transcript.txt /var/lib/cloudfield-proof/run.Baul1G/server-main.log
