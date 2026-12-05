@@ -24,17 +24,35 @@ import (
 // after its Release ran, that no program call begins during a recovery,
 // that no program lock call begins through a fenced handle and one through
 // a handle not fenced is not refused as fenced, that recovered never ends
-// one with its calls out, and that no answer
-// finds its handle's entry gone. Every call carries an operation number and
-// done-below, and the service's kept table decides whether it runs: a live
-// call always does, and an earlier attempt the guest gave up on, delivered
-// late, never changes the service's lock state as the model sees it. A late
-// Release runs, being exempt, and the model queues Release ghosts only after
-// the Release was answered 0, when the handle is already released.
+// one with its calls out, that it reports exclusive coverage exactly where
+// a lock it believes held is a write lock or an exclusive flock at the
+// service, and that no answer finds its handle's entry gone. Every call
+// carries an operation number and done-below, and the service's kept table
+// decides whether it runs: a live call always does, and an earlier attempt
+// the guest gave up on, delivered late, never changes the service's lock
+// state as the model sees it. A late Release runs, being exempt, and the
+// model queues Release ghosts only after the Release was answered 0, when
+// the handle is already released.
 // LOCKTABLE_STRESS_SEEDS raises the number of seeds; LOCKTABLE_STRESS_SEED
 // replays one, or with LOCKTABLE_STRESS_SEEDS starts the run there.
 func TestLockTableStress(t *testing.T) {
-	first, seeds := uint64(1), uint64(50)
+	first, seeds := stressSeeds(t)
+	failed := 0
+	var n stressStats
+	for seed := first; seed < first+seeds; seed++ {
+		if err := stressRun(seed, 300, &n); err != nil {
+			t.Error(err)
+			if failed++; failed == 5 {
+				t.Fatal("five seeds failed")
+			}
+		}
+	}
+	t.Logf("%d seeds from %d: %+v", seeds, first, n)
+}
+
+// stressSeeds is the stress tests' seeds: 50 from 1 by default.
+func stressSeeds(t *testing.T) (first, seeds uint64) {
+	first, seeds = 1, 50
 	if v := os.Getenv("LOCKTABLE_STRESS_SEEDS"); v != "" {
 		n, err := strconv.ParseUint(v, 10, 64)
 		if err != nil {
@@ -52,22 +70,12 @@ func TestLockTableStress(t *testing.T) {
 			seeds = 1
 		}
 	}
-	failed := 0
-	var n stressStats
-	for seed := first; seed < first+seeds; seed++ {
-		if err := stressRun(seed, 300, &n); err != nil {
-			t.Error(err)
-			if failed++; failed == 5 {
-				t.Fatal("five seeds failed")
-			}
-		}
-	}
-	t.Logf("%d seeds from %d: %+v", seeds, first, n)
+	return first, seeds
 }
 
 // stressStats counts what the seeds exercised.
 type stressStats struct {
-	Lapses, Recoveries, Retakes, Closes, Refused, NoAnswers, Compared, OutsideFences, OverHeld, Late int
+	Lapses, Recoveries, Retakes, Closes, Refused, NoAnswers, Compared, OutsideFences, OverHeld, Late, Coverage int
 }
 
 const (
@@ -306,6 +314,9 @@ func stressRun(seed uint64, steps int, n *stressStats) (err error) {
 			}
 		}
 		if err := st.check(); err != nil {
+			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
+		}
+		if err := st.coverage(); err != nil {
 			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
 		}
 	}
@@ -673,6 +684,46 @@ func (st *stress) check() error {
 				return fmt.Errorf("handle %d believes it holds flock %d, the service holds %d", h, g.typ, typ)
 			}
 		}
+	}
+	return nil
+}
+
+// coverage checks that, for each lock the table believes held and has
+// settled (no call out, nothing lost, not fenced), it reports exclusive
+// coverage, which makes the guest write pages back before a call that
+// gives it up, exactly where the service holds a write lock or an
+// exclusive flock.
+func (st *stress) coverage() error {
+	t := st.tab
+	if st.recovering || t.gen != st.s.gen {
+		return nil
+	}
+	t.mu.Lock()
+	var ids []lockID
+	for id, r := range t.records {
+		if len(r.out) == 0 && !r.lost && len(r.now().ranges) > 0 && !t.fencedLocked(fileKey{id.share, id.node}) {
+			ids = append(ids, id)
+		}
+	}
+	var hs []uint64
+	for h, f := range t.files {
+		if len(f.flock.out) == 0 && !f.flock.lost && len(f.flock.now().ranges) > 0 && !f.fenced {
+			hs = append(hs, h)
+		}
+	}
+	t.mu.Unlock()
+	for _, id := range ids {
+		if want := st.s.posix[id].typ == unix.F_WRLCK; t.exclusive(id, 0, 9) != want {
+			return fmt.Errorf("owner %d: exclusive = %v, the service holds %d", id.owner, !want, st.s.posix[id].typ)
+		}
+		st.n.Coverage++
+	}
+	for _, h := range hs {
+		typ, ok := st.s.flock[h]
+		if want := ok && typ == unix.F_WRLCK; t.flockExclusive(h) != want {
+			return fmt.Errorf("handle %d: flock exclusive = %v, the service holds %d", h, !want, typ)
+		}
+		st.n.Coverage++
 	}
 	return nil
 }

@@ -301,10 +301,33 @@ func (t *lockTable) beginFlock(ctx context.Context, h uint64) (*lockCall, error)
 	return t.beginFileFlock(h), nil
 }
 
+// beginFileFlock counts c on h's flock; with h's entry gone, c's answer
+// changes nothing (flocked).
 func (t *lockTable) beginFileFlock(h uint64) *lockCall {
 	c := t.call(nil, h)
-	t.files[h].flock.out[c] = struct{}{}
+	if f := t.files[h]; f != nil {
+		f.flock.out[c] = struct{}{}
+	}
 	return c
+}
+
+// exclusive reports whether the program believes id's owner holds a write
+// lock on a byte of start to end; flockExclusive, whether h's open file
+// holds an exclusive flock.
+func (t *lockTable) exclusive(id lockID, start, end uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := t.records[id]
+	return r != nil && slices.ContainsFunc(r.now().ranges, func(g lockRange) bool {
+		return g.typ == unix.F_WRLCK && g.start <= end && start <= g.end
+	})
+}
+
+func (t *lockTable) flockExclusive(h uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f := t.files[h]
+	return f != nil && slices.ContainsFunc(f.flock.now().ranges, func(g lockRange) bool { return g.typ == unix.F_WRLCK })
 }
 
 // heard notes the lock_seq and lock_gen of an answer that changes no lock,
