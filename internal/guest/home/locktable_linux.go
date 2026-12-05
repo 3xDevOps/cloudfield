@@ -692,7 +692,9 @@ func (t *lockTable) decide() (fence []fileKey, retakes []lockRetake) {
 // the file (another owner's read lock when there was no lapse, a lock taken
 // under the new lock_gen, what a retake took, a lock left by an unlock that
 // got no answer) stays held until the program closes its handles of the
-// file, with no time limit; other sessions wait for the file until then.
+// file, or until the lease lapses because the VM made no lock call and held
+// or waited for no lock for about 30 seconds; other sessions wait for the
+// file until then.
 func (t *lockTable) fence(file fileKey) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
