@@ -34,6 +34,7 @@ var systemdCases = []systemdCase{
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
 	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased},
 	{name: "tree-reads-cloudfield-db", run: caseTreeReadsCloudfieldDB},
+	{name: "tree-rollback-old-record-through-link", run: caseTreeRollbackOldRecordThroughLink},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -359,6 +360,62 @@ func caseTreeReadsCloudfieldDB(t *testing.T, h *systemdHost, bin systemdBinaries
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
 		t.Fatalf("host key %s, want %s", got, key)
 	}
+}
+
+// caseTreeRollbackOldRecordThroughLink: on layout H, the release's updater
+// would record the aether.db link by name. That swap record and its
+// snapshot, taken before a workspace is added, are planted as the release
+// writes them, since the release cannot update to a build of this tree,
+// with the server built from the tree as the release under trial. A socket holds the SSH port, so each of
+// its starts migrates cloudfield.db and then fails, and the third rolls
+// back. The release, then the tree's server again, serve the snapshot's
+// workspaces, not one added after it, and aether.db is still the link.
+func caseTreeRollbackOldRecordThroughLink(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	const (
+		record   = "/var/lib/aether/server-update/swap.json"
+		snapshot = "/var/lib/aether/server-update/aether.db.pre-update"
+	)
+	h.linkClient()
+	h.copyIn(bin.server, "/root/aether-server.release")
+	h.must(`systemctl stop aether-server
+mkdir -p -m 0700 /var/lib/aether/server-update
+sqlite3 /var/lib/aether/aether.db "VACUUM INTO '` + snapshot + `'"
+` + startAfterReset)
+	h.waitServing("aether-server")
+	if out, err := h.run("trial", "cloudfield workspace add after-snapshot </dev/null"); err != nil {
+		t.Fatalf("add a workspace after the snapshot: %v\n%s", err, out)
+	}
+	h.putTree(bin)
+	h.must(`cp /root/aether-server.release /usr/local/bin/cloudfield-server.prev
+cp /usr/local/bin/cloudfield /usr/local/bin/cloudfield.prev
+from=$(/root/aether-server.release version | cut -d' ' -f2)
+to=$(/usr/local/bin/cloudfield-server version | cut -d' ' -f2)
+schema=$(sqlite3 -readonly /var/lib/aether/aether.db 'select max(version) from schema_migrations')
+printf '{"phase":"verifying","from_version":"%s","to_version":"%s","binaries":["/usr/local/bin/cloudfield-server","/usr/local/bin/cloudfield"],"database":"/var/lib/aether/aether.db","snapshot":"%s","schema_before":%s,"boots":0,"at":"%s","recorded":false}' "$from" "$to" "` + snapshot + `" "$schema" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >` + record + `
+printf '%s\n' '[Socket]' 'ListenStream=2222' >/etc/systemd/system/trial-hold.socket
+printf '%s\n' '[Service]' 'ExecStart=/bin/sleep infinity' >/etc/systemd/system/trial-hold.service
+systemctl daemon-reload
+systemctl start trial-hold.socket
+` + startAfterReset)
+	h.waitShell(3*time.Minute, "the trial to roll back", `grep -q '"phase":"rolled_back"' `+record)
+	h.must(`systemctl stop aether-server trial-hold.socket
+grep -q 'database restored to the copy taken at' ` + record + `
+cmp /usr/local/bin/cloudfield-server /root/aether-server.release
+` + startAfterReset)
+	h.waitServing("cloudfield-server")
+	snapshotRows := func(server string) {
+		t.Helper()
+		out, err := h.clientWorkspaces()
+		if err != nil || !strings.Contains(out, "demo") || strings.Contains(out, "after-snapshot") {
+			t.Fatalf("%s after the rollback serves %v %q, want demo and not after-snapshot", server, err, out)
+		}
+	}
+	snapshotRows("the release")
+	h.must("systemctl stop aether-server\ncp /root/aether-server.tree /usr/local/bin/cloudfield-server\n" + startAfterReset)
+	h.waitServing("cloudfield-server")
+	snapshotRows("the tree's server")
+	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
+	h.must("test -f /var/lib/cloudfield/cloudfield.db && test ! -L /var/lib/cloudfield/cloudfield.db && test ! -e " + snapshot)
 }
 
 // caseSliceAlias: cloudfield.slice as a link to aether.slice loads as a

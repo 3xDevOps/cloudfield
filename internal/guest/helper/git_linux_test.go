@@ -127,7 +127,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.host.Close() })
-	if _, p.branch, err = p.host.CreateRunCheckoutAt(ctx, testWorkspace, testRun, p.base, "main", "a task", ""); err != nil {
+	if _, p.branch, err = p.host.CreateRunCheckoutAt(ctx, testWorkspace, testRun, p.base, "main", "a task", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// What the checkout's prepared disk holds.
