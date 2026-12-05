@@ -277,7 +277,10 @@ so it gives the launch's pack. So does an Enhanced session handed to
 another member before its first conversation: that conversation gets the
 new owner's pack. A handoff waits while a launch reads the session's
 owner and gives the agent its pack, so the pack is always that of the
-member who owned the session when the agent got it. An Enhanced agent
+member who owned the session when the agent got it. The handoff waits
+at most 30 seconds, then fails with
+`run.handoff: handoff waits for the session's first delivery: context deadline exceeded`
+and the session keeps its owner. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it, and the brief after a wake of a VM kept in memory or a resume

@@ -920,6 +920,18 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	if p.RunID == "" || p.ToMemberID == "" {
 		return nil, invalidParams("run_id and to_member_id are required")
 	}
+	// Never between a launch's read of its owner and the first delivery
+	// of the context pack resolved for that owner. Taken before
+	// authorizationMu, which no launch takes under it, so the wait holds
+	// up no other call.
+	holdCtx, cancelHold := context.WithTimeout(ctx, handoffOwnershipWait)
+	releaseOwner, err := s.cfg.Runs.HoldOwnership(holdCtx, domain.RunID(p.RunID))
+	cancelHold()
+	if err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunHandoff + ": handoff waits for the session's first delivery: " + err.Error()}
+	}
+	releaseOwner = sync.OnceFunc(releaseOwner)
+	defer releaseOwner()
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
@@ -997,9 +1009,6 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	transfer := func() error {
-		// Never between a launch's read of its owner and the first
-		// delivery of the context pack resolved for that owner.
-		defer s.cfg.Runs.HoldOwnership(run.ID)()
 		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
 			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
 			ActorID: member, FromMemberID: from, ToMemberID: to,
@@ -1018,6 +1027,7 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	} else if err := transfer(); err != nil {
 		return nil, rpcError(err)
 	}
+	releaseOwner()
 	// The ownership commit is the handoff's durable linearization point.
 	// Every post-transfer side effect is an outbox phase and may safely be
 	// retried after this handler or the whole server exits.
@@ -1030,6 +1040,10 @@ type handoffOperationRecorder interface {
 }
 
 const handoffReplayInterval = 5 * time.Second
+
+// handoffOwnershipWait bounds a handoff's wait for a launch giving the
+// session's agent its first delivery.
+const handoffOwnershipWait = 30 * time.Second
 
 func (s *Server) recordHandoffContext(ctx context.Context, operationID string, run *domain.Run, actor, from, to domain.MemberID, outbox store.HandoffOutboxStore) {
 	if run == nil {

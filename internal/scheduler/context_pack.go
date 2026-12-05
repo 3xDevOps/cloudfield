@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -110,28 +111,41 @@ func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceI
 // HoldOwnership holds run's ownership and returns its release. A handoff
 // holds it while it transfers the run, and a launch while it reads the
 // run's owner and gives the first delivery of the pack resolved for that
-// owner, so a handoff never lands between the two.
-func (s *Scheduler) HoldOwnership(run domain.RunID) func() {
+// owner, so a handoff never lands between the two. It fails with ctx's
+// error when ctx ends first.
+func (s *Scheduler) HoldOwnership(ctx context.Context, run domain.RunID) (func(), error) {
 	s.ownersMu.Lock()
 	if s.owners == nil {
-		s.owners = make(map[domain.RunID]*opLock)
+		s.owners = make(map[domain.RunID]*ownerLock)
 	}
 	l := s.owners[run]
 	if l == nil {
-		l = new(opLock)
+		l = new(ownerLock)
 		s.owners[run] = l
 	}
 	l.refs++
 	s.ownersMu.Unlock()
-	l.mu.Lock()
-	return sync.OnceFunc(func() {
-		l.mu.Unlock()
+	drop := func() {
 		s.ownersMu.Lock()
 		defer s.ownersMu.Unlock()
 		if l.refs--; l.refs == 0 {
 			delete(s.owners, run)
 		}
-	})
+	}
+	if err := l.mu.LockContext(ctx); err != nil {
+		drop()
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		l.mu.Unlock()
+		drop()
+	}), nil
+}
+
+// ownerLock lives only while someone holds or waits on it.
+type ownerLock struct {
+	mu   ctxlock.Mutex
+	refs int
 }
 
 // ownedRun is run with its owner as the store has it now, read under

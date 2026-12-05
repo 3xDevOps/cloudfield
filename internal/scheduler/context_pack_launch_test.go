@@ -448,7 +448,12 @@ func grace(t *testing.T, e *testEnv) *domain.Member {
 func handOff(t *testing.T, s *Scheduler, e *testEnv, run domain.RunID, to domain.MemberID, delivered func() bool) <-chan bool {
 	done := make(chan bool, 1)
 	go func() {
-		release := s.HoldOwnership(run)
+		release, err := s.HoldOwnership(t.Context(), run)
+		if err != nil {
+			t.Error(err)
+			done <- false
+			return
+		}
 		defer release()
 		first := delivered()
 		if err := e.db.TransferRun(context.WithoutCancel(t.Context()), run, to); err != nil {

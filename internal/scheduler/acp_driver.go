@@ -385,7 +385,10 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 	if c.pending == nil {
 		return func() {}, nil
 	}
-	release := d.s.HoldOwnership(run)
+	release, err := d.s.HoldOwnership(ctx, run)
+	if err != nil {
+		return nil, fmt.Errorf("wait for a handoff of the session: %w", err)
+	}
 	owned, err := d.s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		release()
@@ -688,7 +691,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	owned, releaseOwner := run, func() {}
 	defer func() { releaseOwner() }()
 	if packed {
-		releaseOwner = d.s.HoldOwnership(entry.runID)
+		if releaseOwner, err = d.s.HoldOwnership(ctx, entry.runID); err != nil {
+			releaseOwner = func() {}
+			return fmt.Errorf("wait for a handoff of the session: %w", err)
+		}
 		if owned, err = d.s.ownedRun(ctx, run); err != nil {
 			return err
 		}

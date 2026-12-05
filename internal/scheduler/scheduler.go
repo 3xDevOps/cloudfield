@@ -237,7 +237,7 @@ type Scheduler struct {
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (HoldOwnership).
 	ownersMu sync.Mutex
-	owners   map[domain.RunID]*opLock
+	owners   map[domain.RunID]*ownerLock
 
 	cfg Config
 	// frozenTTL is RunContainerTTL for a closed session's container that

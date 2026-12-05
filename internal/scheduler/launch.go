@@ -711,9 +711,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	s.mu.Unlock()
 	owned, release := run, func() {}
 	if packed {
-		release = s.HoldOwnership(run.ID)
-		defer release()
 		var ownerErr error
+		if release, ownerErr = s.HoldOwnership(ctx, run.ID); ownerErr != nil {
+			return nil, fmt.Errorf("wait for a handoff of the session: %w", ownerErr)
+		}
+		defer release()
 		if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
 			return nil, ownerErr
 		}
