@@ -131,7 +131,8 @@ type Config struct {
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
 	// the same for any Standard or Enhanced session VM, which a sleep keeps
 	// with every process: halted in memory for VMUnloadAfter, then saved to
-	// disk. Zero saves it as it falls asleep.
+	// disk. Zero saves it as it falls asleep, and negative keeps it in
+	// memory until the memory guard needs the room.
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
@@ -318,8 +319,11 @@ type Scheduler struct {
 	vmBrakeTargets  []runtime.ID
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
-	vmCPU          vmCPURings
-	vmFreezes      vmFreezes
+	// vmUnloading is, under mu, the memory of the VMs asleep in memory
+	// the guard is unloading.
+	vmUnloading uint64
+	vmCPU       vmCPURings
+	vmFreezes   vmFreezes
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised

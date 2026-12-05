@@ -185,7 +185,8 @@ type Config struct {
 	// TUI run (negative disables retention). RunSleepAfter stops an idle
 	// Enhanced session's container after that long, and VMSleepAfter puts
 	// an idle session VM to sleep (zero never does), paused in memory for
-	// VMUnloadAfter before it is saved to disk (zero saves it at once).
+	// VMUnloadAfter before it is saved to disk (zero saves it at once,
+	// negative only when the host needs the memory).
 	// MinFreeDiskBytes overrides the automatic data/runtime filesystem
 	// reserve. Negative disables disk admission, not host memory checks.
 	StallThreshold   time.Duration

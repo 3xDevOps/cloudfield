@@ -543,12 +543,13 @@ func (s *Scheduler) cachesBusy(member domain.MemberID) bool {
 }
 
 // savedWaits reports whether a session the memory guard saved while it
-// worked waits for memory to wake: a spare never holds what it needs.
-func (s *Scheduler) savedWaits() bool {
+// worked waits to wake for more memory than room: a spare never holds what
+// it needs.
+func (s *Scheduler) savedWaits(room uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.runs {
-		if e.asleepSaved && !e.retained && e.waking == nil && e.memorySaved > 0 {
+		if e.asleepSaved && !e.retained && e.waking == nil && e.memorySaved > room {
 			return true
 		}
 	}

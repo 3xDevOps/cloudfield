@@ -618,7 +618,12 @@ mounted. It is package `internal/guest/home`, API
   thaws one VM a check, the longest frozen first, once the floor is free.
   The guard (`checkVMMemory` and `saveForMemory`,
   `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
-  a save holds up the next for at most 30 seconds (`memorySaveHold`). A
+  a save holds up the next for at most 30 seconds (`memorySaveHold`).
+  While a VM it saved waits for room to wake, it saves a VM halted in
+  memory for an hour or more the same way (`unloadAsleep`), and while less
+  than three tenths of the host's memory, or 5 GiB if that is more, are
+  available it unloads such VMs as `--vm-unload-after` does (`unloadIdle`).
+  Neither frees a lock: a halted VM's locks lapsed with the lease. A
   completed save has ended the monitor (`engine.save`), which frees the
   locks at once, and a waiter in another VM takes them. The save of a
   frozen VM thaws it, pauses its guest and writes the snapshot with the
@@ -1175,7 +1180,12 @@ as each pass reports it, before the save ends. A VM frozen because the host
 was running out of memory
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure))
 is saved with neither `Sync` nor the wait, which would let its guest run:
-its saved state holds its page cache too.
+its saved state holds its page cache too. So does that of a VM asleep in
+memory which the server saves as it stands: for a launch or wake that does
+not fit, on a host short of memory, or for a session waiting to wake. The
+save `--vm-unload-after <duration>` makes of such a VM, and the one the
+memory guard makes while less than three tenths of the host's memory are
+available, run it again for the `Sync` and the wait.
 
 ## Save and restore
 

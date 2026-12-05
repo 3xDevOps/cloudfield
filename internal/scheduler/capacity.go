@@ -162,7 +162,7 @@ func (s *Scheduler) reserveCapacity(ctx context.Context) (func(), error) {
 // admits none while the memory guard works or the host stalls on memory,
 // when the guard would remove it.
 func (s *Scheduler) reserveSpare(ctx context.Context) (func(), error) {
-	if s.savedWaits() {
+	if s.savedWaits(0) {
 		return nil, fmt.Errorf("%w: a saved session waits for memory to wake", ErrMemoryPressure)
 	}
 	s.vmMemoryMu.Lock()
@@ -286,11 +286,11 @@ func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release fu
 		s.reclaimDisk(ctx, "")
 		return s.tryReserveCapacity(ctx, claim)
 	case errors.As(err, &short) && s.dropSpares(ctx, true, nil):
-		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed) {
-			return s.tryReserveCapacity(ctx, claim)
+		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) {
+			return s.reserveWithSaves(ctx, claim, err)
 		}
-	case errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed):
-		return s.tryReserveCapacity(ctx, claim)
+	case errors.As(err, &short):
+		return s.reserveWithSaves(ctx, claim, err)
 	}
 	return release, err
 }
