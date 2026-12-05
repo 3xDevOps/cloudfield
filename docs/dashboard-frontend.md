@@ -8302,7 +8302,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
@@ -8680,6 +8680,13 @@ Categories:
     error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
+- **Live sessions per member**, a row in **Server › Admin**, for super admins
+  when the server answers `server.live_session_limit`: a text field with a
+  numeric keyboard, empty for no limit, digits for a limit, and anything else
+  refused with Save disabled, **Save**, and **Use <n>** that fills in the suggested
+  value, the most live sessions any member owns now. The help line says the
+  saved limit and the suggestion. A failed read shows the error and **Try
+  again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. Memory is

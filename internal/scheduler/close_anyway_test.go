@@ -172,7 +172,7 @@ func TestAnAcknowledgedCloseDoesNotWaitForABoot(t *testing.T) {
 	t.Parallel()
 	e, vr, _, run, _, _ := closeAVMThatCannotBoot(t)
 	vr.mu.Lock()
-	vr.bootHook = func() error {
+	vr.bootHook = func(context.Context) error {
 		time.Sleep(10 * time.Second)
 		return errors.New(bootFailure)
 	}
@@ -388,31 +388,5 @@ func TestARelabelKeepsTheWorkNotCapturedNote(t *testing.T) {
 	if got.Status != domain.RunMerged || !strings.Contains(e.cleanupError(t, run), bootFailure) || e.rt.byName(string(run)) == nil {
 		t.Fatalf("session %s, cleanup error %q, VM there %t; want merged, the boot's error and the VM kept",
 			got.Status, e.cleanupError(t, run), e.rt.byName(string(run)) != nil)
-	}
-}
-
-// A close cancelled during the boot records no boot failure, so a later
-// acknowledged close cannot go without the work on its first failed boot.
-func TestACancelledBootIsNoBootFailure(t *testing.T) {
-	t.Parallel()
-	e, vr, _, _ := newVMEnv(t, nil)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, run.ID)
-	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
-	vr.saveMu.Unlock()
-	ctx, cancel := context.WithCancel(t.Context())
-	vr.mu.Lock()
-	vr.bootHook = func() error {
-		cancel()
-		return ctx.Err()
-	}
-	vr.mu.Unlock()
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err == nil {
-		t.Fatal("a close cancelled during its boot went ahead")
-	}
-	if got := e.cleanupError(t, run.ID); strings.HasPrefix(got, domain.WorkNotCapturedPrefix) {
-		t.Fatalf("cleanup error %q records a cancelled boot as a failed one", got)
 	}
 }

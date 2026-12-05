@@ -112,7 +112,7 @@ func (c socketConn) Close() error {
 }
 
 func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
-	h, rec, err := e.reach(ctx, key)
+	h, rec, err := e.guestFor(ctx, key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,6 +152,17 @@ func (e *engine) spawnManaged(ctx context.Context, key, kind string, spec guest.
 		}
 		slog.Info("vm runtime: the guest took too long to start a program; starting it again", "vm", key, "error", err)
 	}
+}
+
+// guestFor is the helper of key's running VM and what a command in it runs
+// as: this server's record, or for a VM on a host what the host lists.
+func (e *engine) guestFor(ctx context.Context, key string) (helper, *record, error) {
+	if e.remoteGuest != nil {
+		if h, rec, ok, err := e.remoteGuest(ctx, key); ok {
+			return h, rec, err
+		}
+	}
+	return e.reach(ctx, key)
 }
 
 func (e *engine) exec(ctx context.Context, key string, argv []string, workDir string) (int, string, string, error) {
