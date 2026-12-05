@@ -575,7 +575,27 @@ func (s *Service) visible(ctx context.Context, member domain.MemberID, workspace
 	}
 	if note != "" {
 		_, _, err = s.cfg.Store.GetMemory(ctx, workspace, note, reach)
-		return err
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		// Only a session outcome no note made falls back to its item's
+		// reach; a note hidden from member stays not found.
+		if _, _, noteErr := s.cfg.Store.GetMemory(ctx, workspace, note, nil); !errors.Is(noteErr, store.ErrNotFound) {
+			if noteErr != nil {
+				return noteErr
+			}
+			return err
+		}
+		item, _, itemErr := s.cfg.Store.GetKnowledge(ctx, workspace, note, reach)
+		switch {
+		case errors.Is(itemErr, store.ErrNotFound):
+			return err
+		case itemErr != nil:
+			return itemErr
+		case item.NoteKind != store.MemoryOutcome:
+			return err
+		}
+		return nil
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {

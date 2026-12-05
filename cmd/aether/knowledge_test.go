@@ -96,3 +96,18 @@ func TestKnowledgeLsPrintsTheScopeRefSafely(t *testing.T) {
 		t.Fatalf("ls printed %q; want the escape as a space", out.String())
 	}
 }
+
+// search --sessions asks for session outcomes only.
+func TestKnowledgeSearchSendsSessions(t *testing.T) {
+	c, reply := memoryControl(t, protocol.MethodKnowledgeSearch, protocol.KnowledgeListResult{})
+	call, err := parseKnowledge([]string{"search", "--sessions", "parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = call(c, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(reply.params()), `{"workspace_id":"ws-api","words":"parser","sessions":true}`; got != want {
+		t.Fatalf("knowledge.search params = %s, want %s", got, want)
+	}
+}
