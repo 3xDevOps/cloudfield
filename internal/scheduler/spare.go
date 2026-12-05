@@ -397,12 +397,14 @@ func (s *Scheduler) spareReady(member domain.MemberID) bool {
 }
 
 // spareReadyFor reports whether member has a spare a launch of kind target
-// of their own could claim.
-func (s *Scheduler) spareReadyFor(member domain.MemberID, target spareTarget) bool {
+// of their own could claim, and whether that launch is the only one of
+// theirs under way: another holds their cache lock through its VM's boot.
+func (s *Scheduler) spareReadyFor(member domain.MemberID, target spareTarget) (ready, alone bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.members[member]
-	return m != nil && m.slots[target] != nil && slices.ContainsFunc(m.slots[target].spares, func(sp *spare) bool { return sp.ready && !sp.reserved })
+	ready = m != nil && m.slots[target] != nil && slices.ContainsFunc(m.slots[target].spares, func(sp *spare) bool { return sp.ready && !sp.reserved })
+	return ready, ready && m.launching == 1
 }
 
 // takeSpare gives the caller the one made first of member's ready spares

@@ -422,6 +422,67 @@ func TestALaunchWithNoSpareOfItsKindDoesNotWaitForTheCaches(t *testing.T) {
 	}
 }
 
+// Another launch of the member's holds their cache lock through its VM's
+// boot and its workspace's setup, far longer than the wait. A launch made
+// meanwhile tries the lock once and starts cold: its caller holds the
+// server's launch lock while it waits. It leaves the spare, which the
+// member's next launch claims.
+func TestALaunchDuringAnotherOfTheMembersDoesNotWaitForTheCaches(t *testing.T) {
+	logs := captureLog(t)
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	other := &domain.Workspace{Name: "other", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	booting, boot := rt.holdColdStart()
+	defer boot()
+	type made struct {
+		run *domain.Run
+		err error
+	}
+	launch := func(ws domain.WorkspaceID, task string, admitted chan struct{}) chan made {
+		done := make(chan made, 1)
+		go func() {
+			run, err := e.sched.LaunchWithOptions(context.Background(), ws, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP,
+				domain.LaunchOptions{Admitted: func() { close(admitted) }})
+			done <- made{run, err}
+		}()
+		return done
+	}
+	first := launch(other.ID, "say pong there", make(chan struct{}))
+	select {
+	case <-booting:
+	case m := <-first:
+		t.Fatalf("the launch in the other workspace ended before its VM started: %v", m.err)
+	}
+	admitted := make(chan struct{})
+	second := launch(e.ws.ID, "say pong meanwhile", admitted)
+	select {
+	case <-admitted:
+	case m := <-second:
+		t.Fatalf("the launch during another of the member's: %v", m.err)
+	}
+	logs.mu.Lock()
+	logged := logs.buf.String()
+	logs.mu.Unlock()
+	if !strings.Contains(logged, `msg="scheduler: launch left the spare sessions"`) || !strings.Contains(logged, " waited=0s") {
+		t.Fatalf("the launch during another of the member's did not leave the spare without a wait for their caches:\n%s", logged)
+	}
+	boot()
+	for _, done := range []chan made{first, second} {
+		m := <-done
+		if m.err != nil || m.run.ID == spare {
+			t.Fatalf("a launch made %v, %v; want a session of its own", m.run, m.err)
+		}
+		e.opened(t, m.run.ID)
+	}
+	if again := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); again.ID != spare {
+		t.Fatalf("the next launch made %s, want the spare %s the launches left", again.ID, spare)
+	}
+}
+
 // A claim waits no longer than that for its member's cache lock. A launch
 // that finds it held, as by another start of the member's, runs cold and
 // leaves the spare, which their next launch claims.

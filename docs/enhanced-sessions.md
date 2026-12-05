@@ -282,10 +282,12 @@ by its member, among the largest storage owners.
   own upkeep holds it for milliseconds: the cache cleanup at every server
   start and every hour, and each session of yours that ends. A launch of
   your own with a spare of its kind waiting waits up to 250 ms for the
-  lock, and the server admits no other launch meanwhile. One that finds it
-  still held leaves the spare and runs as it does without one. A
-  subsession does not wait there: it starts once the lock is free, and
-  then claims its spare.
+  lock, and the server admits no other launch meanwhile. It does not wait
+  while another launch of yours is under way, from its start until its
+  agent has opened: that one may hold the lock through its VM's boot. One
+  that finds the lock still held leaves the spare and runs as it does
+  without one. A subsession does not wait there: it starts once the lock
+  is free, and then claims its spare.
 - **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),

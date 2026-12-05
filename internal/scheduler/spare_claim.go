@@ -18,11 +18,12 @@ import (
 )
 
 // claimLockWait is how long a member's own launch waits for their cache
-// lock when a spare of its kind waits. The server's own upkeep holds the
-// lock for milliseconds: a cache sweep, and each session of the member's
-// that ends. Another start of theirs may hold it through a VM boot, which
-// no launch waits for: the caller's admission is held meanwhile, and every
-// launch on the server takes that.
+// lock when a spare of its kind waits and no other launch of theirs is
+// under way. The server's own upkeep holds the lock for milliseconds: a
+// cache sweep, and each session of the member's that ends. Another launch
+// of theirs holds it through a VM boot, which no launch waits for: the
+// caller's admission is held meanwhile, and every launch on the server
+// takes that.
 const claimLockWait = 250 * time.Millisecond
 
 // lockCachesForClaim takes member's cache lock for a claim. It reports false
@@ -60,17 +61,20 @@ func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, 
 	// released its admission.
 	var wait time.Duration
 	if reserved == "" {
-		if !s.spareReadyFor(launch.MemberID, kind) {
+		ready, alone := s.spareReadyFor(launch.MemberID, kind)
+		if !ready {
 			return nil, kind, nil
 		}
-		wait = claimLockWait
+		if alone {
+			wait = claimLockWait
+		}
 	}
 	// The spare is compared under the member's cache lock, taken before the
 	// spare is: a holder that came between would remove it as a miss. A
 	// launch that finds it still held after the wait leaves the spare too.
 	unlock, free := s.lockCachesForClaim(ctx, launch.MemberID, wait)
 	if !free {
-		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy")
+		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy", "waited", wait)
 		if reserved != "" {
 			return nil, kind, fmt.Errorf("scheduler: start session %s: the member's caches are busy: %w", reserved, errSpareMissed)
 		}
