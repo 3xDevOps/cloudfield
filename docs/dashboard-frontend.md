@@ -7641,7 +7641,8 @@ for a subscription read after the Console it also says Cloudfield cannot
 tell which of a subscription and a saved API key Claude Code uses. After a
 switch, a default login read back with the kind, email and organization id
 it had in the list at **Start sign-in** turns the callout needs-you with
-"Your default login did not change: …" and puts **Start again** beside
+"Your default login did not change: …", after the kind alert when the kind
+is not the one chosen, and puts **Start again** beside
 **Done**, since the terminal's exit carries no result. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
 kind of login.", as on its row. A dropped

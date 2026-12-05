@@ -889,6 +889,18 @@ describe('sign-in dialog: switching the default login', () => {
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(3)
   })
 
+  it('says both that the kind is not the one chosen and that the login did not change, when a Console sign-in left the subscription as it was', async () => {
+    const ada = { ...fallback, email: 'ada@example.test', organization_id: 'org-test0001', organization_name: 'Test Org' }
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [ada, work] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', ada)
+    const alert = within(dialog).getByRole('alert').textContent
+    expect(alert).toContain('You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription.')
+    expect(alert).toContain('Your default login did not change')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+    expect(within(dialog).getByRole('button', { name: 'Start again' })).toBeDefined()
+  })
+
   it('shows a plain success when the kind read back is the one chosen', async () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))

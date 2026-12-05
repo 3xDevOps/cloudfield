@@ -167,7 +167,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         : read!.login_found === false ? `${command} ended, but no login was found in your home` : null
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
     const unchanged = !!before && !!login && before.kind === login.kind && before.email === login.email && before.organization_id === login.organization_id
-    const mismatch = chosen && login && !unchanged ? kindMismatch(chosen, login.kind) : null
+    const mismatch = chosen && login ? kindMismatch(chosen, login.kind) : null
     return (
       <>
         {header}
@@ -181,8 +181,12 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
                 // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
                 ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
                 : 'Login found'}</span>}>
-                {mismatch && <p role="alert" className="text-ui-sm text-text">{mismatch}</p>}
-                {unchanged && <p role="alert" className="text-ui-sm text-text">Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.</p>}
+                {(mismatch || unchanged) && (
+                  <div role="alert" className="flex flex-col gap-2 text-ui-sm text-text">
+                    {mismatch && <p>{mismatch}</p>}
+                    {unchanged && <p>Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.</p>}
+                  </div>
+                )}
                 {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
                 {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}
                 {loginsOn && loginsRead === 'failed' && (
