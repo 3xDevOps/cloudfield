@@ -1,12 +1,16 @@
 package server
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -140,5 +144,19 @@ func TestStorePathNamesALinkItCannotFollow(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(volume, 0o700) })
 	if got := StorePath(data); got != link {
 		t.Fatalf("StorePath = %s, want %s", got, link)
+	}
+}
+
+func TestStartThatCannotRunGitInAViewLeavesNoDatabase(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	_, err := New(t.Context(), Config{DataDir: data, Runtime: workspaceDeletionRuntime{}, StandardImage: "busybox:1.36", GitView: true})
+	if _, ok := errors.AsType[*gitengine.ViewError](err); !ok || !strings.Contains(err.Error(), "cloudfield-server config set git-view false") {
+		t.Fatalf("New = %v, want the git view's error", err)
+	}
+	for _, name := range []string{databaseName, oldDatabaseName} {
+		if _, statErr := os.Lstat(filepath.Join(data, name)); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("%s after the refused start: %v, want none", name, statErr)
+		}
 	}
 }

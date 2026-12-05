@@ -33,7 +33,16 @@ func init() {
 func viewCheckout(t *testing.T, view bool) (e *Engine, checkout, outside string, marker []byte) {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), GitView: view})
+	cfg := Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")}
+	if view {
+		v, err := NewView("git", cfg.CheckoutsDir)
+		if err != nil {
+			t.Fatalf("NewView: %v", err)
+		}
+		t.Cleanup(func() { _ = v.Close() })
+		cfg.View = v
+	}
+	e, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
