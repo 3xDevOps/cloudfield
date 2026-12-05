@@ -473,6 +473,9 @@ ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.s
 pause      off
 ```
 
+A grant does not reach a session handed to you until you run `cloudfield adopt
+<session-id>` ([teams](teams.md#hand-off-and-finish-sessions)).
+
 Each change writes the grant's next version. `grant set` sends the version
 it read; a grant changed in between refuses it with `the grant is at version
 3, not 2`. `--expires` takes an RFC3339 time or a duration; without it the

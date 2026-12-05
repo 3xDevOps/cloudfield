@@ -22,7 +22,7 @@ func TestDispatchHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bare aether: %v", err)
 	}
-	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "message", "close", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
+	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "adopt", "message", "close", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
 		if !strings.Contains(out, name) {
 			t.Errorf("help missing %q:\n%s", name, out)
 		}

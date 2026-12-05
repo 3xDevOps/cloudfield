@@ -9,10 +9,11 @@ A member says, per workspace, what their Assistant may do without a card (a gran
 - `grant-revoke` revokes it with `cloudfield grant revoke`.
 - `grant-ceiling` prints the workspace ceiling with `cloudfield grant ceiling`; `--set` is for workspace admins.
 - `grant-pause` stops and restores every grant with `cloudfield grant pause` and `cloudfield grant resume`.
+- `adopt` brings a session handed to the member under their grants with `cloudfield adopt <session-id>`.
 
 ## How to get to it (user POV)
 
-- Terminal only: `cloudfield grant show|set|revoke|ceiling|pause|resume`. The command takes no host path and no outside address; it calls the server through the same control connection as `cloudfield status`.
+- Terminal only: `cloudfield grant show|set|revoke|ceiling|pause|resume` and `cloudfield adopt <session-id>`. The command takes no host path and no outside address; it calls the server through the same control connection as `cloudfield status`.
 - `--workspace` takes a workspace id or name; `show` and `ceiling` default to the only workspace, `set` and `revoke` require it.
 - This release grants `observe` and `answer.questions`; any other capability is refused.
 
@@ -28,6 +29,7 @@ Preconditions:
 - **Ceiling.** `... grant ceiling --workspace <ws>` prints `ceiling in <ws>: ...`.
 - **Pause.** `... grant pause` prints `paused since <time>: every grant is stopped until cloudfield grant resume`; `show` then prints `pause      on since ...`; `... grant resume` prints `resumed: your grants apply again` (`not paused` when it was not).
 - **Revoke.** `... grant revoke --workspace <ws>` prints `grant in <ws>: ...`; `show` then prints `grant      v2 revoked` (the next version, no capabilities).
+- **Adopt.** Needs a run launched with `--second-member` and a session of alice's. In a drive script, `rpc('run.handoff', { run_id, to_member_id: bob.member_id })` gives it to bob. `$H cli <run> --as bob -- cloudfield adopt <run-id>` then prints `session <run-id> adopted: your grants now reach it`. `... --as alice -- cloudfield adopt <run-id>` on the same session exits 1 with `run.adopt: session <run-id> is not yours; only its owner can adopt it`. Only the owner adopts, so the handoff must come first. `--second-member` makes bob, and `rpc` reaches `run.handoff` (SKILL.md).
 - **Proof.** The calls are in `cli-transcript.txt`.
 
 ## Gotchas
