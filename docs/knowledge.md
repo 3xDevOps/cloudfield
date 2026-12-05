@@ -346,16 +346,14 @@ starts or changes hands, a note or rule is removed, any session is deleted, your
 or the switch changes. With the switch off it is not there. It shows
 the session's newest pack:
 
-- **Version**: the pack's `version`, what gave it (`launch`) and when,
-  and whether it reached the agent (the response's `state`): "given"
-  once a route that delivers at launch carried it; "recorded at launch,
-  not yet given" while its write has not completed; "recorded at launch,
-  not given" with the recorded error when its write failed. A pack on the
-  `first message` route reads "recorded at launch; it goes with the
-  session's first message": nothing records whether that message was
-  sent, and a wake, a resume or a switch to Standard before it gives the
-  brief instead.
-- **Route**: how the agent got it, such as `system prompt`.
+- **Version**: the pack's `version`, what built it (`launch`) and when.
+  The section does not say whether the agent got the pack: a pack on the
+  `first message` route waits for that message, and a wake, a resume or
+  a switch to Standard before it gives the brief instead, which nothing
+  records yet. D2b of the knowledge layer adds it. A pack whose write
+  into the session failed shows the recorded error.
+- **Route**: the route that carries the pack to the agent, such as
+  `system prompt`.
 - A line naming the authority items over budget whose ids alone the
   agent got, and counting those it did not get at all. Both count only
   lines you may read.

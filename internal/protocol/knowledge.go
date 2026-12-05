@@ -267,21 +267,10 @@ const (
 	KnowledgeTextUnreadable = "unreadable"
 )
 
-// Whether a pack reached the agent: its route carried it at launch; its
-// write failed; its write has not completed; or it goes with the session's
-// first message, which the store does not record as sent.
-const (
-	KnowledgeGiven        = "given"
-	KnowledgeWriteFailed  = "failed"
-	KnowledgeNotWritten   = "not_written"
-	KnowledgeFirstMessage = "first_message"
-)
-
 // KnowledgeDelivery is one pack a session was given: its version (Seq),
-// what gave it (Event, launch in Release 1), its route (Channel), where
-// its context.md write stands (FileState, FileError, as the store records
-// them), and State, whether it reached the agent (KnowledgeGiven and its
-// siblings). Text is the pack as the route carried it, set only when
+// what gave it (Event, launch in Release 1), its route (Channel), and
+// where its context.md write stands (FileState, FileError, as the store
+// records them). Text is the pack as the route carried it, set only when
 // asked for and TextWithheld is empty: workspace admins may read it, and
 // the session's owner while the session was never handed off, each only
 // when they may read every line. Purged is a pack a purge deleted.
@@ -297,7 +286,6 @@ type KnowledgeDelivery struct {
 	CreatedAt    string                  `json:"created_at"`
 	FileState    string                  `json:"file_state"`
 	FileError    string                  `json:"file_error,omitempty"`
-	State        string                  `json:"state"`
 	Text         string                  `json:"text,omitempty"`
 	TextWithheld string                  `json:"text_withheld,omitempty"`
 	Purged       bool                    `json:"purged,omitempty"`

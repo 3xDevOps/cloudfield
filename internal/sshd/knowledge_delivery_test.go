@@ -122,7 +122,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	}
 
 	own := read(caraC, run, false).Delivery
-	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.State != protocol.KnowledgeNotWritten || own.FileError != "" ||
+	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.FileError != "" ||
 		own.Text != "" || own.TextWithheld != "" || own.Overflow != 1 || own.Unreadable != 0 || len(own.Lines) != 4 {
 		t.Fatalf("owner's delivery = %+v; want v1, its text readable but not sent unasked, one item over budget and four lines", own)
 	}
@@ -165,7 +165,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	if err = e.db.RecordKnowledgeWrite(ctx, delivered.ID, errors.New(writeErr)); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.State != protocol.KnowledgeWriteFailed || got.FileError != writeErr {
+	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.FileError != writeErr {
 		t.Errorf("delivery whose write failed = %+v; want file_state failed and the recorded error", got)
 	}
 

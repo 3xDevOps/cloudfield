@@ -392,18 +392,13 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
     .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
     .filter((g) => g.lines.length > 0)
   const unreadable = delivery.unreadable ?? 0
-  const reached: Record<string, string> = {
-    given: `given at ${delivery.event}`,
-    failed: `recorded at ${delivery.event}, not given`,
-    first_message: `recorded at ${delivery.event}; it goes with the session's first message`,
-  }
   return (
     <>
       <dl className="text-ui-sm">
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq} · {reached[delivery.state] ?? `recorded at ${delivery.event}, not yet given`}, <RelativeTime at={delivery.created_at} />
+              v{delivery.seq} · built at {delivery.event}, <RelativeTime at={delivery.created_at} />
             </span>
             <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
           </span>
@@ -411,12 +406,12 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
         <Row label="Route">
           <span className="flex flex-col">
             <span>{delivery.channel}</span>
-            <span className="text-ui-xs text-muted">Where the agent found the pack.</span>
+            <span className="text-ui-xs text-muted">The route that carries the pack to the agent.</span>
           </span>
         </Row>
       </dl>
-      {delivery.state === 'failed' && (
-        <p role="alert" className="text-ui-sm break-words text-state-failed">The pack was recorded but not given: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
+      {(delivery.file_state === 'failed' || delivery.file_error) && (
+        <p role="alert" className="text-ui-sm break-words text-state-failed">Writing the pack into the session failed: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
       )}
       {readable && text === undefined && (
         <Button size="sm" variant="secondary" className="self-start" disabled={read.readingText} onClick={onShow}>

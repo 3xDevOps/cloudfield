@@ -6338,11 +6338,10 @@ and applies again once there is room. Sections (`details.tsx`):
   5 minutes ago has no pack. Each read is numbered and applied whole,
   delivery and text together; a reply a newer read made stale is
   dropped. While the text is open each re-read asks for it too, so an
-  unchanged pack keeps it open. Version ("given", "recorded, not yet
-  given", "recorded; it goes with the session's first message", or
-  "recorded, not given" with the write error in red)
-  and Route, each with a muted hint; the **Show the pack text** secondary
-  button, which reads the text from the server into a code block with
+  unchanged pack keeps it open. Version ("v1 · built at launch", no claim
+  that the agent got the pack) and Route, each with a muted hint; a
+  failed write's recorded error in red; the **Show the pack text**
+  secondary button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the
   text is not there (deleted by a purge, the session changed hands, not
   the reader's, or it names a line the reader cannot read); a muted line

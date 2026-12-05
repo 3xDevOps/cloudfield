@@ -62,7 +62,7 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 	}
 	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
-		FileState: string(d.File), FileError: d.FileError, State: deliveryState(d), Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+		FileState: string(d.File), FileError: d.FileError, Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
@@ -153,25 +153,6 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(r.Task), "\n")
 	return title, nil
-}
-
-// firstMessage is the route of a pack carried by an agent's first message
-// (the scheduler's channelFirstMessage).
-const firstMessage = "first message"
-
-// deliveryState is whether d reached its session's agent. Nothing records
-// whether the first message that carries a pack was sent, so such a pack is
-// only said to go with it.
-func deliveryState(d *store.KnowledgeDelivery) string {
-	switch {
-	case d.File == store.KnowledgeFileFailed || d.FileError != "":
-		return protocol.KnowledgeWriteFailed
-	case d.File != store.KnowledgeFileWritten:
-		return protocol.KnowledgeNotWritten
-	case d.Channel == firstMessage:
-		return protocol.KnowledgeFirstMessage
-	}
-	return protocol.KnowledgeGiven
 }
 
 // heldBack is why line was not given in full, "" when it was: over the
