@@ -1861,13 +1861,15 @@ as a SQLite database, waits for whoever holds it. Run
 - A session holds the lock until the process that took it lets go or exits.
   Ask its agent to end that process with
   `cloudfield message <session-id> "stop the process that locks <path>"`;
-  the message waits for a running turn to end, or joins it with `--steer`
-  in an Enhanced session. A `paused` session's processes do not run: resume
+  in an Enhanced session the message waits for a running turn to end, or
+  joins it with `--steer`. A `paused` session's processes do not run: resume
   it with `cloudfield resume <session-id>` so they can let go. Or end the
   session with `cloudfield kill <session-id>`, which stops its processes and
   removes its sandbox; it cannot be reopened, and its checkout is kept for
   `--checkout-ttl` (72 hours by default). For another member's session these
-  commands can be refused with `permission denied: ...`: ask that member.
+  commands can be refused with
+  `cloudfield: rpc error -32001: run.<method>: permission denied: ...`: ask
+  that member.
 - A session shown with a closed status (`completed`, `merged`, `abandoned`,
   `failed`, `interrupted`) still holds the lock while its sandbox is kept
   paused: closing a Standard session on a Docker host keeps its container
