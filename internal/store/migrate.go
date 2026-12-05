@@ -3306,7 +3306,7 @@ UPDATE runs SET adoption_needed = 1 WHERE id IN (
 	`
 SELECT 1;
 `,
-	// v142: one row per need a member's delegate acted on
+	// v143: one row per need a member's delegate acted on
 	// (store/delegate_action.go), written intended before the call runs, so
 	// a second call for the need is refused and one a restart cut off is
 	// found uncertain. grant_id is '' for a call a person approved on a card.
