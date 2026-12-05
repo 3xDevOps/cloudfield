@@ -598,25 +598,32 @@ func TestSignInAgainOnContainersKeepsARenewedLoginsDirectory(t *testing.T) {
 	ctx := t.Context()
 	work := e.addWork(t, false)
 	const vmSignIn domain.LoginID = "lgn-vmsign00000"
-	dir, err := e.logins.Add(e.member.ID, "claude", vmSignIn)
+	// The work sign-in's reconcile may still run and would remove a
+	// directory with no row; a real sign-in again holds this lock until
+	// Renew has moved its directory in.
+	err := func() error {
+		defer e.sched.LockLogins(e.member.ID)()
+		dir, err := e.logins.Add(e.member.ID, "claude", vmSignIn)
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(againLoginFile), 0o600); err != nil {
+			return err
+		}
+		base, err := e.logins.Path(e.member.ID, "claude", work.ID)
+		if err != nil {
+			return err
+		}
+		identity, err := os.ReadFile(filepath.Join(base, "identity.json"))
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(dir, "identity.json"), identity, 0o600); err != nil {
+			return err
+		}
+		return e.logins.Renew(e.member.ID, "claude", vmSignIn, work.ID)
+	}()
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(againLoginFile), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	base, err := e.logins.Path(e.member.ID, "claude", work.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := os.ReadFile(filepath.Join(base, "identity.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, "identity.json"), identity, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.logins.Renew(e.member.ID, "claude", vmSignIn, work.ID); err != nil {
 		t.Fatal(err)
 	}
 	served, err := e.logins.Path(e.member.ID, "claude", work.ID)
