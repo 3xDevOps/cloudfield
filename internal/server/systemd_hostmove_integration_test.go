@@ -471,12 +471,12 @@ systemctl daemon-reload`)
 
 // caseDowngradeAfterMove: the server built from this tree, started once on
 // layout H, takes the database to its schema; the release, and a build of
-// 0bbd0e430 (the commit that added schema v137, with the readers), put back
+// dca20fcfa (the commit that added schema v141), put back
 // by hand, each refuse the database and start nothing on it (plan,
 // /var/lib/aether: Downgrade).
 func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	if bin.base == "" {
-		t.Skipf("set %s to an aether-server built from 0bbd0e430", systemdBaseEnv)
+		t.Skipf("set %s to an aether-server built from dca20fcfa", systemdBaseEnv)
 	}
 	key := h.hostKey("/var/lib/aether")
 	h.putTree(bin)
