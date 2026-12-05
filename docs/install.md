@@ -68,6 +68,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   an older kernel the lookup answers `home.locks needs a host kernel of Linux
   5.14 or newer; this host runs Linux <release>`, the release read from
   `/proc/sys/kernel/osrelease`.
+  The view staging git runs in (`git-view`, on by default) needs Linux 5.6
+  or newer, for `openat2`; on an older kernel the server does not start
+  until you run `sudo cloudfield-server config set git-view false`. Its
+  read-write checkout objects need Linux 5.14 or newer
+  ([security.md](security.md#the-agent-container)).
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in

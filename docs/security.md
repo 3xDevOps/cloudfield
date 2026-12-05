@@ -266,7 +266,8 @@ read-write and follows no link, so git refreshes the time of an object the
 checkout holds; on an older kernel it stays read-only and git writes a copy
 of that object into the history store instead, which counts against the
 snapshot size limit. That git runs with `no_new_privs` and no capability but
-`CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, and reads no system or user git
+`CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, gets `EPERM` from
+`open_by_handle_at` and `name_to_handle_at`, and reads no system or user git
 configuration. A view that cannot be set up refuses the command with the
 step that failed, for example `git view: bind <path>: <error>`; it is never
 run again without one. The server starts git in a view of its checkouts

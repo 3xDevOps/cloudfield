@@ -24,8 +24,8 @@ import (
 // read-write, following no link; see bindNoFollow. Any failure prints the
 // step that failed and exits non-zero.
 func Main(args []string) int {
-	// Credentials and no_new_privs are per thread, and execve keeps the
-	// calling thread's.
+	// Credentials, no_new_privs and system call filters are per thread, and
+	// execve keeps the calling thread's.
 	runtime.LockOSThread()
 	_, _ = fmt.Fprintln(os.Stderr, run(args))
 	return Failed
@@ -90,6 +90,9 @@ func run(args []string) error {
 		return step("chdir", "/", err)
 	}
 	if err = dropPrivileges(); err != nil {
+		return err
+	}
+	if err = refuseHandles(); err != nil {
 		return err
 	}
 	return step("exec", argv[0], execve(argv, os.Environ()))
@@ -251,6 +254,44 @@ func dropPrivileges() error {
 	data := [2]unix.CapUserData{{Effective: keep, Permitted: keep}}
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &data[0]); err != nil {
 		return step("drop", "capabilities", err)
+	}
+	return nil
+}
+
+// refuseHandles answers EPERM to open_by_handle_at and name_to_handle_at,
+// which git never makes, and to every call made as another architecture.
+func refuseHandles() error {
+	arch, ok := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
+	if !ok {
+		return step("filter", "system calls", fmt.Errorf("no filter for %s", runtime.GOARCH))
+	}
+	denied := []unix.SockFilter{
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_OPEN_BY_HANDLE_AT},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_NAME_TO_HANDLE_AT},
+	}
+	if runtime.GOARCH == "amd64" {
+		// x32 calls carry the x86-64 architecture and this bit in the number.
+		denied = append(denied, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: 0x40000000})
+	}
+	const nr, archOffset = 0, 4
+	deny := 3 + len(denied) + 1
+	filter := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: archOffset},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: arch, Jf: uint8(deny - 2)},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: nr},
+	}
+	for _, f := range denied {
+		f.Jt = uint8(deny - len(filter) - 1)
+		filter = append(filter, f)
+	}
+	filter = append(filter,
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)})
+	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+	err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0)
+	runtime.KeepAlive(filter)
+	if err != nil {
+		return step("filter", "system calls", err)
 	}
 	return nil
 }
