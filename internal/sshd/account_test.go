@@ -474,7 +474,7 @@ func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
 	}
 
 	settingsParams, err := json.Marshal(protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	})
 	if err != nil {
 		t.Fatal(err)

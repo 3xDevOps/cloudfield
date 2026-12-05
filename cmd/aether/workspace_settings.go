@@ -86,7 +86,7 @@ func workspaceSettings(args []string) error {
 				Questions   *bool  `json:"questions"`
 			}{wsID, questionsOn}
 			if change {
-				params = protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: policy, Questions: questionsOn}
+				params = protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: &policy, Questions: questionsOn}
 			}
 			if err := c.Call(protocol.MethodWorkspaceSettings, params, &raw); err != nil {
 				return err

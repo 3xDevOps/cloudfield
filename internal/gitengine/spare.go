@@ -39,8 +39,8 @@ func publishRefs(run domain.RunID, meta runMeta) (staged, ref string, err error)
 // CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session, whose
 // task is not known yet: its checkout is on the branch a launch with no
 // task names, and the workspace's repository holds it under spareRefRoot.
-func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", origin, true)
+func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects, true)
 }
 
 // reserveRunRef reserves at base the ref run publishes to, and returns it

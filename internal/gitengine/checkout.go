@@ -135,26 +135,27 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: base branch %q has no commits: %w", baseBranch, err)
 	}
-	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin)
+	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin, false)
 }
 
 // CreateRunCheckoutAt clones the workspace bare repo into the run's
-// checkout (git clone --local: hard-linked objects, fully self-contained
-// .git that works identically inside the run container) and creates the run
-// branch from the exact baseCommit. Errors if baseCommit is not a full
-// commit id, if the commit is not present in the workspace repository, or if
-// the checkout already exists.
+// checkout (a fully self-contained .git that works identically inside the run
+// container). The clone hard-links the objects (git clone --local), or with
+// copyObjects copies them (--no-hardlinks) so the checkout holds its own object
+// files. It then creates the run branch from the exact baseCommit. Errors if
+// baseCommit is not a full commit id, if the commit is not present in the
+// workspace repository, or if the checkout already exists.
 //
 // A non-empty origin repoints the clone's `origin` remote at the workspace's
 // upstream, so a push or a pull request from inside the run reaches it. The
 // clone leaves origin pointing at the server-side bare repo path, which does
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
-func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, false)
+func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects, false)
 }
 
-func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, spare bool) (checkoutPath, branch string, err error) {
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -180,7 +181,11 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	objects := "--local"
+	if copyObjects {
+		objects = "--no-hardlinks"
+	}
+	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, objects, "--no-checkout", repo, checkoutPath); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
