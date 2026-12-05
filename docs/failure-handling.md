@@ -1565,13 +1565,14 @@ sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake|take-up) ste
 ```
 INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... setup_user_ms=... setup_git_ms=... helper_boot_ms=... boot_kernel_ms=... boot_root_ms=... boot_system_ms=... boot_volumes_ms=... boot_programs_ms=... boot_checkouts_ms=... boot_network_ms=... boot_cgroups_ms=... boot_sockets_ms=... boot_swap_ms=... boot_damon_ms=... agent_ms=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=... vm_resume_ms=... attach_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=... terminals_ms=... terminals=...
-INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=...
-INFO scheduler: take-up steps run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... resume_ms=... reattach_ms=... halt_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=...
+INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=... diff_watch_ms=...
+INFO scheduler: take-up steps run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... resume_ms=... reattach_ms=... halt_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=...
 ```
 
 The second wake line is that of a VM asleep in memory
 ([Sessions in VMs](#sessions-in-vms)): `resume_ms` runs its CPUs again and
-sets its clock, and `terminal_ms` takes up the agent's terminal. The take-up
+sets its clock, and `terminal_ms` starts the diff watch if it is not
+running (`diff_watch_ms`) and takes up the agent's terminal. The take-up
 line is that of a VM asleep in memory the server reattached to after a
 restart: `halt_ms` pauses it again, and `vm_cpu_ms` is what the take-up
 cost.
@@ -1609,7 +1610,7 @@ launch retried on an older image, is on the line twice.
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
-| `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. Take-up: reattaching to the agent and the diff watch. |
+| `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. Take-up: reattaching to the agent. |
 | `halt_ms` | Take-up: pausing the VM again. |
 
 The fields that begin with `setup_` and `boot_` are not steps. `setup_user_ms`
@@ -2266,7 +2267,8 @@ such VM, two at a time and the session asleep latest first: it runs the VM
 again for as long as reattaching to the agent takes and pauses it again.
 Every process in the VM runs for that time. The session stays asleep
 meanwhile, since when it was, and nothing is noted in it, unless its agent
-started a turn in that time: then the server wakes the session. Its wake then only runs the CPUs again, as before the restart: on
+started a turn in that time: then the server wakes the session. Its wake then only runs the CPUs again, as before the restart, and
+starts the diff watch, which a take-up leaves to it: on
 the bare-metal test host a take-up took 71 to 90 ms and 5 to 7 ms of the VM's
 CPU, and the wake after it 13 to 14 ms (`TestKVMARestartTakesUpHaltedSessions`).
 A wake that arrives during a take-up waits for it, at most 30 seconds. A

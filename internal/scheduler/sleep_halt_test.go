@@ -207,8 +207,20 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A diff watch started on a guest that halts next can find it halted,
+	// and then retries on a delay that outlasts the wake.
+	var watches, watchesHalted atomic.Int32
+	e.git.watchHook = func(domain.RunID) {
+		watches.Add(1)
+		if hr.Halted(context.Background(), cid) {
+			watchesHalted.Add(1)
+		}
+	}
 	s2 := e.restartACP(t)
 	agent := takenUp(t, s2, run)
+	if watches.Load() != 0 {
+		t.Fatalf("the take-up started the diff watch %d times on a guest it halts next; want it left to the wake", watches.Load())
+	}
 	if page, err := s2.ACPHistory(run, 0, 0); err != nil || len(page.Items) != len(before.Items) {
 		t.Fatalf("the take-up left %d items in the conversation, %d before it (%v); want nothing added", len(page.Items), len(before.Items), err)
 	}
@@ -235,6 +247,9 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	e.prompt(t, s2, run, "after the restart")
 	if s2.acp.session(run) != agent || hr.restores != 0 || hr.unhalts.Load() != unhalts+1 || hr.Halted(t.Context(), cid) {
 		t.Fatalf("the wake after the take-up reattached or restored: %d restore calls, %d unhalts, halted %v", hr.restores, hr.unhalts.Load()-unhalts, hr.Halted(t.Context(), cid))
+	}
+	if watches.Load() != 1 || watchesHalted.Load() != 0 {
+		t.Fatalf("the wake after the take-up started the diff watch %d times, %d of them with the guest halted; want once, with the guest running", watches.Load(), watchesHalted.Load())
 	}
 	items := waitItems(t, s2, run, "a turn after the restart", turnEnded("end_turn", 2))
 	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) || hasNotice("Woke from sleep")(items) {

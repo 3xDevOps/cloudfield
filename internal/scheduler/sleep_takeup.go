@@ -65,14 +65,16 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 }
 
 // takeUpHaltedRun runs entry's halted VM for as long as it takes to reattach
-// to its agent and start its diff watch, and halts it again. The session
-// stays asleep and paused throughout, since when it was, so nothing else
-// reaches into the guest while it runs, and nothing is published or noted.
-// A wake that arrives meanwhile waits for the lifecycle lock and then
-// finds the VM as haltLive leaves it; one already waiting is left to
-// reattach itself. A take-up that fails lets go of what it attached, and the
-// VM stays as recovery left it. working is set when the agent took up work
-// of its own while the guest ran, which nothing would run the VM again for.
+// to its agent, and halts it again. The session stays asleep and paused
+// throughout, since when it was, so nothing else reaches into the guest
+// while it runs, and nothing is published or noted. The diff watch is left
+// to the wake: one started on a guest about to halt can find it halted and
+// stay in its retry delay past the wake. A wake that arrives meanwhile
+// waits for the lifecycle lock and then finds the VM held; one already
+// waiting is left to reattach itself. A take-up that fails lets go of what
+// it attached, and the VM stays as recovery left it. working is set when
+// the agent took up work of its own while the guest ran, which nothing
+// would run the VM again for.
 func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms runtime.HaltRuntime) (working bool, err error) {
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return false, err
@@ -97,10 +99,6 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	if err == nil {
 		if acpDriven {
 			err = s.acp.openRestored(ctx, entry, openTakeUp)
-		}
-		if err == nil {
-			err = s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID)
-			runtime.Part(ctx, "diff_watch")
 		}
 		runtime.Step(ctx, "reattach")
 	}
