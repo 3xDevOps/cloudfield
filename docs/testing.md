@@ -498,9 +498,9 @@ old=$(mktemp -d) &&
   (cd "$old/src" && CGO_ENABLED=0 go build -o "$old/aether" ./cmd/aether) &&
   AETHER_CLIENT_UPGRADE_FROM="$old/aether" go test -tags integration \
     -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
-status=$?
+test_rc=$?
 git worktree remove "$old/src"
-[ "$status" -eq 0 ]
+[ "$test_rc" -eq 0 ]
 ```
 
 The nightly's own `update` to a build with `cfd` cannot use a fake release,
