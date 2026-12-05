@@ -114,7 +114,8 @@ type Engine struct {
 	cfg           Config
 	checkoutsRoot *os.Root
 	// noExecDir is an empty folder the server owns, given to work-tree git
-	// as its exec path and PATH, so a git it would start finds nothing.
+	// as its exec path and PATH, so a git it would start finds nothing, and to
+	// every git as its home.
 	noExecDir string
 	mu        sync.Mutex
 	watches   map[domain.RunID]watcher
@@ -564,9 +565,11 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 }
 
 // gitEnv is the sanitized environment for every git invocation: PATH for
-// tool discovery, no user or system config, no inherited GIT_* variables;
-// the configuration it adds is Config.GitConfig, then settings, then the
-// two that turn off automatic maintenance.
+// tool discovery, no user or system config, attribute or ignore files, the
+// engine's empty folder as HOME and XDG_CONFIG_HOME, no inherited GIT_*
+// variables; the configuration it adds is Config.GitConfig, then settings,
+// then the two that turn off automatic maintenance and the two that turn off
+// the user-level attribute and ignore files.
 //
 // GIT_TERMINAL_PROMPT stops git itself from asking; the askpass pair stops
 // ssh-keygen from asking. A member home is agent-writable, so the signing
@@ -584,14 +587,16 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.TempDir(),
+		"HOME=" + e.noExecDir,
+		"XDG_CONFIG_HOME=" + e.noExecDir,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0",
 		"SSH_ASKPASS=/bin/false",
 		"SSH_ASKPASS_REQUIRE=force",
 		"LC_ALL=C",
-	}, ConfigEnv(slices.Concat(e.cfg.GitConfig, settings, []string{"maintenance.auto=false", "receive.autoGC=false"}))...)
+	}, ConfigEnv(slices.Concat(e.cfg.GitConfig, settings, []string{"maintenance.auto=false", "receive.autoGC=false",
+		"core.attributesFile=" + os.DevNull, "core.excludesFile=" + os.DevNull}))...)
 }
 
 // ConfigEnv gives git the settings, each "key=value", through its
