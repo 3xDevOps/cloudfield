@@ -63,7 +63,7 @@ func TestKVMMountDeviceIsCloseOnExec(t *testing.T) {
 		t.Fatal("this process has no descriptor on /dev/fuse after the mount")
 	}
 
-	out, err := exec.Command("ls", "-l", "/proc/self/fd").CombinedOutput()
+	out, err := combinedOutput(t, exec.Command("ls", "-l", "/proc/self/fd"))
 	if err != nil {
 		t.Fatalf("list a spawned program's descriptors: %v: %s", err, out)
 	}
