@@ -1124,7 +1124,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. |
+| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. A live session asleep in a VM whose last wake failed while its saved memory was kept carries `boot_error` too, also as `detail`: `the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: <the restore's error>`, or, for a wake that failed otherwise, `the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: <the wake's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cloudfield close` and the connector's close tools show the
@@ -1136,7 +1136,9 @@ dashboard and `cloudfield close` (`--force` or a `y` answer) send it only
 for a close made while that warning shows, never after a check that failed;
 the connector's close tools never send it, and the Assistant's calls are
 refused with it. When it equals the session's stored boot error at the
-close, the close gives the capture up without booting the VM and succeeds;
+close, the close gives the capture up without booting the VM and succeeds,
+or, for a sleeping session, discards its saved memory and closes it
+([failure-handling.md](failure-handling.md#close-a-sleeping-session-whose-vm-cannot-wake));
 the VM and its disk stay until a later try captures the work or the session
 is deleted
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
@@ -1149,6 +1151,9 @@ it fails with `Cloudfield is
 booting the VM to commit its work, and gives up by <time>` while the boot
 goes on on the server
 ([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+A close of a sleeping session that waits for its wake answers by the same
+20 seconds with `Cloudfield has been waking the VM since <time> to end it,
+and gives up by <time>` while the wake goes on.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1754,10 +1759,37 @@ writes its security entry in the audit history before it returns the file,
 with the file's SHA-256 as the target and, from the CLI, the client's
 release tag as `client` when it gives one of at most 40 bytes, and returns no file when that write fails. `passphrase` is never recorded.
 
+`member.signins.import` adds each Claude Code sign-in of such a file as one
+of the caller's added logins, the file's default one named `imported`,
+and writes nothing in the home ([Import sign-ins](privacy.md#import-sign-ins)),
+under the same rights and refusals as the export. A file over 1 MiB, not at
+scrypt work factor 18, that the passphrase does not open, or that names
+anything outside the sign-ins file's lists, or holds more than 64 sign-ins, fails with `-32602` and adds
+nothing. A dry run returns each sign-in's `outcome`, `add` or `skip` with
+a `reason`, `sign_in_again`, the agents whose sign-ins are left out to be
+signed in again here (Codex and GitHub are always `skip`, as is a Linear
+key: not imported yet; a Claude Code sign-in under a name or of an
+account an earlier one in the file takes, or whose account has a field over
+256 bytes or with a control character, is `skip` too), and the `plan`, a digest of the file's SHA-256 and
+each outcome; a write sends that `plan` and is refused (`-32003`) when any
+of it changed. As the write starts, before anything is added, it notifies
+the member as the export does and writes its security entry with the
+file's SHA-256 as the target; both mark the import starting. When the
+device lookup or that entry fails nothing is added, and when Slack refuses
+the notice the write goes on and returns `slack_error`. It then checks
+again, under the lock a role change and a removal take, that the member
+may launch sessions, and adds nothing when not: a member made a viewer
+gets `-32001`, audited after the security entry, and a member removed or
+merged into another gets `-32000`. A login that then fails has `outcome`
+`failed` and the error as `reason`. A dry run and a refused call are audited
+with the same target, not as security entries. The call waits while the
+server encrypts or opens another sign-ins file.
+
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
 | `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
+| `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"}],"sign_in_again":["codex"],"slack_error":"..."}` (`sign_in_again` only when not empty, `slack_error` only when Slack refused the notice of a write) |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export

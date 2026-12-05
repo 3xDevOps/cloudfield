@@ -47,11 +47,11 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE runs SET task = ?, model = ?, refused_model = '', model_error = '', effort = ?,
 		     fallback_disabled = ?, fallback_order = ?, harness_session_id = '',
-		     base_commit = ?, base_source = ?, base_checked_at = ?, via = ?, status = ?, reason = '', activity = '', status_seq = 1,
+		     base_commit = ?, base_branch = ?, base_source = ?, base_checked_at = ?, via = ?, status = ?, reason = '', activity = '', status_seq = 1,
 		     created_at = ?, status_changed_at = ?, started_at = NULL, finished_at = NULL,
 		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, branch = ?, spare = 0
 		 WHERE id = ? AND spare = 1 AND status IN (`+live+`)`,
-		append([]any{r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseCommit, r.BaseSource, baseCheckedAt, r.Via,
+		append([]any{r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.Via,
 			domain.RunQueued, now, now, r.Branch, r.ID}, liveArgs...)...))
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {

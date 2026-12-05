@@ -485,6 +485,10 @@ const (
 	// initialized and holds no conversation. It starts no agent, and fails
 	// for one that cannot be reattached to as it waited.
 	openHeld
+	// openTakeUp reattaches to the keeper of a session asleep in a halted
+	// VM and adopts its session, and fails rather than start or stop an
+	// agent: the session's wake does what this could not.
+	openTakeUp
 )
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
@@ -565,8 +569,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
 	d.s.mu.Unlock()
-	if paused {
-		// Docker cannot exec into a frozen container; Resume connects.
+	if paused && how != openTakeUp {
+		// Docker cannot exec into a frozen container; Resume connects. A
+		// take-up runs the guest of a session that stays paused.
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
 	}
@@ -600,7 +605,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
 	var initialized json.RawMessage
-	if how == openHeld || (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
+	if how == openTakeUp && (!kept || fresh) {
+		return errors.New("the session records no agent under a keeper to reattach to")
+	}
+	if how == openHeld || (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh {
 		reach := ctx
 		if how == openWake {
 			var stop context.CancelFunc
@@ -626,7 +634,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
 		case unreached:
 			return fmt.Errorf("%w: %w", errKeeperUnreached, err)
-		case how == openHeld:
+		case how == openHeld || how == openTakeUp:
 			return err
 		default:
 			slog.Warn("scheduler: reattach to the agent's keeper", "run", entry.runID, "error", err)
@@ -726,7 +734,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Cwd:            d.s.cfg.WorktreeMount,
 		MCPServers:     mcp,
 		SessionID:      sessionID,
-		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent,
+		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent || how == openTakeUp,
 		Logger:         slog.Default().With("run", runID),
 		AutoAllow:      oneShot,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
@@ -821,6 +829,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if err != nil {
 		close(published)
 		r.release()
+		if how == openTakeUp {
+			return fmt.Errorf("adopt the agent's session: %w", err)
+		}
 		if stopErr := d.stopExec(exec); stopErr != nil {
 			slog.Warn("scheduler: stop the failed ACP server", "run", runID, "error", stopErr)
 		} else {

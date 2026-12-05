@@ -960,11 +960,12 @@ func (g *fakeHelper) Thaw(context.Context, string) (bool, error) {
 
 // FreezeSession fails a freeze with sessionErr after it took hold, as a
 // slow one does; errors.ErrUnsupported fails every call, as a helper from
-// before the call does.
+// before the call does, and so does guest.ErrNotFrozen, as a guest that
+// lost its session cgroup does.
 func (g *fakeHelper) FreezeSession(_ context.Context, frozen bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if errors.Is(g.sessionErr, errors.ErrUnsupported) {
+	if errors.Is(g.sessionErr, errors.ErrUnsupported) || errors.Is(g.sessionErr, guest.ErrNotFrozen) {
 		return g.sessionErr
 	}
 	g.sessionFrozen = frozen

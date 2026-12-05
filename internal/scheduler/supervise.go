@@ -163,10 +163,11 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if s.continueExitedRun(entry, code) {
 		return
 	}
+	// Stopping the watch waits for a publish it is making, which ends only
+	// once its pack stops arriving: the post-exit work's budget starts after.
+	s.cfg.Git.StopDiffWatch(entry.runID)
 	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
 	defer cancel()
-
-	s.cfg.Git.StopDiffWatch(entry.runID)
 
 	s.mu.Lock()
 	killed, killActor, killBy := entry.killRequested, entry.killActor, entry.killBy

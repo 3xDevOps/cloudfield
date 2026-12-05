@@ -255,7 +255,7 @@ func TestRuleWhoseWorkspaceIsGoneIsInactive(t *testing.T) {
 	for name, set := range map[string]map[string]bool{"removed": fake.gone, "unreadable": fake.broken} {
 		set["ws-1"] = true
 		c = protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: params}
-		if passed, err := svc.approveByRule(t.Context(), m.conversation(), m, &c); passed || err != nil {
+		if passed, err := svc.approveByRule(t.Context(), m.conversation(), m, &c, ""); passed || err != nil {
 			t.Fatalf("card a rule covers whose workspace is %s = passed %v, %v; want a card", name, passed, err)
 		}
 		delete(set, "ws-1")

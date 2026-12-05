@@ -102,10 +102,11 @@ func (s *Scheduler) takeUpTerminals(ctx context.Context, entry *supervised) erro
 }
 
 // wakeHeld runs entry's halted VM again and records the run awake. The
-// agent's session never left it, so nothing in the guest is started or
-// reattached, and no memory is admitted: the VM held it all along. A wake
-// that fails lets go of the agent, and the caller wakes the VM as one a
-// server restart left in memory, or starts it from its disk if it is gone.
+// agent's session never left it, so nothing in the guest is started, and
+// no memory is admitted: the VM held it all along. Only the diff watch may
+// need starting, after a take-up. A wake that fails lets go of the agent,
+// and the caller wakes the VM as one a server restart left in memory, or
+// starts it from its disk if it is gone.
 // Caller holds entry.lifecycleMu.
 func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error) {
 	s.mu.Lock()
@@ -130,6 +131,12 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	s.mu.Lock()
 	entry.paused, entry.asleepHalted = false, false
 	s.mu.Unlock()
+	// Still attached after haltLive; a take-up after a restart starts none.
+	err = s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID)
+	runtime.Part(ctx, "diff_watch")
+	if err != nil {
+		return err
+	}
 	if err = s.takeUpTerminals(ctx, entry); err != nil {
 		return err
 	}

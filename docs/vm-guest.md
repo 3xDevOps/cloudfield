@@ -389,10 +389,22 @@ mounted. It is package `internal/guest/home`, API
   - A repeat naming this run of the service, and not yet reported
     finished, runs: its first attempt has run nowhere, as when a dropped
     link loses a call just sent. A first attempt that arrives late is
-    answered from the repeat's run, or refused if that result is gone: the
-    service runs no call read from a connection older than the newest one
-    the guest has called on, since the guest dials again only after its
-    connection failed.
+    answered from the repeat's run, or refused as the repeat was.
+  - Each attempt also carries done-below (`cloudfield-op-done-below`):
+    the lowest operation number the helper still has in flight. While an
+    operation is in flight, every done-below the helper sends is at most
+    its number, so an attempt numbered below a done-below its boot sent
+    earlier is one the helper gave up on, as after the 2-minute limit.
+    The service refuses such an attempt with gRPC `DataLoss`, which nobody
+    reads, and it changes nothing, a lock and the lease included. It
+    compares with the highest done-below of the lock boot, and of any
+    other boot since a call of another boot last came in between. A
+    `Release` is the exception and still runs: the kernel sends it once
+    nothing uses the file and handle ids are never reused within a
+    boot, so it closes a handle the helper let go or finds it closed,
+    where a refusal would leave it open. Nor does the service run a call read from a connection
+    older than the newest one the guest has called on, since the guest
+    dials again only after its connection failed.
   - Any other repeat may have run on an earlier run of the service, since
     a restore starts a new monitor, so it runs only if a second run leaves
     what one run leaves:
@@ -536,8 +548,10 @@ mounted. It is package `internal/guest/home`, API
   repeat under the current stamp is decided as that of a call that never
   reached the service. Unstamped
   calls, the reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`,
-  `Statfs`) and the lock calls never meet this check, whatever they carry:
-  a late lock call is ordered by `lock_seq` and `lock_gen`. The service
+  `Statfs`) and the lock calls never meet this check, whatever they carry.
+  `lock_seq` orders only the lock calls whose answer the guest reads, so
+  an attempt the guest gave up on must not run: the rules on repeats
+  above refuse it. The service
   checks only stamped calls, so the check keeps a guest's own stale calls
   from changing a file; a caller that sends no stamp is not checked.
 - A stamped call that passed the check holds off a lapse until it returns,
@@ -1460,7 +1474,7 @@ port
 
 | Call | What it does |
 | --- | --- |
-| `Setup` | Called before `Boot` on every boot and server restart. When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Then it starts the checkout's diff watch. |
+| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Then it starts the checkout's diff watch. |
 | `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
 | `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. |
 | `Objects` | Streams a pack of what `wants` reach and no `haves` do: a published HEAD's and the final commit's objects. |
@@ -1469,6 +1483,7 @@ port
 | `Head` | Returns the commit HEAD names. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index for the final commit, as the server stages a checkout on its disk, or, between a helper and a server one of which is older than `Counted`, within the evidence bound, counting every blob. |
 | `Install` | Indexes a pack the server sends into the checkout with `index-pack --strict`, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. |
+| `Switch` | Moves the checkout of a [spare session](enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `aether.base` to it, and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. |
 | `Tree`, `ReadFile`, `WriteFile`, `FileDiff` | The Files view on the checkout, including uploads; between a helper and a server that both have `Counted`, the Files diff goes through it. |
 | `Sync` | Serves a live overlay's endpoint (`cloudfield sync --live`) at the checkout. |
 
@@ -1553,7 +1568,9 @@ helper's `FreezeSession`, as Docker's pause freezes a container's, and
 leaves the VM running: the git service is outside the session, so Close
 pauses the session first and then commits it, as for a container, and the
 Files view of a paused session reads the live checkout. Exec into a paused
-session is refused. Root in the VM, which a sudo-tier session and nested
+session is refused. A freeze the helper answers with a failure leaves the
+session running and recorded as running
+([failure-handling.md](failure-handling.md#what-happens-when)). Root in the VM, which a sudo-tier session and nested
 Docker have, can move a process out of the session cgroup, and with it out
 of a pause, the session's process limit and the kill when the main process
 exits. A subsession's branch reaches a parent in a

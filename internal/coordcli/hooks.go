@@ -23,6 +23,7 @@ import (
 
 const hookUsage = `usage: aether-internal hook <harness> <event>
        aether-internal hook file [<filename>]
+       aether-internal hook opencode-config [--resume]
 
 Run a native lifecycle hook, reading its JSON event from stdin. Supported
 harnesses: claude, codex, copilot, gemini, cursor, pi, omp, opencode, generic.
@@ -50,6 +51,12 @@ cannot. Neither starts an exited session or types into its terminal. The
 server itself wakes an idle Standard copilot, gemini or cursor session by
 typing one line that points at the inbox into its terminal.
 
+"hook opencode-config" is the Standard OpenCode 2 launch wrapper's step: it
+writes OPENCODE_CONFIG_CONTENT with enabled_providers set to the provider of
+the model OpenCode's config layers name, exits 3 when none names one (0 with
+the config unchanged under --resume), and fails on a config it cannot use or
+whose provider settings would let the session use another provider.
+
 "hook file" lists the shipped integrations. With a filename, it writes that
 copyable file to stdout without needing a coordination socket. Merge JSON
 entries into existing settings; do not replace unrelated configuration.
@@ -66,6 +73,9 @@ type hookEvent struct {
 }
 
 func hook(ctx context.Context, cfg Config, args []string) (int, error) {
+	if len(args) > 0 && args[0] == "opencode-config" {
+		return hookOpenCodeConfig(cfg.Out, args[1:])
+	}
 	if len(args) > 0 && args[0] == "file" {
 		return hookFile(cfg.Out, args[1:])
 	}

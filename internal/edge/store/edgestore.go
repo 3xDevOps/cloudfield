@@ -418,6 +418,8 @@ CREATE TRIGGER origin_pair_history_update AFTER UPDATE ON origin_pairs BEGIN
 		WHERE NOT EXISTS (SELECT 1 FROM origin_pair_history
 			WHERE relay_origin = NEW.relay_origin AND signin_origin = NEW.signin_origin);
 END;
+`}, {floor: 1, sql: `
+ALTER TABLE servers ADD COLUMN signs_since INTEGER;
 `}}
 
 // Schema is a database's schema version and the compat floor recorded

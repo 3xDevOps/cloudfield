@@ -136,7 +136,12 @@ func TestASessionAsleepAgainCountsItsFailedWakesAnew(t *testing.T) {
 	if err := e.sched.WakeRun(t.Context(), run.ID, ""); err == nil {
 		t.Fatal("the wake in a slow guest succeeded")
 	}
-	// The close's own wake fails too, and the session closes asleep.
+	// With its saved state gone, as when the saved state's directory is
+	// missing, the close ends the session asleep inside the wake's backoff,
+	// and no wake got through.
+	guest.saveMu.Lock()
+	delete(guest.saved, e.cid(t, run.ID))
+	guest.saveMu.Unlock()
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}

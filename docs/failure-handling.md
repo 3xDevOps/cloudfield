@@ -15,7 +15,7 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it for its member's next launch of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again, or of one that fails a check, and removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it in its member's pool for launches of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again to take it up, then removes it, and a waiting one that fails a check or that its pool has no room for, with its VM and checkout, and with the branch of a claim the stop cut short. A removal kills the processes of the spare's VM and asks nothing of its guest, so a guest that does not answer cannot hold it. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
@@ -33,6 +33,7 @@ shown beside the status says why it is there.
 | An agent update an older Cloudfield interrupted left the agent's npm package missing | The launch that starts the repair may not find the agent. | Restores the copy in `~/.local/lib/.<agent>-update.*/previous` in the background, before contacting npm. | Launch again. The next launch finds the agent. |
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cloudfield attach` and `cloudfield terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cloudfield forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cloudfield forward <run-id|terminal> <port>` again. |
+| A pause of a session in a VM fails because its guest cannot freeze the session, such as one whose cgroup tree is gone | The pause fails with the guest's error, which ends `: the session runs on`, for example `vm runtime: pause VM <id>: guest: freeze the session: rpc error: code = Internal desc = freeze the session: open /sys/fs/cgroup/session/cgroup.freeze: no such file or directory: the session runs on`. The session reads as running. | Records the session as running, since a guest that answers a freeze with a failure has thawed back whatever it froze. Its agent and terminals go on, and a server restart reconnects to them. A freeze the guest did not answer in time is thawed back by the server; only when that thaw fails too does the VM stay recorded as paused. | Retry the pause. A guest that refuses every pause cannot be paused for as long as the session lives. |
 | An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume, close, kill, release, mode switch or **Relaunch** of that session waits for it. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps, including the one a close or kill of a sleeping VM runs first, waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. A waiting **Relaunch** holds up every launch until its caller gives up. These waits for a stuck session have no limit: deleting the workspace of a closed one, which holds up every launch; the disk reclaim of a closed one's container ([Recover from disk pressure](#recover-from-disk-pressure)), which holds up each launch, wake, **Relaunch** and environment terminal start that needs disk freed, and every launch behind such a **Relaunch** or terminal start; the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting; and the periodic check (`--poll-interval`) that finds a closed one's retention over, which stops the stall, retention and disk checks of every session. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a **Relaunch**, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
@@ -846,7 +847,10 @@ other probes.
 A launch or wake that memory refuses first saves idle session VMs to disk,
 those asleep in memory before any that is awake, the longest asleep or
 idle first, until twice the floor plus what the start and the
-starts in flight take is free, then checks once more. It waits at most 30
+starts in flight take is free, then checks once more. The launches and
+wakes of a burst take this step one at a time, each measuring again first:
+it counts the room the saves before it freed and what the starts admitted
+before it have yet to take, so it saves only what is still missing. It waits at most 30
 seconds for any one save: a save still running then goes on alone, and the
 check runs at once, so the launch or wake is likely refused until that save
 lands. It never saves a VM
@@ -1554,22 +1558,28 @@ admitted while others waited.
 
 ## Where a launch or a wake spends its time
 
-The server logs one line for every session it launched and every sleeping
-session it woke, with how long each step took in milliseconds:
+The server logs one line for every session it launched, every sleeping
+session it woke and every VM asleep in memory it took up after a restart,
+with how long each step took in milliseconds:
 
 ```sh
-sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake) steps'
+sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake|take-up) steps'
 ```
 
 ```
 INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... setup_user_ms=... setup_git_ms=... helper_boot_ms=... boot_kernel_ms=... boot_root_ms=... boot_system_ms=... boot_volumes_ms=... boot_programs_ms=... boot_checkouts_ms=... boot_network_ms=... boot_cgroups_ms=... boot_sockets_ms=... boot_swap_ms=... boot_damon_ms=... agent_ms=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=... vm_resume_ms=... attach_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=... terminals_ms=... terminals=...
-INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=...
+INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=... diff_watch_ms=...
+INFO scheduler: take-up steps run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... resume_ms=... reattach_ms=... halt_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=...
 ```
 
 The second wake line is that of a VM asleep in memory
 ([Sessions in VMs](#sessions-in-vms)): `resume_ms` runs its CPUs again and
-sets its clock, and `terminal_ms` takes up the agent's terminal.
+sets its clock, and `terminal_ms` starts the diff watch if it is not
+running (`diff_watch_ms`) and takes up the agent's terminal. The take-up
+line is that of a VM asleep in memory the server reattached to after a
+restart: `halt_ms` pauses it again, and `vm_cpu_ms` is what the take-up
+cost.
 
 Steps are in the order they ended, and each covers everything since the step
 before it. `total_ms` is the whole launch or wake; what it holds beyond the
@@ -1604,7 +1614,8 @@ launch retried on an older image, is on the line twice.
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
-| `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
+| `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. Take-up: reattaching to the agent. |
+| `halt_ms` | Take-up: pausing the VM again. |
 
 The fields that begin with `setup_` and `boot_` are not steps. `setup_user_ms`
 and `setup_git_ms`, after `guest_setup_ms`, are the two calls that make up
@@ -1735,8 +1746,8 @@ launch's own `launch steps` line follows. After a claim an `agent start`
 line follows, for the conversation the spare's agent opens then.
 A claim's `took` runs from finding the spare to the launch returning. Of it,
 `compare` is checking that the spare is the session the launch would
-start, `resume` the start of the spare's vCPUs, `base` bringing its
-checkout to the launch's base, 0 when that had not moved, and `session`
+start, `resume` the start of the spare's vCPUs, `base` switching its
+checkout to the launch's base, 0 when the spare started there, and `session`
 making the session the launcher's: its branch, its row and the name of the
 branch in its checkout. `waited` is how long the spare was ready before the
 launch:
@@ -1752,10 +1763,11 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 
 `reason` is one of `its session ended`, `its session is busy`, `another
 kind of launch`, `another member or account`, `another workspace`, `another
-agent or mode`, `another base branch`, `the member's profile changed`, `the
-member's caches are busy`, `the session's environment changed`, `resume its
-VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
-`bring its checkout to the launch's base: ...`, `name its branch:
+agent or mode`, `the member's profile changed`, `the
+member's caches are busy`, `the session's environment changed`, `its
+workspace's setup ran at another commit than the launch's base`, `resume
+its VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
+`switch its checkout to the launch's base: ...`, `name its branch:
 ...` or `claim its session: ...` with the error of that step, or the error
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
@@ -2133,7 +2145,8 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one.
+  for a running one
+  ([Close a sleeping session whose VM cannot wake](#close-a-sleeping-session-whose-vm-cannot-wake)).
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser
@@ -2255,10 +2268,23 @@ agent without asking the guest, as a kill of the server does. On a
 bare-metal test host a stop over 1, 5 and 20 such VMs took 10, 24 and 47 ms
 (`TestKVMServerStopDoesNotWaitOnHaltedVMs`); asking each guest first took
 9 seconds whatever their number. The new server holds no
-connection into it, so its next wake runs it again and reattaches to its
+connection into it. Once its running sessions are back, it takes up each
+such VM, two at a time and the session asleep latest first: it runs the VM
+again for as long as reattaching to the agent takes and pauses it again.
+Every process in the VM runs for that time. The session stays asleep
+meanwhile, since when it was, and nothing is noted in it, unless its agent
+started a turn in that time: then the server wakes the session. Its wake then only runs the CPUs again, as before the restart, and
+starts the diff watch, which a take-up leaves to it: on
+the bare-metal test host a take-up took 71 to 90 ms and 5 to 7 ms of the VM's
+CPU, and the wake after it 13 to 14 ms (`TestKVMARestartTakesUpHaltedSessions`).
+A wake that arrives during a take-up waits for it, at most 30 seconds. A
+take-up that fails starts no agent and leaves the VM paused, and the server
+logs `scheduler: take up a halted session VM; its wake reattaches to it`
+with the error. The wake of a VM not taken up, that one or one woken
+before its turn, runs it again and reattaches to its
 agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
-memory, not saved to disk, and took it up again`. A
+memory, not saved to disk, and took it up again`: 74 to 88 ms on that host. A
 VM recorded asleep that still runs when the server starts, as a stop during
 its save leaves one, or one paused in memory that the server finds frozen,
 as a crash during the memory guard's save of it leaves one, is saved then
@@ -2366,7 +2392,7 @@ the reason gains `evidence unavailable: session checkout missing`.
 
 A session VM's checkout is on the VM's disk, which only the VM reads. When
 the VM stopped before the session's final commit - it died, its saved state
-would not restore when a close or kill woke it, its close commit failed, or
+was gone when a close or kill woke it, its close commit failed, or
 the session ended after the VM's 10-minute linger - Cloudfield boots the VM
 without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
@@ -2548,7 +2574,12 @@ with the VM's monitor and console log tails.
 To close it without that work, close it again over that warning: answer `y`
 to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
 abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
-**Close session…** while it shows the error. The close sends the boot error
+**Close session…** while it shows the error. A connector or the dashboard
+assistant cannot do this for you: `aether_stop_session` refuses such a close,
+also with `acknowledge: true`, and names **Close session…** and
+`cloudfield close <session-id> --outcome <outcome> --force`
+([connectors.md](connectors.md)); it still relabels a closed session as another
+outcome, which gives nothing up. The close sends the boot error
 it showed; when that is still the session's stored error, Cloudfield gives
 the capture up without booting the VM, as the sixth failed try does above,
 and the close succeeds: `cloudfield close` prints `work in the VM was not
@@ -2569,6 +2600,73 @@ warning carries no `boot_error`, and an `acknowledged` close is a plain
 one: as its own outcome it retries the removal, which tries the capture
 first; as the other outcome it is refused with
 `session cleanup is pending`.
+
+### Close a sleeping session whose VM cannot wake
+
+A close or kill of a session asleep in a VM (Delete kills a live session)
+first wakes it. The wake runs on the server, and every close, kill or
+message that arrives meanwhile shares it. The call waits for it until 20
+seconds after the call started; past that it fails with `scheduler:
+session <id> is asleep: Cloudfield has been waking the VM since <time> to
+end it, and gives up by <time>`, and the wake goes on. The wake gives up 3
+minutes after it sets its deadline, plus a second for each 20 MiB of saved
+memory it loads. While it still waits for the save of a session falling
+asleep, or the memory guard's save of a running VM, the answer names no
+time to give up by; the deadline is set after that save. Other waits, such
+as a save that frees memory for the wake or the guard's save of a VM
+already asleep in memory, can fall before or after the deadline is set. Meanwhile `run.get` carries `waking: true` and `waking_since`, and
+the connector's `aether_get_session` says `Cloudfield has been waking it
+since <time>`. A wake that works lets the next close or kill go on, and
+the work is committed in the restored VM.
+
+When the wake fails, what happens next depends on what the VM runtime
+still holds, read from its own record rather than from the error, so a
+server restart changes nothing:
+
+- **The saved memory, or the VM in memory, is still there.** The session
+  stays asleep with it, and the failure becomes the session's boot error,
+  on its sidecar too. When the restore could not load the saved memory,
+  for an agent that cannot start again from its disk without losing its
+  conversation, it reads `the saved memory of this session cannot be
+  loaded and will be discarded; work not committed in it is lost. The load
+  failed: <the first line of the restore's error>`. Any other failure,
+  such as admission refusing the wake for want of host memory or disk, the
+  host network failing before the load, or an agent that could not be
+  reattached after the restore, which saves the VM again, reads `the saved
+  memory of this session could not be woken and will be discarded; work
+  not committed in it is lost. The wake failed: <the first line of the
+  wake's error>`. A close or kill without it wakes the session again and,
+  when that fails too, fails with `scheduler: session <id>: <the boot
+  error>; close it acknowledging this to end it without its saved memory`.
+  After a wake that started the VM and failed, a close or kill inside the
+  wake's backoff (30 seconds, doubling up to 10 minutes) does not wake it
+  again. The next close's `cleanup_pending` warning shows the boot error
+  as `detail` and `boot_error`, so `cloudfield close` (a `y` answer or
+  `--force`) and **Close session…** send it back as the acknowledgement.
+  Such a close discards the saved state and boots the VM from its disks to
+  commit its work, as below. Each wake replaces the boot error with its
+  own, so a close acknowledging an older one ends nothing; a wake that
+  works, or a new save, clears it. A kill, and so a Delete of a live
+  session, has no acknowledgement: close it first.
+- **The VM runtime dropped the saved memory**, as it does once the guest
+  wrote its disks after the save. The wake starts the session again from
+  its disk, its agent included, and the close or kill goes on in that VM.
+- **Nothing is left otherwise**, as when the saved state's files are gone
+  or the start from the disk failed. The close or kill goes on: the VM is
+  booted from its disks to commit its work
+  ([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)),
+  and only that boot's failure is a boot error to acknowledge.
+
+A close that arrives while the server saves the session, for its sleep or
+for the memory guard, wakes it once the save is done; the 20-second answer
+counts that wait as part of the wake. A close acknowledging the boot error
+does not wake the session; when a save or another operation still holds it
+20 seconds after the call started, it fails with the waking answer above if
+a wake that a message started is under way, and otherwise with `scheduler: session <id>
+is asleep: wait for another operation on session <id> to finish: context
+deadline exceeded`, and a later close goes on. A wake that ran past the time it
+gives up while it puts the VM back to sleep is answered with `it gave up
+at <time> and is putting the VM back to sleep`.
 
 ### Relaunching a closed session
 

@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -1231,6 +1232,96 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		if got := f.acted(); got.method != c.method {
 			t.Errorf("%s with acknowledge called %+v, want %s", c.name, got, c.method)
 		}
+	}
+}
+
+// bootErrorFake serves a close check whose session, stored as status,
+// holds bootError on its own cleanup_pending warning, and a subsession's
+// boot error that is not this close's to give up, and the warnings' JSON as
+// a refusal shows them.
+func bootErrorFake(t *testing.T, status, bootError string) (*fakeServer, string) {
+	f := newFake(t)
+	stored := testRun
+	stored.Status = status
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: stored})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+		{Kind: protocol.CloseWarningCleanupPending, Detail: "Its work was not captured", BootError: bootError},
+		{Kind: protocol.CloseWarningCleanupPending, Subsession: "run-2", Detail: "Its work was not captured", BootError: "work in the VM was not captured: another"}}}}})
+	return f, `{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Its work was not captured","boot_error":"` + bootError + `"},` +
+		`{"kind":"cleanup_pending","detail":"Its work was not captured","subsession":"run-2","boot_error":"work in the VM was not captured: another"}]}}`
+}
+
+// Closing over a boot error gives up what it names, which an assistant may
+// not choose for the person: a close of a live session, or one to its
+// stored outcome, which captures again, is refused also when acknowledged,
+// with the error and both ways a person closes it.
+func TestConnectorCloseRefusesABootError(t *testing.T) {
+	bootError := domain.WorkNotCapturedPrefix + "the VM did not boot"
+	for _, status := range []string{"merged", "running"} {
+		f, warnings := bootErrorFake(t, status, bootError)
+		cs := connectorSession(t, f, ScopeControl)
+		want := "closing session run-1 over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. " +
+			"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome merged --force\n" + warnings
+		for _, acknowledge := range []bool{false, true} {
+			text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": acknowledge})
+			if !failed || text != want {
+				t.Fatalf("a close with acknowledge %v of a %s session = %q, want %q", acknowledge, status, text, want)
+			}
+		}
+		for _, call := range f.calls {
+			if call.scope != ScopeRead {
+				t.Fatalf("a close over a boot error made %+v", call)
+			}
+		}
+	}
+}
+
+// A close of a closed session to another outcome only relabels it, so its
+// boot error is not given up: acknowledged, it is a plain close.
+func TestConnectorCloseRelabelsOverABootError(t *testing.T) {
+	for _, c := range []struct{ status, outcome string }{{"completed", "merged"}, {"failed", "abandoned"}, {"merged", "abandoned"}} {
+		f, _ := bootErrorFake(t, c.status, domain.WorkNotCapturedPrefix+"the VM did not boot")
+		cs := connectorSession(t, f, ScopeControl)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome}); !failed || !strings.Contains(text, "retry with acknowledge true") {
+			t.Fatalf("an unacknowledged close of a %s session as %s = %q, want its warnings", c.status, c.outcome, text)
+		}
+		run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true})
+		if got, want := f.acted(), `{"run_id":"run-1","outcome":"`+c.outcome+`"}`; got.method != protocol.MethodRunClose || got.params != want {
+			t.Fatalf("an acknowledged close of a %s session as %s called %+v, want run.close with %s", c.status, c.outcome, got, want)
+		}
+	}
+}
+
+// A close whose boot error is only a subsession's, or whose warnings cannot
+// be read, closes plainly once acknowledged, as before: a plain close never
+// gives a capture up.
+func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
+	f, _ := bootErrorFake(t, "running", "")
+	cs := connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close over a subsession's boot error called %+v, want run.close with %s", got, want)
+	}
+	f, _ = bootErrorFake(t, "running", domain.WorkNotCapturedPrefix+"the VM did not boot")
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(errors.New("read a subsession: disk I/O error"))
+	cs = connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close with unread warnings called %+v, want run.close with %s", got, want)
+	}
+}
+
+// run.close answers a close of a sleeping session within its own bound
+// with how long Cloudfield has been waking it; the connector passes that
+// on word for word.
+func TestConnectorCloseSaysItIsStillWaking(t *testing.T) {
+	f := newFake(t)
+	waking := &protocol.Error{Code: protocol.CodeInternal, Message: "scheduler: session run-1 is asleep: Cloudfield has been waking the VM since 2026-12-05T10:00:00Z to end it, and gives up by 2026-12-05T10:01:30Z"}
+	f.answers[protocol.MethodRunClose] = failsWith(waking)
+	cs := connectorSession(t, f, ScopeControl)
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true}); !failed || text != waking.Message {
+		t.Fatalf("a close of a waking session = %q, want %q", text, waking.Message)
 	}
 }
 

@@ -87,8 +87,9 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 		g.Role = coordhooks.RoleInteractive
 	}
 	if r != nil {
+		// coord refuses ask --owner from a protected run, as mail does not wake it.
 		if ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID); err == nil {
-			g.Questions = ws.Questions
+			g.Questions = ws.Questions && !r.Protected
 		}
 		g.Parent = string(r.ParentRunID)
 		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)

@@ -15,13 +15,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// claimFor makes launch out of its member's spare for that kind of launch,
-// or out of the one a subsession of parent was reserved under the session
-// ID reserved of, and returns the run with its kind. It returns nil, nil
+// claimFor makes launch out of one of its member's spares for that kind of
+// launch, or out of the one a subsession of parent was reserved under the
+// session ID reserved of, and returns the run with its kind. It returns nil, nil
 // for a launch that goes on cold. A subsession never does under a spare's
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
-	kind, spareable := spareTargetOf(launch, opts, profile, parent)
+	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
 	switch {
 	case reserved == "" && !spareable:
 		// A launch no spare can stand in for leaves the member's spare.
@@ -49,7 +49,7 @@ func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, 
 
 // claimSpare makes launch, of kind target, out of its member's spare sp
 // when the spare is the session a cold launch would start now but for its
-// base, and returns the run. It returns nil, nil for a miss, a launch that
+// base, which the claim then switches it to, and returns the run. It returns nil, nil for a miss, a launch that
 // goes on cold: the spare differs and is removed. Until the spare's row is
 // claimed nothing of it is visible, so every refusal before that is a
 // miss; after it the launch is this run's, whatever happens.
@@ -94,18 +94,24 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		s.mu.Unlock()
 	}
 	resumed := time.Since(resuming)
-	// The spare started at an older commit of the launch's base branch.
-	// Its checkout takes the commits since as a pull does, so the
-	// session's changes count from the launch's base.
-	advancing := time.Now()
-	if run.BaseCommit != launch.BaseCommit {
-		if err = s.advanceSpare(ctx, cid, run.ID, launch.BaseCommit); err != nil {
-			miss("bring its checkout to the launch's base: " + err.Error())
+	// The spare started at the head of its workspace's base branch, and the
+	// launch starts from another commit or branch, as every subsession
+	// does. It becomes the session a launch from that base starts, which
+	// its workspace's setup would have run in: its agent has opened no
+	// conversation yet, and opens it in the switched checkout.
+	switching := time.Now()
+	if run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch {
+		if plan.SetupScript != "" {
+			miss("its workspace's setup ran at another commit than the launch's base")
 			return nil, nil
 		}
-		run.BaseCommit = launch.BaseCommit
+		if err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {
+			miss("switch its checkout to the launch's base: " + err.Error())
+			return nil, nil
+		}
+		run.BaseCommit, run.BaseBranch = launch.BaseCommit, launch.BaseBranch
 	}
-	advanced := time.Since(advancing)
+	switched := time.Since(switching)
 	// The choice is written while the row is still a spare's, as a cold
 	// launch writes it before the session has a name.
 	if err = s.recordLaunchChoice(ctx, run.ID, launch.MemberID, opts); err != nil {
@@ -176,7 +182,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			}
 		}
 		if err == nil {
-			readied := time.Since(advancing) - advanced
+			readied := time.Since(switching) - switched
 			// The agent, which waits initialized, opens its conversation
 			// now, as a new session's does, without holding the launch.
 			if !s.acp.openBehindLaunch(ctx, entry) {
@@ -184,7 +190,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			}
 			slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID,
 				"took", time.Since(began).Round(time.Millisecond), "compare", resuming.Sub(began).Round(time.Millisecond),
-				"resume", resumed.Round(time.Millisecond), "base", advanced.Round(time.Millisecond),
+				"resume", resumed.Round(time.Millisecond), "base", switched.Round(time.Millisecond),
 				"session", readied.Round(time.Millisecond), "waited", waited.Round(time.Second))
 		}
 	}
@@ -199,18 +205,6 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	run.Status = domain.RunRunning
 	s.leaveIfRevoked(ctx, entry, run)
 	return s.freshen(ctx, run), nil
-}
-
-// advanceSpare fast-forwards the checkout in spare run's VM to commit.
-func (s *Scheduler) advanceSpare(ctx context.Context, cid runtime.ID, run domain.RunID, commit string) error {
-	if err := s.cfg.Git.AdvanceSpareBase(ctx, run, commit); err != nil {
-		return err
-	}
-	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"git", "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--quiet", commit}, s.cfg.WorktreeMount)
-	if err == nil && code != 0 {
-		err = fmt.Errorf("git merge --ff-only exited %d: %s", code, strings.TrimSpace(stderr))
-	}
-	return err
 }
 
 // spareFor compares sp with the session a cold launch would make of launch
@@ -237,8 +231,6 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 		return nil, nil, nil, "another workspace"
 	case run.Harness != launch.Harness || run.Mode != launch.Mode:
 		return nil, nil, nil, "another agent or mode"
-	case run.BaseBranch != launch.BaseBranch:
-		return nil, nil, nil, "another base branch"
 	}
 	if s.cfg.Profiles != nil {
 		latest, latestErr := s.cfg.Profiles.Latest(ctx, string(run.MemberID), run.Harness)

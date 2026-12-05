@@ -42,6 +42,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		"conn_closed":              edgeproto.ConnClosed{ConnID: edgeproto.NewConnID()},
 		"close_conn":               edgeproto.CloseConn{ConnID: edgeproto.NewConnID()},
 		"carried":                  edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: edgeproto.NewConnID()}}},
+		"signing":                  edgeproto.Signing{},
 		"ping":                     edgeproto.Ping{},
 		"pong":                     edgeproto.Pong{},
 	}

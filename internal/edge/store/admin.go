@@ -53,24 +53,25 @@ func (s *Store) UnblockServer(ctx context.Context, id string) error {
 }
 
 // ServerRow is one line of ListServers: a claimed server, with its owner
-// or a zero Owner while it has none, or a blocked server id, which has no
-// name or owner.
+// or a zero Owner while it has none, and since when it signs its control
+// messages, or a blocked server id, which has no name, owner or signing.
 type ServerRow struct {
-	ID        string
-	Name      string
-	Owner     edgeproto.Account
-	ClaimedAt time.Time
-	BlockedAt time.Time
+	ID         string
+	Name       string
+	Owner      edgeproto.Account
+	ClaimedAt  time.Time
+	BlockedAt  time.Time
+	SignsSince time.Time
 }
 
 // ListServers returns the claimed servers, then the blocked server ids,
 // each ordered by id.
 func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
 	rows, err := s.rdb.QueryContext(ctx, `SELECT 0, s.id, s.name, s.claimed_at,
-			COALESCE(a.provider, ''), COALESCE(a.subject, ''), COALESCE(a.email, ''), COALESCE(a.login, '')
+			COALESCE(a.provider, ''), COALESCE(a.subject, ''), COALESCE(a.email, ''), COALESCE(a.login, ''), s.signs_since
 		FROM servers s LEFT JOIN accounts a ON a.id = s.owner_account_id
 		UNION ALL
-		SELECT 1, id, '', blocked_at, '', '', '', '' FROM blocked_servers
+		SELECT 1, id, '', blocked_at, '', '', '', '', NULL FROM blocked_servers
 		ORDER BY 1, 2`)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: list servers: %w", err)
@@ -81,10 +82,12 @@ func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
 		var r ServerRow
 		var blocked bool
 		var at int64
+		var signs sql.NullInt64
 		o := &r.Owner
-		if err := rows.Scan(&blocked, &r.ID, &r.Name, &at, &o.Provider, &o.Subject, &o.Email, &o.Login); err != nil {
+		if err := rows.Scan(&blocked, &r.ID, &r.Name, &at, &o.Provider, &o.Subject, &o.Email, &o.Login, &signs); err != nil {
 			return nil, fmt.Errorf("edgestore: list servers: %w", err)
 		}
+		r.SignsSince = nullTime(signs)
 		if blocked {
 			r.BlockedAt = fromUnix(at)
 		} else {

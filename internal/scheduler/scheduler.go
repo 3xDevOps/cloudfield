@@ -184,9 +184,11 @@ type Config struct {
 	// captureAnswer of captureAnswerWait,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
-	// called when Wake's wait for a wake under way ends, and
-	// reattachTimeout of acpReattachTimeout.
+	// called when Wake's wait for a wake under way ends,
+	// reattachTimeout of acpReattachTimeout, and spareDepth of how many
+	// spares of a kind a member keeps.
 	sleepAnyAgent        bool
+	spareDepth           int
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
@@ -329,6 +331,9 @@ type Scheduler struct {
 	// loginSignIns are the sign-ins of new logins, from agent.login.add
 	// until their result is collected.
 	loginSignIns map[domain.LoginID]*loginSignIn
+	// loginImports are the added logins an import is creating, whose
+	// directories have no row yet.
+	loginImports map[domain.LoginID]bool
 	// retentionPublished tracks only nonempty runtime metadata under mu.
 	retentionPublished map[domain.RunID]events.RunRetentionPayload
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.
@@ -526,6 +531,10 @@ type supervised struct {
 	// They are published with pendingInputs but never saved: each waits on
 	// a shim connection, which a restart ends.
 	sudo []*sudoRequest
+	// sandboxFrom is when the sandbox's processes last ended, by a stop or a
+	// replacement; a sudo command runs only from a connection accepted
+	// after it. It keeps the monotonic clock reading, so never UTC().
+	sandboxFrom time.Time
 	// closing is set while closeLiveLocked runs, so DecideSudo refuses
 	// before the pause that freezes the agent a Relaunch can thaw.
 	closing bool
@@ -742,6 +751,15 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
+	// wakingSince is when the wake in flight, or the first wake waiting for
+	// a sleep's save, began, and wakeBy when it gives up, zero until it has
+	// measured the saved memory it loads. loadErr is the boot error of a
+	// sleeping VM whose last wake failed while the runtime kept its state:
+	// a close that acknowledges it discards that state. The sidecar keeps
+	// loadErr; a save, a sleep or the start of the next wake clears it.
+	wakingSince time.Time
+	wakeBy      time.Time
+	loadErr     string
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -1054,6 +1072,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	s.goMove(func() { s.takeUpHalted(s.superCtx) })
 	// Only now is every container that may mount a login known.
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
 		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)

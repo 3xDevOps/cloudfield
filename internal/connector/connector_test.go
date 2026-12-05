@@ -1022,11 +1022,14 @@ func (e *edgeAt) set(relays []string, notices edgeagent.StoredNotices) {
 }
 
 // fakeRuns records launches, with the connector client each came via, and
-// answers the reads a run snapshot makes.
+// closes, and answers the reads a run snapshot makes.
 type fakeRuns struct {
 	sshd.RunController
-	mu       sync.Mutex
-	launched []string
+	mu        sync.Mutex
+	launched  []string
+	closed    []string
+	closeErr  error
+	retention scheduler.RetentionInfo
 }
 
 func (f *fakeRuns) Launch(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error) {
@@ -1083,6 +1086,8 @@ func (*fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 }
 func (*fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
 func (*fakeRuns) Owned() ([]domain.RunID, error)           { return nil, nil }
-func (*fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
-	return scheduler.RetentionInfo{}, nil
+func (f *fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.retention, nil
 }

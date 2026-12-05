@@ -53,9 +53,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	s.wakeBeforeEnd(ctx, entry, actor)
-
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
@@ -98,7 +96,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}()
 	entry.killActor = actor
 	entry.killBy = by
-	workspace, cid := entry.workspaceID, entry.containerID
+	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
@@ -106,6 +104,13 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	// No container yet (still provisioning): the provisioning checkpoints
 	// see killRequested and abort. Not-found means the desired state is gone.
 	if cid != "" {
+		// Nothing of a spare is kept, so its sandbox ends without a word
+		// from its guest, whose vCPUs are stopped while it waits.
+		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && spare {
+			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				return err
+			}
+		}
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
 		}
@@ -838,10 +843,11 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 }
 
 // CloseRunAnyway is CloseRun for a person shown bootError, the session's
-// cleanup error naming a failed boot of its stopped VM to commit its work.
-// While the session still holds that error, the close gives the capture up
-// without booting again (giveUpCapture) and goes ahead; otherwise it is
-// CloseRun.
+// cleanup error naming a failed boot of its stopped VM to commit its work,
+// or a sleeping session's loadErr. While the session still holds that
+// error, the close gives the capture up without booting again
+// (giveUpCapture), or discards the saved memory it could not load, and
+// goes ahead; otherwise it is CloseRun.
 func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
 	spec := humanClose(outcome, actor)
 	spec.acknowledged = bootError
@@ -980,8 +986,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
-	s.wakeBeforeEnd(ctx, entry, actor)
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
