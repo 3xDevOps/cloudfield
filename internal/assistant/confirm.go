@@ -48,8 +48,10 @@ func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 // member may be watching keeps the call waiting until it is decided or
 // expires; one from a connector turn parks, and the call returns at once.
 // A call that stops waiting leaves its card open, and approving it later
-// runs the call on the server (runParked). A passed call is in the
-// transcript before it runs; one that cannot be recorded does not run.
+// runs the call on the server (runParked). For a member who uses grants, a
+// call no running turn vouches for parks or is refused, and no rule or
+// auto-approval passes it. A passed call is in the transcript before it
+// runs; one that cannot be recorded does not run.
 func (s *Service) approver(m *member) func(context.Context, protocol.AssistantConfirmation) error {
 	return func(ctx context.Context, c protocol.AssistantConfirmation) error {
 		conv := m.conversation()
@@ -71,12 +73,14 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		}
 		switch d.Kind {
 		case grant.Pass:
-			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d)
+			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d, entry)
 		case grant.Rules:
-			passed, err = s.approveByRule(ctx, conv, m, &c)
+			passed, err = s.approveByRule(ctx, conv, m, &c, entry)
 			if !passed && err == nil {
-				passed, err = s.autoApprove(ctx, conv, m, c)
+				passed, err = s.autoApprove(ctx, conv, m, c, entry)
 			}
+		case grant.Refuse:
+			err = &protocol.Error{Code: protocol.CodeDenied, Message: c.Method + " was not run: " + d.Reason}
 		}
 		if passed {
 			return nil
@@ -84,7 +88,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		var answer chan error
 		var generation int64
 		if err == nil {
-			answer, generation, err = s.raise(ctx, m, &c, origin)
+			answer, generation, err = s.raise(ctx, m, &c, origin, origin.parks() || d.Kind == grant.Park)
 		}
 		if err == nil && entry != "" {
 			// A card its turn's entry does not list cannot be found from it,
@@ -149,7 +153,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if err != nil {
 			return err
 		}
-		m.actions.hold(conv, a, c.Params, c.Shown, nil)
+		m.actions.hold(conv, a, c.Params, c.Shown, nil, entry)
 		return nil
 	}
 }
@@ -221,7 +225,7 @@ func (s *Service) countApproval(ctx context.Context, m *member, c protocol.Assis
 // autoApprove passes c, noted in conv, when the member turned auto-approval
 // on and c is one it covers. It holds m.settings throughout, so a change to
 // the setting falls wholly before or after it.
-func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation) (bool, error) {
+func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, entry string) (bool, error) {
 	m.settings.Lock()
 	defer m.settings.Unlock()
 	st, err := s.cfg.Store.AssistantSettings(ctx, m.id)
@@ -240,13 +244,13 @@ func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.A
 	if err = s.noteAction(ctx, conv, m, a, c.Method+" passed without a card: auto-approval is on."); err != nil {
 		return false, fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, nil)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil, entry)
 	return true, nil
 }
 
 // approveByGrant passes c, which the member's grant covers as d says,
 // noted in conv; the call's audit entry names the grant version.
-func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, turn grant.Origin, d grant.Decision) (bool, error) {
+func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, turn grant.Origin, d grant.Decision, entry string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -256,7 +260,7 @@ func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protoco
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your grant covers %s.", c.Method, d.Capability)); err != nil {
 		return false, fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion})
+	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion}, entry)
 	return true, nil
 }
 
@@ -421,6 +425,8 @@ type heldAction struct {
 	action protocol.AssistantAction
 	shown  time.Time
 	pass   *grant.Passed
+	// entry is the queued turn that was running when the call passed.
+	entry string
 }
 
 // heldActions are the actions whose call was allowed and has not run yet,
@@ -431,14 +437,14 @@ type heldActions struct {
 	held map[string][]heldAction
 }
 
-func (h *heldActions) hold(conv context.Context, a protocol.AssistantAction, params json.RawMessage, shown time.Time, pass *grant.Passed) {
+func (h *heldActions) hold(conv context.Context, a protocol.AssistantAction, params json.RawMessage, shown time.Time, pass *grant.Passed, entry string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.held == nil {
 		h.held = make(map[string][]heldAction)
 	}
 	key := a.Method + "\x00" + string(params)
-	h.held[key] = append(h.held[key], heldAction{conv, a, shown, pass})
+	h.held[key] = append(h.held[key], heldAction{conv, a, shown, pass, entry})
 }
 
 // take returns the oldest action held for the call, dropping those of a
@@ -469,6 +475,11 @@ type actionCaller struct {
 
 func (c actionCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	held, ok := c.m.actions.take(method, params)
+	v := grant.Voucher{Card: held.action.ConfirmationID}
+	if _, running := c.m.turn(); running != "" && (!ok || held.entry == running) {
+		v.Turn = running
+	}
+	ctx = grant.WithVoucher(ctx, v)
 	if !ok && !tools.Reversible(method) {
 		return c.Caller.Call(ctx, method, params)
 	}

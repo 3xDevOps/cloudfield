@@ -28,10 +28,17 @@ const (
 	CardOnly
 	// Pass: the grant covers the call; it runs without a card.
 	Pass
+	// Park: no running turn vouches for the call of a member who uses
+	// grants; it waits on a card and never runs without one.
+	Park
+	// Refuse: no running turn vouches for the call and no card may pass
+	// it: restricted, another member's session, paused or revoked.
+	Refuse
 )
 
 // Origin is the turn a call came from. Running is false when no queued
-// turn runs: nothing vouches for the call, so no grant passes it.
+// turn runs: nothing vouches for the call, so no grant passes it, and for
+// a member who uses grants it is unattended.
 type Origin struct {
 	Name      string
 	Connector bool
@@ -92,6 +99,9 @@ var restricted = []string{
 	protocol.MethodAssistantRemember, protocol.MethodAssistantForget,
 }
 
+// ungranted are the methods that change state but no capability names.
+var ungranted = []string{protocol.MethodMemoryAdd}
+
 var capabilities = map[string]store.GrantCapability{
 	protocol.MethodQuestionAnswer:  store.CapAnswerQuestions,
 	protocol.MethodRunInputRespond: store.CapAnswerPermissions,
@@ -131,6 +141,13 @@ func Capability(method string, confirmed bool) (c store.GrantCapability, isRestr
 	return c, false, ok
 }
 
+// Acts reports whether method changes state: it names a capability, is
+// restricted, or is ungranted.
+func Acts(method string) bool {
+	_, ok := capabilities[method]
+	return ok || slices.Contains(restricted, method) || slices.Contains(ungranted, method)
+}
+
 // Covers reports whether a call of method from o may pass without a card
 // as far as connector scopes go: any turn not from a connector, or one
 // whose connector holds one of the scopes method needs, which scopes names
@@ -154,10 +171,20 @@ func holdsAny(o Origin, need []string) bool {
 // card. A member with neither a grant nor a Pause gets Rules, as before
 // grants.
 func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
+	if !c.Origin.Running {
+		engaged, err := d.Store.DelegateEngaged(ctx, c.Member)
+		if err != nil {
+			return refuse("your grants could not be read: " + err.Error()), fmt.Errorf("grant: read whether %s uses grants: %w", c.Member, err)
+		}
+		if engaged {
+			return d.unattended(ctx, c)
+		}
+	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
 	}
-	if c.Confirmed && !c.OtherMember && slices.Contains(RuleMethods, c.Method) {
+	// With no turn, a member who uses no grants was read above.
+	if c.Origin.Running && c.Confirmed && !c.OtherMember && slices.Contains(RuleMethods, c.Method) {
 		return d.stopped(ctx, c)
 	}
 	capability, isRestricted, ok := Capability(c.Method, c.Confirmed)
@@ -308,7 +335,109 @@ func revoked(ws domain.WorkspaceID) Decision {
 	return Decision{Kind: CardOnly, Reason: "the grant in workspace " + string(ws) + " is revoked"}
 }
 
+// unattended is the plan's Unattended column for a call no running turn
+// vouches for. Until wake turns vouch for calls, a grant passes none of
+// them: what is not refused parks, and approval rules and auto-approval
+// are never read (D3).
+func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
+	if _, isRestricted, _ := Capability(c.Method, c.Confirmed); isRestricted {
+		return refuse(c.Method + " is never granted, and no running turn of your Assistant asked for it"), nil
+	}
+	if c.OtherMember {
+		return refuse("no running turn of your Assistant asked for it, and it acts on another member's session"), nil
+	}
+	pause, err := d.Store.GetPause(ctx, c.Member)
+	if err != nil {
+		return refuse("your Pause could not be read: " + err.Error()), fmt.Errorf("grant: read the Pause: %w", err)
+	}
+	if pause != nil {
+		return refuse(paused(pause).Reason), nil
+	}
+	run, workspace, err := d.target(ctx, c.Params)
+	if errors.Is(err, store.ErrNotFound) {
+		return refuse(err.Error()), nil
+	}
+	if err != nil {
+		return refuse(err.Error()), err
+	}
+	if run != nil && run.MemberID != c.Member {
+		return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " is another member's"), nil
+	}
+	if workspace != "" {
+		var a *store.Authority
+		a, err = d.Store.DelegateAuthority(ctx, c.Member, workspace)
+		if errors.Is(err, store.ErrNotFound) {
+			return refuse("workspace " + string(workspace) + " not found"), nil
+		}
+		if err != nil {
+			return refuse(err.Error()), fmt.Errorf("grant: read the grant in %s: %w", workspace, err)
+		}
+		if a.Grant != nil && a.Grant.Revoked {
+			return refuse("your grant in workspace " + string(workspace) + " is revoked"), nil
+		}
+	}
+	return Decision{Kind: Park, Reason: "no running turn of your Assistant vouches for it"}, nil
+}
+
+// target is the session and workspace a call names, resolved on the
+// server: run_id, a question's session, or else workspace_id.
+func (d *Decider) target(ctx context.Context, params json.RawMessage) (*domain.Run, domain.WorkspaceID, error) {
+	var p struct {
+		RunID       string `json:"run_id"`
+		QuestionID  string `json:"question_id"`
+		WorkspaceID string `json:"workspace_id"`
+	}
+	_ = json.Unmarshal(params, &p)
+	id := domain.RunID(p.RunID)
+	if id == "" && p.QuestionID != "" {
+		q, err := d.Store.QuestionByID(ctx, p.QuestionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, "", fmt.Errorf("question %s: %w", p.QuestionID, err)
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("grant: read question %s: %w", p.QuestionID, err)
+		}
+		id = q.RunID
+	}
+	if id == "" {
+		return nil, domain.WorkspaceID(p.WorkspaceID), nil
+	}
+	run, err := d.Store.GetRun(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, "", fmt.Errorf("session %s: %w", id, err)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("grant: read session %s: %w", id, err)
+	}
+	return run, run.WorkspaceID, nil
+}
+
+// Relay decides a watch relay into run, which writes into it with no turn:
+// for a member who uses grants, never while paused and never into another
+// member's session. The card that approved the relay stays its authority.
+func (d *Decider) Relay(ctx context.Context, member domain.MemberID, run *domain.Run) (Decision, error) {
+	engaged, err := d.Store.DelegateEngaged(ctx, member)
+	if err != nil {
+		return refuse("your grants could not be read: " + err.Error()), fmt.Errorf("grant: read whether %s uses grants: %w", member, err)
+	}
+	if !engaged {
+		return rules("no grants"), nil
+	}
+	pause, err := d.Store.GetPause(ctx, member)
+	switch {
+	case err != nil:
+		return refuse("your Pause could not be read: " + err.Error()), fmt.Errorf("grant: read the Pause: %w", err)
+	case pause != nil:
+		return refuse(paused(pause).Reason), nil
+	case run.MemberID != member:
+		return refuse("session " + string(run.ID) + " is another member's, and your Assistant writes into it only in a turn"), nil
+	}
+	return rules("the relay's card approved it"), nil
+}
+
 func rules(reason string) Decision { return Decision{Kind: Rules, Reason: reason} }
+
+func refuse(reason string) Decision { return Decision{Kind: Refuse, Reason: reason} }
 
 type passKey struct{}
 
@@ -329,4 +458,24 @@ func WithPass(ctx context.Context, p Passed) context.Context {
 func PassOf(ctx context.Context) (Passed, bool) {
 	p, ok := ctx.Value(passKey{}).(Passed)
 	return p, ok
+}
+
+type voucherKey struct{}
+
+// Voucher is what vouches for a delegate's call: Turn, the queued turn
+// that asked for it and still runs; Card, the card a person approved for it.
+type Voucher struct {
+	Turn string
+	Card string
+}
+
+// WithVoucher marks ctx as carrying v.
+func WithVoucher(ctx context.Context, v Voucher) context.Context {
+	return context.WithValue(ctx, voucherKey{}, v)
+}
+
+// VoucherOf returns the voucher WithVoucher put on ctx.
+func VoucherOf(ctx context.Context) Voucher {
+	v, _ := ctx.Value(voucherKey{}).(Voucher)
+	return v
 }

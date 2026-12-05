@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,11 +27,13 @@ type fakeStore struct {
 	run       *domain.Run
 	question  *store.Question
 	reads     int
+	// engagedErr is DelegateEngaged's fault.
+	engagedErr error
 }
 
 func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
 	f.reads++
-	return f.engaged || f.pause != nil, nil
+	return f.engaged || f.pause != nil, f.engagedErr
 }
 
 func (f *fakeStore) GetPause(context.Context, domain.MemberID) (*store.Pause, error) {
@@ -146,7 +149,7 @@ func TestDecideComposition(t *testing.T) {
 		{"answer in words", person, protocol.MethodQuestionAnswer, `{"question_id":"q-1","text":"yes"}`, false, nil, Rules},
 		{"unknown question", person, protocol.MethodQuestionAnswer, `{"question_id":"q-2","option_id":"yes"}`, false, nil, Rules},
 		{"missing workspace", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authErr = store.ErrNotFound }, Rules},
-		{"no running turn", Origin{Name: "dashboard"}, protocol.MethodQuestionAnswer, answer, false, nil, Rules},
+		{"no running turn", Origin{Name: "dashboard"}, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.engaged = true }, Park},
 		{"unknown option", person, protocol.MethodQuestionAnswer, `{"question_id":"q-1","option_id":"maybe"}`, false, nil, Rules},
 		{"connector write answers a blocking question", connector, protocol.MethodQuestionAnswer, answer, false,
 			func(f *fakeStore) { f.question.Urgency = protocol.QuestionUrgencyBlocking }, CardOnly},
@@ -160,7 +163,7 @@ func TestDecideComposition(t *testing.T) {
 		{"connector paused, auto-approval could pass", Origin{Connector: true, Scopes: []string{"control"}, Running: true}, protocol.MethodRunKill,
 			`{"run_id":"run-1"}`, false, func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
 		{"paused with no turn, env.save", Origin{}, protocol.MethodEnvSave, `{}`, false,
-			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
+			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, Refuse},
 		{"revoked in the launch's workspace", person, protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false,
 			func(f *fakeStore) { f.engaged = true; f.authority.Grant.Revoked = true }, CardOnly},
 		{"revoked in the session's workspace", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false,
@@ -226,6 +229,9 @@ func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 				f.authority = &store.Authority{}
 				got, err := decider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: method, Params: json.RawMessage(answer), Confirmed: confirmed})
 				want, reads := Rules, 0
+				if !origin.Running {
+					reads = 1
+				}
 				if origin.Connector && !slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(origin.Scopes, s) }) {
 					want = CardOnly
 				} else if confirmed && slices.Contains(RuleMethods, method) {
@@ -251,5 +257,88 @@ func TestDecideStoreFaultPassesNothing(t *testing.T) {
 		Params: json.RawMessage(answer), Confirmed: true})
 	if err == nil || got.Kind != Rules {
 		t.Fatalf("Decide with a store fault = %+v, %v; want Rules and the error", got, err)
+	}
+}
+
+// TestDecideUnattended is the plan's Unattended column for a call no
+// running turn vouches for, of a member who uses grants. Until wake turns
+// vouch for calls, a covering grant parks the call too.
+func TestDecideUnattended(t *testing.T) {
+	t.Parallel()
+	own := `{"run_id":"run-1"}`
+	expired := func(f *fakeStore) { at := now; f.authority.Grant.ExpiresAt = &at }
+	for _, tc := range []struct {
+		name   string
+		method string
+		params string
+		other  bool
+		change func(*fakeStore)
+		want   Kind
+		reason string
+	}{
+		{"restricted", protocol.MethodEnvSave, `{"workspace_id":"ws-1"}`, false, nil, Refuse, "env.save is never granted"},
+		{"another member's session by the card", protocol.MethodQuestionAnswer, answer, true, nil, Refuse, "another member's session"},
+		{"another member's session by its owner", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.MemberID = "m2" }, Refuse, "session run-1 is another member's"},
+		{"paused", protocol.MethodQuestionAnswer, answer, false,
+			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "phone"} }, Refuse, "paused at 2026-12-05T03:20:00Z from phone"},
+		{"revoked", protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Refuse, "is revoked"},
+		{"grant covers", protocol.MethodQuestionAnswer, answer, false, nil, Park, "no running turn"},
+		{"rule may cover", protocol.MethodRunKill, own, false, nil, Park, "no running turn"},
+		{"nothing covers", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Park, "no running turn"},
+		{"expired", protocol.MethodQuestionAnswer, answer, false, expired, Park, "no running turn"},
+		{"names no session or workspace", protocol.MethodWatchDelete, `{"watch_id":"w-1"}`, false, nil, Park, "no running turn"},
+		{"ungranted", protocol.MethodMemoryAdd, `{"workspace_id":"ws-1"}`, false, nil, Park, "no running turn"},
+		{"unknown session", protocol.MethodRunKill, `{"run_id":"run-9"}`, false, nil, Refuse, "session run-9"},
+		{"unknown question", protocol.MethodQuestionAnswer, `{"question_id":"q-9","option_id":"yes"}`, false, nil, Refuse, "question q-9"},
+		{"missing workspace", protocol.MethodRunLaunch, `{"workspace_id":"ws-9"}`, false, func(f *fakeStore) { f.authErr = store.ErrNotFound }, Refuse, "workspace ws-9 not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := covered()
+			f.engaged = true
+			if tc.change != nil {
+				tc.change(f)
+			}
+			d := decider(f)
+			for _, confirmed := range []bool{true, false} {
+				got, err := d.Decide(t.Context(), Call{Origin: Origin{Name: "dashboard"}, Member: "m1", Method: tc.method,
+					Params: json.RawMessage(tc.params), Confirmed: confirmed, OtherMember: tc.other})
+				if err != nil || got.Kind != tc.want || !strings.Contains(got.Reason, tc.reason) {
+					t.Fatalf("Decide = %+v, %v; want kind %d with %q", got, err, tc.want, tc.reason)
+				}
+			}
+		})
+	}
+}
+
+func TestDecideUnattendedStoreFaultRefuses(t *testing.T) {
+	t.Parallel()
+	for _, f := range []*fakeStore{{engagedErr: errors.New("disk I/O error")}, {engaged: true, authErr: errors.New("disk I/O error")}} {
+		d := decider(f)
+		got, err := d.Decide(t.Context(), Call{Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{"workspace_id":"ws-1"}`)})
+		if err == nil || got.Kind != Refuse {
+			t.Fatalf("Decide with a store fault = %+v, %v; want Refuse and the error", got, err)
+		}
+	}
+}
+
+func TestDecideRelay(t *testing.T) {
+	t.Parallel()
+	own := &domain.Run{ID: "run-1", MemberID: "m1"}
+	for _, tc := range []struct {
+		name string
+		f    *fakeStore
+		run  *domain.Run
+		want Kind
+	}{
+		{"no grants", &fakeStore{}, &domain.Run{ID: "run-2", MemberID: "m2"}, Rules},
+		{"own session", &fakeStore{engaged: true}, own, Rules},
+		{"paused", &fakeStore{engaged: true, pause: &store.Pause{PausedAt: now, Via: "phone"}}, own, Refuse},
+		{"another member's session", &fakeStore{engaged: true}, &domain.Run{ID: "run-2", MemberID: "m2"}, Refuse},
+	} {
+		d := &Decider{Store: tc.f, Now: func() time.Time { return now }}
+		if got, err := d.Relay(t.Context(), "m1", tc.run); err != nil || got.Kind != tc.want {
+			t.Fatalf("%s: Relay = %+v, %v; want kind %d", tc.name, got, err, tc.want)
+		}
 	}
 }
