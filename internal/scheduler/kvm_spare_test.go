@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -157,7 +158,8 @@ func TestKVMAClaimReturnsBeforeItsAgentTakesTheTask(t *testing.T) {
 // again and attaches to the agent the last server started, which takes the
 // first message. It logs that launch's time beside the same launch after a
 // restart with no spare, which starts cold. The member's own session, which
-// ran through both restarts, answers its next prompt.
+// ran through both restarts, answers its next prompt. A spare kept over a
+// third restart and claimed by no launch is removed with its VM.
 func TestKVMARestartKeepsAHaltedSpareForTheNextLaunch(t *testing.T) {
 	e, first, _ := kvmEnhancedSession(t, func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
@@ -240,4 +242,17 @@ func TestKVMARestartKeepsAHaltedSpareForTheNextLaunch(t *testing.T) {
 		t.Fatalf("a prompt to the member's session after the restarts: %v", err)
 	}
 	waitItems(t, e.sched, first.ID, "a turn after the restarts", turnEnded("end_turn", 2))
+	// A kept spare no launch claims goes with its VM, its agent never
+	// attached to.
+	left := e.waitSpare(t)
+	leftVM := vmOf(left)
+	restart("the spare kept")
+	if kept := e.spare(); kept != left {
+		t.Fatalf("the next server keeps spare %q, want %s", kept, left)
+	}
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
+	e.waitNoSpares(t)
+	if _, err := e.cfg.Runtime.Inspect(t.Context(), leftVM); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the removed spare's VM: %v, want it gone", err)
+	}
 }
