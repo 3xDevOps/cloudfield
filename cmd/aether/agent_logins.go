@@ -37,7 +37,7 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console bool
 		}
 		if _, err := fmt.Fprintf(out, "adding login %s as %s: %s runs in a sandbox of its own; follow its prompts\n"+
 			"if this terminal goes before the sign-in ends, return to it with: %s\n",
-			name, added.LoginID, loginCommand(agent, console), attachCommand(agent.Name, added.LoginID)); err != nil {
+			name, added.LoginID, loginCommand(agent, console), attachCommand(cli.SelfCommand(), agent.Name, added.LoginID)); err != nil {
 			return err
 		}
 		return signIn(out, cfg, conn, c, agent.Name, added.LoginID)
@@ -69,14 +69,14 @@ func attachLine(agent protocol.AgentInfo, id string, running *protocol.AgentLogi
 	return fmt.Sprintf("returning to the sign-in of login %s: %s runs in a sandbox of its own; follow its prompts\n", id, loginCommand(agent, running.Console))
 }
 
-// signInCommand is the cloudfield agent login line that passes value to
-// flag, quoted for a shell.
-func signInCommand(agent, flag, value string) string {
-	return "cloudfield agent login " + shellquote.Quote(agent) + " " + flag + " " + shellquote.Quote(value)
+// signInCommand is the agent login line of the command name that passes
+// value to flag, quoted for a shell.
+func signInCommand(name, agent, flag, value string) string {
+	return name + " agent login " + shellquote.Quote(agent) + " " + flag + " " + shellquote.Quote(value)
 }
 
-func attachCommand(agent, id string) string {
-	return signInCommand(agent, "--attach", id)
+func attachCommand(name, agent, id string) string {
+	return signInCommand(name, agent, "--attach", id)
 }
 
 // withSignIn runs fn on a connection and its control channel. An
@@ -164,7 +164,7 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		if err == nil || errors.Is(err, errInterrupted) || errors.As(err, &rpc) {
 			return signInEnded(out, agent, id, &login, err)
 		}
-		if _, werr := fmt.Fprintf(errOut, "%v\nthe connection went before the result of login %s arrived; asking for it on a new connection for up to %v; Ctrl-C stops asking\nreturn to the sign-in with: %s\n", err, id, signInAskAgainLimit, attachCommand(agent, id)); werr != nil {
+		if _, werr := fmt.Fprintf(errOut, "%v\nthe connection went before the result of login %s arrived; asking for it on a new connection for up to %v; Ctrl-C stops asking\nreturn to the sign-in with: %s\n", err, id, signInAskAgainLimit, attachCommand(cli.SelfCommand(), agent, id)); werr != nil {
 			return werr
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), signInAskAgainLimit)
@@ -270,7 +270,7 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 }
 
 func stillStarting(agent, id string) error {
-	return fmt.Errorf("the sign-in of login %s is still starting after %v; open its terminal again with:\n  %s", id, signInRetryLimit, attachCommand(agent, id))
+	return fmt.Errorf("the sign-in of login %s is still starting after %v; open its terminal again with:\n  %s", id, signInRetryLimit, attachCommand(cli.SelfCommand(), agent, id))
 }
 
 // signInEnded prints the login the sign-in added, or returns why it added
@@ -290,22 +290,22 @@ func signInEnded(out io.Writer, agent, id string, login *protocol.AgentLogin, er
 	}
 	name := shellquote.Quote(login.Name)
 	if login.Automatic {
-		lines = append(lines, "Automatic is on: Cloudfield may start or move your sessions onto it"+charged+"; turn it off with: cloudfield agent logins auto "+name+" off")
+		lines = append(lines, "Automatic is on: Cloudfield may start or move your sessions onto it"+charged+"; turn it off with: "+cli.SelfCommand()+" agent logins auto "+name+" off")
 	}
 	switch {
 	case login.Shared:
-		lines = append(lines, "Use for shares is on: teammates you share your account with can be served by it"+charged+"; turn it off with: cloudfield agent logins share "+name+" off")
+		lines = append(lines, "Use for shares is on: teammates you share your account with can be served by it"+charged+"; turn it off with: "+cli.SelfCommand()+" agent logins share "+name+" off")
 	case login.PerUse:
-		lines = append(lines, "Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share "+name+" on")
+		lines = append(lines, "Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: "+cli.SelfCommand()+" agent logins share "+name+" on")
 	default:
-		lines = append(lines, "Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share "+name+" on")
+		lines = append(lines, "Use for shares is off, as you last chose for a new login; turn it on with: "+cli.SelfCommand()+" agent logins share "+name+" on")
 	}
 	_, err = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return err
 }
 
 func mayStillRun(err error, agent, id string) error {
-	err = fmt.Errorf("%w\nthe sign-in of login %s may still be running on the server; return to it with:\n  %s", err, id, attachCommand(agent, id))
+	err = fmt.Errorf("%w\nthe sign-in of login %s may still be running on the server; return to it with:\n  %s", err, id, attachCommand(cli.SelfCommand(), agent, id))
 	if errors.Is(err, errInterrupted) {
 		return &exitStatusError{code: 130, err: err}
 	}
@@ -326,9 +326,9 @@ func addRefused(err error, agent string) error {
 	}
 	const ends = "that sign-in ends by itself about 15 minutes after its terminal opened, or 10 minutes after it was started if none did"
 	if ids := loginIDText.FindAllString(rpc.Message, -1); len(ids) > 0 {
-		return fmt.Errorf("%w\n%s; to finish it sooner, return to it with:\n  %s", err, ends, attachCommand(agent, ids[len(ids)-1]))
+		return fmt.Errorf("%w\n%s; to finish it sooner, return to it with:\n  %s", err, ends, attachCommand(cli.SelfCommand(), agent, ids[len(ids)-1]))
 	}
-	return fmt.Errorf("%w\n%s; to finish it sooner, run the cloudfield agent login %s --attach <login-id> line it printed when it started", err, ends, shellquote.Quote(agent))
+	return fmt.Errorf(named("%w\n%s; to finish it sooner, run the cloudfield agent login %s --attach <login-id> line it printed when it started"), err, ends, shellquote.Quote(agent))
 }
 
 // describeLogin is a login's name and what Claude Code recorded at sign-in.
@@ -375,7 +375,7 @@ func agentLogins(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		logins, err := readLogins(c, agent, os.Stderr)
@@ -497,7 +497,7 @@ func requireLogins(info protocol.ServerInfoResult, flag string) error {
 	if slices.Contains(info.Features, protocol.FeatureLogins) {
 		return nil
 	}
-	return fmt.Errorf("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with cloudfield server update", flag, info.ServerVersion, protocol.FeatureLogins)
+	return fmt.Errorf(named("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with cloudfield server update"), flag, info.ServerVersion, protocol.FeatureLogins)
 }
 
 func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error) {
@@ -518,7 +518,7 @@ func loginID(logins []protocol.AgentLogin, name string) (string, error) {
 	if i := slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.Name == name }); i >= 0 {
 		return logins[i].ID, nil
 	}
-	return "", fmt.Errorf("you have no login named %q; cloudfield agent logins lists yours", name)
+	return "", fmt.Errorf(named("you have no login named %q; cloudfield agent logins lists yours"), name)
 }
 
 var loginIDForm = regexp.MustCompile(`^` + loginIDText.String() + `$`)
@@ -610,7 +610,7 @@ func withLogins(fn func(c *protocol.Client, logins []protocol.AgentLogin) error)
 
 func renameLogin(args []string) error {
 	if len(args) != 2 {
-		return errors.New("usage: cloudfield agent logins rename <login> <new-name>")
+		return errors.New(named("usage: cloudfield agent logins rename <login> <new-name>"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		id, err := loginID(logins, args[0])
@@ -628,11 +628,11 @@ func renameLogin(args []string) error {
 func removeLogin(args []string) error {
 	yes := len(args) == 2 && args[1] == "--yes"
 	if (len(args) != 1 && !yes) || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: cloudfield agent logins remove <login> [--yes]")
+		return errors.New(named("usage: cloudfield agent logins remove <login> [--yes]"))
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	if !yes && !interactive {
-		return errors.New("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove " + shellquote.Quote(args[0]) + " --yes")
+		return errors.New(named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove ") + shellquote.Quote(args[0]) + " --yes")
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		return removeLoginOf(c, logins, args[0], yes, os.Stdin, os.Stdout)
@@ -649,7 +649,7 @@ func removeLoginOf(c *protocol.Client, logins []protocol.AgentLogin, name string
 		_, _ = fmt.Fprintf(out, "login %s\nRemoving it deletes its files from Cloudfield and does not sign it out at Anthropic; "+
 			"Cloudfield refuses while a session is on it. Remove? [y/N]: ", describeLogin(login))
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("cloudfield agent logins remove: nothing was removed")
+			return errors.New(named("cloudfield agent logins remove: nothing was removed"))
 		}
 	}
 	if err = c.Call(protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: addedLoginsAgent, LoginID: id}, nil); err != nil {
@@ -661,7 +661,7 @@ func removeLoginOf(c *protocol.Client, logins []protocol.AgentLogin, name string
 
 func orderLogins(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: cloudfield agent logins order <login> [<login> ...]")
+		return errors.New(named("usage: cloudfield agent logins order <login> [<login> ...]"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		ids := make([]string, len(args))
@@ -686,7 +686,7 @@ func orderLogins(args []string) error {
 
 func automaticLogin(args []string) error {
 	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return errors.New("usage: cloudfield agent logins auto <login> on|off")
+		return errors.New(named("usage: cloudfield agent logins auto <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		id, err := loginID(logins, args[0])
@@ -700,7 +700,7 @@ func automaticLogin(args []string) error {
 		if on {
 			fmt.Printf("login %s: Cloudfield may choose it and move sessions onto it\n", args[0])
 		} else {
-			fmt.Printf("login %s: used only when you name it with cloudfield session --agent %s --login %s\n", args[0], addedLoginsAgent, shellquote.Quote(args[0]))
+			fmt.Printf(named("login %s: used only when you name it with cloudfield session --agent %s --login %s\n"), args[0], addedLoginsAgent, shellquote.Quote(args[0]))
 		}
 		return nil
 	})
@@ -708,7 +708,7 @@ func automaticLogin(args []string) error {
 
 func shareLogin(args []string) error {
 	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return errors.New("usage: cloudfield agent logins share <login> on|off")
+		return errors.New(named("usage: cloudfield agent logins share <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		id, err := loginID(logins, args[0])
@@ -720,7 +720,7 @@ func shareLogin(args []string) error {
 			return err
 		}
 		if on {
-			fmt.Printf("login %s: members you share your account with may run on it (cloudfield account list names them)\n", args[0])
+			fmt.Printf(named("login %s: members you share your account with may run on it (cloudfield account list names them)\n"), args[0])
 		} else {
 			fmt.Printf("login %s: only your own sessions run on it; Cloudfield moves teammates' sessions off it, and stops those no other login can run\n", args[0])
 		}

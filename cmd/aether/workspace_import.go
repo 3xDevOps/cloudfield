@@ -23,17 +23,17 @@ func workspaceImport(args []string) error {
 	name := fs.String("name", "", "workspace name (default: the clone's directory, or the repository's name)")
 	source, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, workspaceImportUsage)
+		return fmt.Errorf("%w\n%s", err, named(workspaceImportUsage))
 	}
 	if source == "" {
-		return errors.New(workspaceImportUsage)
+		return errors.New(named(workspaceImportUsage))
 	}
 	if owner, repo, ok := githubRepository(source); ok {
 		return importGitHub(owner, repo, *name)
 	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
-		return fmt.Errorf("workspace import: %s is not a GitHub repository; from another Git host, run cloudfield workspace add <name> --base <branch>, "+
-			"then cloudfield workspace mirror configure --workspace <name> --source <https or ssh URL> --auth public|deploy-key", source)
+		return fmt.Errorf(named("workspace import: %s is not a GitHub repository; from another Git host, run cloudfield workspace add <name> --base <branch>, "+
+			"then cloudfield workspace mirror configure --workspace <name> --source <https or ssh URL> --auth public|deploy-key"), source)
 	}
 	info, err := os.Stat(source)
 	if err != nil {
@@ -174,13 +174,13 @@ func importGitHub(owner, repo, name string) error {
 			Name: name, SourceURL: source, Origin: source, Auth: string(domain.MirrorAuthGitHub),
 		}, &res); err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "github") {
-				return fmt.Errorf("%w; if your GitHub connection is not set up, run cloudfield github connect, then import again", err)
+				return fmt.Errorf(named("%w; if your GitHub connection is not set up, run cloudfield github connect, then import again"), err)
 			}
 			return adminRefusal(err, "")
 		}
 		fmt.Printf("workspace %s %s\n", res.Workspace.ID, res.Workspace.Name)
 		if res.Error != "" {
-			return fmt.Errorf("workspace import: the workspace exists, but fetching %s failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s",
+			return fmt.Errorf(named("workspace import: the workspace exists, but fetching %s failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s"),
 				source, res.Error, res.Workspace.ID)
 		}
 		printAdoptStep(os.Stdout, res.Workspace, res.Mirror)
@@ -199,15 +199,15 @@ func resumeGitHubImport(c *protocol.Client, w io.Writer, matched []protocol.Work
 			return err
 		}
 		if !mirror.Enabled {
-			_, _ = fmt.Fprintf(w, "workspace %s %s came from a local clone and does not follow GitHub; to follow it: cloudfield workspace mirror configure --workspace %s --source <url> --auth github\n", ws.ID, ws.Name, ws.ID)
+			_, _ = fmt.Fprintf(w, named("workspace %s %s came from a local clone and does not follow GitHub; to follow it: cloudfield workspace mirror configure --workspace %s --source <url> --auth github\n"), ws.ID, ws.Name, ws.ID)
 			continue
 		}
 		if mirror.ObservedCommit == "" {
 			if err := c.Call(protocol.MethodWorkspaceMirrorRefresh, params, &mirror); err != nil {
-				return fmt.Errorf("workspace import: fetching workspace %s again failed: %w; fix that, then run: cloudfield workspace mirror refresh --workspace %s", ws.ID, err, ws.ID)
+				return fmt.Errorf(named("workspace import: fetching workspace %s again failed: %w; fix that, then run: cloudfield workspace mirror refresh --workspace %s"), ws.ID, err, ws.ID)
 			}
 			if mirror.ObservedCommit == "" {
-				return fmt.Errorf("workspace import: fetching workspace %s again failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s",
+				return fmt.Errorf(named("workspace import: fetching workspace %s again failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s"),
 					ws.ID, cmp.Or(mirror.LastError, "status "+mirror.Status), ws.ID)
 			}
 		}
@@ -220,7 +220,7 @@ func printAdoptStep(w io.Writer, ws protocol.Workspace, m protocol.WorkspaceMirr
 	if m.Generation <= 0 || m.ObservedCommit == "" || m.ObservedCommit == m.AcceptedCommit {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "fetched %s at %s; review it, then make it the base with:\n  cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes\n",
+	_, _ = fmt.Fprintf(w, named("fetched %s at %s; review it, then make it the base with:\n  cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes\n"),
 		m.Branch, m.ObservedCommit, ws.ID, m.Generation, m.ObservedCommit)
 }
 

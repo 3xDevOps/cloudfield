@@ -26,7 +26,7 @@ const (
 
 func workspaceEnv(args []string) error {
 	if len(args) < 1 {
-		return errors.New(workspaceEnvUsage)
+		return errors.New(named(workspaceEnvUsage))
 	}
 	switch args[0] {
 	case "list":
@@ -54,10 +54,10 @@ func workspaceEnvFlags(name string) (*flag.FlagSet, *string) {
 func workspaceEnvList(args []string) error {
 	fs, workspace := workspaceEnvFlags("workspace env list")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, workspaceEnvListUsage)
+		return fmt.Errorf("%w\n%s", err, named(workspaceEnvListUsage))
 	}
 	if fs.NArg() != 0 {
-		return errors.New(workspaceEnvListUsage)
+		return errors.New(named(workspaceEnvListUsage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		ws, err := resolveMirrorWorkspace(c, *workspace, false)
@@ -98,26 +98,26 @@ func sendWorkspaceEnv(c *protocol.Client, ws protocol.Workspace, change protocol
 }
 
 func parseWorkspaceEnvSet(args []string) (workspace string, plain []protocol.WorkspaceVariable, secretName string, err error) {
-	fs, named := workspaceEnvFlags("workspace env set")
+	fs, wsName := workspaceEnvFlags("workspace env set")
 	asSecret := fs.Bool("secret", false, "store the variable as a secret; its value is read from stdin")
 	if parseErr := fs.Parse(args); parseErr != nil || fs.NArg() == 0 {
-		return "", nil, "", errors.New(workspaceEnvSetUsage)
+		return "", nil, "", errors.New(named(workspaceEnvSetUsage))
 	}
 	if *asSecret {
 		// A value on the command line would stay in shell history.
 		if fs.NArg() != 1 || strings.Contains(fs.Arg(0), "=") {
-			return "", nil, "", errors.New("--secret takes one NAME and reads its value from stdin, never from the command line:\n  cloudfield workspace env set --secret <NAME> < <file>")
+			return "", nil, "", errors.New(named("--secret takes one NAME and reads its value from stdin, never from the command line:\n  cloudfield workspace env set --secret <NAME> < <file>"))
 		}
-		return *named, nil, fs.Arg(0), nil
+		return *wsName, nil, fs.Arg(0), nil
 	}
 	for _, arg := range fs.Args() {
 		name, value, ok := strings.Cut(arg, "=")
 		if !ok || name == "" {
-			return "", nil, "", errors.New(workspaceEnvSetUsage)
+			return "", nil, "", errors.New(named(workspaceEnvSetUsage))
 		}
 		plain = append(plain, protocol.WorkspaceVariable{Name: name, Value: value})
 	}
-	return *named, plain, "", nil
+	return *wsName, plain, "", nil
 }
 
 func readSecretValue(name string, stdin io.Reader) (string, error) {
@@ -169,10 +169,10 @@ func workspaceEnvSet(args []string, stdin io.Reader) error {
 func workspaceEnvUnset(args []string) error {
 	fs, workspace := workspaceEnvFlags("workspace env unset")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, workspaceEnvUnsetUsage)
+		return fmt.Errorf("%w\n%s", err, named(workspaceEnvUnsetUsage))
 	}
 	if fs.NArg() == 0 {
-		return errors.New(workspaceEnvUnsetUsage)
+		return errors.New(named(workspaceEnvUnsetUsage))
 	}
 	return changeWorkspaceEnv(*workspace, protocol.WorkspaceEnvironmentSetParams{Unset: fs.Args()})
 }
@@ -181,10 +181,10 @@ func parseWorkspaceEnvImport(args []string, stdin io.Reader) (string, []protocol
 	fs, workspace := workspaceEnvFlags("workspace env import")
 	plain := fs.Bool("plain", false, "store the values as plain variables instead of secrets")
 	if err := fs.Parse(args); err != nil {
-		return "", nil, fmt.Errorf("%w\n%s", err, workspaceEnvImportUsage)
+		return "", nil, fmt.Errorf("%w\n%s", err, named(workspaceEnvImportUsage))
 	}
 	if fs.NArg() != 1 {
-		return "", nil, errors.New(workspaceEnvImportUsage)
+		return "", nil, errors.New(named(workspaceEnvImportUsage))
 	}
 	source := fs.Arg(0)
 	text, err := readFileOrStdin(source, stdin)
@@ -223,10 +223,10 @@ func workspaceEnvScript(args []string, stdin io.Reader) error {
 	file := fs.String("file", "", "set the setup script from this file (- for stdin)")
 	clear := fs.Bool("clear", false, "remove the setup script")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, workspaceEnvScriptUsage)
+		return fmt.Errorf("%w\n%s", err, named(workspaceEnvScriptUsage))
 	}
 	if fs.NArg() != 0 || (*file != "" && *clear) {
-		return errors.New(workspaceEnvScriptUsage)
+		return errors.New(named(workspaceEnvScriptUsage))
 	}
 	var script *string
 	if *file != "" {

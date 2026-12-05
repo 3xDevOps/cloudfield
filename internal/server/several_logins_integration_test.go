@@ -227,8 +227,8 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	said.WriteString(shown)
 	t.Logf("$ cloudfield agent login claude --as second\n%s", shown)
 	if code != 0 || !strings.Contains(shown, "added login second: subscription, plan max, ada@second.example.test, organisation Second Org\n"+
-		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto second off\n"+
-		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share second off\n") {
+		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto second off\n")+
+		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share second off\n")) {
 		t.Fatalf("agent login claude --as second = %d:\n%s", code, shown)
 	}
 	rows, err := srv.srv.Store().ListAgentLogins(ctx, e.ada.id, "claude")
