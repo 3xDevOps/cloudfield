@@ -642,8 +642,12 @@ name of the workspace it applies to (empty for all), and each live note you
 wrote yourself in a workspace you still reach: the workspace's name, the
 note's kind, text, cited files and scope, and whether you pinned it for
 yourself. It holds no ids, member names, sessions or commits, and never a
-note another member wrote, even one you pinned. A preference for a workspace
-you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
+note another member wrote, even one you pinned. Notes are read from the
+knowledge store ([knowledge.md](knowledge.md)): a rule is written as a
+`convention`, knowledge and a lesson as a `gotcha`. An item of yours the
+file cannot hold, a directive, a scope other than workspace or member, a
+member scope naming another member, or text over 1024 bytes, is left out and listed under `left_out` with why. A
+preference for a workspace you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
 `gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
 line:col it matched, never its text. `--only` with a comma-separated list
@@ -786,7 +790,14 @@ as above.
   `cloudfield memory pin --workspace <id> --me` command that pins it
   again. Everyone in its
   workspace can read it. A note whose text is already in the workspace,
-  ignoring case and spacing, is skipped. Adding one needs the right to push
+  as a note or as a knowledge item, ignoring case and spacing, is
+  skipped. So is one whose text matches, among what you can see in that
+  workspace, a removed note (`removed by <member> on <date>`), or any
+  version of a replaced item (`superseded on <date> by <member>`) or a
+  withdrawn one (`invalidated on <date> (<reason>)`). The member is named,
+  as the member a merge made them, only when it was recorded and you can
+  see them; otherwise the label ends at the date. A replaced note is dated
+  by when it was replaced. Adding one needs the right to push
   there, as `cloudfield memory add` does.
 - A workspace is matched by name among the workspaces you reach.
   `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
