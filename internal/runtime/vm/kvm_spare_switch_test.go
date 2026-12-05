@@ -27,7 +27,9 @@ import (
 // commit is the measure. Both must agree in every file, the index, HEAD,
 // the refs, the git config, what .git holds, the recorded fork point and
 // base branch, the snapshot store's baseline, and in what their diff watch
-// and their live diff report of one same change.
+// and their live diff report of one same change. In the last case the
+// server restarts while the spare waits, and the next server's engine
+// switches the spare the last one left.
 func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 	h := newCheckoutHost(t)
 	checkouts := filepath.Join(os.Getenv("AETHER_VM_TEST_DIR"), "checkouts")
@@ -36,8 +38,8 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 		files, changed int
 		// own is a lead that committed since it forked, and attributes one
 		// whose commit also converts a file neither side changed.
-		own, attributes bool
-	}{{"small", 50, 5, true, true}, {"large", 20000, 5000, true, false}, {"behind", 50, 5, false, false}} {
+		own, attributes, kept bool
+	}{{"small", 50, 5, true, true, false}, {"large", 20000, 5000, true, false, false}, {"behind", 50, 5, false, false, false}, {"kept", 50, 5, true, false, true}} {
 		t.Run(size.name, func(t *testing.T) {
 			ws := domain.WorkspaceID("ws-switch-" + size.name)
 			h.workspace(t, ws, size.files)
@@ -83,6 +85,19 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 			h.boot(t, string(spare), checkout, "1000:1000")
 			if err = h.git.StartDiffWatch(t.Context(), ws, spare); err != nil {
 				t.Fatal(err)
+			}
+
+			if size.kept {
+				if err = h.git.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if h.git, err = h.newGit(); err != nil {
+					t.Fatal(err)
+				}
+				// As the claim of a spare the last server left does.
+				if err = h.git.StartDiffWatch(t.Context(), ws, spare); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			// The lead commits after the spare started: changed and new
