@@ -1,0 +1,119 @@
+From 03c48e641e4d4339b89b4dd62a39873d9a5cb28c Mon Sep 17 00:00:00 2001
+From: ilovecrayons <huangfeiyang2008@gmail.com>
+Date: Sat, 5 Dec 2026 22:22:00 +0000
+Subject: [PATCH] ci: run the client upgrade test and let the Windows jobs run
+ for a branch
+
+TestIntegrationClientUpgradeToCfd (cmd/aether/upgradetest) skipped in
+every CI run, because nothing set AETHER_CLIENT_UPGRADE_FROM. The
+integration (scheduler, other packages) job, which already runs that
+package as root, now downloads aether-linux-amd64 of v0.11.0-nightly.7
+from the public release URL, checks it against the release's
+checksums.txt, and passes it as AETHER_CLIENT_UPGRADE_FROM with
+AETHER_CLIENT_UPGRADE_BACK_TO=v0.11.0-nightly.7. That nightly was never
+promoted, so the nightly prune deletes its release once it is older than
+3 days and stable.json's build reaches its build, 40. Then the download
+answers 404, the job prints a notice and the test skips. Any other failed
+download or checksum mismatch fails the job after the tests have run, as
+the other integration jobs report every failure in one run.
+
+The windows-install workflow, which runs update-smoke.ps1, ran only
+from ci-suite.yml's full jobs: on a push to main or release/X.Y and the
+daily run. A change to the Windows scripts reached main before it ran on
+a Windows runner. workflow_dispatch, as kvm.yml and edge-image.yml have,
+lets a maintainer run it for a branch with
+`gh workflow run windows-install.yml --ref <branch>`. A manual run saves
+no cache: save-caches is a workflow_call input only. When the workflow
+runs otherwise is unchanged.
+---
+ .github/workflows/ci-suite.yml        | 27 ++++++++++++++++++++++++++-
+ .github/workflows/windows-install.yml |  5 +++++
+ docs/testing.md                       |  9 +++++++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
+index 7bedef63f..f5f47b1fe 100644
+--- a/.github/workflows/ci-suite.yml
++++ b/.github/workflows/ci-suite.yml
+@@ -124,10 +124,35 @@ jobs:
+       free-disk: true
+       # Preserve the root suite as well as the separate non-root unit suite:
+       # ownership and recovery tests exercise different privilege branches.
++      # TestIntegrationClientUpgradeToCfd takes a client from before cfd,
++      # checked against its release's checksums.txt. The nightly prune
++      # deletes that release in time; then the test skips with a notice. A
++      # failed download fails the job after the tests have run.
+       run: |
++        status=0 from='' back=''
++        old=v0.11.0-nightly.7
++        url=https://github.com/$GITHUB_REPOSITORY/releases/download/$old
++        dir=$RUNNER_TEMP/old-client
++        mkdir -p "$dir"
++        if ! code=$(curl -sSL --retry 3 -o "$dir/checksums.txt" -w '%{http_code}' "$url/checksums.txt"); then
++          echo "::error::cannot download checksums.txt of $old"
++          status=1
++        elif [ "$code" = 404 ]; then
++          echo "::notice::$old has no published release (the nightly prune deletes old nightlies); TestIntegrationClientUpgradeToCfd skips"
++        elif [ "$code" != 200 ] ||
++          ! curl -fsSL --retry 3 -o "$dir/aether-linux-amd64" "$url/aether-linux-amd64" ||
++          ! (cd "$dir" && grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -); then
++          echo "::error::cannot download and verify aether-linux-amd64 of $old (checksums.txt: HTTP $code)"
++          status=1
++        else
++          chmod +x "$dir/aether-linux-amd64"
++          from=$dir/aether-linux-amd64 back=$old
++        fi
+         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
++          "AETHER_CLIENT_UPGRADE_FROM=$from" "AETHER_CLIENT_UPGRADE_BACK_TO=$back" \
+           make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
+-            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
++            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser' || status=1
++        exit "$status"
+ 
+   # The server's chaos and coordination flows, then everything that runs on
+   # the standard image: the assistant's sign-in endpoints, the agent CLIs at
+diff --git a/.github/workflows/windows-install.yml b/.github/workflows/windows-install.yml
+index 9c8ecfc8a..cf5df8515 100644
+--- a/.github/workflows/windows-install.yml
++++ b/.github/workflows/windows-install.yml
+@@ -1,5 +1,9 @@
+ name: Windows install
+ 
++# ci-suite.yml calls it in every run that runs its full jobs;
++# `gh workflow run windows-install.yml --ref <branch>` runs it for a branch
++# of this repository that has this trigger. A manual run saves no cache:
++# save-caches is a workflow_call input only.
+ on:
+   workflow_call:
+     inputs:
+@@ -7,6 +11,7 @@ on:
+         description: Whether a run on main saves the caches these jobs own; false on the push that only follows a merge queue run, where a save for every merge would fill the repository's 10 GB
+         type: boolean
+         default: true
++  workflow_dispatch:
+ 
+ permissions:
+   contents: read
+diff --git a/docs/testing.md b/docs/testing.md
+index 97bb16101..6be782b8a 100644
+--- a/docs/testing.md
++++ b/docs/testing.md
+@@ -2005,6 +2005,15 @@ To run the VM tests on a branch without the merge queue:
+ gh workflow run kvm.yml --ref <branch>
+ ```
+ 
++To run the `windows-install` jobs (the installer scenarios, install and
++`update-smoke.ps1`) on a branch of this repository before it reaches `main`,
++with write access to the repository; the branch must contain this trigger, so
++rebase it on `main` first. A manual run saves no cache:
++
++```sh
++gh workflow run windows-install.yml --ref <branch>
++```
++
+ A failed `kvm` fails `suite` and `CI gate`, so a nightly failure reaches
+ whoever GitHub notifies about the scheduled run: the person who last changed
+ its `cron` line.
+-- 
+2.43.0
+
