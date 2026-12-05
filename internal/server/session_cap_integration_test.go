@@ -95,6 +95,9 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if len(board.Runs) != 1 || board.Runs[0].ID != launched.Run.ID {
 		t.Fatalf("runs after the refusal = %+v; want only %s", board.Runs, launched.Run.ID)
 	}
+	if err = ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: launched.Run.ID, Outcome: string(domain.RunAbandoned)}, nil); err != nil {
+		t.Fatalf("run.close: %v", err)
+	}
 
 	stopServer()
 	select {
