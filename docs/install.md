@@ -74,8 +74,8 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   "the view staging git runs in needs Linux 5.14 or newer; this host runs
   Linux <release>. Update the kernel to Linux 5.14 or newer, or turn the
   view off with `sudo cloudfield-server config set git-view false`; the
-  server then runs staging git outside any view, where it reaches every
-  file the server can", the release read from `/proc/sys/kernel/osrelease`.
+  server then runs staging git without a view." The release comes from
+  `/proc/sys/kernel/osrelease`.
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in

@@ -644,40 +644,35 @@ func TestKVMGitViewStagesWhatOnlyTheSessionUserMayRead(t *testing.T) {
 	}
 }
 
-// TestKVMGitViewCountsCopiesOfTheCheckoutsObjects stages, under a small
+// TestKVMGitViewStagesHeldFilesUnderALimit stages, under a small
 // limit, 200 changed-looking files the workspace repository already holds:
-// with the checkout's objects read-only the copies git writes into the
-// store pass the limit and refuse the snapshot; read-write, none are made.
-func TestKVMGitViewCountsCopiesOfTheCheckoutsObjects(t *testing.T) {
-	for _, readOnly := range []bool{false, true} {
-		t.Run(map[bool]string{false: "read-write objects", true: "read-only objects"}[readOnly], func(t *testing.T) {
-			e, checkout, _, _ := viewCheckout(t, true)
-			e.readOnlyObjects = readOnly
-			for i := range 200 {
-				putFile(t, filepath.Join(checkout, fmt.Sprintf("f%03d.txt", i)), fmt.Sprintf("file %d\n", i))
-			}
-			gitOutput(t, checkout, "add", "-A")
-			gitOutput(t, checkout, "-c", "user.name=In", "-c", "user.email=in@example.test", "commit", "-q", "-m", "files")
-			repo, err := e.repoPath("ws-view")
-			if err != nil {
-				t.Fatal(err)
-			}
-			gitOutput(t, checkout, "push", "-q", repo, "HEAD:refs/heads/held")
-			gitOutput(t, checkout, "gc", "-q")
-			later := time.Now().Add(time.Hour)
-			for i := range 200 {
-				if err = os.Chtimes(filepath.Join(checkout, fmt.Sprintf("f%03d.txt", i)), later, later); err != nil {
-					t.Fatal(err)
-				}
-			}
-			sessionOwned(t, checkout)
-			lock := e.snapshotLock("run-view")
-			lock.Lock()
-			_, _, err = e.stageSnapshotTreeLocked(t.Context(), "run-view", checkout, 2000, ErrSnapshotStorageLimit)
-			lock.Unlock()
-			if refused := errors.Is(err, ErrSnapshotStorageLimit); refused != readOnly || err != nil && !refused {
-				t.Fatalf("snapshot under a 2000-byte limit: %v; want a refusal over the limit: %v", err, readOnly)
-			}
-		})
+// the checkout's objects are read-write in the view, so git writes no copies
+// of them into the store and the snapshot is not refused.
+func TestKVMGitViewStagesHeldFilesUnderALimit(t *testing.T) {
+	e, checkout, _, _ := viewCheckout(t, true)
+	for i := range 200 {
+		putFile(t, filepath.Join(checkout, fmt.Sprintf("f%03d.txt", i)), fmt.Sprintf("file %d\n", i))
+	}
+	gitOutput(t, checkout, "add", "-A")
+	gitOutput(t, checkout, "-c", "user.name=In", "-c", "user.email=in@example.test", "commit", "-q", "-m", "files")
+	repo, err := e.repoPath("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, checkout, "push", "-q", repo, "HEAD:refs/heads/held")
+	gitOutput(t, checkout, "gc", "-q")
+	later := time.Now().Add(time.Hour)
+	for i := range 200 {
+		if err = os.Chtimes(filepath.Join(checkout, fmt.Sprintf("f%03d.txt", i)), later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessionOwned(t, checkout)
+	lock := e.snapshotLock("run-view")
+	lock.Lock()
+	_, _, err = e.stageSnapshotTreeLocked(t.Context(), "run-view", checkout, 2000, ErrSnapshotStorageLimit)
+	lock.Unlock()
+	if err != nil {
+		t.Fatalf("snapshot under a 2000-byte limit: %v", err)
 	}
 }

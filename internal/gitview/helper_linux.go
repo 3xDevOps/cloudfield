@@ -348,8 +348,7 @@ func refuseCalls() error {
 // whose content the session writes, read-write, nosuid, nodev, noexec and
 // following no link. Both ends are opened without following a link, the
 // target beneath root, and the mount goes onto the opened target, never by
-// a path. Where either end is a link or missing, or the kernel cannot mount
-// without following links (before Linux 5.14), the folder stays as the
+// a path. Where either end is a link or missing, the folder stays as the
 // --ro bind shows it.
 func bindNoFollow(root string, m mount) error {
 	how := &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS}
@@ -376,9 +375,6 @@ func bindNoFollow(root string, m mount) error {
 	}
 	defer func() { _ = unix.Close(dst) }()
 	tree, err := unix.OpenTree(src, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
-	if errors.Is(err, unix.ENOSYS) {
-		return nil
-	}
 	if err != nil {
 		return step("bind", m.target, err)
 	}
@@ -387,11 +383,7 @@ func bindNoFollow(root string, m mount) error {
 		Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NOSYMFOLLOW,
 		Attr_clr: unix.MOUNT_ATTR_RDONLY,
 	}
-	err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr)
-	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
-		return nil
-	}
-	if err != nil {
+	if err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr); err != nil {
 		return step("set attributes", m.target, err)
 	}
 	if err = unix.MoveMount(tree, "", dst, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {

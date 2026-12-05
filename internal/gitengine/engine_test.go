@@ -551,7 +551,7 @@ func TestAnOldKernelRefusesTheViewWithItsRelease(t *testing.T) {
 		wantText := "gitengine: git view: start /usr/bin/git --version in a view: exit status 125: " + helper +
 			": the view staging git runs in needs Linux 5.14 or newer; this host runs Linux 5.10.0-test. " +
 			"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; " +
-			"the server then runs staging git outside any view, where it reaches every file the server can"
+			"the server then runs staging git without a view."
 		if err.Error() != wantText {
 			t.Fatalf("the start error is\n%s\nwant\n%s", err, wantText)
 		}

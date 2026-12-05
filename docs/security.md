@@ -286,8 +286,7 @@ On an older kernel the server does not start, and its error ends: "the view
 staging git runs in needs Linux 5.14 or newer; this host runs Linux
 <release>. Update the kernel to Linux 5.14 or newer, or turn the view off
 with `sudo cloudfield-server config set git-view false`; the server then
-runs staging git outside any view, where it reaches every file the server
-can". That git runs with
+runs staging git without a view." In a view, git runs with
 `no_new_privs` and no capability but `CAP_DAC_READ_SEARCH` and
 `CAP_FOWNER`, gets `EPERM` from `open_by_handle_at`, `name_to_handle_at`,
 `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,

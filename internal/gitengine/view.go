@@ -20,9 +20,9 @@ import (
 // objects and index sees in its view: the checkout and the empty exec
 // folder read-only, gitDir and the index's folder read-write, and the object
 // folders objects borrows read-only, which must all be the session's. When those include the checkout's own
-// objects folder, it is read-write instead where the kernel can mount it
-// following no link (gitview.Bind's NoFollow). It is nil when the engine
-// runs git without views.
+// objects folder, it is read-write instead, following no link
+// (gitview.Bind's NoFollow). It is nil when the engine runs git without
+// views.
 func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview.View, error) {
 	if e.view == nil {
 		return nil, nil
@@ -43,7 +43,7 @@ func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview
 	own := filepath.Join(workTree, ".git", "objects")
 	// Git refreshes the time of an object it finds here rather than write
 	// a copy into gitDir.
-	if !e.readOnlyObjects && slices.ContainsFunc(borrowed, func(p viewPath) bool { return p.target == own }) {
+	if slices.ContainsFunc(borrowed, func(p viewPath) bool { return p.target == own }) {
 		source, err := e.viewSource(workTree)
 		if err != nil {
 			return nil, err
