@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
@@ -234,13 +233,46 @@ func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
 	}
 }
 
-// A claim whose handshake ran past the client's deadline, as one the
-// server holds while it waits for the edge can, gets the same line.
+// A claim the server holds past the client's handshake deadline, as one
+// that waits for the edge can, gets the same line; one the caller
+// cancels does not.
 func TestClaimPastTheDeadlineSaysItWasNotConfirmed(t *testing.T) {
-	cause := fmt.Errorf("ssh handshake with %s: ssh: handshake failed: read tcp 127.0.0.1:1->127.0.0.1:2: %w", EdgeHost("server"), os.ErrDeadlineExceeded)
+	prev := handshakeTimeout
+	handshakeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { handshakeTimeout = prev })
+	w := newEdgeWorld(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+edgeproto.PathClaimConnect, func(rw http.ResponseWriter, req *http.Request) {
+		ws, err := websocket.Accept(rw, req, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		conf := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+			<-release
+			return nil, errors.New("released")
+		}}
+		conf.AddHostKey(w.host)
+		_, _, _, _ = ssh.NewServerConn(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), conf)
+	})
+	edge := httptest.NewServer(mux)
+	t.Cleanup(edge.Close)
+	w.signIn(t, edge.URL)
+	code, _ := claimCode(t, w.serverID())
 	const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
-	if err := unconfirmedClaim(cause); err.Error() != cause.Error()+"\n"+advice || !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("claim past the deadline: %q, want %q, then %q", err, cause, advice)
+
+	_, err := DialClaim(context.Background(), Config{EdgeURL: edge.URL}, code)
+	if err == nil || !strings.HasSuffix(err.Error(), "\n"+advice) {
+		t.Fatalf("claim past the handshake deadline: %v, want it to end with %q", err, advice)
+	}
+
+	handshakeTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err = DialClaim(ctx, Config{EdgeURL: edge.URL}, code); err == nil || strings.Contains(err.Error(), advice) {
+		t.Fatalf("claim the caller cancelled: %v, want no %q", err, advice)
 	}
 }
 

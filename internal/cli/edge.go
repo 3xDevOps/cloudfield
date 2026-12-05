@@ -27,9 +27,11 @@ const edgeDomain = "edge.aether.invalid"
 const (
 	// directTimeout is how long a link with an edge waits for its direct
 	// address before it tries the edge.
-	directTimeout    = 3 * time.Second
-	handshakeTimeout = 20 * time.Second
+	directTimeout = 3 * time.Second
 )
+
+// handshakeTimeout bounds an SSH handshake through the edge.
+var handshakeTimeout = 20 * time.Second
 
 // EdgeHost is the logical host name of serverID in git remote URLs.
 func EdgeHost(serverID string) string { return serverID + "." + edgeDomain }
@@ -183,9 +185,12 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, relayLayer(err), err)
 	}
+	start := time.Now()
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(serverID), user, signer, pinnedHostKey(serverID, "the server the claim code names"))
 	if err != nil {
-		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), unconfirmedClaim(err))
+		// The handshake's own deadline, not the caller's cancellation.
+		timedOut := ctx.Err() == nil && time.Since(start) >= handshakeTimeout
+		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), unconfirmedClaim(err, timedOut))
 	}
 	return &Conn{client: client, cfg: cfg}, nil
 }
@@ -193,13 +198,13 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 // unconfirmedClaim is err, a failed claim handshake, with what to do when
 // the connection ended without the server's answer: dropped, closed by an
 // edge that stopped, which ends the connections it relays with
-// RefusalNotConnected, or past the handshake's deadline. An edge that
-// restarted before it stored the claim refuses it, and the same code
-// claims again.
-func unconfirmedClaim(err error) error {
+// RefusalNotConnected, or, when timedOut, past the handshake's own
+// deadline, whose error the relayed connection reports in more than one
+// form. An edge that restarted before it stored the claim refuses it, and
+// the same code claims again.
+func unconfirmedClaim(err error, timedOut bool) error {
 	var closed websocket.CloseError
-	cutOff := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, os.ErrDeadlineExceeded) ||
+	cutOff := timedOut || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
 		errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation && closed.Reason == string(edgeproto.RefusalNotConnected)
 	if handshakeLayer(err) == LayerAuthorization || !cutOff {
 		return err
