@@ -24,8 +24,15 @@ The coordination mount contains no MCP configuration file. For the optional
 manual bridge, use the `/tmp` configuration example in
 [the MCP bridge guide](mcp-bridge.md).
 
-Inside a container, the session directory appears at `/run/aether`. Only
-`coord3.sock` is served. A socket from an older wire version is not rebound;
+Inside a container, the session directory appears at both `/run/cloudfield`
+and `/run/aether`, two read-only binds of the same host directory, so a file
+the server writes shows at both paths. A container or micro VM created by an
+older server has only `/run/aether`. The paths the server gives an agent (its
+launch arguments such as `--settings`, the co-author rule, and the
+supervisor's `next-command` file) name `/run/cloudfield` only where the
+container's mounts include it, and `/run/aether` everywhere else. Programs in
+the container, including the CLI and the MCP bridge, read `/run/aether`, which
+every container has. Only `coord3.sock` is served. A socket from an older wire version is not rebound;
 affected sessions must be reopened with the current server.
 
 The server also mounts one verified, read-only staged binary at each of these
@@ -66,7 +73,7 @@ is the identity: a connection accepted by a session's socket is treated as that
 session. `cloudfield-internal` has no socket, session identity, login, or credential
 option and always uses `/run/aether/coord3.sock`.
 
-Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/aether`, `/opt/aether`,
+Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/aether`, `/run/cloudfield`, `/opt/aether`, `/opt/cloudfield`,
 `/usr/local/bin/aether-internal`, `/usr/local/bin/cloudfield-internal` or `/usr/local/bin/sudo`, so a credential
 home, profile, or worktree cannot shadow the socket or an executable. The server fails closed if it
 cannot stage and verify its binary: managed-container creation or launch is

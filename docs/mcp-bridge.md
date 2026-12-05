@@ -32,6 +32,9 @@ assets:
 /run/aether/co-authors            server-generated commit trailers
 ```
 
+A session created by this release also shows the same directory at
+`/run/cloudfield`.
+
 These are Cloudfield-owned surfaces, not caller-provided mounts. Caller mounts
 cannot shadow the coordination directory, `/opt/aether`, `/opt/cloudfield` or
 either CLI path; a workspace mount targeting one is refused with

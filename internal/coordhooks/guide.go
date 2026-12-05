@@ -39,6 +39,9 @@ type Guide struct {
 	// CLI is the name the text gives the in-container command; empty
 	// means OldCLI.
 	CLI string
+	// Dir is the container path of the session directory the text names;
+	// empty means coordtransport.MountDir.
+	Dir string
 	// LinearIssue is the identifier, and LinearIssueURL the URL, of the
 	// Linear issue the run is linked to; empty for none.
 	LinearIssue    string

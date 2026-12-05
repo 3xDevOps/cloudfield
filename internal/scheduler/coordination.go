@@ -149,16 +149,16 @@ type coordinationLaunch struct {
 
 // newCoordinationLaunch wires lifecycle reporting and, for a launch that
 // does not speak ACP, instructions into context the agent keeps through
-// compaction.
-func newCoordinationLaunch(enabled bool, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string) (coordinationLaunch, error) {
+// compaction. dir is the container path of the session directory.
+func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string) (coordinationLaunch, error) {
 	l := coordinationLaunch{files: make(map[string][]byte), reporter: harness.ReporterNone}
 	maps.Copy(l.files, native.Files)
 	// Lifecycle reporting follows conflict policy; instructions only need the
 	// run transport. User-supplied MCP configuration is never rewritten.
 	if enabled && run.Mode == domain.LaunchTUI && profile.Capabilities.Status != harness.ReporterNone && !native.ReplacesStatus {
 		maps.Copy(l.files, profile.StatusFiles)
-		l.args = append(l.args, profile.StatusLaunchArgs(coordtransport.MountDir)...)
-		l.env = profile.StatusLaunchEnv(coordtransport.MountDir)
+		l.args = append(l.args, profile.StatusLaunchArgs(dir)...)
+		l.env = profile.StatusLaunchEnv(dir)
 		l.reporter = profile.Capabilities.Status
 	}
 	if native.ReplacesStatus {
@@ -171,12 +171,12 @@ func newCoordinationLaunch(enabled bool, run *domain.Run, profile harness.Profil
 		l.env[coordtransport.WakeEnv] = "1"
 	}
 	if !run.ACP && instructions != "" {
-		l.args = append(l.args, profile.InstructionLaunchArgs(coordtransport.MountDir, instructions)...)
+		l.args = append(l.args, profile.InstructionLaunchArgs(dir, instructions)...)
 		if profile.InstructionsFile != "" {
 			l.files[profile.InstructionsFile] = []byte(instructions + "\n")
 		}
 		env := map[string]string{coordtransport.RoleCardEnv: "1"}
-		maps.Copy(env, profile.InstructionLaunchEnv(coordtransport.MountDir))
+		maps.Copy(env, profile.InstructionLaunchEnv(dir))
 		if l.env == nil {
 			l.env = make(map[string]string, len(env))
 		}
@@ -215,10 +215,10 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	var launch coordinationLaunch
 	publish := func(p *contextPack) error {
 		var perr error
-		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, packed, p); perr != nil {
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, coordtransport.CloudfieldMountDir, packed, p); perr != nil {
 			return perr
 		}
-		if launch, perr = newCoordinationLaunch(c.enabled, run, profile, native, instructions); perr != nil {
+		if launch, perr = newCoordinationLaunch(c.enabled, coordtransport.CloudfieldMountDir, run, profile, native, instructions); perr != nil {
 			return perr
 		}
 		if dir != "" {
@@ -265,7 +265,9 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		m.Kind = runtime.MountServerBinary
 		mounts = append(mounts, m)
 	}
-	mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true})
+	mounts = append(mounts,
+		runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true},
+		runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
 	if run.Permission != domain.PermissionRoot {
 		mounts = append(mounts, runtime.Mount{HostPath: bin, ContainerPath: coordtransport.SudoPath, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
@@ -403,6 +405,21 @@ func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string 
 	return coordtransport.CloudfieldBinaryPath
 }
 
+// containerDir is the path of the session directory for text and commands
+// the server gives the existing container or session VM cid: the new path
+// only where its mounts, a VM's from its stored record, include it, as a
+// session's do since it was added.
+func (s *Scheduler) containerDir(ctx context.Context, cid runtime.ID) string {
+	if cid == "" {
+		return coordtransport.MountDir
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
+	if err != nil || !slices.Contains(info.MountTargets, coordtransport.CloudfieldMountDir) {
+		return coordtransport.MountDir
+	}
+	return coordtransport.CloudfieldMountDir
+}
+
 func cliMounts(bin string) []runtime.Mount {
 	return []runtime.Mount{
 		{HostPath: bin, ContainerPath: coordtransport.CLIPath, ReadOnly: true},
@@ -430,7 +447,7 @@ func checkCoordinationMounts(mounts []runtime.Mount) error {
 		if err != nil {
 			return fmt.Errorf("coordination mount %q: %w", m.ContainerPath, err)
 		}
-		wantDir := m.ContainerPath == coordtransport.MountDir || m.ContainerPath == coordtransport.AssistantMountDir
+		wantDir := m.ContainerPath == coordtransport.MountDir || m.ContainerPath == coordtransport.CloudfieldMountDir || m.ContainerPath == coordtransport.AssistantMountDir
 		if wantDir {
 			if !info.IsDir() {
 				return fmt.Errorf("coordination mount %q: source %q is the wrong kind of file", m.ContainerPath, source)

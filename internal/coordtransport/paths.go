@@ -11,6 +11,10 @@ import (
 const (
 	// MountDir is the read-only coordination directory mounted in a run.
 	MountDir = "/run/aether"
+	// CloudfieldMountDir is the same directory under the new product name.
+	// A container made by an older server has only MountDir, and programs
+	// in a container read MountDir, which every container has.
+	CloudfieldMountDir = "/run/cloudfield"
 	// SocketName is the v3 coordination socket inside a run's directory.
 	// Every wire version has its own name so a stale bridge cannot parse a
 	// newer status or message shape.

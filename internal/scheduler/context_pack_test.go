@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memory"
@@ -223,7 +224,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				!strings.Contains(d.Body, seed.ruleText) || !strings.Contains(d.Body, `<cloudfield-context session="`+string(run.ID)+`" version="1" hash="`) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
-			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction, coordhooks.NewCLI)) ||
+			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)) ||
 				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.Body, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the pack in the brief's slot", got)
 			}
