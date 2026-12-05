@@ -15,7 +15,7 @@
     {
       "id": "signed-claims",
       "since": "v0.11.0-beta.3",
-      "summary": "every server that must stay claimable or re-claimable through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed or re-claimed through this edge until it is updated or given a host key of another type, and claimed servers keep working",
+      "summary": "every server that must stay claimable, re-claimable or able to leave through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed, re-claimed or leave through this edge until it is updated or given a host key of another type, its owner can still remove it with Remove on the edge's Servers page, and claimed servers keep working",
       "doc_url": "https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#update-servers-that-must-stay-claimable-first",
       "blocking": true
     }

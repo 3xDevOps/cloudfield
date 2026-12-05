@@ -2566,25 +2566,24 @@ records stay in `edge.db`, and the edge refuses again once it is updated again.
 
 #### Update servers that must stay claimable first
 
-An edge from the release with the manual step `signed-claims` takes a claim only
-from a server whose control messages are signed ([Server id and
-claiming](#server-id-and-claiming)). Before you update it, every server that
-must stay claimable or re-claimable through this edge runs a release whose
-server signs its control messages (`sign_frames`) and has a host key that is
-not DSA, which never signs; any other server cannot be claimed or re-claimed
-through this edge until it is updated or given a host key of another type.
-Claimed servers keep working. The step is blocking, so `aether-edge-update` holds until
+An edge from the release with the manual step `signed-claims` takes a claim,
+and a claimed server's request to leave, only from a server whose control
+messages are signed ([Server id and claiming](#server-id-and-claiming)).
+Before you update it, every server that must stay claimable, re-claimable or
+able to leave through this edge runs a release whose server signs its control
+messages (`sign_frames`) and has a host key that is not DSA, which never
+signs; any other server cannot be claimed, re-claimed or leave through this
+edge until it is updated or given a host key of another type, and its owner
+can still remove it with **Remove** on the edge's Servers page. Claimed
+servers keep working. The step is blocking, so `aether-edge-update` holds until
 you run `sudo aether-edge-update --manual-steps-done` ([When an update
 stops](#when-an-update-stops)). The updater's protocol check does not cover
 this: signing is a capability, not an edge protocol number.
 
-A server that must leave this edge updates first too. The edge removes a
-claimed server at its request only over a connection whose control messages
-are signed ([Server id and claiming](#server-id-and-claiming)), and a release
-below the one that waits for the edge's answer prints `left <url>` even when
-the edge refuses, forgets its owner and empties `edge-url`, while the edge
-keeps the server. Its owner then removes it with **Remove** on the Servers
-page, or you run `aether-edge servers remove <server id>`.
+A release below the one that waits for the edge's answer prints `left <url>`
+even when the edge refuses its leave, forgets its owner and empties
+`edge-url`, while the edge keeps the server. You can also remove it with
+`aether-edge servers remove <server id>`.
 
 ### Automatic updates
 
