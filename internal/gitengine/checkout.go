@@ -331,8 +331,8 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 // of its own applies. Staging, the tree and the commit are made in a
 // server-owned scratch repository that borrows only the workspace
 // repository, under the fork point's attributes as a diff snapshot is. The
-// checkout's own objects it needs come in through upload-pack from a
-// private scratch repository holding links to the checkout's object files.
+// checkout's own objects it needs come in as a pack from a private scratch
+// repository holding links to the checkout's object files.
 // A pack of the new objects, the branch and the index are then written into
 // the checkout's .git through handles opened without following a link, with
 // git's lock files.
@@ -372,9 +372,9 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	// reader holds the checkout's objects and serves them through
-	// upload-pack; source receives them and borrows the workspace
-	// repository; work stages and commits on top of source.
+	// reader holds the checkout's objects and packs them; source receives
+	// them and borrows the workspace repository; work stages and commits on
+	// top of source.
 	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
 	borrows := map[string]string{reader: "", source: "", work: filepath.Join(source, "objects")}
 	if repo != "" {
@@ -426,7 +426,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
 		return "", err
 	}
-	commits, err := e.fetchCheckoutCommits(ctx, reader, source, wanted)
+	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)
 	if err != nil {
 		return "", err
 	}
@@ -438,11 +438,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	if len(blobs) > 0 {
-		if err = e.fetchFromReader(ctx, reader, source, strings.Join(blobs, "\n")); err != nil {
+		if err = e.fetchFromReader(ctx, reader, source, blobs, nil); err != nil {
 			return "", err
 		}
 	}
-	if _, _, err = e.gitWorktreeIn(ctx, false, checkout, work, index, 0, "add", "-A"); err != nil {
+	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
 		return "", err
 	}
 	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
@@ -618,7 +618,7 @@ func (e *Engine) commitParents(ctx context.Context, gitDir *os.Root, work, head 
 // missingIndexBlobs lists the blobs the staged index names that work cannot
 // read: those the checkout holds and no commit of the workspace reaches.
 func (e *Engine) missingIndexBlobs(ctx context.Context, checkout, work, index string) ([]string, error) {
-	staged, _, err := e.gitWorktreeIn(ctx, false, checkout, work, index, -1, "ls-files", "--stage", "-z")
+	staged, _, err := e.gitWorktree(ctx, checkout, work, index, -1, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -744,8 +744,25 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
+	haves, err := e.sharedTips(ctx, repo, scratch)
+	if err == nil {
+		// Until the branch names the new objects, the workspace's lock keeps
+		// away an evidence prune, which drops what no ref names.
+		lock := e.repoLock(meta.Workspace)
+		lock.RLock()
+		if err = e.sendObjects(ctx, scratch, repo, []string{head}, haves); err == nil {
+			// index-pack checks no links, so the objects the commit reaches
+			// beyond the workspace's refs must all be here before a ref
+			// names it.
+			_, err = e.git(ctx, repo, "rev-list", "--objects", "--quiet", head, "--not", "--all")
+		}
+		if err == nil {
+			_, err = e.git(ctx, repo, "update-ref", ref, head)
+		}
+		lock.RUnlock()
+	}
+	if err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
 	if err != nil {

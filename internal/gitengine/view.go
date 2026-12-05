@@ -1,108 +1,204 @@
 package gitengine
 
 import (
-	"bytes"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
-// checkoutView is what a git over workTree, a session checkout, with
-// gitDir, objects and index sees in its view: the checkout read-only but
-// for its objects folder (gitview.Bind's NoFollow), gitDir and the
-// index's folder read-write, the object folders objects borrows from the
-// checkout's store read-only, and the empty exec folder. When the store
-// is in use and borrows a workspace repository's objects, as the history
-// of a removed checkout does, that objects folder is in the view
-// read-only, where git finds it. It is nil when the engine runs git
-// without views.
+// checkoutView is what a git over workTree, a session checkout, with gitDir,
+// objects and index sees in its view: the checkout and the empty exec
+// folder read-only, gitDir and the index's folder read-write, and the object
+// folders objects borrows read-only. When those include the checkout's own
+// objects folder, it is read-write instead where the kernel can mount it
+// following no link (gitview.Bind's NoFollow). It is nil when the engine
+// runs git without views.
 func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview.View, error) {
 	if e.view == nil {
 		return nil, nil
 	}
-	store := workTree + snapshotStoreSuffix
-	binds := [][2]string{{workTree, workTree}, {gitDir, gitDir}}
-	write := map[string]bool{gitDir: true}
-	if dir := filepath.Dir(index); !within(gitDir, dir) {
-		binds = append(binds, [2]string{dir, dir})
-		write[dir] = true
-	}
-	alternates, err := alternateDirs(objects)
+	borrowed, err := e.borrowedObjects(objects)
 	if err != nil {
 		return nil, err
 	}
-	usesStore := within(store, gitDir)
-	for _, dir := range alternates {
-		if within(store, dir) {
-			usesStore = true
-			if !within(gitDir, dir) {
-				binds = append(binds, [2]string{dir, dir})
-			}
-		}
+	view, err := e.viewOf([]string{gitDir, filepath.Dir(index)}, append(borrowed, viewPath{workTree, workTree}, viewPath{e.noExecDir, e.noExecDir}))
+	if err != nil {
+		return nil, err
 	}
-	if usesStore {
-		repo, borrowErr := e.borrowedRepo(store)
-		if borrowErr != nil {
-			return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", store, borrowErr)
-		}
-		if repo != "" {
-			// The one alternate borrowObjects wrote, as git in the view
-			// resolves it from the store's objects folder.
-			lent, lentErr := alternateDirs(filepath.Join(store, "objects"))
-			if lentErr != nil {
-				return nil, lentErr
-			}
-			if len(lent) == 1 {
-				binds = append(binds, [2]string{lent[0], filepath.Join(repo, "objects")})
-			}
-		}
-	}
-	binds = append(binds, [2]string{e.noExecDir, e.noExecDir})
-	view := &gitview.View{}
-	for _, b := range binds {
-		target, path := b[0], b[1]
-		// Every folder holding one of these is the server's, so links in
-		// it are resolved here; the helper refuses one in what remains.
-		parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
-		if resolveErr != nil {
-			return nil, fmt.Errorf("gitengine: resolve %s: %w", filepath.Dir(path), resolveErr)
-		}
-		view.Binds = append(view.Binds, gitview.Bind{Target: target, Source: filepath.Join(parent, filepath.Base(path)), Write: write[target]})
-	}
+	own := filepath.Join(workTree, ".git", "objects")
 	// Git refreshes the time of an object it finds here rather than write
-	// a copy into gitDir. The session owns this path, so nothing in it is
-	// resolved here.
-	if !e.readOnlyObjects {
-		view.Binds = append(view.Binds, gitview.Bind{
-			Target: filepath.Join(workTree, ".git", "objects"), Source: filepath.Join(view.Binds[0].Source, ".git", "objects"), NoFollow: true,
-		})
+	// a copy into gitDir.
+	if !e.readOnlyObjects && slices.ContainsFunc(borrowed, func(p viewPath) bool { return p.target == own }) {
+		source, err := e.viewSource(workTree)
+		if err != nil {
+			return nil, err
+		}
+		view.Binds = append(view.Binds, gitview.Bind{Target: own, Source: filepath.Join(source, ".git", "objects"), NoFollow: true})
 	}
 	return view, nil
 }
 
-// alternateDirs is the object folders objects/info/alternates names, each
-// as git finds it from objects.
-func alternateDirs(objects string) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", objects, err)
+// repoView is what a git in the repository dir sees: dir read-write and the
+// object folders its objects borrow read-only. It is nil when the engine
+// runs git without views, and when neither dir nor anything it borrows is a
+// session's: a checkout, a store or a scratch folder beside one.
+func (e *Engine) repoView(dir string) (*gitview.View, error) {
+	if e.view == nil || dir == "" {
+		return nil, nil
 	}
-	var dirs []string
-	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		dir := string(bytes.TrimSpace(line))
-		if dir == "" {
+	borrowed, err := e.borrowedObjects(filepath.Join(dir, "objects"))
+	if err != nil || !e.sessionPath(dir) && !slices.ContainsFunc(borrowed, func(p viewPath) bool { return e.sessionPath(p.host) }) {
+		return nil, err
+	}
+	return e.viewOf([]string{dir}, borrowed)
+}
+
+// repoCommand is git with args, in the view of dir, the repository args
+// name.
+func (e *Engine) repoCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+	view, err := e.repoView(dir)
+	if err != nil {
+		return nil, err
+	}
+	return e.gitCommand(ctx, view, args...), nil
+}
+
+// viewPath is a folder of a view: git finds host at target.
+type viewPath struct{ target, host string }
+
+// viewOf is the view of a git that writes in write and reads read.
+//
+// An alternates entry naming a checkout's objects is bound at that path,
+// and the helper opens it without following a link, so git reads that
+// folder and no other through it. Where the whole checkout is bound
+// read-only, the entry resolves inside it, and a link the session made
+// there leads only to what the view holds.
+func (e *Engine) viewOf(write []string, read []viewPath) (*gitview.View, error) {
+	type access struct {
+		host  string
+		write bool
+	}
+	paths := make(map[string]access)
+	for _, p := range read {
+		paths[filepath.Clean(p.target)] = access{host: filepath.Clean(p.host)}
+	}
+	for _, path := range write {
+		paths[filepath.Clean(path)] = access{host: filepath.Clean(path), write: true}
+	}
+	// Shortest first, so a folder comes before what lies in it.
+	targets := slices.SortedFunc(maps.Keys(paths), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	})
+	view := &gitview.View{}
+	for _, target := range targets {
+		a := paths[target]
+		if i := slices.IndexFunc(view.Binds, func(b gitview.Bind) bool { return within(b.Target, target) }); i >= 0 {
+			if a.write && !view.Binds[i].Write {
+				return nil, fmt.Errorf("gitengine: %s, which git writes, lies in %s, which it only reads", target, view.Binds[i].Target)
+			}
 			continue
 		}
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(objects, dir)
+		if !a.write {
+			if _, err := os.Lstat(a.host); errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 		}
-		dirs = append(dirs, filepath.Clean(dir))
+		source, err := e.viewSource(a.host)
+		if err != nil {
+			return nil, err
+		}
+		view.Binds = append(view.Binds, gitview.Bind{Target: target, Source: source, Write: a.write})
 	}
-	return dirs, nil
+	return view, nil
+}
+
+// borrowedObjects lists the object folders objects borrows, following the
+// alternates files the server wrote from folder to folder. A checkout's own
+// are the session's to write, so they are not read: what they name is not
+// in the view. A relative entry is where git in a view finds it from the
+// folder's place in the view, and on the host from the folder's real path,
+// as git outside a view resolves it.
+func (e *Engine) borrowedObjects(objects string) ([]viewPath, error) {
+	var found []viewPath
+	seen := make(map[string]bool)
+	for queue := []viewPath{{filepath.Clean(objects), filepath.Clean(objects)}}; len(queue) > 0; queue = queue[1:] {
+		dir := queue[0]
+		if seen[dir.target] || e.inCheckout(dir.target) || e.inCheckout(dir.host) {
+			continue
+		}
+		seen[dir.target] = true
+		data, err := os.ReadFile(filepath.Join(dir.host, "info", "alternates"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", dir.host, err)
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			next := viewPath{line, line}
+			if !filepath.IsAbs(line) {
+				real, resolveErr := filepath.EvalSymlinks(dir.host)
+				if resolveErr != nil {
+					return nil, fmt.Errorf("gitengine: resolve %s: %w", dir.host, resolveErr)
+				}
+				next = viewPath{filepath.Join(dir.target, line), filepath.Join(real, line)}
+			}
+			found = append(found, next)
+			queue = append(queue, next)
+		}
+	}
+	return found, nil
+}
+
+// viewSource is where the view finds path. The folders that hold it are the
+// server's up to the checkouts folder, or up to path's own folder outside
+// it, so links in them are resolved here; the helper refuses a link in the
+// rest, which in a checkout the session can write.
+func (e *Engine) viewSource(path string) (string, error) {
+	base := filepath.Dir(path)
+	if e.sessionPath(path) {
+		base = e.cfg.CheckoutsDir
+	}
+	resolved, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: resolve %s: %w", base, err)
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: resolve %s: %w", path, err)
+	}
+	return filepath.Join(resolved, rel), nil
+}
+
+// sessionPath reports whether path is a session's: in the checkouts folder,
+// which inside a VM also holds the workspace repositories.
+func (e *Engine) sessionPath(path string) bool {
+	return within(e.cfg.CheckoutsDir, path) && !within(e.cfg.ReposDir, path)
+}
+
+// inCheckout reports whether path lies in a session checkout: a session's,
+// but not in a store or a scratch folder beside one.
+func (e *Engine) inCheckout(path string) bool {
+	if !e.sessionPath(path) {
+		return false
+	}
+	rel, _ := filepath.Rel(e.cfg.CheckoutsDir, path)
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return !strings.Contains(first, snapshotStoreSuffix)
 }
 
 // within reports whether path is dir or beneath it.

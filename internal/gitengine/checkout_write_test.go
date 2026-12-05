@@ -192,10 +192,6 @@ func linkCaseOut(t *testing.T, e *Engine, checkout string, c writeCase, id strin
 		}
 		return outside
 	}
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Copies are made before the operation so they are part of the state the
 	// operation must leave alone; the wrapper only swaps the link in.
 	if !strings.HasSuffix(c.target, "<new>") && !strings.HasSuffix(c.target, "pack") {
@@ -207,13 +203,8 @@ func linkCaseOut(t *testing.T, e *Engine, checkout string, c writeCase, id strin
 		t.Fatal(err)
 	}
 	mark := filepath.Join(t.TempDir(), "swapped")
-	wrapper := filepath.Join(t.TempDir(), "git")
-	script := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in %s)\n    if [ ! -e %s ]; then\n      : > %s\n      ( PATH=/usr/bin:/bin; %s ) || exit 99\n    fi\n    break;;\n  esac\ndone\nexec %s \"$@\"\n",
-		c.during, q(mark), q(mark), swap, q(gitBin))
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), fmt.Sprintf("for a in \"$@\"; do\n  case \"$a\" in %s)\n    if [ ! -e %s ]; then\n      : > %s\n      ( PATH=/usr/bin:/bin; %s ) || exit 99\n    fi\n    break;;\n  esac\ndone",
+		c.during, q(mark), q(mark), swap))
 	t.Cleanup(func() {
 		if _, err := os.Stat(mark); err != nil {
 			t.Errorf("git was never run with %q, so nothing was swapped", c.during)
@@ -455,16 +446,8 @@ func TestCommitKeepsStagedBlobIDsOffTheCommandLine(t *testing.T) {
 		}
 	}
 	runCheckoutGit(t, checkout, "add", "-A")
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	counts := filepath.Join(t.TempDir(), "counts")
-	wrapper := filepath.Join(t.TempDir(), "git")
-	if err = os.WriteFile(wrapper, []byte("#!/bin/sh\necho \"$#\" >> "+q(counts)+"\nexec "+q(gitBin)+" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), "echo \"$#\" >> "+q(counts))
 	commit, err := e.CommitAll(t.Context(), "run-argv", "wip: staged", domain.GitIdentity{}, nil)
 	if err != nil {
 		t.Fatalf("CommitAll: %v", err)

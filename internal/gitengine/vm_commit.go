@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -115,10 +114,18 @@ func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []s
 		args = append(args, "-p", parent)
 	}
 	args = append(args, "-F", "-")
-	commit, err := e.gitInput(ctx, store, env, []byte(cleaned+"\n"), args...)
-	if err != nil {
-		return "", "", fmt.Errorf("gitengine: build the session commit: %w", err)
+	// commit-tree reads only the tree and the parents, objects the server's
+	// own git wrote into store and what it borrows, and signs with
+	// ssh-keygen and a key file no view holds, so it runs without one.
+	cmd := e.gitCommand(ctx, nil, append([]string{"-C", store, "-c", "safe.directory=*"}, args...)...)
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(cleaned + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err = cmd.Run(); err != nil {
+		return "", "", fmt.Errorf("gitengine: build the session commit: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
+	commit := strings.TrimSpace(stdout.String())
 	if !validObjectID(commit) {
 		return "", "", fmt.Errorf("gitengine: commit-tree returned %q", commit)
 	}
@@ -134,7 +141,10 @@ func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []st
 	for _, id := range haves {
 		input.WriteString("^" + id + "\n")
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	cmd, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	if err != nil {
+		return err
+	}
 	cmd.Env = e.gitEnv()
 	cmd.Stdin = strings.NewReader(input.String())
 	cmd.Stdout = w

@@ -114,6 +114,15 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
             <CopyableCommand command="sudo systemctl restart aether-server" />
           </SettingRow>
         )}
+        {info.staging_git_unconfined && (
+          <SettingRow
+            label="Staging git"
+            help="Not confined: git-view is off, so the git that stages session checkouts runs outside a view of the checkout. Turn it on where the server can set a view up, then restart the server (sudo systemctl restart aether-server)."
+          >
+            <p className={cn(verbatim, 'text-state-failed')}>staging git is not confined: git-view is false</p>
+            <CopyableCommand command="sudo cloudfield-server config set git-view true" />
+          </SettingRow>
+        )}
         <SettingRow
           id="disk"
           label="Disk and performance"

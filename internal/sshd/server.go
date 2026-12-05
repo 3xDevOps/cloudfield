@@ -113,6 +113,8 @@ type Config struct {
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.
 	TailnetHostname string
+	// StagingGitUnconfined is reported by server.info: git-view is off.
+	StagingGitUnconfined bool
 
 	// InvitesDir holds one-time invite files (<data>/invites). Empty
 	// disables member.invite and invite-code joins.

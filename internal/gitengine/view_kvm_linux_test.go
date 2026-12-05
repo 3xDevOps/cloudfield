@@ -4,6 +4,7 @@ package gitengine
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -76,13 +77,39 @@ func TestKVMGitViewKeepsStagingInsideTheCheckout(t *testing.T) {
 			}
 		}
 	})
-	staged := 0
-	var failed error
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
-		if _, err := e.writeSnapshotTreeLocked(t.Context(), "run-view", checkout); err == nil {
-			staged++
-		} else {
-			failed = err
+	ctx := t.Context()
+	// Each way the server stages the checkout, and what it returns.
+	stages := []struct {
+		name string
+		run  func(n int) (string, error)
+	}{
+		{"snapshot", func(int) (string, error) { return e.writeSnapshotTreeLocked(ctx, "run-view", checkout) }},
+		{"live patch", func(int) (string, error) {
+			patch, err := e.RunPatch(ctx, "run-view", PatchRequest{})
+			return patch.Text, err
+		}},
+		{"file diff", func(int) (string, error) {
+			patch, err := e.FileDiff(ctx, "run-view", "b.txt")
+			return patch.Text, err
+		}},
+		{"evidence", func(n int) (string, error) {
+			revision, err := e.CaptureEvidence(ctx, "run-view", fmt.Sprintf("packet-%d", n))
+			return revision.Commit, err
+		}},
+		{"commit", func(int) (string, error) { return e.CommitAll(ctx, "run-view", "work", domain.GitIdentity{}, nil) }},
+	}
+	staged := make([]int, len(stages))
+	failed := make([]error, len(stages))
+	for n, deadline := 0, time.Now().Add(30*time.Second); time.Now().Before(deadline); n++ {
+		i := n % len(stages)
+		out, err := stages[i].run(n)
+		if err != nil {
+			failed[i] = err
+			continue
+		}
+		staged[i]++
+		if strings.Contains(out, string(marker)) {
+			t.Fatalf("%s read a path outside its view", stages[i].name)
 		}
 	}
 	close(stop)
@@ -91,17 +118,25 @@ func TestKVMGitViewKeepsStagingInsideTheCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects, err := exec.Command("git", "--git-dir", store, "cat-file", "--batch-all-objects", "--batch").Output()
+	repo, err := e.existingRepoPath("ws-view")
 	if err != nil {
-		t.Fatalf("read the store's objects: %v", err)
+		t.Fatal(err)
 	}
-	if bytes.Contains(objects, marker) {
-		t.Fatal("staging read a path outside its view")
+	for _, dir := range []string{store, repo, filepath.Join(checkout, ".git")} {
+		objects, readErr := exec.Command("git", "--git-dir", dir, "cat-file", "--batch-all-objects", "--batch").Output()
+		if readErr != nil {
+			t.Fatalf("read the objects of %s: %v", dir, readErr)
+		}
+		if bytes.Contains(objects, marker) {
+			t.Fatalf("staging read a path outside its view into %s", dir)
+		}
 	}
-	if staged == 0 {
-		t.Fatalf("no snapshot succeeded: %v", failed)
+	for i, stage := range stages {
+		if staged[i] == 0 {
+			t.Fatalf("no %s succeeded: %v", stage.name, failed[i])
+		}
+		t.Logf("%s: %d times; the last failure: %v", stage.name, staged[i], failed[i])
 	}
-	t.Logf("%d snapshots; the last failure: %v", staged, failed)
 }
 
 func TestKVMGitViewReadsObjectsOnlyFromTheCheckout(t *testing.T) {
@@ -125,14 +160,43 @@ func TestKVMGitViewReadsObjectsOnlyFromTheCheckout(t *testing.T) {
 			if err = os.Symlink(filepath.Join(repo, "objects", id[:2], id[2:]), filepath.Join(folder, id[2:])); err != nil {
 				t.Fatal(err)
 			}
-			got, err := e.gitCheckout(t.Context(), "run-view", checkout, "cat-file", "blob", id)
-			switch {
-			case !view && (err != nil || got+"\n" != string(marker)):
-				t.Fatalf("cat-file without a view: %q, %v", got, err)
-			case view && err == nil:
-				t.Fatalf("the store read an object outside its view: %q", got)
+			store, err := e.snapshotStorePath("run-view")
+			if err != nil {
+				t.Fatal(err)
 			}
-			t.Logf("cat-file: %v", err)
+			// Through the checkout's work tree, then through the store that
+			// borrows its objects, then in a counted pack of the store.
+			for _, read := range []func() (string, error){
+				func() (string, error) {
+					return e.gitCheckout(t.Context(), "run-view", checkout, "cat-file", "blob", id)
+				},
+				func() (string, error) { return e.git(t.Context(), store, "cat-file", "blob", id) },
+				func() (string, error) {
+					var pack bytes.Buffer
+					missing := func(_ context.Context, ids []string) ([]string, error) { return ids, nil }
+					if packErr := e.PackNewObjects(t.Context(), "run-view", []string{id}, nil, missing, &pack); packErr != nil {
+						return "", packErr
+					}
+					into := filepath.Join(t.TempDir(), "into")
+					gitOutput(t, filepath.Dir(into), "init", "-q", "--bare", into)
+					index := exec.Command("git", "--git-dir", into, "index-pack", "--stdin")
+					index.Stdin = &pack
+					if out, indexErr := index.CombinedOutput(); indexErr != nil {
+						return "", fmt.Errorf("index the pack: %w: %s", indexErr, out)
+					}
+					got, catErr := exec.Command("git", "--git-dir", into, "cat-file", "blob", id).Output()
+					return strings.TrimSuffix(string(got), "\n"), catErr
+				},
+			} {
+				got, readErr := read()
+				switch {
+				case !view && (readErr != nil || got+"\n" != string(marker)):
+					t.Fatalf("cat-file without a view: %q, %v", got, readErr)
+				case view && readErr == nil:
+					t.Fatalf("the store read an object outside its view: %q", got)
+				}
+				t.Logf("cat-file: %v", readErr)
+			}
 		})
 	}
 }
@@ -232,6 +296,53 @@ func TestKVMGitViewReadsTheCheckout(t *testing.T) {
 				t.Fatalf("%s = %q, want %q in it", step.name, got, want)
 			}
 		}
+	}
+}
+
+// TestKVMGitViewRemovesACheckoutKeptElsewhere removes a session's checkout
+// where the checkouts folder alone is a link to a deeper folder elsewhere:
+// its history then borrows the workspace repository's objects.
+func TestKVMGitViewRemovesACheckoutKeptElsewhere(t *testing.T) {
+	dir := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "disk", "data", "checkouts")
+	if err := errors.Join(os.MkdirAll(elsewhere, 0o755), os.Symlink(elsewhere, filepath.Join(dir, "checkouts"))); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), GitView: true})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	seedEvidenceWorkspace(t, e, "ws-view")
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws-view", "run-view", "main", "view", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	lock := e.snapshotLock("run-view")
+	lock.Lock()
+	tree, err := e.writeSnapshotTreeLocked(ctx, "run-view", checkout)
+	lock.Unlock()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run-view"); err != nil {
+		t.Fatalf("remove the checkout: %v", err)
+	}
+	store, err := e.snapshotStorePath("run-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := e.existingRepoPath("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, borrowErr := e.borrowedRepo(store); borrowErr != nil || got != repo {
+		t.Fatalf("the history borrows %q, %v; want %s", got, borrowErr, repo)
+	}
+	if got := gitOutput(t, store, "ls-tree", "-r", "--name-only", tree); !strings.Contains(got, "new.txt") {
+		t.Fatalf("the snapshot lists %q", got)
 	}
 }
 
