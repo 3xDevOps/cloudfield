@@ -452,11 +452,13 @@ The server tries each such publish again when it starts and then every
 hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
 HEAD from the tip the refused publish was to move it from, even to a HEAD
 that does not descend from that tip, such as an amended commit, or from a
-tip a member pushed that the HEAD descends from. A try at an unchanged
-bound packs nothing; each change of the bound packs once, even to a bound
-still below the size, and so does the first try after a server restart. A
-try has no deadline: like any publish, it fails once its pack stops
-arriving for 2 minutes. Once the branch holds the HEAD, the box goes and
+tip a member pushed that the HEAD descends from. Tries run one at a time.
+A try with the HEAD, the bound and the branch tip unchanged since the
+refusal packs nothing, after a server restart too; each change of the
+bound packs once, even to a bound still below the size. A
+try has no deadline of its own: like any publish, it fails once its pack
+stops arriving for 2 minutes, or once indexing the arrived pack takes 10
+minutes. Once the branch holds the HEAD, the box goes and
 the session's timeline notes the publish. When the session's checkout or
 its workspace repository is gone, the box goes and the timeline says
 `Cloudfield no longer tries to publish branch <branch>: the session's
