@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -108,7 +109,7 @@ func TestKnowledgeHelpAfterDashesIsText(t *testing.T) {
 // the subcommand that failed, follows on its own line.
 func TestKnowledgeFlagErrorHintOnItsOwnLine(t *testing.T) {
 	err := dispatch([]string{"knowledge", "withdraw", "--scope", "x", "kn-x"})
-	want := "knowledge withdraw: flag provided but not defined: -scope\n" + knowledgeUsage + "\nsee cloudfield knowledge withdraw --help"
+	want := "knowledge withdraw: flag provided but not defined: -scope\n" + knowledgeUsage + "\nsee " + cli.SelfCommand() + " knowledge withdraw --help"
 	if err == nil || err.Error() != want {
 		t.Fatalf("dispatch = %v\nwant %s", err, want)
 	}

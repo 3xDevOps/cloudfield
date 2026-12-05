@@ -30,6 +30,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -145,6 +146,10 @@ func newCLIUser(t *testing.T, aether, addr, keyPath string) *cliUser {
 		cli.ConfigDirEnv + "=" + configDir, envname.New(cli.ConfigDirEnv) + "=" + configDir}
 	return &cliUser{sshUser: &sshUser{t: t, aether: aether, env: env}, aether: aether}
 }
+
+// name is the command the CLI's messages call it by: the links its start
+// makes beside it are on no PATH entry, so it proves no name but aether.
+func (u *cliUser) name() string { return selfupdate.CommandName(u.aether) }
 
 func (u *cliUser) cli(args ...string) (stdout, stderr string, code int) {
 	u.t.Helper()
@@ -355,18 +360,18 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
 	t.Logf("$ cloudfield agent login claude --as=\n%s", shown)
-	if code == 0 || shown != "cloudfield: --as needs a name: cloudfield agent login claude --as <name>\n" {
+	if code == 0 || shown != ada.name()+": --as needs a name: cloudfield agent login claude --as <name>\n" {
 		t.Fatalf("agent login claude --as= on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "codex", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login codex --attach lgn-test1\n%s", shown)
-	if code == 0 || shown != "cloudfield: only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
+	if code == 0 || shown != ada.name()+": only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
 		t.Fatalf("agent login codex --attach on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login claude --attach lgn-test1\n%s", shown)
 	if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
-		"cloudfield: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
+		ada.name()+": cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
 		t.Fatalf("agent login claude --attach with an unknown id = %d:\n%s", code, shown)
 	}
 	if got := rows(); len(got) != 0 {
@@ -789,7 +794,7 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude")
 	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, "cloudfield: cli: terminal: terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
 		"the sign-in runs in a terminal tab of its own, never in one already open. "+
 		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
 		"Then run cloudfield agent login claude again\n") {
@@ -855,7 +860,7 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "add", "claude", "--enhanced")
 	t.Logf("$ cloudfield agent add claude --enhanced   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, "cloudfield: cli: terminal: terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
 		"the install runs in a terminal tab of its own, never in one already open. "+
 		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
 		"Then run cloudfield agent add claude --enhanced again\n") {

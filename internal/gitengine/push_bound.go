@@ -66,14 +66,33 @@ func describeBound(n int64) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
-// raiseBoundCommand is the command that raises repo's bound, naming the
-// repository absolutely, as a server started with a relative data directory
-// keeps it relative.
+// raiseBoundCommand is the command that raises repo's bound to a value the
+// operator picks.
 func raiseBoundCommand(repo string) string {
+	return setBoundCommand(repo, "<bytes>")
+}
+
+// setBoundCommand sets repo's bound to value, naming repo absolutely, as a
+// server started with a relative data directory keeps it relative, and as
+// one shell argument.
+func setBoundCommand(repo, value string) string {
 	if abs, err := filepath.Abs(repo); err == nil {
 		repo = abs
 	}
-	return "sudo git -C " + shellquote.Quote(repo) + " config " + boundKey + " <bytes>"
+	return "sudo git -C " + shellquote.Quote(repo) + " config " + boundKey + " " + value
+}
+
+// readableSize is n bytes in MiB, or in KiB under one MiB, to a tenth
+// unless whole.
+func readableSize(n int64) string {
+	unit, name := int64(1<<20), "MiB"
+	if n < unit {
+		unit, name = 1<<10, "KiB"
+	}
+	if n%unit == 0 {
+		return fmt.Sprintf("%d %s", n/unit, name)
+	}
+	return fmt.Sprintf("%.1f %s", float64(n)/float64(unit), name)
 }
 
 // pushRefusal is what a member whose push of a size-byte pack git refused at

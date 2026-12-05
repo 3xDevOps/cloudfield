@@ -1183,7 +1183,14 @@ jobs, fstab, `.mount` units, monitors.
    (`findmnt`). (e) It never creates a host key while
    `/var/lib/cloudfield.before-restore/ssh/host_ed25519_key` or
    `/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key` exists: it
-   refuses and names the copy-back line of the restore steps. Each guard
+   refuses and names the copy-back line of the restore steps. As built
+   (#2203, the owner's liaison on 2026-12-05), (a) and (e) print no
+   command: each refusal lists what `data-dir`, the other name and each
+   set-aside directory hold and points to "Data under the other name or
+   set aside" in `docs/install.md`, because a printed line was wrong for
+   some layouts. That section explains the refusals and gives only the
+   two blocks a harness case runs; recovery walkthroughs for the other
+   layouts are split into their own docs pull request (#2208). Each guard
    stops a start that would otherwise make a new database or host key,
    which every member's client sees as a host key change. Existing hosts
    change nothing. The part of PR 1 that makes the missing old names on a

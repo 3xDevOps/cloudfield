@@ -266,6 +266,8 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return f.pending[run]
 }
 
+func (f *fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall { return "" }
+
 func (f *fakeRuns) Paused(run domain.RunID) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

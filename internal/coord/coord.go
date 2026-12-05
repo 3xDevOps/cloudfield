@@ -209,6 +209,8 @@ type Config struct {
 	// scheduler); coord.ask to owner is refused where it does not. Nil
 	// says every run's does.
 	MailWakes func(domain.RunID) bool
+	// Events records each question as its owner's event; nil records none.
+	Events Events
 	// QuestionSweep overrides questionSweepInterval, for tests.
 	QuestionSweep time.Duration
 	// Grace overrides DefaultGrace.

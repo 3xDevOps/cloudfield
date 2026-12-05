@@ -51,7 +51,7 @@ machine you are on:
 
 | File | What it is |
 | --- | --- |
-| `dist/aether` | The client CLI, which serves the dashboard with `cloudfield gui` |
+| `dist/aether` | The client CLI, which serves the dashboard with `cfd gui` |
 | `dist/aether-server` | The server, Linux only. It serves the dashboard on its tailnet web port |
 | `dist/aether-edge` | The edge relay ([docs/edge.md](docs/edge.md)), Linux only |
 
@@ -90,14 +90,14 @@ The two share everything a client stores: the link config
 `%AppData%\aether\config.json` on Windows), the SSH key `~/.ssh/id_ed25519`
 and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
-`cloudfield gui`, the desktop app's included, binds a free port on 127.0.0.1
+`cfd gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
 `cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
 To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
 `CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every
 dev CLI command. With `SSH_AUTH_SOCK` set, the dev CLI offers the keys your
-ssh-agent holds: `cloudfield link` creates no key of its own, and the server signs
+ssh-agent holds: `cfd link` creates no key of its own, and the server signs
 you in as your existing member, even with `--invite`. With all three, the dev
 CLI creates its own key, so join with an invite code
 ([docs/teams.md](docs/teams.md)):
@@ -118,7 +118,7 @@ and the invite. Otherwise sign in as a different tailnet login or a different
 invited GitHub account.
 
 > [!WARNING]
-> `cloudfield gui` checks for a newer release when it starts, and the dashboard
+> `cfd gui` checks for a newer release when it starts, and the dashboard
 > offers it ([update prompts](docs/dashboard-frontend.md#update-prompts)).
 > Accepting it, or running `./dist/aether update`, replaces `dist/aether`
 > (and `dist/aether-server` on Linux) with the release and rebuilds an
@@ -130,7 +130,7 @@ invited GitHub account.
 `./dist/aether gui build` replaces your installed desktop app, builds it from
 source, and ties it to the absolute path of `dist/aether`. If `dist/` is then
 deleted or moved, the app stops with `The CLI that installed this app is no
-longer executable at <path>`. Run `cloudfield gui build` with the released CLI to
+longer executable at <path>`. Run `cfd gui build` with the released CLI to
 go back. To try the shell on the dev CLI without touching the installed app:
 
 ```sh
@@ -149,7 +149,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 ```
 
 Open `http://127.0.0.1:3000/?token=<token>` with the token from terminal 1;
-it works until that `cloudfield gui` exits. Edits in `web/src` reload in the
+it works until that `cfd gui` exits. Edits in `web/src` reload in the
 browser. Gateway or server changes need `make build` and a restart.
 
 The server needs Linux, Docker and systemd; see
@@ -322,7 +322,7 @@ refuses a database the release cannot open:
 refusing to downgrade: this database is at schema N and <tag> only knows schema M; it could not open it
 ```
 
-An older release needs `cloudfield server update --version <tag>
+An older release needs `cfd server update --version <tag>
 --allow-downgrade` from an admin's client, with the same database check.
 
 If your branch added a migration, restore your copy, then install the
@@ -338,15 +338,15 @@ sudo systemctl start aether-server
 ```
 
 On a client the installed `aether` was never replaced. If you ran
-`./dist/aether gui build`, run `cloudfield gui build` to tie the desktop app to
+`./dist/aether gui build`, run `cfd gui build` to tie the desktop app to
 the release again. `make clean` deletes `dist/`.
 
 ## Desktop shell
 
-`desktop/` is an Electron window around `cloudfield gui`. It bundles no CLI: it
+`desktop/` is an Electron window around `cfd gui`. It bundles no CLI: it
 starts the one named by `CLOUDFIELD_BIN`, else the one recorded by the
-`cloudfield gui build` that installed it, else `aether` on `PATH`. Users install
-it with `cloudfield gui build`, which unpacks the sources embedded by
+`cfd gui build` that installed it, else `aether` on `PATH`. Users install
+it with `cfd gui build`, which unpacks the sources embedded by
 `desktop/embed.go` ([docs/install.md](docs/install.md#desktop-app)), so a new
 file the shell needs at run time goes in both `desktop/embed.go` and the
 `files` list in `desktop/electron-builder.yml`. `make test-scripts` runs its
@@ -883,7 +883,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
    ([Promote](#promote)). It becomes `v0.8.7`, build 1, with the first
    `stable.json` and `beta.json`. A server still on `v0.8.7-beta.N` has no
    signed build, so it shows the update but waits for a super admin's
-   `cloudfield server update`; from `v0.8.7` on it applies updates itself, and
+   `cfd server update`; from `v0.8.7` on it applies updates itself, and
    `AETHER_NO_UPDATE_CHECK=1` stops that.
 8. **The nightly environment and pruning**, before you switch nightlies on:
    - **Settings → Environments → New environment**, named `nightly`:

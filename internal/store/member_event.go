@@ -1,0 +1,177 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// The states of a member event. Open waits for a wake turn; the others say
+// where the policy step, or a turn, put it.
+const (
+	MemberEventOpen       = "open"
+	MemberEventHandled    = "handled"
+	MemberEventDigest     = "digest"
+	MemberEventInbox      = "inbox"
+	MemberEventWoken      = "woken"
+	MemberEventDropped    = "dropped"
+	MemberEventOverBudget = "over_budget"
+)
+
+// MemberEventPayload is the typed fields an event was routed on. It never
+// holds text an agent wrote: ReasonPrefix is one of the domain's reason
+// prefixes, not the reason.
+type MemberEventPayload struct {
+	WorkspaceID  domain.WorkspaceID `json:"workspace_id,omitempty"`
+	InputKind    string             `json:"input_kind,omitempty"`
+	Urgency      string             `json:"urgency,omitempty"`
+	InPerson     bool               `json:"in_person,omitempty"`
+	Deadline     *time.Time         `json:"deadline,omitempty"`
+	ReasonPrefix string             `json:"reason_prefix,omitempty"`
+	Stall        domain.Stall       `json:"stall,omitempty"`
+	Finished     bool               `json:"finished,omitempty"`
+	// Settled is the state of a question closed before it was routed.
+	Settled      string `json:"settled,omitempty"`
+	GrantID      string `json:"grant_id,omitempty"`
+	GrantVersion int    `json:"grant_version,omitempty"`
+	// Route is why the policy step chose the state the event was recorded in.
+	Route string `json:"route"`
+}
+
+// MemberEvent is one need of a member, recorded once.
+type MemberEvent struct {
+	ID        string
+	MemberID  domain.MemberID
+	NeedKey   string
+	Kind      string
+	Priority  int
+	RunID     domain.RunID
+	Payload   MemberEventPayload
+	State     string
+	Attempts  int
+	CreatedAt time.Time
+	HandledAt *time.Time
+}
+
+// MemberEventStore keeps member events.
+type MemberEventStore interface {
+	// RecordMemberEvent stores e and reports true, or, when the member
+	// already has an event for e's need, sets e to it and reports false.
+	RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error)
+	// MoveMemberEvent moves the member's event for needKey from state from
+	// to state to and reports whether it was in from.
+	MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error)
+	// OpenMemberEvents lists the member's open events, oldest first.
+	OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error)
+}
+
+var _ MemberEventStore = (*DB)(nil)
+
+const memberEventCols = `id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at`
+
+func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error) {
+	id, ts, err := prepareCreate("mev", e.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	createdAt, err := encodeTime(ts)
+	if err != nil {
+		return false, fmt.Errorf("store: record member event: %w", err)
+	}
+	var handledAt *int64
+	if e.State != MemberEventOpen {
+		handledAt = &createdAt
+	}
+	payload, err := json.Marshal(e.Payload)
+	if err != nil {
+		return false, fmt.Errorf("store: record member event: %w", err)
+	}
+	created := false
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (`+memberEventCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+			ON CONFLICT (member_id, need_key) DO NOTHING`,
+			id, e.MemberID, e.NeedKey, e.Kind, e.Priority, e.RunID, string(payload), e.State, createdAt, handledAt)
+		if txErr != nil {
+			return mapConstraint(txErr, ErrNotFound)
+		}
+		n, txErr := res.RowsAffected()
+		if txErr != nil {
+			return txErr
+		}
+		created = n == 1
+		got, txErr := scanMemberEvent(tx.QueryRowContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND need_key = ?`,
+			e.MemberID, e.NeedKey))
+		if txErr != nil {
+			return txErr
+		}
+		*e = *got
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("store: record member event %s for %s: %w", e.NeedKey, e.MemberID, err)
+	}
+	return created, nil
+}
+
+func (d *DB) MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error) {
+	when, err := encodeTime(at)
+	if err != nil {
+		return false, fmt.Errorf("store: move member event: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE member_id = ? AND need_key = ? AND state = ?`,
+		to, when, member, needKey, from)
+	if err != nil {
+		return false, fmt.Errorf("store: move member event %s for %s to %s: %w", needKey, member, to, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: move member event %s for %s to %s: %w", needKey, member, to, err)
+	}
+	return n == 1, nil
+}
+
+func (d *DB) OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND state = ? ORDER BY created_at, id`,
+		member, MemberEventOpen)
+	if err != nil {
+		return nil, fmt.Errorf("store: open member events of %s: %w", member, err)
+	}
+	out, err := collect(rows, scanMemberEvent)
+	if err != nil {
+		return nil, fmt.Errorf("store: open member events of %s: %w", member, err)
+	}
+	return out, nil
+}
+
+func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) {
+	var e MemberEvent
+	var payload string
+	var createdAt int64
+	var handledAt *int64
+	if err := row.Scan(&e.ID, &e.MemberID, &e.NeedKey, &e.Kind, &e.Priority, &e.RunID, &payload, &e.State, &e.Attempts,
+		&createdAt, &handledAt); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(payload), &e.Payload); err != nil {
+		return nil, fmt.Errorf("member event %s payload: %w", e.ID, err)
+	}
+	e.CreatedAt, e.HandledAt = decodeTime(createdAt), decodeTimePtr(handledAt)
+	return &e, nil
+}
+
+// dropTransferredEvents settles the earlier owner's open and inbox events
+// for a run that now belongs to to: the run is no longer theirs, so nothing
+// of theirs may wake on it.
+func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE run_id = ? AND member_id <> ? AND state IN (?, ?)`,
+		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox)
+	return err
+}

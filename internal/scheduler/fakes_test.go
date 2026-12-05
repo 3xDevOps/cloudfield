@@ -35,6 +35,7 @@ type fakeRuntime struct {
 	containerIP string
 	createErr   error
 	createHook  func()
+	idByName    bool // one id per container name, as the VM runtime gives a session
 	stopErr     error
 	destroyErr  error
 	findErr     error
@@ -214,6 +215,9 @@ func (r *fakeRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, 
 	}
 	r.seq++
 	id := runtime.ID(fmt.Sprintf("fc-%d", r.seq))
+	if r.idByName {
+		id = runtime.ID("fc-" + spec.Name)
+	}
 	r.containers[id] = &fakeContainer{id: id, spec: spec, state: "created", done: make(chan struct{})}
 	return id, nil
 }
@@ -962,6 +966,19 @@ func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
 	}
 	g.kept[run]++
 	return nil
+}
+
+func (g *fakeGit) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, _ domain.WorkspaceID) error {
+	_, err := g.PublishRunBranch(ctx, r.Key)
+	return err
+}
+
+func (g *fakeGit) PublishRefusalNote(r domain.PublishRefusal) string {
+	return "branch " + r.Branch + " not published: " + string(r.Outcome)
+}
+
+func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
+	return "raise the bound of " + string(r.Workspace)
 }
 
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {

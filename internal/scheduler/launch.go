@@ -762,6 +762,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	s.mu.Lock()
 	entry.containerID = cid
+	entry.replacing = entry.moving
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}

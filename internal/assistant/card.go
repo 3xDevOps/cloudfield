@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -535,11 +536,26 @@ func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.Assis
 func (s *Service) fail(m *member, id, from, why string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{from},
-		store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: why}); err != nil {
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{from},
+		store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: why})
+	if err != nil {
 		return fmt.Errorf("record card %s as failed: %w", id, err)
 	}
 	m.notify()
+	if moved {
+		return s.cardFailed(ctx, m.id, id)
+	}
+	return nil
+}
+
+// cardFailed records card id's failure as member's event.
+func (s *Service) cardFailed(ctx context.Context, member domain.MemberID, id string) error {
+	if s.cfg.Events == nil {
+		return nil
+	}
+	if err := s.cfg.Events.Record(ctx, memberevent.Event{Member: member, NeedKey: domain.CardFailedNeed(id), Kind: memberevent.KindCard}); err != nil {
+		return fmt.Errorf("card %s failed: %w", id, err)
+	}
 	return nil
 }
 
@@ -555,11 +571,15 @@ func (s *Service) finishCard(m *member, a protocol.AssistantAction) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err = s.cfg.Store.MoveAssistantCard(ctx, m.id, a.ConfirmationID, []string{protocol.AssistantCardRunning},
-		store.AssistantCardMove{State: state, Result: string(result), Error: a.Error}); err != nil {
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, a.ConfirmationID, []string{protocol.AssistantCardRunning},
+		store.AssistantCardMove{State: state, Result: string(result), Error: a.Error})
+	if err != nil {
 		return fmt.Errorf("record the outcome on card %s: %w", a.ConfirmationID, err)
 	}
 	m.notify()
+	if moved && state == protocol.AssistantCardFailed {
+		return s.cardFailed(ctx, m.id, a.ConfirmationID)
+	}
 	return nil
 }
 

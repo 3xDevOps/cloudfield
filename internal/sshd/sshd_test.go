@@ -411,6 +411,7 @@ type fakeRuns struct {
 	beforeInputs atomic.Pointer[func()]
 	retentions   map[domain.RunID]scheduler.RetentionInfo
 	retentionErr error
+	refusals     map[domain.RunID][]protocol.PublishRefusal
 	// sharedLaunches is what CheckSharedLaunch reports, keyed by
 	// "member:account:harness"; absent means launchable. sharedRefusals is
 	// the refusal it reports with the same key.
@@ -443,6 +444,12 @@ func (f *fakeRuns) Retention(run *domain.Run) (scheduler.RetentionInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.retentions[run.ID], f.retentionErr
+}
+
+func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protocol.PublishRefusal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals[run.ID]
 }
 
 func (f *fakeRuns) blockEnsureTerminal() (<-chan struct{}, chan struct{}) {

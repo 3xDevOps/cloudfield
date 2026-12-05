@@ -3322,6 +3322,45 @@ CREATE TABLE delegate_actions (
 	UNIQUE (member_id, need_key)
 );
 `,
+	// v144: each branch of an ended session Cloudfield has not published,
+	// one row per repository (store/publish_refusals.go). updated_at is
+	// nanoseconds.
+	`
+CREATE TABLE run_publish_refusals (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key     TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch       TEXT NOT NULL,
+	refused_tip  TEXT NOT NULL,
+	head         TEXT NOT NULL,
+	size         INTEGER NOT NULL CHECK (size >= 0),
+	whole        INTEGER NOT NULL CHECK (whole IN (0, 1)),
+	bound        INTEGER NOT NULL CHECK (bound > 0),
+	outcome      TEXT NOT NULL CHECK (outcome IN ('refused', 'branch-moved', 'branch-deleted')),
+	updated_at   INTEGER NOT NULL,
+	PRIMARY KEY (run_id, repo_key)
+);
+`,
+	// v145: each member's queue of events, one per need
+	// (store/member_event.go). payload holds the typed fields the policy
+	// step routed on, never agent text; objective_id waits for objectives.
+	`
+CREATE TABLE member_events (
+	id           TEXT PRIMARY KEY,
+	member_id    TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key     TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	priority     INTEGER NOT NULL,
+	run_id       TEXT NOT NULL DEFAULT '',
+	objective_id TEXT NOT NULL DEFAULT '',
+	payload      TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('open', 'handled', 'digest', 'inbox', 'woken', 'dropped', 'over_budget')),
+	attempts     INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	handled_at   INTEGER,
+	UNIQUE (member_id, need_key)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
