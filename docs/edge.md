@@ -471,13 +471,23 @@ its control messages keeps working as before, and `edge trust` removes this
 record with the rest of `signs.json`.
 
 In the other direction, the edge's `ready` asks the server to sign its own
-control messages (`sign_frames`). A server that does signs every message after
-the `ready` with its host key, numbered from 0, for the address it dialed, the
-`challenge`'s nonce, the protocol and a hash of the `challenge`, `hello` and
-`ready` of this connection. A server whose host key is DSA never signs: an
+control messages (`sign_frames`). This release does: it signs every message
+after the `ready` with its host key, the key its SSH server presents, numbered
+from 0, for the address it dialed, the `challenge`'s nonce, the protocol and a
+hash of the `challenge`, `hello` and `ready` of this connection. Its first
+message goes right after the `ready`: `signing` once the server's start has
+committed (below), else a `ping`. To an edge that does not ask, it sends every
+message plain, as before. A server whose host key is DSA never signs: an
 ssh-dss signature hashes with SHA-1, and the edge refuses a message signed with
 one with `frame <n>: edgeproto: server messages are not signed with DSA host
-keys ...`. Once a connection's first message comes signed, a later message that
+keys ...`. Such a server sends every message plain, the edge never records it,
+and `edge status` says so in one line; Cloudfield does not replace the key:
+
+```
+signing      this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change <data-dir>/ssh/host_ed25519_key
+```
+
+Once a connection's first message comes signed, a later message that
 is not signed, does not verify, or is not the next number closes the control
 connection without applying it, with status 1008 (policy violation) and the
 close reason `frame <n>: <reason>`. A connection whose first message is plain
@@ -511,10 +521,18 @@ logs:
 relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
 ```
 
-and the server, in its log and after `disconnected since <time>:`:
+and the server, in its log and after `disconnected since <time>:`, from a
+release below the one that signs:
 
 ```
 control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+```
+
+This release signs, so it is not refused this way; it shows any close reason
+the edge gives as:
+
+```
+the edge closed the control connection (status 1008): unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again
 ```
 
 Three ways back, for a server rolled back below the release that signs:
@@ -533,11 +551,23 @@ leave` on a refused server reports success, and the server forgets its owner,
 but the edge refuses the leave and keeps the server; remove it at the edge too.
 
 The edge holds no record until the `signing` message arrives, so that a server
-whose update rolls back is not locked out. An update commits once the new
-release serves, and its trial, up to three starts and the rollback, takes at
-most 8 minutes. Until the record exists, and for a server that never sends
+whose update rolls back is not locked out. The server sends it once its start
+has committed: at once on a start that is not an update's trial, and for a
+trial when the new release has bound its SSH listener and recovered its runs,
+the moment it would no longer roll back. It goes out as the first message of
+every connection after that, and on the connection already open with the next
+ping, at most 20 seconds after the commit. A trial that fails rolls back
+without having sent it; the trial, up to three starts and the rollback, takes
+at most 8 minutes, not counting time spent migrating the database. A start
+whose swap record cannot be read is treated as a possible trial and sends no
+`signing`. Until the record exists, and for a server that never sends
 `signing`, the edge accepts a connection whose messages are not signed, as
 before.
+
+The server's update checks do not cover this: `cloudfield server update
+--allow-downgrade` checks the release and the database schema, not whether the
+release signs, so it installs a release below this one without a warning, and
+the edge then refuses the server as above.
 
 ### Signing in and linking
 

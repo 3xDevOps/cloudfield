@@ -51,9 +51,16 @@ type Config struct {
 	// DataDir is the server data directory; the agent keeps its state in
 	// OpenState(DataDir).
 	DataDir string
-	// HostKey is the server's SSH host key. It derives the server id and
-	// signs enrollment.
+	// HostKey is the server's SSH host key. It derives the server id,
+	// signs enrollment, and signs the control messages to an edge that
+	// asks, unless it is a DSA key.
 	HostKey ssh.Signer
+	// Committed reports whether this start is committed: an update's
+	// trial start is not until it commits, and may still roll back. Once
+	// it is, the agent sends Signing on every connection whose messages
+	// it signs, and the edge refuses unsigned ones from then on. Nil is a
+	// start that is not a trial.
+	Committed func() bool
 	// SSH receives relayed connections and the edge's notices. Leave
 	// needs none.
 	SSH SSH
@@ -176,6 +183,10 @@ func New(cfg Config) (*Agent, error) {
 		relayed:          make(map[string]context.CancelFunc),
 		edgeState:        edgeState,
 	}, nil
+}
+
+func (a *Agent) committed() bool {
+	return a.cfg.Committed == nil || a.cfg.Committed()
 }
 
 // Run keeps the control connection until ctx is done, reconnecting with

@@ -37,12 +37,19 @@ import (
 // keyFile, verified as the server does before any test sees it; anything
 // else ends the connection and fails the test. The proxy signs again what
 // it passes or injects to the server, so dropped, altered and injected
-// messages keep the numbering the server checks.
+// messages keep the numbering the server checks. The same holds the other
+// way: a server's signed message must verify as its next one, for the
+// challenge, hello and ready the server saw, and the proxy signs what it
+// passes or injects to the edge again with the server's host key, given
+// to addServerKey, for those the edge saw.
 type proxy struct {
 	keyFile string
-	mu      sync.Mutex
-	// fault is the first message from the edge that was not its next
-	// signed one.
+	// serverKeys are the host keys of the servers the harness runs, by
+	// server id.
+	serverKeys map[string]ssh.Signer
+	mu         sync.Mutex
+	// fault is the first message from the edge, or a signing server, that
+	// was not its next signed one.
 	fault   error
 	blocked bool
 	links   []*controlLink
@@ -79,6 +86,20 @@ type controlLink struct {
 	key      ed25519.PrivateKey
 	fromEdge uint64
 	seq      uint64
+	// The server's side, also held by toServer: the challenge, hello and
+	// ready as the server saw them and as the edge did, the challenge
+	// nonce and protocol the server signs for, whether the edge's ready
+	// asked, the server's host key and, when the harness runs the server,
+	// its signer. fromServer numbers the server's signed messages, toEdge
+	// those the proxy signed for the edge.
+	serverChallenge, serverHello, serverReady []byte
+	edgeChallenge, edgeHello, edgeReady       []byte
+	serverNonce, edgeNonce                    []byte
+	serverProtocol                            int
+	asked, serverSigns                        bool
+	hostKey                                   ssh.PublicKey
+	serverKey                                 ssh.Signer
+	fromServer, toEdge                        uint64
 }
 
 type logEntry struct {
@@ -89,7 +110,7 @@ type logEntry struct {
 }
 
 func newProxy(t *testing.T, keyFile string) *proxy {
-	p := &proxy{keyFile: keyFile, changed: make(chan struct{}), forged: map[string]chan net.Conn{}}
+	p := &proxy{keyFile: keyFile, serverKeys: map[string]ssh.Signer{}, changed: make(chan struct{}), forged: map[string]chan net.Conn{}}
 	t.Cleanup(func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -199,16 +220,23 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 			}
 			return
 		}
-		if fromEdge {
-			if data, err = p.verifyFromEdge(l, data); err != nil {
-				p.mu.Lock()
-				if p.fault == nil {
-					p.fault = err
-				}
-				p.mu.Unlock()
-				return
-			}
+		raw := data
+		switch {
+		case fromEdge:
+			data, err = p.verifyFromEdge(l, data)
+		case edgeproto.IsSignedFrame(data):
+			data, err = p.verifyFromServer(l, data)
 		}
+		if err != nil {
+			p.mu.Lock()
+			if p.fault == nil {
+				p.fault = err
+			}
+			p.mu.Unlock()
+			return
+		}
+		changed := false
+		var ready bool
 		if m, decodeErr := edgeproto.DecodeControl(data); decodeErr == nil {
 			e := p.record(l, fromEdge, m)
 			p.mu.Lock()
@@ -223,26 +251,99 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 				if data, err = edgeproto.EncodeControl(out); err != nil {
 					return
 				}
+				changed = true
 			}
 			l.toServer.Lock()
 			if ch, ok := m.(edgeproto.Challenge); ok && fromEdge {
-				l.origin = ch.Origin
+				l.origin, l.edgeChallenge, l.edgeNonce = ch.Origin, raw, ch.Nonce
+				l.serverChallenge, l.serverNonce = data, out.(edgeproto.Challenge).Nonce
 			}
 			if hello, ok := out.(edgeproto.Hello); ok && !fromEdge {
 				l.nonce, l.protocol = hello.NoticeNonce, min(hello.Version, edgeproto.Version)
 				l.signs = hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize
+				l.serverHello, l.edgeHello, l.serverProtocol = raw, data, m.(edgeproto.Hello).Version
+				if key, kerr := m.(edgeproto.Hello).PublicKey(); kerr == nil {
+					l.hostKey = key
+					p.mu.Lock()
+					l.serverKey = p.serverKeys[edgeproto.ServerID(key)]
+					p.mu.Unlock()
+				}
+			}
+			if r, ok := m.(edgeproto.Ready); ok && fromEdge {
+				l.edgeReady, l.asked, ready = raw, r.SignFrames, true
 			}
 			l.toServer.Unlock()
 		}
 		if fromEdge {
-			err = p.writeToServer(ctx, l, typ, data)
+			var written []byte
+			if written, err = p.writeToServer(ctx, l, typ, data); err == nil && ready {
+				l.toServer.Lock()
+				l.serverReady = written
+				l.toServer.Unlock()
+			}
 		} else {
-			err = dst.Write(ctx, typ, data)
+			err = p.writeToEdge(ctx, l, typ, data, raw, changed)
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// addServerKey lets the proxy sign as the server holding key, for the
+// messages it passes or injects to the edge.
+func (p *proxy) addServerKey(key ssh.Signer) {
+	p.mu.Lock()
+	p.serverKeys[edgeproto.ServerID(key.PublicKey())] = key
+	p.mu.Unlock()
+}
+
+// verifyFromServer returns the frame inside data, which must verify as
+// the server's next signed message on l.
+func (p *proxy) verifyFromServer(l *controlLink, data []byte) ([]byte, error) {
+	l.toServer.Lock()
+	defer l.toServer.Unlock()
+	if l.hostKey == nil {
+		return nil, errors.New("a signed message from a server before its hello")
+	}
+	frame, err := edgeproto.VerifyServerFrame(l.hostKey, l.origin, l.serverNonce,
+		edgeproto.ServerFrameTranscript(l.serverChallenge, l.serverHello, l.serverReady), l.serverProtocol, l.fromServer, data)
+	if err != nil {
+		return nil, fmt.Errorf("the server's message %d to the edge: %w", l.fromServer, err)
+	}
+	l.fromServer++
+	l.serverSigns = true
+	return frame, nil
+}
+
+// writeToEdge writes frame to l's edge. Once l's server signs, it signs
+// frame as the server's next message for what the edge saw; without the
+// server's key it passes raw, the message as the server sent it, which
+// changed must not be.
+func (p *proxy) writeToEdge(ctx context.Context, l *controlLink, typ websocket.MessageType, frame, raw []byte, changed bool) error {
+	l.toServer.Lock()
+	defer l.toServer.Unlock()
+	signs := l.serverSigns && l.asked
+	switch {
+	case signs && l.serverKey != nil:
+		env, err := edgeproto.SignServerFrame(l.serverKey, l.origin, l.edgeNonce,
+			edgeproto.ServerFrameTranscript(l.edgeChallenge, l.edgeHello, l.edgeReady), l.protocol, l.toEdge, frame)
+		if err != nil {
+			return err
+		}
+		typ, frame = websocket.MessageText, env
+	case signs && (changed || raw == nil):
+		return errors.New("the proxy holds no key to sign a changed message as the server")
+	case signs:
+		frame = raw
+	}
+	if err := l.edge.Write(ctx, typ, frame); err != nil {
+		return err
+	}
+	if signs {
+		l.toEdge++
+	}
+	return nil
 }
 
 // verifyFromEdge returns the message data the edge sent on l. When l's
@@ -274,28 +375,29 @@ func (p *proxy) verifyFromEdge(l *controlLink, data []byte) ([]byte, error) {
 }
 
 // writeToServer writes frame to l's server. When l's Hello asked the edge
-// to sign, it signs frame as the edge's next message.
-func (p *proxy) writeToServer(ctx context.Context, l *controlLink, typ websocket.MessageType, frame []byte) error {
+// to sign, it signs frame as the edge's next message. It returns what it
+// wrote.
+func (p *proxy) writeToServer(ctx context.Context, l *controlLink, typ websocket.MessageType, frame []byte) ([]byte, error) {
 	l.toServer.Lock()
 	defer l.toServer.Unlock()
 	if l.signs {
 		serverID, err := p.signer(l)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		env, err := edgeproto.SignFrame(l.key, serverID, l.origin, l.nonce, l.protocol, l.seq, frame)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		typ, frame = websocket.MessageText, env
 	}
 	if err := l.agent.Write(ctx, typ, frame); err != nil {
-		return err
+		return nil, err
 	}
 	if l.signs {
 		l.seq++
 	}
-	return nil
+	return frame, nil
 }
 
 // signer loads the edge's key into l, held by l.toServer, and returns
@@ -407,9 +509,9 @@ func (p *proxy) inject(t *testing.T, serverID string, m edgeproto.Message, toSer
 	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 	defer cancel()
 	if toServer {
-		err = p.writeToServer(ctx, l, websocket.MessageText, data)
+		_, err = p.writeToServer(ctx, l, websocket.MessageText, data)
 	} else {
-		err = l.edge.Write(ctx, websocket.MessageText, data)
+		err = p.writeToEdge(ctx, l, websocket.MessageText, data, nil, true)
 	}
 	if err != nil {
 		t.Fatal(err)

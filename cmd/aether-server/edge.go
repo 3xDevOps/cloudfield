@@ -163,10 +163,11 @@ func describeAccount(a edgeproto.Account) string {
 var errNotConnected = errors.New("the server is not connected to the edge")
 
 func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgeproto.AccessPolicy, now time.Time) error {
-	id, err := serverID(dataDir)
+	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
 	}
+	id := edgeproto.ServerID(hostKey.PublicKey())
 	origin, err := edgeproto.Origin(edgeURL)
 	if err != nil {
 		return err
@@ -194,6 +195,10 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
 	_, _ = fmt.Fprintf(tw, "edge access\t%s\n", policy)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
+	if edgeagent.IsDSA(hostKey.PublicKey()) {
+		_, _ = fmt.Fprintf(tw, "signing\tthis server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change %s\n",
+			server.HostKeyPath(dataDir))
+	}
 	stale := status.Stale(now)
 	notice, noticed := notices.For(origin)
 	_, noticedThere := notices.For(status.Edge)

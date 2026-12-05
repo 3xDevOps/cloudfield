@@ -814,10 +814,7 @@ func HostKeyPath(dataDir string) string {
 }
 
 func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, error) {
-	hostKey, err := sshd.LoadOrCreateHostKey(HostKeyPath(cfg.DataDir))
-	if err != nil {
-		return nil, err
-	}
+	hostKey := sshSrv.HostKey()
 	origin, err := edgeproto.Origin(cfg.EdgeURL)
 	if err != nil {
 		return nil, fmt.Errorf("server: edge-url: %w", err)
@@ -831,8 +828,10 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	if err != nil {
 		return nil, err
 	}
+	// NewHostNames turns true when an update's trial start commits, and is
+	// true at once for a start known not to be one.
 	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, AccessPolicy: cfg.EdgeAccess})
+		HTTP: mcp, AccessPolicy: cfg.EdgeAccess, Committed: cfg.SelfUpdate.NewHostNames})
 }
 
 // Store is the server's persistence layer.
