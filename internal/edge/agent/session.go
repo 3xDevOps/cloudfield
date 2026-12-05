@@ -61,6 +61,8 @@ type session struct {
 	since time.Time
 	// confirmsClaims is set when Ready offered to confirm claims.
 	confirmsClaims bool
+	// claimResults queues the edge's answers to claims for resolveClaims.
+	claimResults chan edgeproto.ClaimResult
 	// beats holds the latest answered ping recordBeats has not written, and
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
@@ -457,7 +459,8 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 			origins = append(origins, o)
 		}
 	}
-	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, confirmsClaims: ready.ConfirmsClaims, beats: make(chan time.Time, 1),
+	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, confirmsClaims: ready.ConfirmsClaims,
+		claimResults: make(chan edgeproto.ClaimResult, claimResultsQueued), beats: make(chan time.Time, 1),
 		measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{}}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
@@ -487,6 +490,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	go a.pushDirectory(sctx, s)
 	if s.confirmsClaims {
 		go a.replayPending(sctx, s)
+		go a.resolveClaims(sctx, s)
 	}
 	go a.ping(sctx, s)
 	go a.chooseRegional(sctx, s, ready.RegionalRelays)
@@ -515,7 +519,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 // answer settles the owner; an edge that does not confirm claims, as
 // after a rollback of the edge, never answers, so the claim is dropped.
 func (a *Agent) reconcileOwner(s *session, state string) error {
-	switch p, err := a.state.pendingOf(s.edgeKey); {
+	switch p, err := a.state.waitingFor(s.edgeKey); {
 	case err != nil:
 		return err
 	case p != nil && s.confirmsClaims:
@@ -523,8 +527,12 @@ func (a *Agent) reconcileOwner(s *session, state string) error {
 	case p != nil:
 		slog.Warn("edge: "+errNoConfirm.Error(),
 			"edge", a.origin, "owner_provider", p.Owner.Provider, "owner_subject", p.Owner.Subject)
-		if _, err := a.state.removePendingIf(s.edgeKey, p.ConnID); err != nil {
+		removed, err := a.state.removePendingIf(s.edgeKey, p.ConnID)
+		if err != nil {
 			return err
+		}
+		if removed {
+			a.settleClaim(p.ConnID, errNoConfirm)
 		}
 	}
 	if state == edgeproto.StateUnclaimed {
@@ -798,8 +806,10 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
 		case edgeproto.ClaimResult:
-			if err := a.claimAnswered(s, m); err != nil {
-				return err
+			select {
+			case s.claimResults <- m:
+			default:
+				slog.Warn("edge: too many claim answers queued; this one is dropped, and the edge answers the claim reported again", "conn", m.ConnID)
 			}
 		case edgeproto.AccountDeleted:
 			// Unanswered, the edge sends the deletion again at the next
@@ -812,7 +822,11 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			}
 		case edgeproto.Unenroll:
 			a.closeRelayed()
-			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(s.edgeKey, false)); err != nil {
+			p, err := a.state.forgetClaim(s.edgeKey, false)
+			if p != nil {
+				a.settleClaim(p.ConnID, errClaimDropped)
+			}
+			if err = errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), err); err != nil {
 				return err
 			}
 			return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
@@ -840,7 +854,8 @@ func (a *Agent) Leave(ctx context.Context) error {
 		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(e.ready.EdgeKey, true))
+	_, ferr := a.state.forgetClaim(e.ready.EdgeKey, true)
+	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), ferr)
 }
 
 // maxDialMessage bounds the refusal text a DialError keeps.

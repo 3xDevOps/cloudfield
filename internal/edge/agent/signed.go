@@ -90,7 +90,9 @@ func (s *State) recordFrames(key ed25519.PublicKey, now time.Time) error {
 // proof record, so the server accepts connections without the proof again
 // until the next one with it; otherwise it pins key, deleting the notices
 // stored for the key it replaces and for key, so none survives a change
-// of pin, and key's proof record. It changes nothing when the pin or the
+// of pin, and key's proof record. Replacing a pinned key also cancels the
+// claim record, the code and a claim waiting for the edge holding the
+// key it replaces. It changes nothing when the pin or the
 // record is no longer what was shown.
 func (s *State) Trust(key, was ed25519.PublicKey, since, frames time.Time, sinceErr error) error {
 	unlock, err := s.lock()
@@ -117,6 +119,11 @@ func (s *State) Trust(key, was ed25519.PublicKey, since, frames time.Time, since
 	}
 	if err := s.remove(keyDirFile(key, signedFile)); err != nil {
 		return err
+	}
+	if cur.Key != nil {
+		if err := s.remove(claimFile); err != nil {
+			return err
+		}
 	}
 	return s.write(pinFile, pin{Key: key})
 }

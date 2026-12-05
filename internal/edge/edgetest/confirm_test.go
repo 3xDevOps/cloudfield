@@ -32,8 +32,10 @@ func holdFirstReport(t *testing.T, h *harness, s *serverNode) (seen <-chan logEn
 	held := make(chan logEntry, 1)
 	decided := make(chan func(logEntry) (edgeproto.Message, bool), 1)
 	var taken atomic.Bool
+	// Read once: a restart writes s.id while the proxy runs this.
+	id := s.id
 	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
-		if _, ok := e.msg.(edgeproto.Claimed); !ok || e.fromEdge || e.serverID != s.id || !taken.CompareAndSwap(false, true) {
+		if _, ok := e.msg.(edgeproto.Claimed); !ok || e.fromEdge || e.serverID != id || !taken.CompareAndSwap(false, true) {
 			return e.msg, true
 		}
 		held <- e
@@ -60,8 +62,9 @@ func (p *proxy) since(from int) []logEntry {
 func dropFirstAnswer(t *testing.T, h *harness, s *serverNode) <-chan struct{} {
 	answered := make(chan struct{})
 	var dropped atomic.Bool
+	id := s.id
 	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
-		if _, ok := e.msg.(edgeproto.ClaimResult); ok && e.serverID == s.id && dropped.CompareAndSwap(false, true) {
+		if _, ok := e.msg.(edgeproto.ClaimResult); ok && e.serverID == id && dropped.CompareAndSwap(false, true) {
 			close(answered)
 			return nil, false
 		}

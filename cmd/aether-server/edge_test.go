@@ -88,21 +88,41 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		}
 	}
 
-	// A claim the edge has not confirmed, as the server leaves it.
-	keyDir := filepath.Join(dir, "edge", "keys", "sha256-"+strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:")))
+	// A claim the edge has not confirmed, as the server leaves it in the
+	// claim record.
 	since := time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC)
-	pending := `{"conn_id":"84535b44d88d7b5ddcfbe645e6053415","owner":{"provider":"github","subject":"1001","login":"octo"},"since":"` + since.Format(time.RFC3339) + `"}`
-	if err := os.MkdirAll(keyDir, 0o700); err != nil {
-		t.Fatal(err)
+	owner := map[string]string{"provider": "github", "subject": "1001", "login": "octo"}
+	writeJSON := func(name string, v any) {
+		t.Helper()
+		data, merr := json.Marshal(v)
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		if merr = os.MkdirAll(filepath.Dir(name), 0o700); merr != nil {
+			t.Fatal(merr)
+		}
+		if merr = os.WriteFile(name, data, 0o600); merr != nil {
+			t.Fatal(merr)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(keyDir, "claim_pending.json"), []byte(pending), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeJSON(filepath.Join(dir, "edge", "claim.json"), map[string]any{"hash": "h", "expires_at": time.Now().Add(time.Hour), "attempts_left": 4,
+		"pending": map[string]any{"conn_id": "84535b44d88d7b5ddcfbe645e6053415", "owner": owner, "since": since, "edge_key": pub, "admitted": true}})
 	out.Reset()
 	_ = edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
 	if want := "owner        none; the claim by github octo (subject 1001) waits for the edge to confirm it (since " +
 		since.Local().Format(time.DateTime) + ")\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("status with a pending claim lacks %q:\n%s", want, out.String())
+	}
+
+	// A crash after the claim's owner was recorded, before the claim
+	// stopped waiting, leaves both.
+	keyDir := filepath.Join(dir, "edge", "keys", "sha256-"+strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:")))
+	writeJSON(filepath.Join(keyDir, "owner.json"), owner)
+	out.Reset()
+	_ = edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
+	if want := "owner        github octo (subject 1001), until the edge answers the claim the server reports to it again (since " +
+		since.Local().Format(time.DateTime) + "); a refusal removes this owner\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("status with an owner and a pending claim lacks %q:\n%s", want, out.String())
 	}
 }
 

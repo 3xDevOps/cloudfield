@@ -84,7 +84,7 @@ func TestClaim(t *testing.T) {
 				t.Fatalf("alice's servers = %+v %v", servers, err)
 			}
 
-			_, err = h.claim(bo, a.claimCode(t, time.Now()))
+			_, err = h.claim(bo, a.leftClaimCode(t))
 			wantRefusal(t, "second account claiming a claimed server", err, edgeproto.RefusalClaimed)
 			if owner := h.edgeOwner(a.id); owner == nil || owner.Login != alice.Login {
 				t.Fatalf("edge owner = %+v, want alice", owner)
@@ -147,7 +147,7 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 	// The claim succeeded, or timed out before the record and was
 	// completed by the server's report on a later connection.
 	_ = waitFor(t, "claim result", done)
-	_, err = h.claim(bo, a.claimCode(t, time.Now()))
+	_, err = h.claim(bo, a.leftClaimCode(t))
 	wantClaimRefused(t, "another account claiming the recovered server", err, edgeproto.RefusalClaimed)
 	members, err = a.db.ListMembers(ctx)
 	if err != nil || len(members) != 1 || members[0].ID != admin || members[0].Role != domain.RoleSuperAdmin {

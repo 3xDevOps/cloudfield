@@ -68,7 +68,7 @@ type fakeEdge struct {
 	// ready's frame in place of the edge.
 	signFrames bool
 	signReady  func(f frameSigner, frame []byte) ([]byte, error)
-	// confirmsClaims is Ready's.
+	// confirmsClaims is Ready's; set it under mu once the edge runs.
 	confirmsClaims bool
 
 	mu      sync.Mutex
@@ -190,10 +190,10 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.mu.Lock()
-	notices := e.notices
+	notices, confirms := e.notices, e.confirmsClaims
 	e.mu.Unlock()
 	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays,
-		ConfirmsClaims: e.confirmsClaims}
+		ConfirmsClaims: confirms}
 	if e.readyKey != nil {
 		ready.EdgeKey = e.readyKey
 	}
@@ -956,11 +956,11 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	edge := newFakeEdge(t)
 	dir := t.TempDir()
 	state := OpenState(dir)
-	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	writePending(t, state, edge.pub, PendingClaim{ConnID: edgeproto.NewConnID(), Owner: testOwner, Since: time.Now()})
 	if err := a.Leave(context.Background()); err != nil {
 		t.Fatal(err)

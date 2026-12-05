@@ -79,6 +79,9 @@ const (
 	// directoryRefresh is how often the agent re-reads the directory for
 	// changes made on the machine by another process.
 	directoryRefresh = time.Minute
+	// claimResultsQueued bounds the claim answers a session queues: the
+	// edge answers the reports of the one claim waiting.
+	claimResultsQueued = 8
 )
 
 // Agent keeps one server's control connection to an edge.

@@ -395,12 +395,12 @@ func TestLeaveRefusesAConnectionWithoutKeyProof(t *testing.T) {
 	dir := t.TempDir()
 	state := OpenState(dir)
 	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
-	setOwner(t, state, edge.pub, owner)
-	if err := state.recordSigned(edge.pub, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	a := newAgent(t, edge.srv.URL, dir, nil)
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	setOwner(t, state, edge.pub, owner)
+	if err := state.recordSigned(edge.pub, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), noProofRefusal) {

@@ -362,8 +362,12 @@ succeeded. Until the edge has recorded the server, `cloudfield invite
 first`.
 
 The server records its owner and spends the claim code only once the edge
-answers that it stored the claim. Until then `cloudfield link --claim` waits, up
-to 10 seconds, and `edge status` shows `owner  none; the claim by github <login>
+answers that it stored the claim. It keeps the code, the account a claim
+reserved it for and the claim waiting for the edge in one file,
+`edge/claim.json` in its data directory, and writes the reservation before it
+admits the claimant: a server stopped during the claim keeps the code for that
+account only. Until the edge answers, `cloudfield link --claim` waits, up to 10
+seconds, and `edge status` shows `owner  none; the claim by github <login>
 (subject <id>) waits for the edge to confirm it (since <time>)`. The server
 reports that claim again on each new control connection and every minute, so a
 dropped connection, an `edge move` probe or a server restart does not lose it. A
@@ -374,9 +378,18 @@ failed on the server: the edge has not confirmed the claim within 10s; the
 server reports it again as it reconnects and every 1m0s. Check with `cloudfield
 link <server id>` in a minute`. Meanwhile another claim is refused with `a claim
 of this server waits for the edge to confirm it; retry in a minute`, and `edge
-claim-code` with `the claim by github account <login> waits for the edge to
-confirm it (since <time>), so no new code is issued`. `edge leave`, and the
-owner removing the server at the edge, end the wait without an owner.
+claim-code --admin <member id>` with `the claim by github account <login> waits
+for the edge to confirm it (since <time>), so no new code is issued`. Without
+`--admin` it is refused first with `the server has members, so a claim without
+--admin would be refused`: the waiting claim already made the claimant an admin.
+`edge leave`, and the owner removing the server at the edge, cancel the claim
+code and the waiting claim, which fails with `the claim no longer waits for the
+edge: ...; no owner is recorded`.
+
+If the server stopped after it recorded the owner and before the claim stopped
+waiting, `edge status` shows `owner  github <login> (subject <id>), until the
+edge answers the claim the server reports to it again (since <time>); a refusal
+removes this owner`.
 
 The edge keeps what it needs to record a claim for 60 seconds from when the
 claim connection opened. A claim it has not stored by then, because the server
@@ -407,17 +420,21 @@ report the server sends again with `no claim grant remains for connection <id>;
 the owner was not recorded`, which the server logs as above. Run the same
 `cloudfield link --claim` command again.
 
-A claim is bound to the edge key pinned when it came in. If `sudo
-cloudfield-server edge trust` pins another key before the edge answers, the
-claim is dropped with `the pinned edge key is now <fingerprint>, not
-<fingerprint>, the key of the edge this claim came through ... claim again once
-the server is connected to the edge holding the pinned key`.
+A claim is bound to the edge key pinned when it came in. `sudo
+cloudfield-server edge trust` pinning another key cancels the claim code and a
+claim waiting for the edge holding the old key, which fails with `the pinned
+edge key is now <fingerprint>, not <fingerprint>, the key of the edge this claim
+came through ... claim again with a new code from `sudo cloudfield-server edge
+claim-code` once the server is connected to the edge holding the pinned key`.
 
 An edge from before claim confirmation does not offer it in its `ready`: the
 server records the owner as soon as it has sent the report, as earlier servers
 did. A claim still waiting when the server connects to such an edge, as after
-the edge is rolled back, is dropped with a warning in the server's log; claim
-again with the same code.
+the edge is rolled back, is dropped with a warning in the server's log, and
+fails with `the edge no longer confirms claims, as after it was rolled back, so
+the claim waiting for it is dropped; claim again with the same code while it is
+valid`.
+
 
 ### Checking the connection
 

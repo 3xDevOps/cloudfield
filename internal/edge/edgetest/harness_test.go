@@ -979,6 +979,26 @@ func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 	return code
 }
 
+// leftClaimCode writes a claim code beside the server's owner, as a crash
+// between recording the owner and destroying the code leaves one:
+// issuance refuses a server with an owner.
+func (s *serverNode) leftClaimCode(t *testing.T) string {
+	t.Helper()
+	code, err := edgeproto.NewClaimCode(s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(edgeagent.ClaimCode{Hash: edgeproto.HashToken(code), ExpiresAt: time.Now().Add(edgeproto.ClaimCodeTTL),
+		AttemptsLeft: edgeproto.ClaimCodeAttempts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(edgeagent.StateDir(s.dir), "claim.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
 // recoveryCode issues a claim code for the existing admin member admin,
 // as `aether-server edge claim-code --admin <member id>` does.
 func (s *serverNode) recoveryCode(t *testing.T, admin domain.MemberID) string {
