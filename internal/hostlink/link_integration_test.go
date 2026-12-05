@@ -134,12 +134,8 @@ type primary struct {
 func (p *primary) start() {
 	p.t.Helper()
 	p.proc = start(p.t, "serve", "--data-dir", p.dataDir, "--addr", p.addr, "--web-port", "0", "--config", p.config)
-	eventually(p.t, "the primary listens on "+p.addr, 60*time.Second, func() bool {
-		c, err := net.DialTimeout("tcp", p.addr, time.Second)
-		if err == nil {
-			_ = c.Close()
-		}
-		return err == nil
+	eventually(p.t, "the primary serves SSH on "+p.addr, 60*time.Second, func() bool {
+		return strings.Contains(p.proc.out.String(), "serving SSH on")
 	})
 }
 

@@ -131,6 +131,30 @@ func validPort(port string) bool {
 	return err == nil && n > 0 && n < 65536
 }
 
+var migrationWait = 30 * time.Second
+
+// currentSchema waits for a server that is still migrating at start to
+// reach this binary's schema before it decides the binary is newer than the
+// server, since a server migrates its database before it listens.
+func currentSchema(path string) error {
+	want := store.SchemaVersion()
+	have, err := store.ReadSchemaVersion(path)
+	if err != nil || have >= want {
+		return err
+	}
+	deadline := time.Now().Add(migrationWait)
+	for have < want && time.Now().Before(deadline) {
+		time.Sleep(250 * time.Millisecond)
+		if have, err = store.ReadSchemaVersion(path); err != nil {
+			return err
+		}
+	}
+	if have < want {
+		return fmt.Errorf("the server database at %s is at schema version %d and this binary needs %d. If the server was just started or updated, it is still starting - run this again in a moment; otherwise update the server first (sudo cloudfield-server update), then run this again", path, have, want)
+	}
+	return nil
+}
+
 // hostJoinCode writes a new join code beside a running server, which reads
 // it at each join. It never migrates the database: a server older than
 // this binary must be updated first, or the command would change the
@@ -143,12 +167,8 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("no Cloudfield server database at %s: run this on the server, with the --config it uses", path)
 	}
-	have, err := store.ReadSchemaVersion(path)
-	if err != nil {
+	if err := currentSchema(path); err != nil {
 		return err
-	}
-	if want := store.SchemaVersion(); have < want {
-		return fmt.Errorf("the database at %s is at schema version %d and this binary needs %d: update the server first (sudo cloudfield-server update), then run this again", path, have, want)
 	}
 	id, err := serverID(dataDir)
 	if err != nil {
