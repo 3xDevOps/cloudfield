@@ -437,7 +437,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			return "", err
 		}
 	}
-	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
+	if _, _, err = e.gitWorktreeIn(ctx, false, checkout, work, index, 0, "add", "-A"); err != nil {
 		return "", err
 	}
 	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
@@ -613,7 +613,7 @@ func (e *Engine) commitParents(ctx context.Context, gitDir *os.Root, work, head 
 // missingIndexBlobs lists the blobs the staged index names that work cannot
 // read: those the checkout holds and no commit of the workspace reaches.
 func (e *Engine) missingIndexBlobs(ctx context.Context, checkout, work, index string) ([]string, error) {
-	staged, _, err := e.gitWorktree(ctx, checkout, work, index, -1, "ls-files", "--stage", "-z")
+	staged, _, err := e.gitWorktreeIn(ctx, false, checkout, work, index, -1, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}

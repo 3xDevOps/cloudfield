@@ -254,6 +254,23 @@ for each other member who messaged or typed into the session.
 > so otherwise root in a session or environment can plant a setuid binary through
 > a writable mount and have it survive on the host.
 
+The server runs the git that stages or reads a session checkout (the
+snapshot watch, change counts, live patch and file diff) in a confined view
+of that one checkout: its own mount namespace with no network, whose root
+holds only the checkout read-only, the checkout's history store and the
+command's scratch folders read-write, git with its loader and libraries,
+`/dev/null` and `/dev/urandom`. That git runs with `no_new_privs` and no
+capability but `CAP_DAC_READ_SEARCH`, and reads no system or user git
+configuration. A view that cannot be set up refuses the command with the
+step that failed, for example `git view: bind <path>: <error>`; it is never
+run again without one. The server starts git in an empty view at startup
+and does not start when that fails, so an update that cannot set it up
+rolls back. A server that does not run as root, or runs in a container
+whose profile forbids mounts, cannot set up a view and needs
+`cloudfield-server config set git-view false`. With it off, every start
+logs `staging git is not confined` and `cloudfield-server status` says so.
+A session VM's git service runs its git the same way inside the VM.
+
 ## Permission tiers
 
 Every session has a permission tier. Pick it under **Permission** at the top of

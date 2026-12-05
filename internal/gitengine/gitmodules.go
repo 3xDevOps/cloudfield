@@ -26,12 +26,12 @@ const (
 // file of at most maxGitmodulesBytes, and parsed here as data. A
 // .gitmodules it cannot read or parse hides nothing.
 func (e *Engine) submodulesIgnoredAll(ctx context.Context, run domain.RunID, checkout string) (map[string]bool, error) {
-	argv, env, release, err := e.checkoutGit(ctx, run, checkout)
+	call, release, err := e.checkoutGit(ctx, run, checkout)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	stages, _, err := e.runGitWith(ctx, argv, env, nil, -1, "ls-files", "-z", "-s", "--", ".gitmodules")
+	stages, _, err := e.runGitWith(ctx, call, nil, -1, "ls-files", "-z", "-s", "--", ".gitmodules")
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (e *Engine) submodulesIgnoredAll(ctx context.Context, run domain.RunID, che
 		if stages == "" || !errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		blob, over, blobErr := e.runGitWith(ctx, argv, env, nil, maxGitmodulesBytes, "cat-file", "blob", ":.gitmodules")
+		blob, over, blobErr := e.runGitWith(ctx, call, nil, maxGitmodulesBytes, "cat-file", "blob", ":.gitmodules")
 		if blobErr != nil || over {
 			return nil, nil
 		}
