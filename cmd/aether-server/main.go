@@ -458,7 +458,7 @@ func serve(args []string) error {
 			return fmt.Errorf("invalid --agent-definitions JSON: %w", err)
 		}
 	}
-	if err := server.CheckDataDir(hostRoot, *o.dataDir); err != nil {
+	if err := server.CheckDataDir(hostRoot, *o.dataDir, *configPath); err != nil {
 		return err
 	}
 	if host.UnderSystemd() {

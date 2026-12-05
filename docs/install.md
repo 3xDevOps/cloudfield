@@ -1886,12 +1886,19 @@ a server refuses to start while neither `data-dir` nor the directory the
 link leads to holds `cloudfield.db`, `aether.db` or
 `ssh/host_ed25519_key`: a start there would make a new database and host
 key, which every member's client sees as a host key change. The refusal
-names the link, the missing database and `findmnt /var/lib/cloudfield`.
-A lookup that fails for another reason than a missing file is printed
-instead. The check runs before the start writes anything, including the
-second names of the binaries and the unit, and `cloudfield-server`
-commands that read the data directory, such as `member` and `edge`, run
-it too.
+names the link, the directory it resolves to, the missing database and
+`findmnt` on that directory. Where that directory is not
+`/var/lib/cloudfield`, it also names the way to start a new server there
+on purpose: `sudo cloudfield-server config set data-dir <directory>
+--config <file>`, with the config file the command read; a `data-dir`
+other than the two paths above is not checked. A lookup that fails for
+another reason than a missing file is printed instead. `serve` runs the
+check before it writes anything, including the second names of the
+binaries and the unit. `setup` and `install` run it before they write
+the unit, the config file or a host key, and `status`, `update`,
+`member`, `edge`, `device`, `host join-code`, `host list`,
+`host remove`, `slack`, `dictation` and `vm install` run it before they
+open the database or the host key.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
