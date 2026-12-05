@@ -8589,7 +8589,10 @@ Categories:
   and **Update…** when an update is waiting; **Tailnet dashboard**, only
   when `server.info` carries `tailnet_dashboard_error`, with that error
   verbatim and the restart command a config change needs, re-read every 30
-  seconds while the category is open because the server keeps retrying; and
+  seconds while the category is open because the server keeps retrying;
+  **Staging git**, only when `server.info` carries `staging_git_unconfined`
+  (`git-view` is off), with the server's start line and the command that
+  turns the view back on; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
   board's Finished menu for the active workspace. It prevents reopening those

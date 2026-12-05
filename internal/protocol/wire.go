@@ -416,6 +416,9 @@ type ServerInfoResult struct {
 	MinClientBuild  int      `json:"min_client_build,omitempty"`
 	MinClientHotfix int      `json:"min_client_hotfix,omitempty"`
 	Features        []string `json:"features,omitempty"`
+	// StagingGitUnconfined is set when git-view is off: the git that stages
+	// session checkouts runs outside a view.
+	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
 }
 
 const FeatureMultiRepo = "multi-repo"
