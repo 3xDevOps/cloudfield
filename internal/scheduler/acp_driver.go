@@ -193,6 +193,11 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openContinue)
 		d.sendContinuation(entry, swap)
 	default:
+		// A spare the last server left is removed once recovery is done,
+		// and holds no conversation to take up.
+		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && run.Spare {
+			return nil
+		}
 		d.connect(ctx, entry, openRestore)
 	}
 	return nil
