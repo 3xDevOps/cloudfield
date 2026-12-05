@@ -628,6 +628,10 @@ func (e *Engine) branchPublished(ctx context.Context, run domain.RunID, meta run
 	return head, nil
 }
 
+// ErrNothingToPublish is a retry of a refused publish that finds the
+// session's checkout, its identity record or its workspace repository gone.
+var ErrNothingToPublish = errors.New("gitengine: nothing of the session is kept to publish")
+
 // RetryRefusedPublish publishes again, under the bound the workspace has
 // now, the HEAD of the kept checkout of r.Key, an ended session's
 // repository whose publish was refused; a VM's is the HEAD its last publish
@@ -635,8 +639,8 @@ func (e *Engine) branchPublished(ctx context.Context, run domain.RunID, meta run
 // HEAD, such as an amended commit, or from a tip a member pushed that the
 // HEAD descends from. It writes nothing over a branch a member moved
 // elsewhere or deleted, and returns a RefusedPublish with that outcome. It
-// returns nil once a ref of the workspace holds the HEAD, and when nothing
-// of the session is kept to publish. The publish has no deadline: it ends
+// returns nil once a ref of the workspace holds the HEAD, and
+// ErrNothingToPublish when nothing of the session is kept to publish. The publish has no deadline: it ends
 // itself once its pack stops arriving. A retry with the HEAD, the bound
 // and the branch tip unchanged since the refusal returns it at once.
 // owner is the workspace the session runs in, whose stream the branch's
@@ -647,13 +651,13 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 		return err
 	}
 	if _, err = os.Stat(checkout); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return fmt.Errorf("%w: session %s has no checkout", ErrNothingToPublish, r.Key)
 	} else if err != nil {
 		return fmt.Errorf("gitengine: retry the publish of session %s: %w", r.Key, err)
 	}
 	meta, err := e.readRunMeta(r.Key)
 	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && meta.Spare) {
-		return nil
+		return fmt.Errorf("%w: session %s has no identity record", ErrNothingToPublish, r.Key)
 	}
 	if err != nil {
 		return err
@@ -663,7 +667,7 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 	}
 	repo, tip, err := e.publishedTip(ctx, r.Key, meta)
 	if errors.Is(err, ErrRepoNotFound) {
-		return nil
+		return fmt.Errorf("%w: %w", ErrNothingToPublish, err)
 	}
 	if err != nil {
 		return err

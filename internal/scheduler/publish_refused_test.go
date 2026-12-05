@@ -433,3 +433,39 @@ func TestRefusedPublishRetriesRunOneAtATime(t *testing.T) {
 		t.Fatalf("%d retries ran at once, want one at a time", most)
 	}
 }
+
+// A retry that finds the session's checkout gone drops the row without
+// saying the branch was published: nothing was.
+func TestARetryOfAGoneCheckoutDoesNotSayItPublished(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	bare := seed(e.ws.ID)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "big file", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, bare, "rev-parse", run.Branch)
+	writeBig(t, run.Worktree)
+	runGit(t, bare, "config", "receive.maxInputSize", "20000")
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 {
+		t.Fatalf("rows %+v, want run's refusal", rows)
+	}
+	if err = os.RemoveAll(run.Worktree); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	e.retryNow(t, run.ID)
+	if rows := e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the checkout went = %+v, want none", rows)
+	}
+	if note := timelineNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
+		t.Fatalf("the timeline says %q, want that the branch is no longer tried", note)
+	}
+	if got := runGit(t, bare, "rev-parse", run.Branch); got != base {
+		t.Fatalf("%s moved to %s", run.Branch, got)
+	}
+}
