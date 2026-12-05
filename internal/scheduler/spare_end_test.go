@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,9 +19,14 @@ import (
 type silentSpareRuntime struct {
 	*spareRuntime
 	ended atomic.Int32
+	// answers lets an unhalt through, for the claims a test makes.
+	answers atomic.Bool
 }
 
-func (r *silentSpareRuntime) Unhalt(context.Context, runtime.ID) error {
+func (r *silentSpareRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
+	if r.answers.Load() {
+		return r.spareRuntime.Unhalt(ctx, id)
+	}
 	return errors.New("unhalt: the monitor does not answer")
 }
 
@@ -69,4 +75,79 @@ func TestRemovingAHaltedSpareAsksNothingOfItsGuest(t *testing.T) {
 		t.Fatalf("the spare's VM was ended %d times, want once", got)
 	}
 	e.nothingPublished(t, spare)
+}
+
+// silentPool gives the member a burst's three halted spares in VMs that
+// answer nothing from here on. The claim that made the burst ended no VM.
+func silentPool(t *testing.T) (*testEnv, *silentSpareRuntime, []domain.RunID) {
+	t.Helper()
+	var rt *silentSpareRuntime
+	e, _ := newSpareEnv(t, withSparePool, func(cfg *Config) {
+		rt = &silentSpareRuntime{spareRuntime: cfg.Runtime.(*spareRuntime)}
+		cfg.Runtime = rt
+	})
+	rt.answers.Store(true)
+	pool := burstPool(t, e)
+	rt.answers.Store(false)
+	if got := rt.ended.Load(); got != 0 {
+		t.Fatalf("%d VMs were ended while a launch claimed a spare, want none", got)
+	}
+	return e, rt, pool
+}
+
+// The sweep that removes a kind's spare past its depth asks nothing of that
+// spare's guest and leaves the others halted. A spare a launch then claims
+// holds a person's work: its kill stops it through its guest.
+func TestThePoolsSweepEndsASpareAndNeverAClaimedOne(t *testing.T) {
+	t.Parallel()
+	e, rt, pool := silentPool(t)
+	cid := e.cid(t, pool[0])
+	e.sched.mu.Lock()
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		slot.burst = slot.burst.Add(-spareBurstLife)
+	}
+	e.sched.mu.Unlock()
+	e.sched.sweepSpares()
+	waitFor(t, "the VM of the spare past its kind's depth to go", func() bool {
+		_, err := rt.get(cid)
+		return errors.Is(err, runtime.ErrNotFound)
+	})
+	if got, kept := rt.ended.Load(), e.spares(t); got != 1 || !slices.Equal(kept, pool[1:]) {
+		t.Fatalf("the sweep ended %d VMs and left %q, want one ended and %q left", got, kept, pool[1:])
+	}
+	e.nothingPublished(t, pool[0])
+
+	rt.answers.Store(true)
+	claimed := e.launchClaude(t, "say pong once more", domain.LaunchOptions{})
+	if claimed.ID != pool[1] {
+		t.Fatalf("the launch is %s, want the spare %s", claimed.ID, pool[1])
+	}
+	e.opened(t, claimed.ID)
+	if err := e.sched.Kill(t.Context(), claimed.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.ended.Load(); got != 1 {
+		t.Fatalf("%d VMs were ended after the kill of a session that was a spare, want only the swept spare's", got)
+	}
+}
+
+// The next server keeps two of a kind's three halted spares and removes the
+// third, which it has not run again, without a word from its guest.
+func TestARestartEndsTheSpareItsPoolHasNoRoomFor(t *testing.T) {
+	t.Parallel()
+	e, rt, pool := silentPool(t)
+	cid := e.cid(t, pool[0])
+	e.sched = e.restartACP(t)
+	waitFor(t, "the VM of the spare the next server does not keep to go", func() bool {
+		_, err := rt.get(cid)
+		return errors.Is(err, runtime.ErrNotFound)
+	})
+	if got, kept := rt.ended.Load(), e.spares(t); got != 1 || !slices.Equal(kept, pool[1:]) {
+		t.Fatalf("the restart ended %d VMs and left %q, want one ended and %q left", got, kept, pool[1:])
+	}
+	for _, run := range pool[1:] {
+		if !rt.Halted(t.Context(), e.cid(t, run)) {
+			t.Fatalf("the kept spare %s is not halted", run)
+		}
+	}
 }
