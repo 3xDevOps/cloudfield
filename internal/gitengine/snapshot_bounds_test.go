@@ -172,7 +172,7 @@ func TestTreeBoundsLeaveFreeDiskToStaging(t *testing.T) {
 	if err = e.checkTreeBounds(t.Context(), store, nil, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds of a tree larger than the free disk = %v, want nil", err)
 	}
-	if err = e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit, true); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err = e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit, true, 0); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("checkStagedTree of a tree larger than the free disk = %v, want ErrSnapshotStorageLimit", err)
 	}
 }
@@ -222,7 +222,7 @@ func TestStagedTreeMeasuresTheCheckoutsFreeDisk(t *testing.T) {
 		t.Fatalf("init: %v", err)
 	}
 	tree := mktree(t, store, fmt.Sprintf("100644 blob %s\tbig\n", claimedBlob(t, store, staged+(1<<20))))
-	if err = e.checkStagedTree(t.Context(), checkout, store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit, true); err != nil {
+	if err = e.checkStagedTree(t.Context(), checkout, store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit, true, 0); err != nil {
 		t.Fatalf("checkStagedTree of a tree the checkout's disk holds = %v, want nil", err)
 	}
 }
@@ -239,7 +239,7 @@ func TestStagedTreeCountsRegularFilesOnly(t *testing.T) {
 	file := hashBlob(t, store, make([]byte, 1<<20))
 	link := hashBlob(t, store, []byte("file.bin"))
 	tree := mktree(t, store, fmt.Sprintf("100644 blob %s\tfile.bin\n120000 blob %s\tlink\n", file, link))
-	if err := e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit, true); err != nil {
+	if err := e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit, true, 0); err != nil {
 		t.Fatalf("checkStagedTree of a 1 MiB file and a link at a 1 MiB limit = %v, want nil", err)
 	}
 	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {

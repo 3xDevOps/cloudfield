@@ -133,10 +133,13 @@ type Engine struct {
 	viewRoot string
 	// viewWrapper, set by tests only, starts in front of view's helper.
 	viewWrapper string
-	mu          sync.Mutex
-	watches     map[domain.RunID]watcher
-	registry    map[domain.RunID]runInfo
-	closed      bool
+	// readOnlyObjects, set by tests only, keeps a view's checkout objects
+	// read-only, as a kernel before Linux 5.14 does.
+	readOnlyObjects bool
+	mu              sync.Mutex
+	watches         map[domain.RunID]watcher
+	registry        map[domain.RunID]runInfo
+	closed          bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.

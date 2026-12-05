@@ -264,18 +264,20 @@ checkout is removed, git with its loader and libraries, `/dev/null` and
 `/dev/urandom`. On Linux 5.14 or newer the checkout's `.git/objects` is
 read-write and follows no link, so git refreshes the time of an object the
 checkout holds; on an older kernel it stays read-only and git writes a copy
-of that object into the history store instead. That git runs with
-`no_new_privs` and no capability but `CAP_DAC_READ_SEARCH` and `CAP_FOWNER`,
-and reads no system or user git configuration. A view that cannot be set up
-refuses the command with the step that failed, for example `git view: bind
-<path>: <error>`; it is never run again without one. The server starts git
-in a view of its checkouts folder at startup and does not start when that
-fails, so an update that cannot set it up rolls back. A server that does not
-run as root, or runs in a container whose profile forbids mounts, cannot set
-up a view and needs `cloudfield-server config set git-view false`. With it
-off, every start logs `staging git is not confined` and `cloudfield-server
-status` says so. A session VM's git service runs its git the same way inside
-the VM.
+of that object into the history store instead, which counts against the
+snapshot size limit. That git runs with `no_new_privs` and no capability but
+`CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, and reads no system or user git
+configuration. A view that cannot be set up refuses the command with the
+step that failed, for example `git view: bind <path>: <error>`; it is never
+run again without one. The server starts git in a view of its checkouts
+folder at startup and does not start when that fails, so an update that
+cannot set it up rolls back. Each view copies the host's mounts as it
+starts, so on a host with more than 3,000 mounts every start logs `serve:
+this host has <n> mounts`. A server that does not run as root, or runs in a
+container whose profile forbids mounts, cannot set up a view and needs
+`cloudfield-server config set git-view false`. With it off, every start logs
+`staging git is not confined` and `cloudfield-server status` says so. A
+session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers
 

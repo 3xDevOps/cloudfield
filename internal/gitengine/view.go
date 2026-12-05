@@ -76,9 +76,11 @@ func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview
 	// Git refreshes the time of an object it finds here rather than write
 	// a copy into gitDir. The session owns this path, so nothing in it is
 	// resolved here.
-	view.Binds = append(view.Binds, gitview.Bind{
-		Target: filepath.Join(workTree, ".git", "objects"), Source: filepath.Join(view.Binds[0].Source, ".git", "objects"), NoFollow: true,
-	})
+	if !e.readOnlyObjects {
+		view.Binds = append(view.Binds, gitview.Bind{
+			Target: filepath.Join(workTree, ".git", "objects"), Source: filepath.Join(view.Binds[0].Source, ".git", "objects"), NoFollow: true,
+		})
+	}
 	return view, nil
 }
 

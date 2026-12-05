@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -461,6 +462,10 @@ func serve(args []string) error {
 	}
 	if !*o.gitView {
 		slog.Warn("serve: staging git is not confined: git-view is false")
+	} else if mountinfo, mountsErr := os.ReadFile("/proc/self/mountinfo"); mountsErr == nil {
+		if warning := manyMounts(mountinfo); warning != "" {
+			slog.Warn(warning)
+		}
 	}
 	vmSleepAfter := scheduler.DefaultVMSleepAfter
 	fs.Visit(func(f *flag.Flag) {
@@ -775,4 +780,14 @@ func warnIfUnitOutdated() {
 		slog.Warn("the systemd slice for session containers is missing or differs from this release's; apply it, without a restart, with: " +
 			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload")
 	}
+}
+
+// manyMounts is the line serve logs when mountinfo lists more than 3,000
+// mounts, or "": a staging git's view copies every mount as it starts.
+func manyMounts(mountinfo []byte) string {
+	n := bytes.Count(mountinfo, []byte("\n"))
+	if n <= 3000 {
+		return ""
+	}
+	return fmt.Sprintf("serve: this host has %d mounts; each staging git call copies them as it sets up its view, which takes longer with each mount", n)
 }
