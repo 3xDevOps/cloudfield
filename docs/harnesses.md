@@ -531,6 +531,18 @@ Cloudfield never updates OpenCode, because an upgrade can cross a major version
 that Cloudfield's launch wrapper refuses. Update it yourself in `cloudfield
 terminal`.
 
+OpenCode 2's terminal starts a session on the first model it lists when the
+model you gave is not listed yet, and that can be another provider's model,
+such as one of OpenCode's free models
+([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)). When a Standard
+OpenCode 2 session has a model, from Cloudfield or from `model` in the
+session's `OPENCODE_CONFIG_CONTENT`, Cloudfield sets `enabled_providers` to
+that model's provider, so the session uses no other provider, and passes the
+model in that config instead of `--model`, which OpenCode 2's terminal refuses.
+The model within the provider is not pinned yet: a turn can still run on
+another model of the same provider, which may cost more or behave differently.
+OpenCode 2 offers no setting that pins one model.
+
 #### GitHub Copilot CLI
 
 Log in with `copilot login --device-code`, open the printed URL in your own

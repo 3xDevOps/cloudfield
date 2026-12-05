@@ -33,8 +33,22 @@ case "${number#v}" in
     ;;
   2.*)
     # Own this session's server; never reuse the member home's detached service.
+    # The terminal client refuses --model; the model is in the config instead.
     executable=$1
     shift
+    skip=
+    for arg do
+      shift
+      if [ -n "$skip" ]; then
+        skip=
+        continue
+      fi
+      case $arg in
+        --model) skip=1 ;;
+        --model=*) ;;
+        *) set -- "$@" "$arg" ;;
+      esac
+    done
     set -- "$executable" --standalone "$@"
     ;;
   *)
@@ -98,8 +112,22 @@ func prepareOpenCodeNativeLaunch(dir string, env map[string]string) (NativeLaunc
 		}
 		files[name] = body
 	}
+	// OpenCode 2 only: the launcher replaces the whole variable for OpenCode
+	// 1 with the V1 file above, which this overlay is not part of.
+	var pin map[string]string
+	var model string
+	if json.Unmarshal(config["model"], &model) == nil {
+		if provider, _, ok := strings.Cut(model, "/"); ok && provider != "" {
+			providers, err := json.Marshal(map[string][]string{"enabled_providers": {provider}})
+			if err != nil {
+				return NativeLaunch{}, err
+			}
+			pin = map[string]string{"OPENCODE_CONFIG_CONTENT": string(providers)}
+		}
+	}
 	return NativeLaunch{
 		Files:          files,
+		Env:            pin,
 		Wrapper:        []string{"/bin/sh", path.Join(dir, openCodeNativeLauncherName), dir},
 		ReplacesStatus: true,
 		Reporter:       ReporterFull,

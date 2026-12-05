@@ -195,6 +195,85 @@ func TestOpenCodeNativeInlineJSONC(t *testing.T) {
 	}
 }
 
+// OpenCode 2's terminal client refuses --model, and starts a session on the
+// first model it lists when the configured one is not listed yet (#2120).
+func TestOpenCodeNativeLaunchPinsTheGivenProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the native launcher runs in Linux containers, not on Windows clients")
+	}
+	for _, tc := range []struct {
+		name, printed, model string
+		wantArgs             []string
+		wantProviders        []string
+	}{
+		{name: "2.x with a model", printed: "opencode v2.4.5", model: "anthropic/claude-x",
+			wantArgs: []string{"--standalone", "--prompt=a task"}, wantProviders: []string{"anthropic"}},
+		{name: "2.x without a model", printed: "opencode v2.4.5",
+			wantArgs: []string{"--standalone", "--prompt=a task"}},
+		{name: "1.x with a model", printed: "1.19.6", model: "anthropic/claude-x",
+			wantArgs: []string{"--model", "anthropic/claude-x", "--prompt=a task"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			binary := filepath.Join(dir, "opencode")
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n"
+			write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", binary)
+			write.Stdin = strings.NewReader(script)
+			if output, err := write.CombinedOutput(); err != nil {
+				t.Fatalf("write %s: %v %s", binary, err, output)
+			}
+			p, _ := Lookup("opencode")
+			env := map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`}
+			if tc.model != "" {
+				if err := MergeEnv(env, p.ModelLaunchEnv(tc.model)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			argv := Argv([]string{binary, "--prompt=" + TaskPlaceholder}, "a task", p.LaunchArgs(tc.model, ""))
+			native, err := p.PrepareNativeLaunch(dir, argv, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range native.Files {
+				if writeErr := os.WriteFile(filepath.Join(dir, name), body, 0o444); writeErr != nil {
+					t.Fatal(writeErr)
+				}
+			}
+			if err := MergeEnv(env, native.Env); err != nil {
+				t.Fatal(err)
+			}
+			command := native.Command(argv)
+			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
+			cmd.Env = append(os.Environ(), "TEST_VERSION="+tc.printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+env["OPENCODE_CONFIG_CONTENT"])
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("launch: %v %s", err, output)
+			}
+			args, err := os.ReadFile(filepath.Join(dir, "argv"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"); !reflect.DeepEqual(got, tc.wantArgs) {
+				t.Errorf("OpenCode ran with %q, want %q", got, tc.wantArgs)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, "config"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Model            string   `json:"model"`
+				EnabledProviders []string `json:"enabled_providers"`
+			}
+			if err := json.Unmarshal(body, &config); err != nil {
+				t.Fatalf("config %s: %v", body, err)
+			}
+			if config.Model != tc.model || !slices.Equal(config.EnabledProviders, tc.wantProviders) {
+				t.Errorf("OpenCode got model %q and enabled_providers %q, want %q and %q", config.Model, config.EnabledProviders, tc.model, tc.wantProviders)
+			}
+		})
+	}
+}
+
 func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 	p, _ := Lookup("claude")
 	argv := []string{"claude", "--dangerously-skip-permissions", "a task"}
