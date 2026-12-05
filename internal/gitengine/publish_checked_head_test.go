@@ -264,3 +264,65 @@ func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
 		t.Fatalf("%s = %s after the command, want %s", branch, tip, head)
 	}
 }
+
+// When the checkout's HEAD moves between the watch's read of HEAD and its
+// publish, the watch does not take the HEAD it read for the one published:
+// a return to that HEAD afterwards is published too.
+func TestAWatchDoesNotTakeAMovedHEADForTheOneItChecked(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(dir, "git")
+	if err = os.WriteFile(wrapper, []byte("#!/bin/sh\nexec '"+realGit+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "moved", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	first := commitRandom(t, checkout, "small.bin", 100)
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", ref) == first })
+	other := runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit-tree", "-p", first, "-m", "other", first+"^{tree}")...)
+	// Once armed, the next read of the branch by a publish, which follows the
+	// watch's read of HEAD, first moves the checkout's HEAD to other; the
+	// next move of the branch by a publish then moves the checkout's HEAD
+	// back to what the watch read.
+	armed, checkedFile, back := filepath.Join(dir, "armed"), filepath.Join(dir, "checked"), filepath.Join(dir, "back")
+	script := "#!/bin/sh\n" +
+		"if [ -f '" + armed + "' ]; then case \" $* \" in *\" -C " + repo + " \"*\" rev-parse --verify --quiet " + ref + " \"*)\n" +
+		"rm -f '" + armed + "'\n" +
+		"'" + realGit + "' -C '" + checkout + "' rev-parse HEAD > '" + checkedFile + "'\n" +
+		"'" + realGit + "' -C '" + checkout + "' reset --quiet --hard " + other + "\n" +
+		"touch '" + back + "'\n" +
+		";; esac; fi\n" +
+		"if [ -f '" + back + "' ]; then case \" $* \" in *\" -C " + repo + " \"*\" update-ref -m cloudfield: publish session \"*)\n" +
+		"rm -f '" + back + "'\n" +
+		"'" + realGit + "' \"$@\"; rc=$?\n" +
+		"'" + realGit + "' -C '" + checkout + "' reset --quiet --hard \"$(cat '" + checkedFile + "')\"\n" +
+		"exit $rc\n" +
+		";; esac; fi\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(armed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checked := commitRandom(t, checkout, "next.bin", 100)
+	waitFor(t, func() bool {
+		_, armErr := os.Stat(armed)
+		_, backErr := os.Stat(back)
+		return os.IsNotExist(armErr) && os.IsNotExist(backErr)
+	})
+	e.StopDiffWatch("run1")
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != checked {
+		t.Fatalf("%s = %s, want %s, the HEAD the checkout returned to", branch, tip, checked)
+	}
+}
