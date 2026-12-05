@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -142,9 +144,19 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	if want := []string{string(spare) + " to " + movedBaseCommit + " on " + two.Branch}; !slices.Equal(switched, want) || atSwitch != 0 || agent.conversations() != 1 {
 		t.Fatalf("switched %v, with %d conversations open then and %d in all; want %v before the one conversation", switched, atSwitch, agent.conversations(), want)
 	}
+	coldAgent := e.agentOf(t, rt.all(), cold.ID)
+	// Each agent is asked for its session list acpTitleLookupDelay after its
+	// prompt, and the cold one was prompted first.
+	for _, a := range []*acpWire{coldAgent, agent} {
+		waitFor(t, "the agent's title lookup", func() bool {
+			return slices.ContainsFunc(a.heard(t, strings.NewReplacer()), func(r string) bool {
+				return strings.HasPrefix(r, acp.AgentMethodSessionList+" ")
+			})
+		})
+	}
 	coldIs := strings.NewReplacer(string(cold.ID), "RUN", string(one.ID), "LEAD")
 	claimedIs := strings.NewReplacer(string(spare), "RUN", string(two.ID), "LEAD")
-	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, coldIs), agent.heard(t, claimedIs)
+	want, got := coldAgent.heard(t, coldIs), agent.heard(t, claimedIs)
 	if !slices.Equal(got, want) || !strings.Contains(strings.Join(got, "\n"), "LEAD") {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold subsession's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
