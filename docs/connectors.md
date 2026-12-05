@@ -1197,7 +1197,9 @@ You see your own entries; a super admin sees everyone's. An admin also sees the
 entries in the workspaces they own, except another member's entries about a
 session they do not reach in every workspace, or one since deleted, and about a
 note from such a session or one since deleted. The `audit.list` RPC
-returns the same entries, at most 200 a page. The server keeps each member's
+returns the same entries, at most 200 a page; `"method"` narrows them to
+one method and `"security":true` to the changes that took effect, which
+is how **Settings → Memory** finds your last sign-ins export and import. The server keeps each member's
 newest 10,000 call entries and, apart from them, their newest 10,000 connector,
 account, member and Slack changes that took effect, so a flood of calls cannot
 push a security change out of the history. A call that changed nothing, such

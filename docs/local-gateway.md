@@ -1815,6 +1815,8 @@ on its own and reported with its outcome. The gateway admits a
 `member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
 and counts it against the two import slots `config.import` uses, with the
 same body and response time limits (see the HTTP proxy limits below).
+It admits a `member.signins.import` body of up to 2.3 MiB, room for a
+1 MiB sign-ins file in base64 with its passphrase and plan.
 
 ### Session branch and pull request methods
 

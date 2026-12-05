@@ -12,9 +12,13 @@ const (
 )
 
 // AuditListParams narrows audit.list to one connector's entries when
-// ConnectorID is set. Before is a previous page's next_before.
+// ConnectorID is set, to one method's when Method is set, and to the
+// security entries, the changes that took effect, when Security is set.
+// Before is a previous page's next_before.
 type AuditListParams struct {
 	ConnectorID string `json:"connector_id,omitempty"`
+	Method      string `json:"method,omitempty"`
+	Security    bool   `json:"security,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
 	Before      int64  `json:"before,omitempty"`
 }

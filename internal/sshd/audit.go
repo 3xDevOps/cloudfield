@@ -327,7 +327,7 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 		return nil, rpcError(err)
 	}
 	limit := cmp.Or(p.Limit, protocol.AuditListDefaultLimit)
-	q := store.AuditQuery{ConnectorID: p.ConnectorID, Before: p.Before, Limit: limit}
+	q := store.AuditQuery{ConnectorID: p.ConnectorID, Method: p.Method, Security: p.Security, Before: p.Before, Limit: limit}
 	actor := permissions.ActorOf(m)
 	shows := func(*store.AuditEntry) bool { return true }
 	if permissions.Check(permissions.ServerAdmin, actor, permissions.Target{}) != nil {

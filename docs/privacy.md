@@ -959,7 +959,7 @@ decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
 an added login's name), `account` and `fields`. `cloudfield import --logins`
 adds its Claude Code logins on another server ([Import sign-ins](#import-sign-ins)).
 
-Only you export your sign-ins, from the `cloudfield` CLI, and only with the
+Only you export your sign-ins, from the `cloudfield` CLI or the dashboard, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
 connected apps cannot, and no session tool offers it. The server cannot
 tell you from anything it takes for you, and that can export with a
@@ -1005,7 +1005,25 @@ export is in the audit history as a security entry with the encrypted file's
 SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
 the release the client gives when that is a release tag of at most 40
 bytes, and none of its content; a dry run and a refused
-export are recorded with no target.
+export are recorded with no target. **Settings → Memory** shows the
+newest such entry of an export and of an import as one line each:
+`Last sign-ins export: <time>, from a cloudfield client at release <tag>`,
+or `from the dashboard this server hosts`. The dashboard of `cloudfield
+gui` and the desktop app is a `cloudfield` client here.
+
+In the dashboard, **Settings → Memory → Export…** has a **Sign-ins** box,
+off by default. Ticking it lists what the second file would hold, as
+`--logins` does, and asks for a passphrase: type one twice, or select
+**Make one for me**, which makes ten words in the browser and shows them
+until the dialog closes. **Download both files** saves the readable export,
+then `cloudfield-logins-<YYYY-MM-DD>.age`, after checking each file's
+SHA-256. When the sign-ins file fails after the readable one was saved, the
+dialog says so in the server's words and **Download the sign-ins file**
+asks for that file alone; when your sign-ins changed since the list, it
+lists them again first. **Import…** takes the `.age` file too: it asks for
+the passphrase, shows the server's preview row by row, and adds only on
+**Import**. The passphrase stays in the dialog's own state, out of the
+address, browser storage and logs, and is gone when the dialog closes.
 
 #### Import sign-ins
 
@@ -1109,8 +1127,8 @@ each login is added or fails alone, and a failure undoes none before it.
 sign in again (`sign in again here: codex, github`), and fails naming how
 many failed, were added and were skipped.
 
-Only you import your sign-ins, as only you export them, with the right to
-launch sessions; viewers, the assistant and connected apps cannot, and no
+Only you import your sign-ins, as only you export them, from the
+`cloudfield` CLI or the dashboard, with the right to launch sessions; viewers, the assistant and connected apps cannot, and no
 session tool offers it. Whatever the server takes for you, as listed above,
 can also import a login of its own as one of your added logins, which can
 then run your sessions on its account. Each
