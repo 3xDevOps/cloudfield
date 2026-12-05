@@ -217,6 +217,22 @@ func (d *DB) GetHandoffOutbox(ctx context.Context, id string) (*HandoffOutbox, e
 	return h, nil
 }
 
+// HandedOffFrom is the member who handed session run off first after at,
+// "" when nobody handed it off since.
+func (d *DB) HandedOffFrom(ctx context.Context, run domain.RunID, at time.Time) (domain.MemberID, error) {
+	after, err := encodeTime(at)
+	if err != nil {
+		return "", err
+	}
+	var from domain.MemberID
+	err = d.db.QueryRowContext(ctx, `SELECT from_member_id FROM handoff_outbox WHERE run_id = ? AND created_at > ?
+		ORDER BY created_at, rowid LIMIT 1`, run, after).Scan(&from)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	return from, nil
+}
+
 func (d *DB) ListPendingHandoffOutbox(ctx context.Context, limit int) ([]*HandoffOutbox, error) {
 	items, _, err := d.ListPendingHandoffOutboxPage(ctx, "", limit)
 	return items, err

@@ -6328,6 +6328,20 @@ and applies again once there is room. Sections (`details.tsx`):
   its id client-side, so a `run.room.list` page already in flight when it lands
   cannot re-add the row, and a retried send that turns out to target an
   already-deleted note drops its own sticky too, rather than leaving an orphan.
+- **Context**: only where the session's workspace has its knowledge switch
+  on ([knowledge.md](knowledge.md#the-context-section)): the newest context
+  pack the session was given, read from `knowledge.delivery` when Details
+  opens and again when a starting session starts. Version, Route and, after
+  a handoff, Given to; an amber line counting authority items over budget;
+  the lines under **Authority**, **Reference** and **Held back**, each a
+  kind badge, title and version over why and where it came from, a held
+  line with its reason in amber; a muted count of lines the reader cannot
+  read; and **Show the pack text**, or why the text is not there (deleted
+  by a purge, or shown only to the member it was given to and admins).
+  With no pack it says the session is still starting, or that it got the
+  team memory brief. A method-not-found answer from an older server or
+  gateway hides the section; any other failed read shows the error with
+  **Retry**.
 - **Details**: the task, Owner, Agent account (when it is someone else's),
   Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
   the account and login that pay, since a session does not know the

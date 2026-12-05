@@ -8,7 +8,8 @@ notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowle
 **Not switched on yet.** The commands and methods below exist, but are left
 out of `cfd help`, `cloudfield-internal --help`, the skill text, the
 MCP tool list and every capability list, and the dashboard shows the
-[Knowledge page](#the-knowledge-page) only for a workspace with the
+[Knowledge page](#the-knowledge-page) and a session's
+[Context section](#the-context-section) only for a workspace with the
 knowledge switch on. A session is given its rules only where the
 workspace's knowledge switch is on; everywhere else the brief a session
 starts with is still team memory's. Until the release
@@ -198,10 +199,11 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 | `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
 | `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
 | `knowledge.context` | `run_id` | The context pack that session would get now, and why each line is in it; reading it records nothing |
+| `knowledge.delivery` | `run_id` | The newest pack that session was given, as its [Context section](#the-context-section) shows it |
 
-Every method but `knowledge.context` takes `workspace_id`; a session's
-calls use its own workspace. `knowledge.context` needs permission to view
-the session, and no session can call it.
+Every method but `knowledge.context` and `knowledge.delivery` takes
+`workspace_id`; a session's calls use its own workspace. Those two need
+permission to view the session, and no session can call them.
 
 ## The context pack
 
@@ -334,3 +336,33 @@ exits during its first prompt refused nothing: the exit is handled as
 with the switch off. A usage limit
 or a refused sign-in fails nothing: the session moves to another account
 or its agent restarts, as with the switch off.
+
+### The Context section
+
+In a workspace whose switch is on, a session's Details panel in the
+dashboard has a **Context** section, above the Details facts, read from
+`knowledge.delivery` when Details opens. With the switch off it is not
+there. It shows the session's newest pack:
+
+- **Version**: the pack's `version`, what gave it (`launch`) and when.
+- **Route**: how the agent got it, such as `system prompt`.
+- **Given to**: the member the pack was resolved for, when the session
+  was handed off since.
+- A warning counting the authority items over budget.
+- **Authority** and **Reference**: each item and session the pack gave,
+  with its kind, title and version, why the session got it ("always on
+  for this workspace", "pinned note"), and where it came from: who
+  approved or wrote it, and the session and agent it was written from.
+- **Held back**: each item the pack named by id or only counted because
+  it was over budget, and each path rule left out because its glob is not
+  valid, with that reason.
+- **Show the pack text**: the pack as the route carried it.
+
+You see only the lines you may read; a count stands for the rest, items
+removed since or outside the workspaces you reach. The pack's text is
+shown to the member it was given to and to workspace admins, as only an
+admin reads another member's brief, and only when they may read every
+line. A pack a purge deleted shows its lines without text. A session
+with no pack says so: still starting, or it got the team memory brief
+because it launched before the switch was on or its agent has no route.
+Acknowledgements are not shown yet: no session acknowledges a pack yet.

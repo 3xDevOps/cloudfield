@@ -19,6 +19,7 @@ const (
 	MethodKnowledgeInvalidate = "knowledge.invalidate"
 	MethodKnowledgeRestore    = "knowledge.restore"
 	MethodKnowledgeContext    = "knowledge.context"
+	MethodKnowledgeDelivery   = "knowledge.delivery"
 )
 
 // The byte budgets of a context pack's blocks and of the whole pack on a
@@ -240,4 +241,65 @@ type KnowledgeContextLine struct {
 	Block   string `json:"block"`
 	Shown   string `json:"shown"`
 	Why     string `json:"why"`
+}
+
+// KnowledgeDeliveryParams asks for the newest context pack session RunID
+// was given.
+type KnowledgeDeliveryParams struct {
+	RunID string `json:"run_id"`
+}
+
+// KnowledgeDeliveryResult is what the session's Context section shows.
+// SwitchedOn is the workspace's knowledge switch; off, nothing else is
+// set. Delivery is the session's newest pack, nil when it has none.
+type KnowledgeDeliveryResult struct {
+	SwitchedOn bool               `json:"switched_on"`
+	Delivery   *KnowledgeDelivery `json:"delivery,omitempty"`
+}
+
+// KnowledgeDelivery is one pack a session was given: its version (Seq),
+// what gave it (Event, launch in Release 1), its route (Channel), and the
+// member it was resolved for (GivenTo). Text is the pack as the route
+// carried it, set only for GivenTo and the workspace's admins, and only
+// when they may read every line; TextWithheld says it was left out for
+// the caller, Purged that a purge deleted it. Overflow counts the
+// authority items over budget. Lines are the items and sessions the pack
+// named that the caller may read, in the pack's order; Unreadable counts
+// the rest, which are no longer stored or outside what the caller reaches.
+type KnowledgeDelivery struct {
+	Seq          int                     `json:"seq"`
+	Event        string                  `json:"event"`
+	Channel      string                  `json:"channel"`
+	GivenTo      string                  `json:"given_to"`
+	CreatedAt    string                  `json:"created_at"`
+	Text         string                  `json:"text,omitempty"`
+	TextWithheld bool                    `json:"text_withheld,omitempty"`
+	Purged       bool                    `json:"purged,omitempty"`
+	Overflow     int                     `json:"overflow,omitempty"`
+	Lines        []KnowledgeDeliveryLine `json:"lines"`
+	Unreadable   int                     `json:"unreadable,omitempty"`
+}
+
+// KnowledgeDeliveryLine is one item version or, with Session, one session
+// a pack named: its block and how it was shown (KnowledgeContextLine),
+// why, and HeldBack, why it was not given in full ("" when it was). An
+// item carries its Kind (rule, directive, decision, knowledge), the
+// delivered version's Title and where it came from: ApprovedBy and
+// Author by name, AuthorSession and Harness. Removed is a version no
+// longer stored. A session carries its task's first line as Title.
+type KnowledgeDeliveryLine struct {
+	ID            string `json:"id"`
+	Version       int    `json:"version,omitempty"`
+	Session       bool   `json:"session,omitempty"`
+	Block         string `json:"block"`
+	Shown         string `json:"shown"`
+	Why           string `json:"why"`
+	HeldBack      string `json:"held_back,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Title         string `json:"title,omitempty"`
+	ApprovedBy    string `json:"approved_by,omitempty"`
+	Author        string `json:"author,omitempty"`
+	AuthorSession string `json:"author_session,omitempty"`
+	Harness       string `json:"harness,omitempty"`
+	Removed       bool   `json:"removed,omitempty"`
 }

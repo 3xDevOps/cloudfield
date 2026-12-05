@@ -33,6 +33,7 @@ type MemoryService interface {
 	KnowledgeInvalidate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeInvalidateParams) (protocol.KnowledgeItemResult, error)
 	KnowledgeRestore(ctx context.Context, member domain.MemberID, p protocol.KnowledgeRestoreParams) (protocol.KnowledgeItemResult, error)
 	KnowledgeContext(ctx context.Context, member domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error)
+	KnowledgeDelivery(ctx context.Context, member domain.MemberID, p protocol.KnowledgeDeliveryParams) (protocol.KnowledgeDeliveryResult, error)
 }
 
 func init() {
@@ -56,6 +57,7 @@ func init() {
 	// Members only: the session socket does not serve it, so no session
 	// reads a pack before Release 1 of the knowledge layer is on.
 	registerMemoryOn(protocol.MethodKnowledgeContext, permissions.View, runTarget, MemoryService.KnowledgeContext)
+	registerMemoryOn(protocol.MethodKnowledgeDelivery, permissions.View, runTarget, MemoryService.KnowledgeDelivery)
 }
 
 // registerMemory serves one team memory method on a workspace behind cap.

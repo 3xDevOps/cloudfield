@@ -96,6 +96,7 @@ import type {
   RoomMessageKind,
   UsageResult,
   RunHeld,
+  KnowledgeDeliveryResult,
   WaitCondition,
   Watch,
   WatchCreateParams,
@@ -636,6 +637,7 @@ export const api = {
   runCloseCheck: (runIDs: string[], outcome?: CloseOutcome) =>
     call<{ runs: RunCloseCheck[] }>('run.close_check', { run_ids: runIDs, ...(outcome ? { outcome } : {}) }).then((r) => r.runs),
   runHeld: (runID: string, signal?: AbortSignal) => call<RunHeld>('run.held', { run_id: runID }, signal),
+  knowledgeDelivery: (runID: string) => call<KnowledgeDeliveryResult>('knowledge.delivery', { run_id: runID }),
   runWaitCancel: (runID: string, waitID: string) => call<{ wait: WaitCondition }>('run.wait.cancel', { run_id: runID, wait_id: waitID }),
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>

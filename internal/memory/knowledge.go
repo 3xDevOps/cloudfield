@@ -31,6 +31,9 @@ type KnowledgeStore interface {
 	ListPreferences(ctx context.Context, member domain.MemberID) ([]store.Preference, error)
 	ChangedFiles(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, repos []domain.WorkspaceID) ([]string, error)
 	MemberNames(ctx context.Context, ids []domain.MemberID) (map[domain.MemberID]string, error)
+	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*store.KnowledgeDelivery, error)
+	GetKnowledgeDelivery(ctx context.Context, id int64) (*store.KnowledgeDelivery, error)
+	HandedOffFrom(ctx context.Context, run domain.RunID, at time.Time) (domain.MemberID, error)
 }
 
 // packTag matches every tag a context pack frames text in, so no item can

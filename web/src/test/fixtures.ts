@@ -476,6 +476,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runChildrenAllow: vi.fn<Api['runChildrenAllow']>(async (_, children) => ({ children })),
     runCloseCheck: vi.fn(async (ids: string[]) => ids.map((run_id) => ({ run_id, warnings: [] }))),
     runHeld: vi.fn(async () => ({ lines: [] })),
+    knowledgeDelivery: vi.fn(async () => ({ switched_on: false })),
     runWaitCancel: vi.fn(async () => needsOverride('runWaitCancel')),
     workspaceChildLimits: vi.fn<Api['workspaceChildLimits']>(async (_, limits) => ({ max_live: 8, ...limits })),
     runRelease: vi.fn(async () => ({})),

@@ -204,6 +204,48 @@ export interface RunCloseCheck {
   error?: { code: number; message: string }
 }
 
+/** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */
+export interface KnowledgeDeliveryLine {
+  id: string
+  version?: number
+  session?: boolean
+  block: string
+  shown: string
+  why: string
+  /** Why it was not given in full; absent when it was. */
+  held_back?: string
+  kind?: string
+  title?: string
+  approved_by?: string
+  author?: string
+  author_session?: string
+  harness?: string
+  /** The version is no longer stored. */
+  removed?: boolean
+}
+
+/** The newest context pack a session was given. `text` comes only to the member it was given to and the workspace's admins. */
+export interface KnowledgeDelivery {
+  seq: number
+  event: string
+  channel: string
+  given_to: string
+  created_at: string
+  text?: string
+  text_withheld?: boolean
+  purged?: boolean
+  overflow?: number
+  lines: KnowledgeDeliveryLine[]
+  /** Lines no longer stored or outside what the caller reaches. */
+  unreadable?: number
+}
+
+/** `knowledge.delivery`: nothing but the switch while the workspace's knowledge switch is off. */
+export interface KnowledgeDeliveryResult {
+  switched_on: boolean
+  delivery?: KnowledgeDelivery
+}
+
 /** One condition a run registered with `report --outcome waiting --until`. */
 /** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
 export interface RunHeld {

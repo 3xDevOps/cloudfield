@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
 import { copyText } from '@/lib/clipboard'
 import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
@@ -21,7 +22,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
-import type { RoomMessage } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
@@ -296,6 +297,135 @@ function HeldLines({ runID }: { runID: string }) {
   )
 }
 
+const blockTitles: Record<string, string> = { authority: 'Authority', reference: 'Reference' }
+
+function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
+  const source = [
+    line.approved_by && `approved by ${line.approved_by}`,
+    !line.approved_by && line.author && `written by ${line.author}`,
+    line.author_session && `from session ${line.author_session}${line.harness ? ` (${line.harness})` : ''}`,
+  ].filter(Boolean)
+  return (
+    <li className="flex flex-col gap-0.5">
+      <span className="flex min-w-0 items-start gap-1.5">
+        <Badge className="self-start">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
+        <span className="min-w-0 break-words text-text">{line.title || <Code>{line.id}</Code>}</span>
+        {line.version !== undefined && line.version > 0 && <span className="shrink-0 text-muted tabular-nums">v{line.version}</span>}
+      </span>
+      {line.held_back && <span className="text-state-needs-you">{line.held_back}</span>}
+      <span className="break-words text-muted">{[line.why, ...source].join(' · ')}</span>
+      {line.removed && <span className="text-muted">This version was removed since.</span>}
+    </li>
+  )
+}
+
+function ContextPack({ run, delivery }: { run: RunRecord; delivery: KnowledgeDelivery }) {
+  const [open, setOpen] = useState(false)
+  const groups = [
+    ...Object.entries(blockTitles).map(([block, title]) => ({ title, lines: delivery.lines.filter((l) => l.block === block && !l.held_back) })),
+    { title: 'Held back', lines: delivery.lines.filter((l) => l.held_back) },
+  ].filter((g) => g.lines.length > 0)
+  return (
+    <>
+      <dl className="text-ui-sm">
+        <Row label="Version">v{delivery.seq} · given at {delivery.event} <span className="text-muted"><RelativeTime at={delivery.created_at} /></span></Row>
+        <Row label="Route">{delivery.channel}</Row>
+        {delivery.given_to !== run.member_id && (
+          <Row label="Given to"><span className="inline-flex flex-wrap items-center gap-1"><Person id={delivery.given_to} /> before the handoff</span></Row>
+        )}
+      </dl>
+      {(delivery.overflow ?? 0) > 0 && (
+        <p className="flex items-start gap-1.5 text-ui-sm text-state-needs-you">
+          <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          {plural(delivery.overflow!, 'authority item', 'authority items')} over budget: named by id or counted, not given in full.
+        </p>
+      )}
+      {groups.length === 0 && <p className="text-ui-sm text-muted">The pack named no rules, notes or sessions.</p>}
+      {groups.map((g) => (
+        <div key={g.title} className="flex flex-col gap-1.5">
+          <SectionLabel as="h3">{g.title}</SectionLabel>
+          <ul className="flex flex-col gap-2.5 text-ui-sm">
+            {g.lines.map((l) => <ContextLine key={`${l.session ? 'session' : 'item'}:${l.id}`} line={l} />)}
+          </ul>
+        </div>
+      ))}
+      {(delivery.unreadable ?? 0) > 0 && (
+        <p className="text-ui-sm text-muted">{plural(delivery.unreadable!, 'line', 'lines')} you cannot read: removed since, or outside the workspaces you reach.</p>
+      )}
+      {delivery.purged && <p className="text-ui-sm text-muted">The pack&apos;s text was deleted when a note or rule it held was removed.</p>}
+      {delivery.text_withheld && (
+        <p className="inline-flex flex-wrap items-center gap-1 text-ui-sm text-muted">The pack&apos;s text is shown to <Person id={delivery.given_to} /> and workspace admins.</p>
+      )}
+      {delivery.text && (
+        <>
+          <Button size="sm" variant="ghost" className="self-start" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Hide the pack text' : 'Show the pack text'}
+          </Button>
+          {open && (
+            <CodeBlock className="max-h-80 min-w-0 overflow-auto p-2 text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{delivery.text}</CodeBlock>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+/** The newest context pack the session was given (`knowledge.delivery`), only where its workspace's knowledge switch is on. */
+export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
+  const starting = run.status === 'queued' || run.status === 'provisioning'
+  const [read, setRead] = useState<{ result?: KnowledgeDeliveryResult; error?: string }>()
+  const [retrying, setRetrying] = useState(false)
+  const load = useCallback(async (runID: string, stop?: AbortSignal) => {
+    try {
+      const result = await api.knowledgeDelivery(runID)
+      if (!stop?.aborted) setRead({ result })
+    } catch (err) {
+      if (stop?.aborted) return
+      // A server or gateway from before the Context section refuses the method: there is nothing to show.
+      if (err instanceof ApiError && err.code === codeMethodNotFound) setRead({ result: { switched_on: false } })
+      else setRead({ error: err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}` })
+    }
+  }, [])
+  useEffect(() => {
+    const stop = new AbortController()
+    setRead(undefined)
+    void load(run.id, stop.signal)
+    return () => stop.abort()
+  }, [run.id, starting, load])
+  if (!read || (read.result && !read.result.switched_on)) return null
+  const retry = async () => {
+    setRetrying(true)
+    await load(run.id)
+    setRetrying(false)
+  }
+  const delivery = read.result?.delivery
+  return (
+    <Section id="details-context" title="Context" inset={inset}>
+      {read.error && (
+        <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
+          <span className="min-w-0 flex-1 break-words">{read.error}</span>
+          <RetryRead retrying={retrying} onRetry={() => void retry()} />
+        </div>
+      )}
+      {read.result && (
+        <p className="text-ui-sm text-muted">The context pack: the workspace&apos;s rules and notes Cloudfield gave this session&apos;s agent.</p>
+      )}
+      {read.result && !delivery && (
+        <p className="text-ui-sm text-text">
+          {starting
+            ? 'No context pack yet: the session is still starting.'
+            : 'This session got the team memory brief, not a context pack. It launched before the knowledge switch was on, or its agent has no route for the pack.'}
+        </p>
+      )}
+      {delivery && <ContextPack run={run} delivery={delivery} />}
+    </Section>
+  )
+}
+
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
@@ -396,6 +526,7 @@ export function RunDetails({ run, view, agent, agentName, room, nav, inset, note
       <ChildRuns run={run} inset={inset} />
       <AgentMessages run={run} inset={inset} />
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
+      <RunContext run={run} inset={inset} />
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} />
     </div>
   )
