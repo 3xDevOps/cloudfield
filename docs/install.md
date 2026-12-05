@@ -1835,8 +1835,8 @@ disk that is not mounted); or the host key is missing while
 `/var/lib/cloudfield.before-restore/ssh/` or
 `/var/lib/cloudfield/.before-restore/ssh/`, set aside before a restore,
 holds one (the error prints the line that copies it back). Where the
-server's user cannot look in the other directory or a set-aside `ssh/`, it
-refuses too and prints the lookup error. The database is
+server's user cannot look in the other directory or a set-aside `ssh/` and
+finds nothing elsewhere, it refuses too and prints the lookup error. The database is
 whichever of `cloudfield.db` and `aether.db` is the file, through a link
 or not.
 

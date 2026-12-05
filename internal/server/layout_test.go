@@ -111,8 +111,22 @@ func TestCheckDataDirRefusesAStartThatWouldMakeANewDatabase(t *testing.T) {
 		{"(a) other directory that cannot be searched", "/var/lib/aether", func(t *testing.T, root string) {
 			mk(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/aether.db")
 			shut(t, root, "var/lib/cloudfield")
-		}, "data-dir ROOT/var/lib/aether has no database, and looking for one in ROOT/var/lib/cloudfield failed: lstat ROOT/var/lib/cloudfield/cloudfield.db: permission denied; " +
+		}, "data-dir ROOT/var/lib/aether has no database, and looking for one in ROOT/var/lib/cloudfield failed: stat ROOT/var/lib/cloudfield/cloudfield.db: permission denied; " +
 			"a start would make a new database. Check what it holds: sudo ls -la ROOT/var/lib/cloudfield"},
+		{"(a) other database a link into a directory that cannot be searched", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/", "srv/vol/aether.db")
+			link(t, root, filepath.Join(root, "srv/vol/aether.db"), "var/lib/cloudfield/aether.db")
+			shut(t, root, "srv/vol")
+		}, "data-dir ROOT/var/lib/aether has no database, and looking for one in ROOT/var/lib/cloudfield failed: stat ROOT/var/lib/cloudfield/aether.db: permission denied"},
+		{"other database a link under a file", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/", "srv/file")
+			link(t, root, filepath.Join(root, "srv/file/aether.db"), "var/lib/cloudfield/aether.db")
+		}, ""},
+		{"(e) first set-aside cannot be searched, second holds the key", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield.before-restore/"+key, "var/lib/cloudfield/.before-restore/"+key)
+			shut(t, root, "var/lib/cloudfield.before-restore")
+		}, "ROOT/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
+			"a start would make a new one. Copy back what the backup lacks: sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ]"},
 		{"(e) set-aside directory that cannot be searched", "/var/lib/aether", func(t *testing.T, root string) {
 			mk(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield.before-restore/"+key)
 			shut(t, root, "var/lib/cloudfield.before-restore")

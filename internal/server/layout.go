@@ -57,6 +57,8 @@ func checkDataDir(root, dataDir string) error {
 		}
 	}
 	if noKey {
+		var lookErr error
+		var lookDir string
 		for _, aside := range []struct{ dir, copyBack string }{
 			{newDir + ".before-restore", copyBackWhole},
 			{filepath.Join(newDir, ".before-restore"), copyBackMount},
@@ -66,22 +68,31 @@ func checkDataDir(root, dataDir string) error {
 				return fmt.Errorf("refusing to start: %s does not exist, and %s holds the host key set aside before a restore; "+
 					"a start would make a new one. Copy back what the backup lacks: %s", HostKeyPath(dataDir), HostKeyPath(aside.dir), aside.copyBack)
 			}
-			if !absent(err) {
-				return fmt.Errorf("refusing to start: %s does not exist, and looking for a host key set aside before a restore failed: %w; "+
-					"a start would make a new one. Check what it holds: sudo ls -la %s", HostKeyPath(dataDir), err, filepath.Dir(HostKeyPath(aside.dir)))
+			if !absent(err) && lookErr == nil {
+				lookErr, lookDir = err, filepath.Dir(HostKeyPath(aside.dir))
 			}
+		}
+		if lookErr != nil {
+			return fmt.Errorf("refusing to start: %s does not exist, and looking for a host key set aside before a restore failed: %w; "+
+				"a start would make a new one. Check what it holds: sudo ls -la %s", HostKeyPath(dataDir), lookErr, lookDir)
 		}
 	}
 	if !hasDB && !sameDir(dataDir, other) {
+		var lookErr error
 		for _, name := range []string{databaseName, oldDatabaseName} {
-			if _, err := os.Lstat(filepath.Join(other, name)); err != nil && !absent(err) {
-				return fmt.Errorf("refusing to start: data-dir %s has no database, and looking for one in %s failed: %w; "+
-					"a start would make %s. Check what it holds: sudo ls -la %s", dataDir, other, err, made, other)
+			path := filepath.Join(other, name)
+			info, err := os.Stat(path)
+			if err == nil && info.Mode().IsRegular() {
+				return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
+					"a start would make %s", dataDir, other, path, info.ModTime().UTC().Format(time.RFC3339), made)
+			}
+			if err != nil && !absent(err) && !errors.Is(err, syscall.ELOOP) && lookErr == nil {
+				lookErr = err
 			}
 		}
-		if found, ok := databaseFile(StorePath(other)); ok {
-			return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
-				"a start would make %s", dataDir, other, found, modified(found), made)
+		if lookErr != nil {
+			return fmt.Errorf("refusing to start: data-dir %s has no database, and looking for one in %s failed: %w; "+
+				"a start would make %s. Check what it holds: sudo ls -la %s", dataDir, other, lookErr, made, other)
 		}
 	}
 	if info, err := os.Lstat(oldDir); err == nil && info.Mode()&os.ModeSymlink != 0 && (!hasDB || noKey) {
@@ -113,12 +124,4 @@ func sameDir(a, b string) bool {
 	ai, aerr := os.Stat(a)
 	bi, berr := os.Stat(b)
 	return aerr == nil && berr == nil && os.SameFile(ai, bi)
-}
-
-func modified(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "unknown"
-	}
-	return info.ModTime().UTC().Format(time.RFC3339)
 }
