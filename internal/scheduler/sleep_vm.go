@@ -454,7 +454,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			return woke{}, fmt.Errorf("restore the saved session: %w; and whether it can start again from its disk is unknown: %w", restoreErr, err)
 		}
 		if reason != "" {
-			return woke{}, fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
+			err = fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
+			if errors.Is(restoreErr, runtime.ErrNotLoaded) {
+				return woke{}, err
+			}
+			return woke{}, &saveLoadFailure{load: restoreErr, err: err}
 		}
 	}
 	// A closed session has no saved state by design; an open one without it
@@ -614,6 +618,7 @@ func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
+	entry.loadErr = ""
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
 	}
@@ -690,27 +695,11 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 	return nil
 }
 
-// wakeBeforeEnd wakes a sleeping session VM before a kill or close takes its
-// lifecycle lock, so its processes end, and its work is committed, in a
-// running VM as in any running session. A wake that fails leaves the run to
-// endAsleepVM, so the kill or close goes ahead.
-func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) {
-	s.mu.Lock()
-	asleep := !entry.asleepSince.IsZero() && !entry.retained && !entry.status.Terminal()
-	cid := entry.containerID
-	s.mu.Unlock()
-	if _, saving := s.saver(cid); !saving || !asleep {
-		return
-	}
-	if err := s.WakeRun(ctx, entry.runID, actor); err != nil {
-		slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
-	}
-}
-
-// endAsleepVM ends a session VM a kill or close found still asleep: it
-// discards the saved state, which ends every process the save kept, and
-// records the terminals ended, so neither needs the VM running. Caller
-// holds entry.lifecycleMu.
+// endAsleepVM ends a session VM a kill or close found still asleep, which
+// lockToEnd lets through only once the runtime holds none of its state or
+// a close acknowledged its loadErr: it discards what is left of the saved
+// state and records the terminals ended, so neither needs the VM running.
+// Caller holds entry.lifecycleMu.
 func (s *Scheduler) endAsleepVM(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero() && !entry.retained
