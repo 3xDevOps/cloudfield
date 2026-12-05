@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
@@ -176,6 +177,124 @@ func TestClaimPresentsTheCodeAsTheSSHUser(t *testing.T) {
 	// Encrypted by then: the code is in the user name and nowhere else.
 	if bytes.Contains(r.wire.Bytes(), []byte(secret)) {
 		t.Fatal("the claim secret crossed the relay in the clear")
+	}
+}
+
+const claimAdvice = "The claim was not confirmed. Run the same command again; " +
+	"if the claim code is refused, get a new one with sudo cloudfield-server edge claim-code."
+
+type tcpConnKey struct{}
+
+// claimEdge is a fake edge whose claim connections run the SSH handshake
+// with auth as the server's answer to the claim. auth gets the
+// connection's websocket and its TCP connection.
+func claimEdge(t *testing.T, w *edgeWorld, auth func(*websocket.Conn, *net.TCPConn) (*ssh.Permissions, error)) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+edgeproto.PathClaimConnect, func(rw http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Authorization") != "Bearer "+w.token {
+			http.Error(rw, "no token", http.StatusUnauthorized)
+			return
+		}
+		ws, err := websocket.Accept(rw, req, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		tcp := req.Context().Value(tcpConnKey{}).(*net.TCPConn)
+		conf := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+			return auth(ws, tcp)
+		}}
+		conf.AddHostKey(w.host)
+		_, _, _, _ = ssh.NewServerConn(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), conf)
+	})
+	edge := httptest.NewUnstartedServer(mux)
+	edge.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		return context.WithValue(ctx, tcpConnKey{}, c)
+	}
+	edge.Start()
+	t.Cleanup(edge.Close)
+	w.signIn(t, edge.URL)
+	return edge.URL
+}
+
+// A claim whose connection ends while the server holds the claim code,
+// dropped, reset, or closed with RefusalNotConnected as an edge does at
+// shutdown, fails with the connection error as it was, then one line on
+// what to do. A refusal from the server is its own answer and gets none.
+func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		auth  func(*websocket.Conn, *net.TCPConn) (*ssh.Permissions, error)
+		cause string
+	}{
+		{"dropped", func(ws *websocket.Conn, _ *net.TCPConn) (*ssh.Permissions, error) {
+			_ = ws.CloseNow()
+			return nil, errors.New("dropped")
+		}, "EOF"},
+		{"reset", func(_ *websocket.Conn, tcp *net.TCPConn) (*ssh.Permissions, error) {
+			_ = tcp.SetLinger(0)
+			_ = tcp.Close()
+			return nil, errors.New("reset")
+		}, "connection reset by peer"},
+		{"closed at shutdown", func(ws *websocket.Conn, _ *net.TCPConn) (*ssh.Permissions, error) {
+			_ = ws.Close(websocket.StatusPolicyViolation, string(edgeproto.RefusalNotConnected))
+			return nil, errors.New("the edge stopped")
+		}, `received close frame: status = StatusPolicyViolation and reason = "` + string(edgeproto.RefusalNotConnected) + `"`},
+		{"refused by the server", func(*websocket.Conn, *net.TCPConn) (*ssh.Permissions, error) {
+			return nil, &ssh.BannerError{Err: edgeproto.RefusalClaimWrong, Message: edgeproto.RefusedBy(edgeproto.RefusalClaimWrong).Banner()}
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEdgeWorld(t)
+			edge := claimEdge(t, w, tc.auth)
+			code, _ := claimCode(t, w.serverID())
+
+			_, err := DialClaim(context.Background(), Config{EdgeURL: edge}, code)
+			if tc.cause == "" {
+				var refused *edgeproto.Refused
+				if !errors.As(err, &refused) || refused.Kind != edgeproto.RefusedClaimWrong || strings.Contains(err.Error(), claimAdvice) {
+					t.Fatalf("claim the server refused: %v, want its refusal alone", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("a claim whose connection was cut off succeeded")
+			}
+			cause, ok := strings.CutSuffix(err.Error(), "\n"+claimAdvice)
+			if !ok || !strings.HasPrefix(cause, "ssh handshake with "+EdgeHost(w.serverID())+": ssh: handshake failed: ") ||
+				!strings.HasSuffix(cause, tc.cause) || strings.Contains(cause, "\n") {
+				t.Fatalf("claim cut off: %q, want the connection error ending in %q, then %q", err, tc.cause, claimAdvice)
+			}
+		})
+	}
+}
+
+// A claim the server holds past the client's own handshake limit gets the
+// same line; one the caller cancels does not.
+func TestClaimPastTheDeadlineSaysItWasNotConfirmed(t *testing.T) {
+	prev := handshakeTimeout
+	handshakeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { handshakeTimeout = prev })
+	w := newEdgeWorld(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	edge := claimEdge(t, w, func(*websocket.Conn, *net.TCPConn) (*ssh.Permissions, error) {
+		<-release
+		return nil, errors.New("released")
+	})
+	code, _ := claimCode(t, w.serverID())
+
+	_, err := DialClaim(context.Background(), Config{EdgeURL: edge}, code)
+	if err == nil || !strings.HasSuffix(err.Error(), "\n"+claimAdvice) {
+		t.Fatalf("claim past the handshake deadline: %v, want it to end with %q", err, claimAdvice)
+	}
+
+	handshakeTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err = DialClaim(ctx, Config{EdgeURL: edge}, code); err == nil || strings.Contains(err.Error(), claimAdvice) {
+		t.Fatalf("claim the caller cancelled: %v, want no %q", err, claimAdvice)
 	}
 }
 
