@@ -152,7 +152,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 
 			root := func(key domain.RunID, script string) string {
 				t.Helper()
-				helper, rootErr := h.e.helper(string(key))
+				guestHelper, rootErr := h.e.helper(string(key))
 				if rootErr != nil {
 					t.Fatal(rootErr)
 				}
@@ -160,7 +160,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 				if rootErr != nil {
 					t.Fatal(rootErr)
 				}
-				code, out, rootErr := h.e.runAsRoot(t.Context(), helper, rec, []string{"/bin/sh", "-c", script})
+				code, out, rootErr := h.e.runAsRoot(t.Context(), guestHelper, rec, []string{"/bin/sh", "-c", script})
 				if rootErr != nil || code != 0 {
 					t.Fatalf("%s: %d %v: %s", script, code, rootErr, out)
 				}
