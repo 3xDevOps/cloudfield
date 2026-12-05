@@ -532,16 +532,8 @@ func TestNoGitStartsInsideANestedRepository(t *testing.T) {
 func traceGit(t *testing.T, e *Engine, before string) func(*testing.T, string) {
 	t.Helper()
 	events := filepath.Join(t.TempDir(), "events")
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper := filepath.Join(t.TempDir(), "git")
-	script := "#!/bin/sh\n" + before + "\nGIT_TRACE2_EVENT='" + events + "' exec '" + gitBin + "' \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	// Through a descriptor, which reaches a git in a view.
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), before+"\nexec 9>>'"+events+"'\nexport GIT_TRACE2_EVENT=9")
 	return func(t *testing.T, nested string) {
 		t.Helper()
 		data, err := os.ReadFile(events)

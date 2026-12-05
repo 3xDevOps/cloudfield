@@ -511,7 +511,8 @@ through a root container. The host needs `/dev/kvm` and systemd, besides
 Docker; `cloudfield-server vm install` checks for KVM and installs the rest: Cloud
 Hypervisor, the tools VM disks and the VM firewall need, and the release's
 guest kernel at `/usr/local/lib/aether/vmlinux` (`--vm-kernel`, config key
-`vm-kernel`, names another path). [Hosts for VM
+`vm-kernel`, names another path, which needs the options in
+[the git service](vm-guest.md#the-git-service)). [Hosts for VM
 sessions](install.md#hosts-for-vm-sessions) lists what it installs and which
 cloud instances work.
 

@@ -25,6 +25,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
 var (
@@ -80,11 +81,22 @@ type Config struct {
 	// place of the bus and the workspace repository: inside a VM, where the
 	// git service runs this engine, the server publishes them.
 	Relay Relay
+	// GitView runs the git that stages or reads a session checkout in a
+	// view of that checkout alone (internal/gitview). New fails when git
+	// cannot start in one.
+	GitView bool
 	// TellRun, when set, writes body to a session's inbox, which its page
 	// shows and its agent is woken for; a repeat of key adds nothing. It
 	// tells a session its commit or branch publish was refused.
 	TellRun func(ctx context.Context, run domain.RunID, body, key string) error
 }
+
+// ViewError is New's error when git cannot start in a view.
+type ViewError struct{ err error }
+
+func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
+
+func (e *ViewError) Unwrap() error { return e.err }
 
 // Relay passes on what the diff watch of a checkout reports, under the
 // checkout's key, and asks the server which of a capture's blob ids the
@@ -120,10 +132,18 @@ type Engine struct {
 	// noExecDir is an empty folder the server owns, given to work-tree git
 	// as its exec path and PATH, so a git it would start finds nothing.
 	noExecDir string
-	mu        sync.Mutex
-	watches   map[domain.RunID]watcher
-	registry  map[domain.RunID]runInfo
-	closed    bool
+	// view, when set, starts the git calls given a view in one.
+	view     *gitview.Git
+	viewRoot string
+	// viewWrapper, set by tests only, starts in front of view's helper.
+	viewWrapper string
+	// readOnlyObjects, set by tests only, keeps a view's checkout objects
+	// read-only, as a kernel before Linux 5.14 does.
+	readOnlyObjects bool
+	mu              sync.Mutex
+	watches         map[domain.RunID]watcher
+	registry        map[domain.RunID]runInfo
+	closed          bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -220,25 +240,54 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.RemoveCheckout == nil {
 		cfg.RemoveCheckout = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
-	for _, dir := range []string{cfg.ReposDir, cfg.CheckoutsDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("gitengine: create %s: %w", dir, err)
+	// A view's git starts in its root, so every path it is given is absolute.
+	for _, dir := range []*string{&cfg.ReposDir, &cfg.CheckoutsDir} {
+		abs, err := filepath.Abs(*dir)
+		if err == nil {
+			err = os.MkdirAll(abs, 0o755)
 		}
+		if err != nil {
+			return nil, fmt.Errorf("gitengine: create %s: %w", *dir, err)
+		}
+		*dir = abs
 	}
 	checkoutsRoot, err := os.OpenRoot(cfg.CheckoutsDir)
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: open checkouts root: %w", err)
 	}
-	noExecDir, err := os.MkdirTemp(filepath.Dir(filepath.Clean(cfg.CheckoutsDir)), ".git-noexec-")
+	noExecDir, err := os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-noexec-")
 	if err != nil {
 		_ = checkoutsRoot.Close()
 		return nil, fmt.Errorf("gitengine: create an empty exec folder: %w", err)
+	}
+	var view *gitview.Git
+	var viewRoot string
+	if cfg.GitView {
+		// The check binds the checkouts folder too, so a file system that
+		// refuses a bind fails here and not at a session's first staging.
+		var checkouts string
+		if checkouts, err = filepath.EvalSymlinks(cfg.CheckoutsDir); err == nil {
+			viewRoot, err = os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-view-")
+		}
+		if err == nil {
+			view, err = gitview.New(cfg.GitPath, viewRoot, gitview.View{Binds: []gitview.Bind{{Target: cfg.CheckoutsDir, Source: checkouts}}})
+		}
+		if err != nil {
+			_ = checkoutsRoot.Close()
+			_ = os.Remove(noExecDir)
+			if viewRoot != "" {
+				_ = os.Remove(viewRoot)
+			}
+			return nil, &ViewError{err: err}
+		}
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
 	return &Engine{
 		cfg:                cfg,
 		checkoutsRoot:      checkoutsRoot,
 		noExecDir:          noExecDir,
+		view:               view,
+		viewRoot:           viewRoot,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
@@ -283,6 +332,9 @@ func (e *Engine) Close() error {
 	e.prunesRunning.Wait()
 	e.preparing.Wait()
 	err := os.Remove(e.noExecDir)
+	if e.viewRoot != "" {
+		err = errors.Join(err, os.Remove(e.viewRoot))
+	}
 	if e.checkoutsRoot != nil {
 		err = errors.Join(err, e.checkoutsRoot.Close())
 	}
@@ -580,6 +632,19 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 			strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// gitCommand is git with args, in view when the engine runs git in views
+// and view is set.
+func (e *Engine) gitCommand(ctx context.Context, view *gitview.View, args ...string) *exec.Cmd {
+	if view == nil || e.view == nil {
+		return exec.CommandContext(ctx, e.cfg.GitPath, args...)
+	}
+	cmd := e.view.Command(ctx, *view, args...)
+	if e.viewWrapper != "" {
+		cmd.Path, cmd.Args = e.viewWrapper, append([]string{e.viewWrapper}, cmd.Args[1:]...)
+	}
+	return cmd
 }
 
 // gitEnv is the sanitized environment for every git invocation: PATH for

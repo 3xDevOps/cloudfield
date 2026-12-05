@@ -32,7 +32,9 @@ In order, as PID 1:
 4. Reads its configuration from `/proc/cmdline` (below), mounts the volumes
    it names and binds what it names from them, binds each agent program's
    disk over the program in the home ([Agent programs](#agent-programs)),
-   then mounts each checkout disk ([Checkouts](#checkouts)).
+   then mounts each checkout disk ([Checkouts](#checkouts)) and, when there
+   is one, starts git once in a view of them, as
+   [the git service](#the-git-service) does before it serves.
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
@@ -1454,7 +1456,15 @@ its own that PID 1 starts again whenever it ends, waiting up to 30 seconds
 after a start that did not last: PID 1 reaps every child it has, which would
 collect a git's exit before the engine's own wait. It logs on the serial
 console: its output is the helper's own standard error, which the helper
-keeps open ([Boot](#boot)). The git service's cgroup,
+keeps open ([Boot](#boot)). Its engine runs git in a view of the
+checkouts. A guest kernel set with `vm-kernel` needs Linux 5.6 or newer
+(5.14 for git to write the checkout's own objects), `CONFIG_NAMESPACES`,
+`CONFIG_NET_NS`, `CONFIG_SECCOMP`, `CONFIG_SECCOMP_FILTER` and
+`CONFIG_TMPFS`, as `images/kernel/config-x86_64` sets them. One that cannot
+make the view fails the boot: the session ends `failed` with a reason
+that names the view's own error, such as `start git: git view: start
+/usr/bin/git --version in a view: exit status 125: git view: filter system
+calls: invalid argument`, and runs nothing. The git service's cgroup,
 `/sys/fs/cgroup/git`, sits beside the session, whose cap and pause leave it
 alone, and has a `memory.max` of 256 MiB; an OOM there kills one git, and
 when the service itself ends, the helper kills whatever is left in it and
