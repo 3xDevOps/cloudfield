@@ -158,7 +158,7 @@ func signInInTab(out io.Writer, agent protocol.AgentInfo, command, again string)
 	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
 	if err != nil && ack.Error == tabLimitRefusal {
 		return fmt.Errorf("%w\nthe sign-in runs in a terminal tab of its own, never in one already open. "+
-			"Close a tab you no longer need: cloudfield terminal status lists them, and typing exit in cloudfield terminal --tab <name> closes that tab. "+
+			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, then type exit at its shell prompt. Exiting main stops every tab. "+
 			"Then run %s again", err, again)
 	}
 	if err != nil {
@@ -168,7 +168,9 @@ func signInInTab(out io.Writer, agent protocol.AgentInfo, command, again string)
 	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts, and the tab closes when it ends\n", command, tab); err != nil {
 		return err
 	}
-	if _, err = io.WriteString(stream, command+"; exit\n"); err != nil {
+	// exec makes the sign-in the tab's own process, so the tab closes when it
+	// ends, Ctrl-C included; env runs a command that starts with VAR=value.
+	if _, err = io.WriteString(stream, "exec env "+command+"\n"); err != nil {
 		return err
 	}
 	// A member terminal records no steerer, so there is no replay to mute.

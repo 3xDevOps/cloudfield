@@ -611,7 +611,7 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 
 // tabsRuntime runs the Environment terminal's main tab as cat, which takes
 // whatever is typed for its input, and each further tab as a stand-in
-// shell that runs "<command>; exit" by printing a sign-in's last line and
+// shell that runs "exec env <command>" by printing a sign-in's last line and
 // exiting.
 type tabsRuntime struct {
 	*e2eRuntime
@@ -674,7 +674,7 @@ func (r *tabsRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []string,
 			r.mu.Lock()
 			r.lines = append(r.lines, string(line))
 			r.mu.Unlock()
-			if strings.HasSuffix(string(line), "; exit") {
+			if strings.HasPrefix(string(line), "exec env ") {
 				_, _ = io.WriteString(outW, "\r\nLogin successful.\r\n")
 				return
 			}
@@ -744,7 +744,7 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	if code != 0 || !regexp.MustCompile(`(?m)^running claude auth login --console in terminal tab login-claude-[a-z0-9]{6}; `).MatchString(shown) {
 		t.Fatalf("agent login claude --console on a terminal = %d:\n%s", code, shown)
 	}
-	if main, shells, lines := typed(); main != "" || shells != 2 || !reflect.DeepEqual(lines, []string{"claude auth login; exit", "claude auth login --console; exit"}) {
+	if main, shells, lines := typed(); main != "" || shells != 2 || !reflect.DeepEqual(lines, []string{"exec env claude auth login", "exec env claude auth login --console"}) {
 		t.Fatalf("typed into the main tab %q; %d tabs opened, typed %q; want nothing in the main tab and a tab of its own for each sign-in", main, shells, lines)
 	}
 	deadline := time.Now().Add(30 * time.Second)
@@ -766,7 +766,7 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
 	if code == 0 || !strings.HasSuffix(shown, "cloudfield: cli: terminal: terminal: at most 6 tabs\n"+
 		"the sign-in runs in a terminal tab of its own, never in one already open. "+
-		"Close a tab you no longer need: cloudfield terminal status lists them, and typing exit in cloudfield terminal --tab <name> closes that tab. "+
+		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, then type exit at its shell prompt. Exiting main stops every tab. "+
 		"Then run cloudfield agent login claude again\n") {
 		t.Fatalf("agent login claude at the tab limit = %d:\n%s", code, shown)
 	}

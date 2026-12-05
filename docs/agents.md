@@ -390,16 +390,16 @@ cloudfield agent login claude --as work    # add a login named work
 cloudfield agent login claude --attach lgn-…
 ```
 
-For the default login, the CLI opens a new tab of your Environment terminal,
-named `login-<agent>-<six letters or digits>`, types
-`<login command>; exit` into it and attaches your terminal until the tab
-closes. It never types into a tab already open, such as `main`, where an editor
+When you sign the default login in from a terminal, the CLI opens a new tab
+of your Environment terminal, named `login-<agent>-<six letters or digits>`,
+types `exec env <login command>` into it, so the tab closes when the sign-in
+ends, Ctrl-C included, and attaches your terminal until then. It never types into a tab already open, such as `main`, where an editor
 or an agent would take the command as input. At six tabs the server refuses
 the new one and the CLI stops with its error:
 
 ```text
 cloudfield: cli: terminal: terminal: at most 6 tabs
-the sign-in runs in a terminal tab of its own, never in one already open. Close a tab you no longer need: cloudfield terminal status lists them, and typing exit in cloudfield terminal --tab <name> closes that tab. Then run cloudfield agent login claude again
+the sign-in runs in a terminal tab of its own, never in one already open. Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, then type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again
 ```
 
 ### Switch the default login's account
