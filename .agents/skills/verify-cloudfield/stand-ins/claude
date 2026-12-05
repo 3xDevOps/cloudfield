@@ -3,7 +3,8 @@
 # It prints how it was started and appends that line to $HOME/.claude-stand-in-args.
 # The code pasted at the prompt picks the ending; what follows its prefix names the account:
 #   sub-<name>     a subscription login; only without --console
-#   console-<name> a Console login with no API key; only with --console
+#   console-<name> a Console login with no API key, leaving an earlier .credentials.json; only with --console
+#   consoleclear-<name> the same, emptying an earlier .credentials.json in place; only with --console
 #   apikey-<name>  a Console login that saved an API key; only with --console
 #   none-<name>    nothing saved
 set -u
@@ -43,13 +44,13 @@ printf 'Paste code here if prompted > '
 read -r code || code=
 
 case "$console:$code" in
-:sub-* | --console:console-* | --console:apikey-* | *:none-*) ;;
+:sub-* | --console:console-* | --console:consoleclear-* | --console:apikey-* | *:none-*) ;;
 --console:*)
-	echo "Login failed: claude auth login --console takes a console-, apikey- or none- code; a sub- code needs claude auth login." >&2
+	echo "Login failed: claude auth login --console takes a console-, consoleclear-, apikey- or none- code; a sub- code needs claude auth login." >&2
 	exit 1
 	;;
 *)
-	echo "Login failed: claude auth login takes a sub- or none- code; a console- or apikey- code needs claude auth login --console." >&2
+	echo "Login failed: claude auth login takes a sub- or none- code; a console-, consoleclear- or apikey- code needs claude auth login --console." >&2
 	exit 1
 	;;
 esac
@@ -71,7 +72,10 @@ sub-*)
 	account ''
 	echo "Login successful."
 	;;
-console-*)
+console-* | consoleclear-*)
+	case "$code" in
+	consoleclear-*) [ ! -f "$config_dir/.credentials.json" ] || : >"$config_dir/.credentials.json" ;;
+	esac
 	mkdir -p "$anthropic_dir/configs" "$anthropic_dir/credentials"
 	echo default >"$anthropic_dir/active_config"
 	echo '{"authentication":{"type":"user_oauth"}}' >"$anthropic_dir/configs/default.json"
