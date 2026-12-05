@@ -67,7 +67,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		if commit == "" {
 			continue
 		}
-		if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", commit+"^{tree}"); treeErr == nil {
+		if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-parse", "--verify", "--quiet", commit+"^{tree}"); treeErr == nil {
 			haves = append(haves, strings.TrimSpace(out))
 		}
 	}
