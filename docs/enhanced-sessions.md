@@ -243,7 +243,9 @@ by its member, among the largest storage owners.
   when its workspace is deleted, when the share of
   the account it runs on is revoked or its login turned off for shares, and
   when you or the owner of the account it runs on are removed, merged into
-  another member, change role or lose a workspace grant.
+  another member, change role or lose a workspace grant. Nothing of a spare
+  is kept, so its removal kills the processes of its VM and asks nothing of
+  the guest, whose vCPUs are stopped.
 - **Server restart.** A spare that waits with its vCPUs stopped stays as it
   is while the server restarts or updates. The next server keeps it for the
   same kind of launch after it has checked again what the start of a new
