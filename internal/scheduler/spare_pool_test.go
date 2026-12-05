@@ -214,3 +214,39 @@ func TestNoSpareStartsWhileALaunchsAgentStillOpens(t *testing.T) {
 	e.opened(t, spare)
 	e.waitSpare(t)
 }
+
+// Opening the launch dialog keeps a member's spares and is no launch: the
+// launch that follows within seconds, as most do, is no burst and leaves
+// its kind at the depth it had. Two launches within seconds are one.
+func TestALaunchRightAfterTheLaunchDialogOpenedIsNoBurst(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t, withSparePool)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	e.waitSpare(t)
+	kept := func() int {
+		t.Helper()
+		e.waitSpare(t)
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		n := 0
+		for _, slot := range e.sched.members[e.member.ID].slots {
+			n += len(slot.spares)
+		}
+		return n
+	}
+	// The first launch was a minute ago.
+	e.sched.mu.Lock()
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		slot.last, slot.launched = slot.last.Add(-time.Minute), slot.launched.Add(-time.Minute)
+	}
+	e.sched.mu.Unlock()
+	e.sched.SpareAhead(e.member.ID, e.ws.ID)
+	e.opened(t, e.launchClaude(t, "say pong again", domain.LaunchOptions{}).ID)
+	if n := kept(); n != spareDepth {
+		t.Fatalf("after the launch dialog and one launch the member keeps %d spares, want %d", n, spareDepth)
+	}
+	e.opened(t, e.launchClaude(t, "say pong a third time", domain.LaunchOptions{}).ID)
+	if n := kept(); n != spareBurstDepth {
+		t.Fatalf("after two launches within seconds the member keeps %d spares, want %d", n, spareBurstDepth)
+	}
+}

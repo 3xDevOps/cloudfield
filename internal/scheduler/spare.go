@@ -94,9 +94,10 @@ type spare struct {
 // spareSlot is what the spares follow of one kind of launch of a member,
 // and the spares kept for it, the one made first in front.
 type spareSlot struct {
-	last time.Time
-	// burst is when two launches of the kind last came within spareBurst.
-	burst time.Time
+	// last is when the member last launched the kind or opened the launch
+	// dialog for it, and launched when they last launched it. burst is when
+	// two launches of it last came within spareBurst.
+	last, launched, burst time.Time
 	// failed is a kind whose spare could not be made, until the member's
 	// next launch of it.
 	failed bool
@@ -195,10 +196,10 @@ func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, ta
 				m.slots[*target] = slot
 			}
 			now := time.Now()
-			if now.Sub(slot.last) < spareBurst {
+			if now.Sub(slot.launched) < spareBurst {
 				slot.burst = now
 			}
-			slot.last, slot.failed = now, false
+			slot.last, slot.launched, slot.failed = now, now, false
 		}
 		s.mu.Unlock()
 		opened := func() {
