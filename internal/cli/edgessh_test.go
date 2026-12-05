@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
@@ -62,6 +65,35 @@ func TestSelfPathNeverNamesCfd(t *testing.T) {
 		if got, err := SelfPath(); err != nil || got != want {
 			t.Errorf("PATH %q: SelfPath = %q, %v; want %q", path, got, err, want)
 		}
+	}
+}
+
+// macOS reports the path a binary was started by, so a start through a cfd
+// link off PATH must still save the real file.
+func TestSelfPathStartedAsCfdNamesTheRealFile(t *testing.T) {
+	if os.Getenv("CLI_TEST_SELFPATH") == "1" {
+		got, err := SelfPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(got)
+		return
+	}
+	dir := pathToThisBinary(t, "")
+	t.Setenv("PATH", t.TempDir())
+	link := filepath.Join(dir, "cfd")
+	if err := os.Symlink("aether", link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(link, "-test.run=^TestSelfPathStartedAsCfdNamesTheRealFile$")
+	cmd.Env = append(os.Environ(), "CLI_TEST_SELFPATH=1")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := strings.Cut(string(out), "\n")
+	if filepath.Base(got) == "cfd" || !sameFile(got, link) {
+		t.Errorf("started as %s: SelfPath = %q, want the file cfd runs", link, got)
 	}
 }
 

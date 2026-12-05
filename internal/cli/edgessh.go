@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -101,6 +102,13 @@ func SelfPath() (string, error) {
 	for _, name := range []string{"cloudfield", "aether"} {
 		if onPath, err := exec.LookPath(name); err == nil && sameFile(onPath, exe) {
 			return onPath, nil
+		}
+	}
+	// On macOS os.Executable is the path the binary was started by, which
+	// may be the cfd link; what reads a saved command does not know cfd.
+	if filepath.Base(exe) == "cfd" {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			return real, nil
 		}
 	}
 	return exe, nil
