@@ -1,10 +1,8 @@
 package signinfile
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
 
 	"gopkg.in/yaml.v3"
@@ -43,18 +41,12 @@ func GitHubFields(data []byte) (fields map[string]json.RawMessage, dropped []str
 			fields, dropped, err = nil, nil, errNotGitHubYAML
 		}
 	}()
-	// One document, as gh reads it: GitHubHosts would write the first alone
-	// and drop the rest.
-	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	switch err := dec.Decode(&doc); {
-	case errors.Is(err, io.EOF):
-		return nil, nil, nil
-	case err != nil:
+	if yaml.Unmarshal(data, &doc) != nil {
 		return nil, nil, errNotGitHubYAML
 	}
-	if !errors.Is(dec.Decode(new(yaml.Node)), io.EOF) {
-		return nil, nil, errNotGitHubYAML
+	if doc.Kind == 0 {
+		return nil, nil, nil
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || !plainTree(doc.Content[0], 1) {
 		return nil, nil, errNotGitHubYAML
@@ -104,40 +96,6 @@ func GitHubFields(data []byte) (fields map[string]json.RawMessage, dropped []str
 		fields[key] = raw
 	}
 	return fields, dropped, nil
-}
-
-// GitHubSignedIn reports whether gh's hosts.yml holds a token for
-// github.com: the entry's own or that of any user under users, the active
-// one or not. Unlike GitHubFields, which reads the token gh uses, it finds
-// every token an import would replace. data must be the shape GitHubFields
-// reads.
-func GitHubSignedIn(data []byte) (bool, error) {
-	if _, _, err := GitHubFields(data); err != nil {
-		return false, err
-	}
-	var doc yaml.Node
-	if yaml.Unmarshal(data, &doc) != nil {
-		return false, errNotGitHubYAML
-	}
-	if doc.Kind == 0 {
-		return false, nil
-	}
-	hosts, _ := mapping(doc.Content[0])
-	entry, ok := mapping(hosts["github.com"])
-	if !ok {
-		return false, nil
-	}
-	if token, _ := str(entry["oauth_token"]); token != "" {
-		return true, nil
-	}
-	users, _ := mapping(entry["users"])
-	for _, user := range users {
-		fields, _ := mapping(user)
-		if token, _ := str(fields["oauth_token"]); token != "" {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // plainTree reports whether n, at depth, and everything under it are

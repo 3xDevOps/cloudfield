@@ -99,16 +99,6 @@ func OpenRoot(parent *os.Root, name string) (*os.Root, error) {
 // component is pinned by OpenRoot and the leaf is opened without following a
 // symlink. FIFOs, devices, and all other non-regular files are refused.
 func Open(parent *os.Root, name string) (*os.File, error) {
-	return openLeaf(parent, name, os.O_RDONLY)
-}
-
-// OpenWrite is Open for reading and writing in place: it never creates,
-// truncates or replaces the file.
-func OpenWrite(parent *os.Root, name string) (*os.File, error) {
-	return openLeaf(parent, name, os.O_RDWR)
-}
-
-func openLeaf(parent *os.Root, name string, flag int) (*os.File, error) {
 	if parent == nil {
 		return nil, fmt.Errorf("rootfs: parent is nil")
 	}
@@ -138,7 +128,7 @@ func openLeaf(parent *os.Root, name string, flag int) (*os.File, error) {
 		return nil, wrongTypeError(fmt.Sprintf("rootfs: %q is not a regular file", name))
 	}
 
-	f, err := openRegular(pinned, leaf, flag)
+	f, err := openRegular(pinned, leaf)
 	if err != nil {
 		return nil, fmt.Errorf("rootfs: open file %q: %w", name, err)
 	}

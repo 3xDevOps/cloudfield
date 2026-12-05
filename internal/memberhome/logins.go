@@ -464,15 +464,18 @@ func (l *Logins) ReadCredential(member domain.MemberID, agent string, id domain.
 	return data, nil
 }
 
-// WriteCredential writes data into the login's subscription sign-in file
-// in place, as Manager.WriteCredential does a home's.
+// WriteCredential replaces the empty sign-in file Add made with data, for
+// a login no container mounts yet.
 func (l *Logins) WriteCredential(member domain.MemberID, agent string, id domain.LoginID, data []byte) error {
 	dir, err := l.openLogin(member, agent, id)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	if err = writeInPlace(dir, LoginCredentials, maxProfileBytes, func([]byte) ([]byte, error) { return data, nil }); err != nil {
+	if err = dir.Remove(LoginCredentials); err == nil {
+		err = writeNew(dir, LoginCredentials, data, 0o600)
+	}
+	if err != nil {
 		return fmt.Errorf("memberhome: write login %s: %w", id, err)
 	}
 	return nil

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,12 +119,12 @@ func signInOutcomes(res protocol.MemberSignInsImportResult) []string {
 }
 
 // A file cloudfield export --logins made on one server imports on another:
-// each home login is written at its place, an added Claude Code login is
-// only added, a Linear key is left out, and a sign-in already there is
-// kept.
-// Nothing is written before the confirmed call, which carries the
-// preview's plan; the member is told, and the import audited as a security
-// entry by the file's SHA-256, before anything is written.
+// each Claude Code sign-in, the default one too, is only added as an added
+// login, and nothing in the home is written: Codex and GitHub are left out
+// to be signed in again, as is a Linear key. Nothing is added before the
+// confirmed call, which carries the preview's plan; the member is told,
+// and the import audited as a security entry by the file's SHA-256, before
+// anything is added.
 func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -160,25 +159,27 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	to := newImportEnv(t)
 	codexHere := `{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up-here"}}`
 	writeFixture(t, to.home, signinfile.CodexFile, codexHere)
-	writeFixture(t, to.home, signinfile.GitHubFile, "ghe.example.com:\n    user: other\n    oauth_token: made-up-ghe\n")
+	hostsHere := "ghe.example.com:\n    user: other\n    oauth_token: made-up-ghe\n"
+	writeFixture(t, to.home, signinfile.GitHubFile, hostsHere)
 	if err = to.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: exported.Content, Passphrase: "made-up-wrong-passphrase", DryRun: true}, nil); rpcCode(err) != protocol.CodeInvalidParams ||
 		!strings.Contains(err.Error(), signinfile.ErrOpen.Error()) || strings.Contains(err.Error(), "made-up") {
 		t.Fatalf("a wrong passphrase = %v, want refused without it", err)
 	}
 	preview := to.preview(t, exported.Content)
 	want := []string{
-		"claude default write ",
+		"claude imported add ",
 		"claude work add ",
-		"codex default skip you are signed in here; to import this one, sign out of it there first",
-		"github octo-test write ",
+		"codex default skip " + signInAgainHere[signinfile.Codex],
+		"github octo-test skip " + signInAgainHere[signinfile.GitHub],
 		"linear default skip " + linearReason,
 	}
 	if got := signInOutcomes(preview); !slices.Equal(got, want) || preview.SHA256 != exported.SHA256 || len(preview.Plan) != 64 ||
+		!slices.Equal(preview.SignInAgain, []string{signinfile.Codex, signinfile.GitHub}) ||
 		preview.SignIns[1].Account != "team, alice@example.com, Work Org" || !preview.SignIns[0].Moves || preview.SignIns[2].Moves {
 		t.Fatalf("preview = %q (%+v), want %q", got, preview, want)
 	}
-	if _, err = os.Stat(filepath.Join(to.home, signinfile.ClaudeFile)); !os.IsNotExist(err) || len(to.seam.added) != 0 || len(to.notices.notices()) != 0 {
-		t.Fatalf("a preview wrote: %v, added %+v, told %+v", err, to.seam.added, to.notices.notices())
+	if len(to.seam.added) != 0 || len(to.notices.notices()) != 0 {
+		t.Fatalf("a preview added %+v, told %+v", to.seam.added, to.notices.notices())
 	}
 
 	res, err := to.confirm(exported.Content, preview.Plan)
@@ -188,26 +189,24 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	if got := signInOutcomes(res); !slices.Equal(got, want) {
 		t.Fatalf("import = %q, want %q", got, want)
 	}
-	claude, err := os.ReadFile(filepath.Join(to.home, signinfile.ClaudeFile))
-	if err != nil || !strings.Contains(string(claude), "made-up-claude-refresh") || strings.Contains(string(claude), "made-up-mcp") {
-		t.Fatalf("~/%s = %s, %v; want the named fields alone", signinfile.ClaudeFile, claude, err)
-	}
-	if info, statErr := os.Stat(filepath.Join(to.home, signinfile.ClaudeFile)); statErr != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("a new login file: %v, %v; want mode 0600", info, statErr)
+	if _, err = os.Stat(filepath.Join(to.home, signinfile.ClaudeFile)); !os.IsNotExist(err) {
+		t.Fatalf("~/%s was written: %v", signinfile.ClaudeFile, err)
 	}
 	if codex, _ := os.ReadFile(filepath.Join(to.home, signinfile.CodexFile)); string(codex) != codexHere {
 		t.Fatalf("the Codex login here became %s; want it kept", codex)
 	}
-	hosts, err := os.ReadFile(filepath.Join(to.home, signinfile.GitHubFile))
-	if err != nil || !strings.Contains(string(hosts), "made-up-gh") || !strings.Contains(string(hosts), "made-up-ghe") {
-		t.Fatalf("hosts.yml = %s, %v; want github.com set and the other host kept", hosts, err)
+	if hosts, _ := os.ReadFile(filepath.Join(to.home, signinfile.GitHubFile)); string(hosts) != hostsHere {
+		t.Fatalf("hosts.yml became %s; want it kept", hosts)
 	}
 	if key, keyErr := to.keys.Get(to.member.ID); !errors.Is(keyErr, api.ErrNotConnected) {
 		t.Fatalf("Linear key = %q, %v; want none imported", key, keyErr)
 	}
-	if len(to.seam.added) != 1 || to.seam.added[0].name != "work" || !strings.Contains(to.seam.added[0].credentials, "made-up-work-refresh") ||
-		to.seam.added[0].recorded != (memberhome.LoginIdentity{Email: work.Email, OrganizationID: work.OrganizationID, OrganizationName: work.OrganizationName}) {
-		t.Fatalf("added %+v, want login work with the file's account", to.seam.added)
+	if len(to.seam.added) != 2 || to.seam.added[0].name != importedDefaultName || !strings.Contains(to.seam.added[0].credentials, "made-up-claude-refresh") ||
+		strings.Contains(to.seam.added[0].credentials, "made-up-mcp") ||
+		to.seam.added[0].recorded != (memberhome.LoginIdentity{Email: "alice@example.com", OrganizationID: "org-test", OrganizationName: "Test Org"}) ||
+		to.seam.added[1].name != "work" || !strings.Contains(to.seam.added[1].credentials, "made-up-work-refresh") ||
+		to.seam.added[1].recorded != (memberhome.LoginIdentity{Email: work.Email, OrganizationID: work.OrganizationID, OrganizationName: work.OrganizationName}) {
+		t.Fatalf("added %+v, want the default login as %q and login work, each with the file's account and named fields alone", to.seam.added, importedDefaultName)
 	}
 	if told := to.notices.notices(); len(told) != 1 || told[0].Title != "sign-ins: Your sign-ins were imported" || !strings.Contains(told[0].Body, "from a cloudfield client. Not you?") ||
 		len([]rune(told[0].Body)) > 240 {
@@ -226,6 +225,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	}
 	wantAudit := []string{
 		MethodAgentLoginAdded + " lgn-work true 0",
+		MethodAgentLoginAdded + " lgn-imported true 0",
 		protocol.MethodMemberSignInsImport + " " + exported.SHA256 + " true 0",
 		protocol.MethodMemberSignInsImport + " " + exported.SHA256 + " false 0",
 		protocol.MethodMemberSignInsImport + " " + exported.SHA256 + " false " + fmt.Sprint(protocol.CodeInvalidParams),
@@ -236,60 +236,13 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 
 	again := signInOutcomes(to.preview(t, exported.Content))
 	if want := []string{
-		"claude default skip you are signed in here; to import this one, sign out of it there first",
+		`claude imported skip you have a login named "imported": ` + scheduler.ErrLoginKept.Error(),
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
-		"codex default skip you are signed in here; to import this one, sign out of it there first",
-		"github octo-test skip you are signed in here; to import this one, run gh auth logout in cloudfield terminal first",
+		"codex default skip " + signInAgainHere[signinfile.Codex],
+		"github octo-test skip " + signInAgainHere[signinfile.GitHub],
 		"linear default skip " + linearReason,
 	}; !slices.Equal(again, want) {
 		t.Fatalf("the same file again = %q, want %q", again, want)
-	}
-}
-
-// What the server would do is bound to the preview: a write whose plan no
-// longer holds is refused and writes nothing. A sign-in already at a home
-// login place is kept; an empty file there is written in place.
-func TestSignInsImportWritesOnlyAnEmptyPlace(t *testing.T) {
-	t.Parallel()
-	e := newImportEnv(t)
-	sealed := sealSignIns(t, signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}})
-	writeFixture(t, e.home, signinfile.ClaudeFile, "")
-	file := filepath.Join(e.home, signinfile.ClaudeFile)
-	// A container's mount of the file holds its inode as this does.
-	mount, err := os.Open(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = mount.Close() }()
-	stale := e.preview(t, sealed)
-	here := `{"claudeAiOauth":{"refreshToken":"made-up-here"}}`
-	if err = os.WriteFile(file, []byte(here), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = e.confirm(sealed, stale.Plan); rpcCode(err) != protocol.CodeConflict {
-		t.Fatalf("an import whose plan changed = %v, want a conflict", err)
-	}
-	kept := e.preview(t, sealed)
-	if got := signInOutcomes(kept); !slices.Equal(got, []string{"claude default skip you are signed in here; to import this one, sign out of it there first"}) {
-		t.Fatalf("an import over a sign-in here = %q", got)
-	}
-	if _, err = e.confirm(sealed, kept.Plan); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(file); string(data) != here || len(e.notices.notices()) != 1 {
-		t.Fatalf("~/%s = %s after an import that skipped it", signinfile.ClaudeFile, data)
-	}
-
-	if err = os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	empty := e.preview(t, sealed)
-	if _, err = e.confirm(sealed, empty.Plan); err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(io.NewSectionReader(mount, 0, 1<<20))
-	if err != nil || !strings.Contains(string(data), "made-up-imported") {
-		t.Fatalf("the mounted ~/%s reads %s, %v; want the imported login written into the same file", signinfile.ClaudeFile, data, err)
 	}
 }
 

@@ -957,7 +957,7 @@ passphrase (scrypt at work factor 18), ASCII-armored, written by
 decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
 `agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
 an added login's name), `account` and `fields`. `cloudfield import --logins`
-writes it on another server ([Import sign-ins](#import-sign-ins)).
+adds its Claude Code logins on another server ([Import sign-ins](#import-sign-ins)).
 
 Only you export your sign-ins, from the `cloudfield` CLI, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
@@ -1009,23 +1009,27 @@ export are recorded with no target.
 
 #### Import sign-ins
 
-`cloudfield import --logins cloudfield-logins-<YYYY-MM-DD>.age` writes each
-sign-in of a file `cloudfield export --logins` made to your own login places
-on this server. It asks for the file's passphrase on the terminal, under the
-same rule as the export (stdin and stderr must both be terminals), and
-prints what it would do before it asks:
+`cloudfield import --logins cloudfield-logins-<YYYY-MM-DD>.age` adds each
+Claude Code sign-in of a file `cloudfield export --logins` made as an added
+login on this server ([agents.md](agents.md#several-logins)). It writes
+nothing in your home: no session, terminal or teammate's session that
+mounts a home login file sees an imported sign-in. It asks for the file's
+passphrase on the terminal, under the same rule as the export (stdin and
+stderr must both be terminals), and prints what it would do before it
+asks:
 
 ```console
 $ cloudfield import --logins cloudfield-logins-2026-12-03.age
 Passphrase (input hidden): 
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
-claude   default    subscription; the file says max, ada@example.com  would write ~/.claude/.credentials.json; MOVES
+claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
-codex    default    API key  would skip: you are signed in here; to import this one, sign out of it there first
-github   octo-test  gh token  would write the github.com entry of ~/.config/gh/hosts.yml
+codex    default    API key  would skip: sign in again here: run cloudfield agent login codex
+github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
 linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear
+sign in again here: codex, github
 Import only a file you made: a sign-in from someone else runs your sessions on their account.
-Import 3 sign-ins? [y/N]: 
+Import 2 sign-ins? [y/N]: 
 ```
 
 `--dry-run` stops after the preview and `--yes` skips the question;
@@ -1038,100 +1042,64 @@ exports. A wrong passphrase and a damaged file give the same error,
 `the passphrase is wrong or the file is damaged`. A file that names an
 agent, slot or field outside the table above, holds a field of another
 type, a sign-in with no key or token, or one sign-in twice, is refused whole
-before anything is written; the error names the field, never a value. So
+before anything is added; the error names the field, never a value. So
 is a file in which one JSON object names a member twice, at any depth, or
 that holds anything after its sign-ins. Each login file is built from the
 named fields alone, encoded anew.
 
-Where each sign-in goes:
+What happens to each sign-in:
 
-- **Claude Code and Codex in your home, and gh.** The login is written only
-  where you are not signed in, into the file already there, never by
-  renaming a new file over it, so a container that mounts it keeps the same
-  file. A missing file is created mode 0600, owned like your home, with
-  missing folders. In `~/.config/gh/hosts.yml` only the `github.com` entry
-  is written; other hosts stay, and a `hosts.yml` that
-  is not the YAML gh writes, such as one of several documents, is left
-  alone, with the reason. The import never makes your home: with none here
-  yet, made when you first start a session or your environment terminal,
-  these are left out (`you have no home on this server yet; ...`).
-- **Your default Claude Code login is not written while your account is
-  shared** with any teammate: their sessions on it mount that file, so a
-  write would hand them the imported sign-in. It is left out with `your
-  account is shared with <n> teammates, whose sessions on it can use your
-  default Claude Code login; ...`, and counted at the end. Turn **Share my
-  account** off on their rows in **Members**, or run `cloudfield account
-  revoke <member-id>`, then import again.
-- **No home login is written while your environment terminal runs**, since
-  a sign-in in it, typed or started by **Agents** > **Sign in**, could write
-  the same file: `your environment terminal is running, ...; stop it with
-  cloudfield terminal stop, then import again`.
-- **An added Claude Code login** is only ever added, as a sign-in adds one:
-  its kind is read from its bytes and must be a subscription, it records
-  the account the file says, it is off for shares and last in the order,
-  and the audit history records `agent.login.added` with its id. A login
-  you have with its name, or of the email and organisation the file gives
-  it, keeps it out.
+- **Claude Code**, the file's default login included, is only ever added,
+  as a sign-in adds one: its kind is read from its bytes and must be a
+  subscription, it records the account the file says, it is off for shares
+  and last in the order, and the audit history records `agent.login.added`
+  with its id. The file's default login is added as `imported`; an added
+  login keeps its name. A login you have with that name, or of the email
+  and organisation the file gives it, keeps it out (`you have a login named
+  "imported": ...`); rename yours with `cloudfield agent logins rename` and
+  import again. No home is needed.
+- **Codex and GitHub** are left out, to be signed in again here:
+  `cloudfield agent login codex` and `cloudfield github connect`.
 - **Linear**: the file carries your Linear key, but an import does not
   write it yet (`Linear keys are not imported yet; connect it in Settings,
   Connections, Linear`).
 
-A sign-in already here is always kept: a non-empty login file, a
-`github.com` entry with a token for any of its users, active or not. An
-empty file, such as the placeholder a teammate's shared account is mounted
-over, is no sign-in. A Claude Code credentials file with no sign-in in it,
-such as one holding only MCP tokens, is kept too (`~/.claude/.credentials.json
-here is not empty, and an import keeps it`). To import over a sign-in, sign
-out of it here first, then import again:
-
-| Sign-in | Reason | Sign out |
-| --- | --- | --- |
-| Claude Code, Codex | `you are signed in here; to import this one, sign out of it there first` | `claude auth logout` or `codex logout` in `cloudfield terminal`; each POSTs the refresh token here to the vendor's revoke endpoint ([Security](security.md)), so when it is the one the file holds, the file's copy stops working too |
-| gh | `you are signed in here; to import this one, run gh auth logout in cloudfield terminal first` | `gh auth logout` in `cloudfield terminal` |
-
-Under the lock of each home login file, the write checks again that the
-file is still absent or empty, and leaves one signed in since the preview
-as it is (`this sign-in here changed since the preview, so it was left as
-it is; run the import again`). It also checks again, while no environment
-terminal can start, that your account is shared with nobody and your
-terminal is not running.
+An added login is never your default login, the one in your home. To have
+your sessions start on an imported one, put it first in your order, naming
+every login once, as in `cloudfield agent logins order imported default
+work` ([agents.md](agents.md#manage-logins)). To move the default login
+itself to that account, sign it in again with `cloudfield agent login
+claude` ([agents.md](agents.md#switch-the-default-logins-account)).
 
 The import does what its preview showed: the confirming call carries the
-preview's plan, which holds the file's SHA-256, what would be done with
-each sign-in. When that has changed
-meanwhile it writes nothing and says `what this server would do changed
-since the preview, so nothing was imported; run the import again to see
-the new preview`. When the import starts, before writing anything, the
-server tells you on your devices and in Slack, as it does of an export:
-"Your sign-ins were imported", the time, how the call came, and what to do
-if it was not you; then it writes the security entry. Both mark the import
-starting, not finished. When it cannot look up your devices, or cannot
-write the audit entry, nothing is imported; when Slack refuses the notice
-the import goes on and `cloudfield import --logins` prints
-`slack notice failed: <error>`. Then, under the lock a role change and a
-removal take, the server checks again that you may launch sessions; when
-you no longer may it writes nothing, and that refusal is in the audit
-history too, after the security entry. Then each sign-in succeeds or
-fails alone, and a failure undoes none before it; a place signed in or out
-since the plan is left as it is (`this sign-in here changed since the
-preview, ...`). `cloudfield import --logins`
-prints each, the logins that move it wrote (`moved here: ...`, stop using
-them on the old server), and fails naming how many failed, were written
-and were skipped. A sign-in left out because you have no home here is also
-counted at the end (`skipped N sign-ins: you have no home on this server
-yet; ...`), and so is your default Claude Code login left out because
-your account is shared (`skipped 1 sign-in: your account is shared; ...`).
-For a commit signing key on this server, run
-`cloudfield github connect`; the old server's key stays on your GitHub
-account until you remove it there.
+preview's plan, which holds the file's SHA-256 and what would be done with
+each sign-in. When that has changed meanwhile it adds nothing and says
+`what this server would do changed since the preview, so nothing was
+imported; run the import again to see the new preview`. When the import
+starts, before adding anything, the server tells you on your devices and
+in Slack, as it does of an export: "Your sign-ins were imported", the
+time, how the call came, and what to do if it was not you; then it writes
+the security entry. Both mark the import starting, not finished. When it
+cannot look up your devices, or cannot write the audit entry, nothing is
+imported; when Slack refuses the notice the import goes on and
+`cloudfield import --logins` prints `slack notice failed: <error>`. Then,
+under the lock a role change and a removal take, the server checks again
+that you may launch sessions; when you no longer may it adds nothing, and
+that refusal is in the audit history too, after the security entry. Then
+each login is added or fails alone, and a failure undoes none before it.
+`cloudfield import --logins` prints each, then the logins it added
+(`added as logins: imported (claude), work (claude)`), those that move
+(`moved here: ...`, stop using them on the old server), and the agents to
+sign in again (`sign in again here: codex, github`), and fails naming how
+many failed, were added and were skipped.
 
 Only you import your sign-ins, as only you export them, with the right to
 launch sessions; viewers, the assistant and connected apps cannot, and no
 session tool offers it. Whatever the server takes for you, as listed above,
-can also import a login of its own into your login places, which then runs
-your sessions on its account. Each import is in the audit history with the
-file's SHA-256 as its target and none of its content: the one that wrote
-as a security entry, written before anything else, and a preview or a
+can also import a login of its own as one of your added logins, which can
+then run your sessions on its account. Each
+import is in the audit history with the file's SHA-256 as its target and
+none of its content: the one that added as a security entry, written before anything else, and a preview or a
 refused import as a plain entry.
 
 ## Agent logins

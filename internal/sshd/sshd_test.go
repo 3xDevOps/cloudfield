@@ -376,8 +376,6 @@ type fakeRuns struct {
 	terminalAddr    string
 	terminalAddrErr error
 	terminalStopErr error
-	// terminalRunning is what TerminalStatus says of every terminal.
-	terminalRunning bool
 	interruptAnswer func() error
 	calls           []string
 	// revokes lists each RevokeAccount as owner:grantee.
@@ -1015,17 +1013,7 @@ func (f *fakeRuns) TerminalStatus(_ context.Context, member domain.MemberID) (do
 	if err := f.record(fmt.Sprintf("terminal-status:%s", member)); err != nil {
 		return domain.TerminalStatus{}, err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return domain.TerminalStatus{Running: f.terminalRunning}, nil
-}
-
-func (f *fakeRuns) WithTerminalStatus(ctx context.Context, member domain.MemberID, fn func(domain.TerminalStatus) error) error {
-	status, err := f.TerminalStatus(ctx, member)
-	if err != nil {
-		return err
-	}
-	return fn(status)
+	return domain.TerminalStatus{}, nil
 }
 
 func (f *fakeRuns) ExecTerminal(_ context.Context, member domain.MemberID, command string) (int, string, string, error) {

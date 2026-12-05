@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
-	"gopkg.in/yaml.v3"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -333,62 +331,4 @@ func CodexKind(fields map[string]json.RawMessage) string {
 		return "ChatGPT sign-in"
 	}
 	return ""
-}
-
-// LoginFile is the login file file names, with fields in place of every
-// field of the file's list: the other fields of current, a JSON object,
-// stay. A current that is empty or no JSON object gives fields alone. A
-// Codex file gets the auth_mode fields resolve to, so a selector it keeps,
-// such as a personal access token, does not choose another login.
-func LoginFile(file string, current []byte, fields map[string]json.RawMessage) ([]byte, error) {
-	var out map[string]json.RawMessage
-	if json.Unmarshal(current, &out) != nil || out == nil {
-		out = map[string]json.RawMessage{}
-	}
-	for name := range Fields[file] {
-		delete(out, name)
-	}
-	maps.Copy(out, fields)
-	if file == CodexFile {
-		mode, err := CodexMode(object(fields))
-		if err != nil {
-			return nil, err
-		}
-		if out["auth_mode"], err = json.Marshal(mode); err != nil {
-			return nil, err
-		}
-	}
-	return json.MarshalIndent(out, "", "  ")
-}
-
-// GitHubHosts returns gh's hosts.yml current with its github.com entry set
-// to fields alone; every other host stays. current must be empty or the
-// shape GitHubFields reads.
-func GitHubHosts(current []byte, fields map[string]json.RawMessage) ([]byte, error) {
-	if _, _, err := GitHubFields(current); err != nil {
-		return nil, err
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(current, &doc); err != nil {
-		return nil, errNotGitHubYAML
-	}
-	if doc.Kind == 0 {
-		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
-	}
-	entry := &yaml.Node{Kind: yaml.MappingNode}
-	for _, name := range githubFields {
-		var value string
-		if json.Unmarshal(fields[name], &value) == nil {
-			entry.Content = append(entry.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name}, &yaml.Node{Kind: yaml.ScalarNode, Value: value})
-		}
-	}
-	hosts := doc.Content[0]
-	for i := 0; i+1 < len(hosts.Content); i += 2 {
-		if hosts.Content[i].Value == "github.com" {
-			hosts.Content[i+1] = entry
-			return yaml.Marshal(&doc)
-		}
-	}
-	hosts.Content = append(hosts.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "github.com"}, entry)
-	return yaml.Marshal(&doc)
 }

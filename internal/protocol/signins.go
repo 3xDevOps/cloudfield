@@ -6,15 +6,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/portable"
 )
 
-// MethodMemberSignInsImport writes the sign-ins of a file made by
-// member.signins.export to the caller's own login places. Only the member
-// in person may call it, as the export.
+// MethodMemberSignInsImport adds the Claude Code sign-ins of a file made by
+// member.signins.export as the caller's own added logins; it writes nothing
+// in the home. Only the member in person may call it, as the export.
 const MethodMemberSignInsImport = "member.signins.import"
 
 // MemberSignInsImportParams carries the sign-ins file, at most 1 MiB, and
-// its passphrase, which the server never stores, logs or returns.
-// A sign-in already at its place is kept. DryRun reports what would happen and writes nothing; a write
-// must carry the Plan its preview returned.
+// its passphrase, which the server never stores, logs or returns. DryRun
+// reports what would happen and adds nothing; a write must carry the Plan
+// its preview returned.
 type MemberSignInsImportParams struct {
 	Content    []byte `json:"content_base64"`
 	Passphrase string `json:"passphrase"`
@@ -22,19 +22,18 @@ type MemberSignInsImportParams struct {
 	Plan       string `json:"plan,omitempty"`
 }
 
-// What a sign-ins import does with a sign-in: write it at its place in
-// the home, add it as a new Claude Code login, skip it, or, after a write
-// was tried, fail.
+// What a sign-ins import does with a sign-in: add it as a new Claude Code
+// login, skip it, or, after an add was tried, fail.
 const (
-	SignInWrite  = "write"
 	SignInAdd    = "add"
 	SignInSkip   = "skip"
 	SignInFailed = "failed"
 )
 
 // MemberSignInImport is one sign-in of the file and what the import does
-// with it. Login is as in MemberSignIn; Account is what the file says of
-// its account, which nothing proves.
+// with it. Login is as in MemberSignIn, or for Claude Code the name of the
+// added login; Account is what the file says of its account, which
+// nothing proves.
 type MemberSignInImport struct {
 	Agent   string `json:"agent"`
 	Login   string `json:"login"`
@@ -55,12 +54,9 @@ type MemberSignInsImportResult struct {
 	Format     int                  `json:"format"`
 	SignIns    []MemberSignInImport `json:"sign_ins"`
 	SlackError string               `json:"slack_error,omitempty"`
-	// NoHome counts the sign-ins skipped because the member has no home on
-	// this server yet.
-	NoHome int `json:"no_home,omitempty"`
-	// Shared counts the sign-ins skipped because the member's account is
-	// shared with teammates.
-	Shared int `json:"shared,omitempty"`
+	// SignInAgain names the agents of the file whose sign-ins are left out
+	// to be signed in again here.
+	SignInAgain []string `json:"sign_in_again,omitempty"`
 }
 
 // MethodMemberSignInsExport builds the caller's sign-ins file, encrypted

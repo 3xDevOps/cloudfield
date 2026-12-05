@@ -1754,30 +1754,27 @@ writes its security entry in the audit history before it returns the file,
 with the file's SHA-256 as the target and, from the CLI, the client's
 release tag as `client` when it gives one of at most 40 bytes, and returns no file when that write fails. `passphrase` is never recorded.
 
-`member.signins.import` writes the sign-ins of such a file to the caller's
-own login places ([Import sign-ins](privacy.md#import-sign-ins)), under the
-same rights and refusals as the export. A file over 1 MiB, not at scrypt
-work factor 18, that the passphrase does not open, or that names anything
-outside the sign-ins file's lists fails with `-32602` and writes nothing. A
-dry run returns each sign-in's `outcome`, `write`, `add` or `skip` with a
-`reason` (a Linear key is always `skip`: not imported yet), and the `plan`, a digest of the file's SHA-256
-and each outcome; a write sends that
-`plan` and is refused (`-32003`) when any of it changed. As the write
-starts, before anything is written, it notifies the member as the export
-does and writes its security entry with the file's SHA-256 as the target;
-both mark the import starting. When the device lookup or that entry fails
-nothing is written, and when Slack refuses the notice the write goes on
-and returns `slack_error`. It then checks again, under the lock a role
-change and a removal take, that the member may launch sessions, and
-writes nothing when not: a member made a viewer gets `-32001`, audited
-after the security entry, and a member removed or merged into another
-gets `-32000`. A home login is then written only while the member's
-account is shared with nobody (for the default Claude Code login) and
-their environment terminal is not running, checked while no terminal can
-start. A sign-in that then fails has `outcome` `failed` and
-the error as `reason`. `no_home` counts the sign-ins skipped because the
-member has no home here yet, and `shared` those skipped because their
-account is shared with a teammate. A dry run and a refused call are audited
+`member.signins.import` adds each Claude Code sign-in of such a file as one
+of the caller's added logins, the file's default one named `imported`,
+and writes nothing in the home ([Import sign-ins](privacy.md#import-sign-ins)),
+under the same rights and refusals as the export. A file over 1 MiB, not at
+scrypt work factor 18, that the passphrase does not open, or that names
+anything outside the sign-ins file's lists fails with `-32602` and adds
+nothing. A dry run returns each sign-in's `outcome`, `add` or `skip` with
+a `reason`, `sign_in_again`, the agents whose sign-ins are left out to be
+signed in again here (Codex and GitHub are always `skip`, as is a Linear
+key: not imported yet), and the `plan`, a digest of the file's SHA-256 and
+each outcome; a write sends that `plan` and is refused (`-32003`) when any
+of it changed. As the write starts, before anything is added, it notifies
+the member as the export does and writes its security entry with the
+file's SHA-256 as the target; both mark the import starting. When the
+device lookup or that entry fails nothing is added, and when Slack refuses
+the notice the write goes on and returns `slack_error`. It then checks
+again, under the lock a role change and a removal take, that the member
+may launch sessions, and adds nothing when not: a member made a viewer
+gets `-32001`, audited after the security entry, and a member removed or
+merged into another gets `-32000`. A login that then fails has `outcome`
+`failed` and the error as `reason`. A dry run and a refused call are audited
 with the same target, not as security entries. The call waits while the
 server encrypts or opens another sign-ins file.
 
@@ -1785,7 +1782,7 @@ server encrypts or opens another sign-ins file.
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
 | `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
-| `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"you are signed in here; to import this one, sign out of it there first"}],"no_home":1,"shared":1,"slack_error":"..."}` (`no_home` and `shared` only when not zero, `slack_error` only when Slack refused the notice of a write) |
+| `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"sign in again here: run cloudfield agent login codex"}],"sign_in_again":["codex"],"slack_error":"..."}` (`sign_in_again` only when not empty, `slack_error` only when Slack refused the notice of a write) |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export

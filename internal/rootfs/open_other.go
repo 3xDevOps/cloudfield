@@ -8,6 +8,6 @@ func openDirectory(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY, 0)
 }
 
-func openRegular(root *os.Root, name string, flag int) (*os.File, error) {
-	return root.OpenFile(name, flag, 0)
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, os.O_RDONLY, 0)
 }

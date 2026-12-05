@@ -116,17 +116,3 @@ func (s *Scheduler) settleImport(ctx context.Context, member domain.MemberID, ag
 	}
 	return login, err
 }
-
-// WithTerminalStatus runs fn with the status of member's environment
-// terminal, holding the terminal lock, so no terminal starts or registers
-// until fn returns.
-func (s *Scheduler) WithTerminalStatus(ctx context.Context, member domain.MemberID, fn func(domain.TerminalStatus) error) error {
-	lock := s.terminalLock(member)
-	lock.Lock()
-	defer lock.Unlock()
-	status, err := s.TerminalStatus(ctx, member)
-	if err != nil {
-		return err
-	}
-	return fn(status)
-}
