@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -15,6 +16,83 @@ import (
 
 // withSparePool keeps as many spares of a kind as a server does.
 func withSparePool(cfg *Config) { cfg.spareDepth = 0 }
+
+// spares is the runs of the member's spares once none is to be made, a
+// kind's in the order they were made.
+func (e *testEnv) spares(t *testing.T) []domain.RunID {
+	t.Helper()
+	e.waitSpare(t)
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	var runs []domain.RunID
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		for _, sp := range slot.spares {
+			runs = append(runs, sp.run)
+		}
+	}
+	return runs
+}
+
+// burstPool gives the member a kind that two launches within seconds left
+// at three spares.
+func burstPool(t *testing.T, e *testEnv) []domain.RunID {
+	t.Helper()
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	e.waitSpare(t)
+	e.opened(t, e.launchClaude(t, "say pong again", domain.LaunchOptions{}).ID)
+	pool := e.spares(t)
+	if len(pool) != spareBurstDepth {
+		t.Fatalf("after two launches within seconds the member keeps %d spares, want %d", len(pool), spareBurstDepth)
+	}
+	return pool
+}
+
+// A burst's third spare is kept for spareBurstLife: the sweep after it
+// removes the spare made first and its VM, and the kind stays at two.
+func TestABurstsThirdSpareIsRemovedAfterItsLife(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t, withSparePool)
+	pool := burstPool(t, e)
+	cid := e.cid(t, pool[0])
+	e.sched.sweepSpares()
+	if kept := e.spares(t); !slices.Equal(kept, pool) {
+		t.Fatalf("the sweep inside the burst's life left %q, want %q", kept, pool)
+	}
+	e.sched.mu.Lock()
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		slot.burst = slot.burst.Add(-spareBurstLife)
+	}
+	e.sched.mu.Unlock()
+	e.sched.sweepSpares()
+	if kept := e.spares(t); !slices.Equal(kept, pool[1:]) {
+		t.Fatalf("the sweep after the burst's life left %q, want %q", kept, pool[1:])
+	}
+	waitFor(t, "the third spare's VM to go", func() bool {
+		_, err := rt.get(cid)
+		return errors.Is(err, runtime.ErrNotFound)
+	})
+	e.sched.sweepSpares()
+	if kept := e.spares(t); !slices.Equal(kept, pool[1:]) {
+		t.Fatalf("the next sweep left %q, want %q", kept, pool[1:])
+	}
+}
+
+// The next server does not know of a burst: of a kind that had three it
+// keeps the two made last.
+func TestARestartKeepsTwoSparesOfAKindThatHadABurst(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t, withSparePool)
+	pool := burstPool(t, e)
+	cid := e.cid(t, pool[0])
+	e.sched = e.restartACP(t)
+	if kept := e.spares(t); !slices.Equal(kept, pool[1:]) {
+		t.Fatalf("the next server keeps %q, want %q", kept, pool[1:])
+	}
+	waitFor(t, "the third spare's VM to go", func() bool {
+		_, err := rt.get(cid)
+		return errors.Is(err, runtime.ErrNotFound)
+	})
+}
 
 // A member's spares for subsessions are one pool: the spare made after one
 // lead's subsession serves the subsession of another lead, from that lead's
@@ -223,17 +301,7 @@ func TestALaunchRightAfterTheLaunchDialogOpenedIsNoBurst(t *testing.T) {
 	e, _ := newSpareEnv(t, withSparePool)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	e.waitSpare(t)
-	kept := func() int {
-		t.Helper()
-		e.waitSpare(t)
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		n := 0
-		for _, slot := range e.sched.members[e.member.ID].slots {
-			n += len(slot.spares)
-		}
-		return n
-	}
+	kept := func() int { return len(e.spares(t)) }
 	// The first launch was a minute ago.
 	e.sched.mu.Lock()
 	for _, slot := range e.sched.members[e.member.ID].slots {

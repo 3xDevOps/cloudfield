@@ -178,7 +178,8 @@ by its member, among the largest storage owners.
   spare serves whichever lead starts one next. You keep a **pool** of 2
   spares for each kind you launched in the last 8 hours, and 3 for 2 hours
   after two launches of the kind came within 10 seconds, at most 12 in
-  all, and the server keeps at most 16 for all members. 12 are four kinds
+  all. After the 2 hours the server removes the spare made first of a kind
+  that still has 3. The server keeps at most 16 for all members. 12 are four kinds
   at 3 or six at 2; on the production host no member launched more than
   four kinds of subsession in 8 hours. At 12, a kind that
   has no spare takes the place of one of the kind you launched longest ago.
@@ -295,12 +296,12 @@ by its member, among the largest storage owners.
   spare that fails a check, so a share revoked while no server ran leaves
   none. It also removes one made more than 8 hours ago, one that was
   still starting, being claimed or reserved for a subsession when the server
-  stopped, one past the limits above or past 3 of its kind, one a server
+  stopped, one past the limits above or past 2 of its kind, one a server
   from before the pools made for the subsessions of one lead, and one whose
   VM a server with another
   [guest protocol](vm-guest.md) started. Kept spares count toward the
-  pool's 2, so none is made beside them; a kind that had 3 keeps them and
-  is filled to 2 again, since the next server does not know of the burst.
+  pool's 2, so none is made beside them; a kind that had 3 keeps the 2
+  made last, since the next server does not know of the burst.
   A kept spare is at the commit the base branch had when it was made, and
   the claim switches its checkout to your launch's commit as it does for
   any spare. The next server does not run a kept

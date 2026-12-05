@@ -779,8 +779,9 @@ func (s *Scheduler) removeWorkspaceSpares(ctx context.Context, workspace domain.
 }
 
 // sweepSpares removes the spares of a kind of launch a member has not made
-// within spareLife and one whose run ended on its own, and tries again the
-// removals that failed.
+// within spareLife, one whose run ended on its own and those made first
+// that a kind keeps past its depth once its burst is over, and tries again
+// the removals that failed.
 func (s *Scheduler) sweepSpares() {
 	var gone []*spare
 	s.mu.Lock()
@@ -798,6 +799,14 @@ func (s *Scheduler) sweepSpares() {
 			}
 			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
 				return sp.ready && (old || s.runs[sp.run] == nil || s.runs[sp.run].status.Terminal())
+			})...)
+			over := len(slot.spares) - s.spareDepthOf(slot)
+			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
+				if over <= 0 || !sp.ready || sp.reserved {
+					return false
+				}
+				over--
+				return true
 			})...)
 		}
 		if len(m.slots) == 0 && m.launching == 0 {

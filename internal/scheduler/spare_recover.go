@@ -252,9 +252,8 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 }
 
 // holdSpare gives sp, made at made, to its member as a spare of its kind,
-// or says why they keep none more. A kind keeps up to spareBurstDepth of
-// those the last server left, which made a third only after a burst, and is
-// refilled to the depth of a kind with no burst.
+// or says why they keep none more. A kind keeps those the last server left
+// up to the depth of a kind with no burst, as this server knows of none.
 func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -271,7 +270,7 @@ func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 		kept += len(other.spares)
 	}
 	switch {
-	case slot != nil && len(slot.spares) >= cmp.Or(s.cfg.spareDepth, spareBurstDepth):
+	case slot != nil && len(slot.spares) >= s.spareDepthOf(slot):
 		return errors.New("its member keeps as many spares of its kind as they may")
 	case kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit:
 		return errors.New("its member or the server keeps as many spares as it may")
