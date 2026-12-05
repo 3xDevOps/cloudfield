@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -204,7 +203,7 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 // both a code that still works and one that is gone.
 func unconfirmedClaim(err error, timedOut bool) error {
 	var closed websocket.CloseError
-	cutOff := timedOut || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+	cutOff := timedOut || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || connReset(err) ||
 		errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation && closed.Reason == string(edgeproto.RefusalNotConnected)
 	if handshakeLayer(err) == LayerAuthorization || !cutOff {
 		return err

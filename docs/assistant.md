@@ -473,6 +473,9 @@ ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.s
 pause      off
 ```
 
+A grant does not reach a session handed to you until you run `cloudfield adopt
+<session-id>` ([teams](teams.md#hand-off-and-finish-sessions)).
+
 Each change writes the grant's next version. `grant set` sends the version
 it read; a grant changed in between refuses it with `the grant is at version
 3, not 2`. `--expires` takes an RFC3339 time or a duration; without it the
@@ -491,6 +494,21 @@ it asked for waits on a card or is refused, and approval rules and
 auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
+
+With an `answer.questions` grant, the assistant answers a question your own
+session asked, picking one of its options, without a card, in a turn that is
+running. Until you hold a grant or have paused, its `question.answer` call is
+refused with `the Assistant answers a session's question only for a member who
+uses grants`. The session gets the answer as inbox mail:
+`Your question q-… ("…") was answered: Ada's Assistant under grant <id> v<n>
+chose option merge: "Merge now"`, then `This is not Ada's consent for
+releases, credentials, repository settings or other restricted actions.` An
+answer the grant does not cover waits on a card, and once you approve it the
+mail names you. A question asked `in_person` is refused to the assistant,
+card or not. The assistant answers each question once: a second answer is
+refused with `your Assistant's answer to question q-… is already done since
+<time>`. An answer a server restart cut off is marked uncertain and never
+sent again.
 
 ## See what it did
 

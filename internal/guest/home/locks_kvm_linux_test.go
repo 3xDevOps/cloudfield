@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
 )
 
 // lockMounts mounts one home twice with locks, as two VMs' helpers do,
@@ -21,6 +22,13 @@ import (
 // and its path in each mount. It needs no VM, only root for the FUSE
 // mounts, so it runs in make test-kvm.
 func lockMounts(t *testing.T) (host, a, b string) {
+	t.Helper()
+	return lockMountsWith(t, nil)
+}
+
+// lockMountsWith is lockMounts with hook, if not nil, outermost on the
+// service of mount a.
+func lockMountsWith(t *testing.T, hook grpc.UnaryServerInterceptor) (host, a, b string) {
 	t.Helper()
 	dir := t.TempDir()
 	share := filepath.Join(dir, "home")
@@ -42,8 +50,13 @@ func lockMounts(t *testing.T) (host, a, b string) {
 			t.Fatal(err)
 		}
 		served := make(chan error, 1)
+		cfg := Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: share}}}
 		go func() {
-			served <- Serve(l, Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: share}}}, Reserve{MinFree: -1})
+			if vm == "a" && hook != nil {
+				served <- serveWith(l, cfg, hook)
+				return
+			}
+			served <- Serve(l, cfg, Reserve{MinFree: -1})
 		}()
 		t.Cleanup(func() { _ = l.Close(); <-served })
 		if err = mount(mnt, func(ctx context.Context) (net.Conn, error) {
