@@ -10,12 +10,25 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
+
+// gitCheckouts is the git engine of s, which s makes after its VM runtime.
+type gitCheckouts struct{ s *Server }
+
+func (c gitCheckouts) VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+	return c.s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
+}
+
+func (c gitCheckouts) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	return c.s.git.VMCheckout(key, uid, gid)
+}
 
 // DefaultVMKernel is where the guest kernel a release ships is installed.
 const DefaultVMKernel = "/usr/local/lib/aether/vmlinux"

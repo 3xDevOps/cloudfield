@@ -245,7 +245,8 @@ by its member, among the largest storage owners.
   files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
   session's base branch, its fork point, its diff history and its diff
   watch are your launch's, so its changes and every diff in **Files** count
-  from there. Two things make such a launch a miss, since the spare cannot
+  from there, also after its VM is stopped and started. Two things make
+  such a launch a miss, since the spare cannot
   become that session: a file in the spare's checkout that its base does
   not have, tracked, untracked or ignored; and a workspace
   [setup script](environments.md#setup-script), which ran in the spare at
@@ -369,7 +370,7 @@ after a restart with no spare in 618 ms. A claim that switches the
 checkout waits for the switch. On a quiet host that was about 0.1 s for a
 checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
 diverged branch, also after a restart, or one with a changed
-`.gitattributes`, where every file is checked out again) and 0.5 s (488 to
+`.gitattributes`, where every file is checked out again) and 0.5 s (487 to
 579 ms) for one of 20,000 files to a commit in which 10,005 differ; while
 other builds ran on the host, up to 275 ms and 748 ms.
 

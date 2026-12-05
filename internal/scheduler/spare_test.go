@@ -530,7 +530,9 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	if _, err := rt.get(held); err != nil {
 		t.Fatalf("the launch returned after the cancelled spare's VM was gone: %v", err)
 	}
-	if run.Status != domain.RunRunning {
+	// The launch returns the row as it reads then, and the fake agent's turn
+	// can have ended by then.
+	if run.Status != domain.RunRunning && (run.Status != domain.RunNeedsAttention || run.Reason != turnEndedReason) {
 		t.Fatalf("the launch = %+v", run)
 	}
 	release()

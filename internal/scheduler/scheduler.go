@@ -528,6 +528,12 @@ type supervised struct {
 	// They are published with pendingInputs but never saved: each waits on
 	// a shim connection, which a restart ends.
 	sudo []*sudoRequest
+	// closing is set while closeLiveLocked runs, so DecideSudo refuses
+	// before the pause that freezes the agent a Relaunch can thaw.
+	closing bool
+	// stopping is set while kill stops the run. Unlike killRequested, it
+	// does not outlive a kill that failed and left the session live.
+	stopping bool
 	// lastWorking is when the agent last said it was working. The hook leaves
 	// no other trace, so the stall detector counts it as activity.
 	lastWorking time.Time

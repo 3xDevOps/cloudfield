@@ -1752,12 +1752,13 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 
 `reason` is one of `its session ended`, `its session is busy`, `another
 kind of launch`, `another member or account`, `another workspace`, `another
-agent or mode`, `the member's profile changed`, `the member's caches are
-busy`, `the session's environment changed`, `its workspace's setup ran at
-another commit than the launch's base`, `resume its VM: ...`, `attach to its
-sandbox: ...`, `reattach to its agent: ...`, `switch its checkout to the
-launch's base: ...`, `name its branch: ...` or `claim its session: ...`
-with the error of that step, or the error of a read that failed. A miss removes the spare. `scheduler: launch left
+agent or mode`, `the member's profile changed`, `the
+member's caches are busy`, `the session's environment changed`, `its
+workspace's setup ran at another commit than the launch's base`, `resume
+its VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
+`switch its checkout to the launch's base: ...`, `name its branch:
+...` or `claim its session: ...` with the error of that step, or the error
+of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
 busy"` marks a launch that looked for no spare because another start of the
 member held their cache lock: the spare stays, and a subsession is
