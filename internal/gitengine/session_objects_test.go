@@ -586,3 +586,52 @@ func TestCommitOfAFolderTheWorkspaceGainedLater(t *testing.T) {
 	}
 	runCheckoutGit(t, checkout, "cat-file", "-e", folder)
 }
+
+// TestARetriedRemovalCountsOnlyTheHistorysOwnObjects detaches a checkout's
+// history, has its refs also reach a blob only the workspace repository
+// holds, as a history an earlier server shared may, then removes the
+// checkout: the history borrows nothing and does not read that blob.
+func TestARetriedRemovalCountsOnlyTheHistorysOwnObjects(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-retry", "run-retry")
+	repo, err := e.repoPath("ws-retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	putFile(t, filepath.Join(checkout, "new.txt"), "made-up new\n")
+	if _, err = e.writeWatchSnapshot(ctx, "run-retry", checkout, "", func(string) error { return nil }); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err = e.detachSnapshotStore(ctx, "run-retry", checkout); err != nil {
+		t.Fatalf("detach: %v", err)
+	}
+	store, err := e.snapshotStorePath("run-retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := "made-up held only by the workspace repository " + rand.Text() + "\n"
+	hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
+	hash.Stdin = strings.NewReader(marker)
+	out, err := hash.Output()
+	if err != nil {
+		t.Fatalf("git hash-object: %v", err)
+	}
+	id := strings.TrimSpace(string(out))
+	mktree := exec.Command("git", "--git-dir", store, "mktree")
+	mktree.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	mktree.Stdin = strings.NewReader("100644 blob " + id + "\theld.txt\n")
+	tree, err := mktree.Output()
+	if err != nil {
+		t.Fatalf("git mktree: %v", err)
+	}
+	runCheckoutGit(t, store, "--git-dir", store, "update-ref", "refs/aether/made-up", strings.TrimSpace(string(tree)))
+	if err = e.RemoveRunCheckout(ctx, "run-retry"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != "" {
+		t.Fatalf("the history borrows %q (%v)", borrowed, borrowErr)
+	}
+	if held, readErr := exec.Command("git", "--git-dir", store, "cat-file", "-p", id).Output(); readErr == nil || strings.Contains(string(held), marker) {
+		t.Fatalf("the history reads %s (%v)", id, readErr)
+	}
+}

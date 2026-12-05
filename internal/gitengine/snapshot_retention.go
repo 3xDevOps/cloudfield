@@ -144,9 +144,11 @@ func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh 
 }
 
 // detachSnapshotStore moves the store off the checkout's objects before the
-// checkout goes, or removes it with the checkout (removeUnreadableStore). The
-// caller stops the watcher and holds repoMaintenanceMu before snapshotLock,
-// matching evidence capture's lock order.
+// checkout goes, or removes it with the checkout (removeUnreadableStore). A
+// store that already borrows the workspace repository, as a removal that
+// stopped halfway leaves it, counts only its own objects (shareHistory's
+// ownOnly). The caller stops the watcher and holds repoMaintenanceMu before
+// snapshotLock, matching evidence capture's lock order.
 func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, checkout string) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -186,7 +188,7 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return err
 	}
-	if err = e.shareHistory(ctx, run, store, repo, false); err != nil {
+	if err = e.shareHistory(ctx, run, store, repo, borrowed != ""); err != nil {
 		return err
 	}
 	return e.removeIndexCopies(run, store)
