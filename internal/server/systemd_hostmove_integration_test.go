@@ -100,7 +100,7 @@ mv /var/lib/cloudfield /var/lib/cloudfield.aside`)
 mkdir -p /etc/systemd/system/aether-server.service.d
 printf '%s\n' '[Service]' 'StateDirectory=' 'StateDirectory=cloudfield' > /etc/systemd/system/aether-server.service.d/statedir.conf
 systemctl daemon-reload
-systemctl start aether-server`)
+` + startAfterReset)
 	h.waitServing("aether-server")
 	h.requireLink("/var/lib/aether", "cloudfield")
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
@@ -566,7 +566,10 @@ umount /var/lib/cloudfield`)
 const documentedBackupList = "aether.db repos transcripts homes logins signing-keys linear profiles mirrors workspace-secrets"
 
 // startAfterReset clears systemd's start rate limit, five starts in ten
-// seconds, which cases that start the server again and again would hit.
+// seconds, which cases that start the server again and again would hit,
+// and NRestarts, which on 249 and 252 keeps the restarts of an earlier
+// failed start through systemctl stop, so waitServing counts only this
+// start's restarts.
 const startAfterReset = "systemctl reset-failed aether-server\nsystemctl start aether-server"
 
 // restartAfterReset, followed by a unit name, restarts it the same way.
