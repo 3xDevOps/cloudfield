@@ -73,6 +73,7 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 		"'/opt/old builds/aether' edge-ssh",
 		shellquote.Quote(filepath.Join(t.TempDir(), "bin", "cloudfield")) + " edge-ssh",
 		shellquote.Quote(filepath.Join(t.TempDir(), "old builds", "cloudfield.exe")) + " edge-ssh",
+		shellquote.Quote(filepath.Join(t.TempDir(), "bin", "cfd")) + " edge-ssh",
 	} {
 		repo := t.TempDir()
 		git(t, repo, "init")
@@ -91,6 +92,7 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 		"/usr/bin/cloudfieldx edge-ssh",
 		"cloudfield edge-ssh",
 		"./tools/cloudfield edge-ssh",
+		"cfd edge-ssh",
 		"'/usr/bin/aether' edge-ssh",
 	} {
 		repo := t.TempDir()
