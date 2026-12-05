@@ -422,8 +422,7 @@ func serve(args []string) error {
 		cancel()
 	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	defaultConfig := serversetup.ConfigFile()
-	configPath := fs.String("config", defaultConfig,
+	configPath := fs.String("config", serversetup.ConfigFile(),
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
 	fs.Usage = func() {
@@ -434,7 +433,7 @@ func serve(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == defaultConfig || *configPath == serversetup.DefaultConfigPath)
+	_, from, configErr := applyConfigFile(fs, *configPath, optionalConfig(*configPath))
 	if configErr != nil {
 		return configErr
 	}
@@ -600,6 +599,12 @@ func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupd
 	if err := trial.Commit(ctx, srv.Store(), srv.Bus()); err != nil {
 		slog.Error("serverupdate: record the update outcome", "error", err)
 	}
+}
+
+// optionalConfig reports whether the config file at path may be missing:
+// it is the file read by default, or the one the shipped unit names.
+func optionalConfig(path string) bool {
+	return path == serversetup.ConfigFile() || path == serversetup.DefaultConfigPath
 }
 
 // applyConfigFile loads path and applies it to fs, which must already be

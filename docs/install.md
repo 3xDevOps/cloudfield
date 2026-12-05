@@ -1256,17 +1256,17 @@ and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
 new binary cannot start far enough to roll back, restore the old one by hand,
-running the two database lines only if the update left a copy of the
-database: `/var/lib/aether/server-update/cloudfield.db.pre-update`, or
-`aether.db.pre-update` from an update that a release before
-`cloudfield.db.pre-update` ran (use that name in the last `mv`):
+running the two database lines only if
+`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+that file exists. `<database>` and `<snapshot>` are the `database` and
+`snapshot` paths it shows:
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
-sudo rm -f /var/lib/aether/aether.db-wal /var/lib/aether/aether.db-shm
-sudo mv /var/lib/aether/server-update/cloudfield.db.pre-update /var/lib/aether/aether.db
+sudo rm -f <database>-wal <database>-shm
+sudo mv <snapshot> <database>
 sudo systemctl start aether-server
 ```
 
@@ -1748,12 +1748,14 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
 | `dictation/` | The speech-to-text engine and model `cloudfield-server dictation install` downloaded. Reinstallable; no backup needed. |
 
-To recover a server, back up `aether.db`, `preference-tombstones`, `ssh/`,
+To recover a server, back up the database file (`aether.db`, or
+`cloudfield.db` where that name holds the file, with any link from the
+other name), `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
 `homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
 `workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
 first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
-a copy of `aether.db` taken while it runs can miss committed transactions.
+a copy of the database taken while it runs can miss committed transactions.
 Each `<run-id>.diffsnap/` of an ended session reads its fork point from
 `repos/`, so back up and restore the two together. While a session's
 checkout still exists, its `.diffsnap/` reads objects from
@@ -1820,9 +1822,6 @@ What you leave out is recreated on start, with these effects:
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
   rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
   adding `--gpu` if you installed it that way.
-
-The database is whichever of `cloudfield.db` and `aether.db` is the file,
-through a link or not.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys

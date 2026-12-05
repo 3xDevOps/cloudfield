@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
@@ -777,19 +778,23 @@ func StorePath(dataDir string) string {
 
 // databaseFile reports the regular file path names, resolved when path is
 // a link. A link that points at itself, which a move leaves between making
-// a link and exchanging it, names nothing.
+// a link and exchanging it, or at nothing names nothing. A link that cannot
+// be followed for another reason names itself, so opening it fails with
+// that reason instead of creating an empty aether.db beside it.
 func databaseFile(path string) (string, bool) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		if path, err = filepath.EvalSymlinks(path); err != nil {
-			return "", false
-		}
 		if info, err = os.Stat(path); err != nil {
-			return "", false
+			return path, !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP)
 		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return path, true
+		}
+		path = resolved
 	}
 	return path, info.Mode().IsRegular()
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -59,9 +60,20 @@ func TestStorePathReadsEitherDatabaseName(t *testing.T) {
 	}
 }
 
-// A database opened through the aether.db link writes its log beside the
-// real file, and the other name reads every row before a checkpoint.
+// A process that opens the literal aether.db link, writes and exits without
+// closing or checkpointing leaves its log beside the real file, and the
+// server opening cloudfield.db afterwards reads the row.
 func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
+	if dir := os.Getenv("STORE_PATH_TEST_CRASH_DIR"); dir != "" {
+		db, err := store.Open(filepath.Join(dir, "aether.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.CreateWorkspace(t.Context(), &domain.Workspace{Name: "demo", BaseBranch: domain.DefaultBaseBranch}); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0)
+	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "cloudfield.db")
 	db, err := store.Open(real)
@@ -74,17 +86,11 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 	if err = os.Symlink("cloudfield.db", filepath.Join(dir, "aether.db")); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(real + "-wal"); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
 
-	db, err = store.Open(StorePath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err = db.CreateWorkspace(t.Context(), &domain.Workspace{Name: "demo", BaseBranch: domain.DefaultBaseBranch}); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "STORE_PATH_TEST_CRASH_DIR="+dir)
+	if out, cerr := cmd.CombinedOutput(); cerr != nil {
+		t.Fatalf("%v\n%s", cerr, out)
 	}
 	if info, serr := os.Stat(real + "-wal"); serr != nil || info.Size() == 0 {
 		t.Fatalf("cloudfield.db-wal: %v, want the uncheckpointed write", serr)
@@ -92,13 +98,47 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 	if _, err = os.Lstat(filepath.Join(dir, "aether.db-wal")); !os.IsNotExist(err) {
 		t.Fatalf("aether.db-wal: %v, want none", err)
 	}
-	other, err := store.OpenReadOnly(real)
+	if got := StorePath(dir); got != real {
+		t.Fatalf("StorePath = %s, want %s", got, real)
+	}
+	db, err = store.Open(real)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = other.Close() }()
-	ws, err := other.ListWorkspaces(t.Context())
+	defer func() { _ = db.Close() }()
+	ws, err := db.ListWorkspaces(t.Context())
 	if err != nil || len(ws) != 1 || ws[0].Name != "demo" {
 		t.Fatalf("cloudfield.db lists %v, %v; want the workspace written through aether.db", ws, err)
+	}
+}
+
+// A cloudfield.db link the server may not follow is the path it opens, so
+// the open fails with the reason rather than making an empty aether.db.
+func TestStorePathNamesALinkItCannotFollow(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root follows every link")
+	}
+	dir := t.TempDir()
+	volume := filepath.Join(dir, "volume")
+	if err := os.Mkdir(volume, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(volume, "cloudfield.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(dir, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(data, "cloudfield.db")
+	if err := os.Symlink(filepath.Join(volume, "cloudfield.db"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(volume, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(volume, 0o700) })
+	if got := StorePath(data); got != link {
+		t.Fatalf("StorePath = %s, want %s", got, link)
 	}
 }
