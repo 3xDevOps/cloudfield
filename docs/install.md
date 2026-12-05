@@ -1944,6 +1944,11 @@ the unit, the config file or a host key, and `status`, `update`,
 `host remove`, `slack`, `dictation` and `vm install` run it before they
 open the database or the host key.
 
+For the same two `data-dir` values, the same check also refuses a start
+while the database or host key is under the other name or set aside by a
+restore ([Data under the other name or set
+aside](#data-under-the-other-name-or-set-aside)).
+
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack
@@ -1959,6 +1964,126 @@ Keep the path short: one too deep for Unix sockets under `coord/` (over 107
 bytes) fails the launch with `coord: socket path <path> is <n> bytes, over
 the 107-byte limit: use a shorter state directory`. For agents you do
 not trust, mount the data directory `nosuid,nodev` ([security.md](security.md)).
+
+### Data under the other name or set aside
+
+Where `data-dir` is `/var/lib/aether` or `/var/lib/cloudfield`, linked or
+not, the server refuses to start, and writes nothing, while a start would
+make a new database or host key and the data is somewhere else:
+
+- `data-dir` holds neither `cloudfield.db` nor `aether.db`, and the other
+  of the two directories, a directory of its own rather than a link to the
+  same one, holds one;
+- `data-dir` has no `ssh/host_ed25519_key`, and
+  `/var/lib/cloudfield.before-restore` or
+  `/var/lib/cloudfield/.before-restore`, where a restore set the live data
+  aside, holds one;
+- `data-dir` holds a database and no `ssh/host_ed25519_key`, and the other
+  directory holds one.
+
+The refusal says what a start would make, then lists what each directory
+it looked in holds: its database with the modification time, and whether
+`ssh/host_ed25519_key` is there. It looks in the set-aside directories only
+while `data-dir` has no host key. A new host key means every member's
+client reports a host key change and the edge sees a new server. It also
+says when a start on the database under the other name would make a new
+host key. A lookup that fails for another reason than a missing file
+refuses with its error only where its answer could make one of these
+refusals. Where the user may not search `data-dir` at all, such as a
+non-root `status` on the mode 0700 directory, nothing can be made there,
+so these refusals pass and the check for an unmounted data disk above
+still runs.
+
+Do not start the server, and do not point `data-dir` at whichever
+directory holds a database, until the refusal's cause is undone. systemd
+starts a refused server again every 5 seconds, so stop it first. Nothing
+moves the data for you.
+
+Put back the whole known-good tree: the data directory the server last
+ran on, with the database and the host key that were in it. Find that
+directory from the unit and its config as they were when the server last
+ran, not from which directory looks right: `data-dir` is `--data-dir` on
+the unit's `ExecStart` line (`systemctl cat cloudfield-server`), else
+`data-dir` in the file its `--config` names, `/etc/aether/server.conf` in
+the shipped unit (with no `--config`, `/etc/cloudfield/server.conf` where
+it existed, else `/etc/aether/server.conf`), else `/var/lib/aether`. The
+database stores each session's checkout under that path, so the same
+database served from the other path points every earlier session at a
+missing checkout. Restore that tree from your last backup of it, taken
+with the server stopped as described above, or undo what moved it.
+
+Two layouts have a block. Each block first finds the name systemd loaded
+the unit under:
+`systemctl show -p Id --value cloudfield-server` prints
+`aether-server.service` where `cloudfield-server.service` is an alias of
+it, and `cloudfield-server.service` where the unit has that name. Where
+systemd has no `cloudfield-server.service`, `stop` fails with `Unit
+cloudfield-server.service not loaded.` and nothing moves; set
+`unit=aether-server` and paste the rest. A failed step stops the block
+before the next one.
+
+#### Undo a by-hand move of a plain directory
+
+The refusal says `data-dir /var/lib/aether holds neither a database nor
+ssh/host_ed25519_key` and `/var/lib/cloudfield` holds the database and
+`ssh/host_ed25519_key`; the server last ran on `/var/lib/aether`, the data
+was moved with `mv /var/lib/aether /var/lib/cloudfield`, and systemd made
+the empty `/var/lib/aether` for the unit's `StateDirectory=aether`.
+`findmnt /var/lib/aether` and `findmnt /var/lib/cloudfield` print nothing.
+
+```sh
+unit=$(systemctl show -p Id --value cloudfield-server)
+sudo systemctl stop "$unit" &&
+  sudo rmdir /var/lib/aether &&
+  sudo mv -T /var/lib/cloudfield /var/lib/aether &&
+  sudo systemctl start "$unit"
+```
+
+`rmdir` stops the block where `/var/lib/aether` is not empty: something
+wrote there, so look at it before you remove anything.
+
+#### Copy a set-aside host key back
+
+The refusal says `data-dir` holds the restored database and no
+`ssh/host_ed25519_key`, and one set-aside directory holds the key: the
+archive you restored had no host key. Use it only where the restore is
+otherwise complete: an archive made from an older backup list, such as
+v0.9.0's, also lacks `edge/` and `push/`, and a start without them makes
+a new push key and leaves the edge with no owner (see what a left-out
+directory does, above); compare `sudo ls -A` of
+both directories, and where anything besides `ssh/` is only in the
+set-aside directory, restore the whole tree instead. The first path is
+that set-aside directory, the second `data-dir`:
+
+```sh
+unit=$(systemctl show -p Id --value cloudfield-server)
+sudo systemctl stop "$unit" &&
+  sudo sh -ec 'test ! -e "$2/ssh/host_ed25519_key"; mkdir -p -m 700 "$2/ssh"; cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"' sh /var/lib/cloudfield.before-restore /var/lib/aether &&
+  sudo systemctl start "$unit"
+```
+
+It copies only the key, and stops where `data-dir` already has one. It
+runs whole as root: the data directories are mode 0700.
+
+#### Where the blocks do not apply
+
+Walkthroughs for these layouts are tracked in
+[#2208](https://github.com/3xDevOps/cloudfield/issues/2208); until then,
+restore the known-good tree from a backup.
+
+- A data directory on a mount point or a bind mount: `mv` cannot move a
+  mount point, and `findmnt -o SOURCE` does not always print a device
+  `mount` accepts.
+- A host that always ran on `/var/lib/cloudfield` and lost the config that
+  said so: the refusal reads like a by-hand move, but undoing a move that
+  never happened strands every checkout.
+- A unit whose `ExecStart` passes `--data-dir`, or a `--config` other
+  than `/etc/aether/server.conf`: the blocks' paths may not be the
+  `data-dir` the server reads.
+- Both set-aside directories present: one is left from an earlier restore,
+  and a database's modification time does not say which.
+- An interrupted restore, where `data-dir` holds neither the database nor
+  the key: copying only the key lets a start make a new, empty database.
 
 ## Uninstalling
 
