@@ -805,9 +805,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			d.turnState(entry, r, oneShot, st)
 		},
-		OnInputs: func(pending []domain.RunInputRequest) {
-			d.report(runID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: pending}}})
-		},
+		OnInputs:   func(pending []domain.RunInputRequest) { d.inputs(runID, r, pending) },
 		OnActivity: func(kind, target string) { d.activity(entry, kind, target) },
 		OnTitle:    func(title string) { d.s.setRunTitle(runID, title) },
 		Cost:       cost,
@@ -1116,15 +1114,30 @@ func (d *acpDriver) charge(entry *supervised, sp acphost.Spend) {
 	d.record(entry, func() { entry.agentCost = base })
 }
 
+// inputs reports r's pending requests while r is the run's agent. A stopped
+// agent's callbacks can outlast a move's stop grace, and its requests are
+// not the replacement's. d.mu takes no other lock, so it is held inside the
+// scheduler's.
+func (d *acpDriver) inputs(run domain.RunID, r *acpRun, pending []domain.RunInputRequest) {
+	ours := func(*supervised) bool { return !d.stopping(r) }
+	d.reportIf(run, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: pending}}}, ours)
+}
+
 // report hands the session's state to ReportAgentState.
 func (d *acpDriver) report(run domain.RunID, report agentstatus.Report) {
+	d.reportIf(run, report, nil)
+}
+
+// reportIf is report that applies nothing unless current, if set, holds
+// under the scheduler's lock.
+func (d *acpDriver) reportIf(run domain.RunID, report agentstatus.Report, current func(*supervised) bool) {
 	d.mu.Lock()
 	closed := d.closed
 	d.mu.Unlock()
 	if closed {
 		return
 	}
-	if err := d.s.ReportAgentState(context.Background(), run, report); err != nil {
+	if err := d.s.reportAgentStateIf(context.Background(), run, report, current); err != nil {
 		slog.Debug("scheduler: enhanced session report not applied", "run", run, "error", err)
 	}
 }
