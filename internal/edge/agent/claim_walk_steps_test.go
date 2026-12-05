@@ -279,6 +279,132 @@ func (w *claimWalk) restartServer(old bool) {
 	w.reap()
 }
 
+// stop is the server process stopping at this instant, whatever its
+// claims are doing: the next process starts over the data directory and
+// the members as they are now. The stopped process's connections end
+// with it; release lets a claim that waits at a point of
+// walkMembers.stopAt go on, against what the stopped process left, which
+// the walk no longer looks at.
+func (w *claimWalk) stop(release func()) {
+	w.t.Helper()
+	w.stops++
+	dir := filepath.Join(w.root, strconv.Itoa(w.stops))
+	if err := os.CopyFS(dir, os.DirFS(w.dir)); err != nil {
+		w.fail("copy the data directory: %v", err)
+	}
+	members := w.members.clone()
+	stopped, s := w.a, w.s
+	if s != nil {
+		_ = w.conn.CloseNow()
+		w.s = nil
+		stopped.setLive(nil)
+		keep := func(fs []flight) []flight {
+			var k []flight
+			for _, f := range fs {
+				if f.s != s {
+					k = append(k, f)
+				}
+			}
+			return k
+		}
+		w.toEdge, w.toServer = keep(w.toEdge), keep(w.toServer)
+	}
+	release()
+	if s != nil {
+		s.end(errors.New("the server process stopped"))
+	}
+	for _, c := range w.running() {
+		if c.a == stopped {
+			c.crashed = true
+			w.await(c)
+		}
+	}
+	for _, c := range w.claims {
+		if c.a == stopped {
+			c.crashed = true
+		}
+	}
+	w.dir, w.members = dir, members
+	w.startServer()
+}
+
+// stopAtAnswer delivers the edge's answer at the head of the way to the
+// server, as headClaimAnswer finds it, and stops the server process once
+// the claim it answers reaches point.
+func (w *claimWalk) stopAtAnswer(point string) {
+	w.t.Helper()
+	if c := w.answerReaches(point); c != nil {
+		w.stop(func() { w.members.release <- struct{}{} })
+	}
+}
+
+// answerReaches delivers the edge's answer at the head of the way to the
+// server and returns the claim it answers once that claim waits at point,
+// nil when it ended before.
+func (w *claimWalk) answerReaches(point string) *walkClaim {
+	w.t.Helper()
+	f := w.toServer[0]
+	w.toServer = w.toServer[1:]
+	m := f.m.(edgeproto.ClaimResult)
+	var c *walkClaim
+	for _, r := range w.running() {
+		if r.s == f.s && r.connID == m.ConnID {
+			c = r
+		}
+	}
+	w.members.mu.Lock()
+	w.members.stopAt = point
+	w.members.mu.Unlock()
+	f.s.claimAnswered(m)
+	defer func() {
+		w.members.mu.Lock()
+		w.members.stopAt = ""
+		w.members.mu.Unlock()
+	}()
+	select {
+	case <-w.members.reached:
+		return c
+	case c.err = <-c.done:
+		c.ended = true
+		w.takeWritten()
+		w.reap()
+		return nil
+	case <-time.After(5 * time.Second):
+		w.fail("the claim on %s neither reached %s nor ended", c.connID, point)
+	}
+	return nil
+}
+
+// resume lets the claim c, waiting at a point, go on, and waits for it to
+// end.
+func (w *claimWalk) resume(c *walkClaim) {
+	w.t.Helper()
+	w.members.release <- struct{}{}
+	w.await(c)
+	w.takeWritten()
+	w.reap()
+}
+
+// survive has the edge open a claim connection for account, then the
+// control connection end while that connection lives on, as a claim
+// connection outlives an unregistered control connection; with again
+// the server connects once more before the claim's SSH authentication
+// runs.
+func (w *claimWalk) survive(account edgeproto.Account, again bool) {
+	w.t.Helper()
+	w.lastClaim = nil
+	if w.s == nil || w.edge.owner != nil || w.old {
+		return
+	}
+	connID := edgeproto.NewConnID()
+	w.edge.grants[connID] = edgeproto.AccountPrincipal(account)
+	w.disconnect("the connection dropped")
+	if again {
+		w.connect()
+	}
+	w.authenticate(account, w.code, connID, "")
+}
+
 // expire makes the claim code's time run out.
 func (w *claimWalk) expire() {
 	w.t.Helper()
@@ -399,14 +525,14 @@ func (w *claimWalk) check() {
 // members, with nothing running and no connection: a server restart.
 func (w *claimWalk) fork() *claimWalk {
 	w.t.Helper()
-	dir := w.dir + "-rerun"
+	dir := filepath.Join(w.root, "rerun")
 	if err := os.RemoveAll(dir); err != nil {
 		w.fail("clear the copy: %v", err)
 	}
 	if err := os.CopyFS(dir, os.DirFS(w.dir)); err != nil {
 		w.fail("copy the data directory: %v", err)
 	}
-	c := &claimWalk{t: w.t, seed: w.seed, steps: w.steps, dir: dir, old: w.old, members: w.members.clone(), adminCode: w.adminCode,
+	c := &claimWalk{t: w.t, seed: w.seed, steps: w.steps, root: w.root, dir: dir, old: w.old, members: w.members.clone(), adminCode: w.adminCode,
 		code: w.code, noRerun: true}
 	for _, e := range w.edges {
 		ce := e.clone()
@@ -594,7 +720,35 @@ var walkSteps = []walkStep{
 		w.edge.confirms = false
 		w.restartEdge()
 	}},
+	{"a claim connection outlives its control connection", canSurvive, func(w *claimWalk) {
+		w.survive(alice, false)
+		w.step("  %v", w.lastClaim)
+	}},
+	{"a claim connection outlives its control connection, and the server connects again", canSurvive, func(w *claimWalk) {
+		w.survive(alice, true)
+		w.step("  %v", w.lastClaim)
+	}},
+	{"the server process stops before a claim reports", func(w *claimWalk) bool {
+		return w.s != nil && !w.old && w.edge.owner == nil && idle(w)
+	}, func(w *claimWalk) {
+		connID := edgeproto.NewConnID()
+		w.edge.grants[connID] = edgeproto.AccountPrincipal(alice)
+		if c := w.authenticate(alice, w.code, connID, "check"); !c.ended {
+			w.stop(func() { w.members.release <- struct{}{} })
+		}
+	}},
+	{"the server process stops while a claim waits", func(w *claimWalk) bool { return !idle(w) }, func(w *claimWalk) { w.stop(func() {}) }},
+	{"the server process stops as the edge's answer arrives, before the admission writes", headClaimAnswer, func(w *claimWalk) {
+		w.stopAtAnswer("admit")
+	}},
+	{"the server process stops after the admission bound the account", headClaimAnswer, func(w *claimWalk) { w.stopAtAnswer("bound") }},
+	{"the server process stops after the admission approved the device", headClaimAnswer, func(w *claimWalk) { w.stopAtAnswer("admitted") }},
+	{"the server process stops after the owner write, before the code is destroyed", headClaimAnswer, func(w *claimWalk) {
+		w.stopAtAnswer("owner")
+	}},
 }
+
+func canSurvive(w *claimWalk) bool { return w.s != nil && !w.old && w.edge.owner == nil && idle(w) }
 
 // walk runs one seed.
 func walk(t testing.TB, seed uint64, dir string) {
@@ -661,7 +815,7 @@ func TestClaimWalk(t *testing.T) {
 	for _, seed := range seeds {
 		dir := filepath.Join(root, strconv.FormatUint(seed, 10))
 		walk(t, seed, dir)
-		if err := errors.Join(os.RemoveAll(dir), os.RemoveAll(dir+"-rerun")); err != nil {
+		if err := os.RemoveAll(dir); err != nil {
 			t.Fatal(err)
 		}
 	}

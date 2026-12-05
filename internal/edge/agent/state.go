@@ -60,6 +60,9 @@ type State struct {
 	// writeNotices links the pin file and pinFirst publishes one; tests
 	// pin a key there as an older binary, which takes no lock, would.
 	beforeLink, beforePublish func()
+	// afterOwner, when set, runs between a claim's owner write and the
+	// destruction of its code; tests stop the process there.
+	afterOwner func()
 	// linkFile and renameNoReplace replace os.Link and the rename that
 	// replaces nothing when set; tests make them fail as a file system
 	// without them does.
@@ -717,7 +720,11 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 		return err
 	}
 	// Either write alone keeps the used code from claiming again.
-	return errors.Join(s.writeOwner(owner), s.remove(claimFile))
+	werr := s.writeOwner(owner)
+	if s.afterOwner != nil {
+		s.afterOwner()
+	}
+	return errors.Join(werr, s.remove(claimFile))
 }
 
 // transferOwner replaces the owner with owner and runs report; when

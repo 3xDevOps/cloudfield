@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -158,17 +159,40 @@ type walkMembers struct {
 	// unconfirmed is set when an admission ran before the edge recorded
 	// the claim.
 	unconfirmed string
+	// stopAt names the point of a claim where the walk stops it next:
+	// "check", before its report; "admit", before the admission's first
+	// write; "bound", after the account is bound; "admitted", after the
+	// device approval; "owner", after the owner write. The claim sends the
+	// point on reached and waits for release.
+	stopAt  string
+	reached chan string
+	release chan struct{}
 }
 
 func newWalkMembers(admin bool) *walkMembers {
 	return &walkMembers{bound: map[edgeproto.Principal]string{}, admin: admin, admitted: map[string][]edgeproto.Principal{},
-		everAdmitted: map[edgeproto.Principal]bool{}}
+		everAdmitted: map[edgeproto.Principal]bool{}, reached: make(chan string, 1), release: make(chan struct{})}
+}
+
+// pause stops the claim at point when the walk asked for it there.
+func (m *walkMembers) pause(point string) {
+	m.mu.Lock()
+	stop := m.stopAt == point
+	if stop {
+		m.stopAt = ""
+	}
+	m.mu.Unlock()
+	if stop {
+		m.reached <- point
+		<-m.release
+	}
 }
 
 func (m *walkMembers) clone() *walkMembers {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := newWalkMembers(m.admin)
+	c.unconfirmed = m.unconfirmed
 	for k, v := range m.bound {
 		c.bound[k] = v
 	}
@@ -185,6 +209,7 @@ var errClaimRefusedHere = errors.New("sshd: claim refused: the account is not th
 
 // check is sshd's checkClaim in the model: it writes nothing.
 func (m *walkMembers) check(account edgeproto.Account, admin string) error {
+	m.pause("check")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := edgeproto.AccountPrincipal(account)
@@ -207,15 +232,39 @@ func (m *walkMembers) check(account edgeproto.Account, admin string) error {
 	return nil
 }
 
-// admit is sshd's claimServer in the model. recorded is whether the
-// edge holds account as the owner as it runs.
-func (m *walkMembers) admit(account edgeproto.Account, admin, code string, recorded, confirmed bool) error {
+// admit is sshd's claimServer in the model: it binds the account, then
+// approves the device, two writes a stopped process can fall between.
+// recorded is whether the edge holds account as the owner as it runs;
+// legacy is set when the live control connection's edge, as it runs,
+// declared it does not confirm claims, or for the binary from before this
+// change: only then may it admit a claim the edge has not recorded.
+func (m *walkMembers) admit(account edgeproto.Account, admin, code string, recorded, legacy bool) error {
+	m.mu.Lock()
+	if !legacy && !recorded && m.unconfirmed == "" {
+		m.unconfirmed = fmt.Sprintf("%s was admitted before the edge recorded the claim", account.Login)
+	}
+	m.mu.Unlock()
+	m.pause("admit")
+	if err := m.bind(account, admin, code, legacy); err != nil {
+		return err
+	}
+	m.pause("bound")
+	m.mu.Lock()
+	failed := m.failDevice
+	m.failDevice = false
+	m.mu.Unlock()
+	if failed {
+		return errors.New("sshd: claim: approve device: database is locked")
+	}
+	m.pause("admitted")
+	return nil
+}
+
+// bind is the admission's first write: the account bound to its member.
+func (m *walkMembers) bind(account edgeproto.Account, admin, code string, legacy bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := edgeproto.AccountPrincipal(account)
-	if confirmed && !recorded && m.unconfirmed == "" {
-		m.unconfirmed = fmt.Sprintf("%s was admitted before the edge recorded the claim", account.Login)
-	}
 	if account == carol {
 		return errClaimRefusedHere
 	}
@@ -233,14 +282,10 @@ func (m *walkMembers) admit(account edgeproto.Account, admin, code string, recor
 	default:
 		m.bound[p] = "mem-" + account.Login
 	}
-	if confirmed {
+	if !legacy {
 		m.admitted[code] = appendOnce(m.admitted[code], p)
 	}
 	m.everAdmitted[p] = true
-	if m.failDevice {
-		m.failDevice = false
-		return errors.New("sshd: claim: approve device: database is locked")
-	}
 	return nil
 }
 
@@ -296,6 +341,9 @@ type walkClaim struct {
 	err     error
 	ended   bool
 	checked bool
+	// crashed is set when the server process stopped under the claim:
+	// its claimant saw the connection end, not the claim's error.
+	crashed bool
 }
 
 type claimWalk struct {
@@ -303,8 +351,11 @@ type claimWalk struct {
 	seed  uint64
 	rng   *rand.Rand
 	steps []string
-	dir   string
-	a     *Agent
+	// dir is the data directory, under root, which holds one for each
+	// server process a stop left behind.
+	root, dir string
+	stops     int
+	a         *Agent
 	// old is set while the server runs the binary from before this
 	// change.
 	old     bool
@@ -346,11 +397,13 @@ func (w *claimWalk) step(format string, args ...any) {
 
 // newClaimWalk is a server with a pinned edge key, connected to that
 // edge, which confirms claims, and an issued claim code: one for the
-// admin member walkAdmin when adminCode is set.
-func newClaimWalk(t testing.TB, seed uint64, dir string, adminCode bool) *claimWalk {
+// admin member walkAdmin when adminCode is set. Its data directories are
+// under root.
+func newClaimWalk(t testing.TB, seed uint64, root string, adminCode bool) *claimWalk {
 	t.Helper()
-	w := &claimWalk{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), dir: dir,
+	w := &claimWalk{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), root: root, dir: filepath.Join(root, "0"),
 		members: newWalkMembers(adminCode), adminCode: adminCode}
+	dir := w.dir
 	key := newWalkKey(t)
 	if err := trustKey(OpenState(dir), key); err != nil {
 		t.Fatal(err)
@@ -392,6 +445,8 @@ func (w *claimWalk) startServer() {
 		w.t.Fatal(err)
 	}
 	a.claimWait = time.Hour
+	members := w.members
+	a.state.afterOwner = func() { members.pause("owner") }
 	w.a = a
 }
 
@@ -444,6 +499,9 @@ func (w *claimWalk) takeWritten() {
 		return
 	}
 	for _, m := range w.conn.take() {
+		if c, ok := m.(edgeproto.Claimed); ok && !c.Confirm && !w.old && w.s != nil && w.s.confirmsClaims {
+			w.fail("a claim on %s was reported unconfirmed to an edge that confirms claims", c.ConnID)
+		}
 		w.toEdge = append(w.toEdge, flight{w.s, m})
 	}
 }
@@ -549,7 +607,7 @@ func (w *claimWalk) reap() {
 // cancelled or replaced since.
 func (w *claimWalk) claimEnded(c *walkClaim) {
 	w.t.Helper()
-	if c.err == nil {
+	if c.err == nil || c.crashed {
 		return
 	}
 	msg := c.err.Error()
@@ -589,22 +647,41 @@ func (w *claimWalk) claimWith(account edgeproto.Account, code string) {
 		w.takeWritten()
 		return
 	}
+	w.authenticate(account, code, connID, "")
+}
+
+// authenticate runs the SSH authentication of the claim connection
+// connID, which the edge opened for account, presenting code, on the
+// control connection live now, if any. With stopAt it returns once the
+// claim reached that point, which it waits at (see walkMembers.stopAt).
+func (w *claimWalk) authenticate(account edgeproto.Account, code, connID, stopAt string) *walkClaim {
+	w.t.Helper()
 	before := w.attemptsLeft()
 	grant := edgeproto.Grant{ConnID: connID, Account: account, DeviceID: "dev-1", Kind: edgeproto.KindClaim}
 	c := &walkClaim{a: w.a, s: w.s, connID: connID, code: code, account: account, done: make(chan error, 1)}
-	edge, members, confirming := w.edge, w.members, w.s.confirmsClaims
+	a, edge, members := w.a, w.edge, w.members
 	check := func(admin string) error { return members.check(account, admin) }
 	admit := func(admin string) error {
 		recorded := edge.owner != nil && *edge.owner == edgeproto.AccountPrincipal(account)
-		return members.admit(account, admin, code, recorded, confirming)
+		a.mu.Lock()
+		legacy := a.live != nil && !a.live.confirmsClaims
+		a.mu.Unlock()
+		return members.admit(account, admin, code, recorded, legacy)
 	}
-	w.conn.drain()
+	var wrote chan struct{}
+	if w.s != nil {
+		w.conn.drain()
+		wrote = w.conn.wrote
+	}
+	members.mu.Lock()
+	members.stopAt = stopAt
+	members.mu.Unlock()
 	attempt := w.a.claimAttempt(grant)
 	go func() { c.done <- attempt(code, check, admit) }()
-	conn := w.conn
+	w.claims = append(w.claims, c)
 	select {
-	case <-conn.wrote:
-		w.claims = append(w.claims, c)
+	case <-members.reached:
+	case <-wrote:
 		if !w.s.confirmsClaims {
 			w.await(c)
 			w.lastClaim = c.err
@@ -618,7 +695,11 @@ func (w *claimWalk) claimWith(account edgeproto.Account, code string) {
 	case <-time.After(5 * time.Second):
 		w.fail("the claim on %s neither reported nor ended", connID)
 	}
+	members.mu.Lock()
+	members.stopAt = ""
+	members.mu.Unlock()
 	w.takeWritten()
+	return c
 }
 
 // attemptsLeft is what is left of the claim code, -1 when there is none.
@@ -639,7 +720,7 @@ func (w *claimWalk) attemptsLeft() int {
 // owner once its report is written, and asks no edge to confirm.
 func (w *claimWalk) oldClaim(account edgeproto.Account, connID, presented string) error {
 	return w.a.state.attemptClaim(presented, account, time.Now(), func(admin string) error {
-		if err := w.members.admit(account, admin, presented, false, false); err != nil {
+		if err := w.members.admit(account, admin, presented, false, true); err != nil {
 			return err
 		}
 		if w.s == nil {

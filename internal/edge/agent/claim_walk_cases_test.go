@@ -2,6 +2,7 @@ package edgeagent
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -184,11 +185,12 @@ func TestClaimWalkCases(t *testing.T) {
 			w.settle()
 			w.owned(alice)
 		}},
-		{"a removal at the edge while the claim waits cancels the code", false, func(w *claimWalk) {
+		{"a removal at the edge while the claim waits cancels the code and says to get a new one", false, func(w *claimWalk) {
 			w.claim(alice)
 			w.removeAtEdge()
-			if w.claimEndedWith() == nil || w.attemptsLeft() != -1 {
-				w.fail("after the removal: claim %v, %d attempts left", w.claimEndedWith(), w.attemptsLeft())
+			w.wantLost(w.claimEndedWith(), "the owner removed this server at the edge", newCodeAdvice)
+			if w.attemptsLeft() != -1 {
+				w.fail("after the removal: %d attempts left", w.attemptsLeft())
 			}
 			w.connect()
 			w.settle()
@@ -227,6 +229,83 @@ func TestClaimWalkCases(t *testing.T) {
 			w.claim(alice)
 			w.disconnect("the connection dropped")
 			w.wantLost(w.claimEndedWith(), "the connection dropped", newCodeAdvice)
+		}},
+		{"a claim connection that outlives its control connection admits nobody", false, func(w *claimWalk) {
+			w.survive(alice, false)
+			w.check()
+			if len(w.members.everAdmitted) != 0 {
+				w.fail("a claim with no control connection admitted %v", w.members.everAdmitted)
+			}
+			w.wantLost(w.lastClaim, "control connection", rerunAdvice)
+			w.connect()
+			w.settle()
+			w.claim(alice)
+			w.settle()
+			w.owned(alice)
+		}},
+		{"the server stops while the claim waits, and the attempt stays spent", false, func(w *claimWalk) {
+			w.claim(alice)
+			w.stop(func() {})
+			if w.attemptsLeft() != edgeproto.ClaimCodeAttempts-1 {
+				w.fail("after the server stopped under a waiting claim: %d attempts left, want %d", w.attemptsLeft(), edgeproto.ClaimCodeAttempts-1)
+			}
+			w.connect()
+			w.settle()
+			w.claim(alice)
+			w.settle()
+			w.owned(alice)
+		}},
+		{"the server stops after an --admin claim bound the account, and the code binds no second account", true, func(w *claimWalk) {
+			w.claim(alice)
+			w.deliverNext()
+			w.stopAtAnswer("bound")
+			w.connect()
+			w.settle()
+			w.claim(bob)
+			if !errors.Is(w.lastClaim, edgeproto.RefusalClaimWrong) {
+				w.fail("bob with the --admin code after it bound alice and the server stopped: %v", w.lastClaim)
+			}
+		}},
+		{"the server stops after the owner write, before the code is destroyed", false, func(w *claimWalk) {
+			w.claim(alice)
+			w.deliverNext()
+			w.stopAtAnswer("owner")
+			w.connect()
+			w.settle()
+			w.owned(alice)
+			w.claim(bob)
+			if !errors.Is(w.lastClaim, edgeproto.RefusalClaimed) {
+				w.fail("bob after the owner was recorded: %v", w.lastClaim)
+			}
+		}},
+		{"an older edge trust moves the pin while the claimant is admitted", false, func(w *claimWalk) {
+			w.claim(alice)
+			w.deliverNext()
+			c := w.answerReaches("admit")
+			w.trustOther(true)
+			w.resume(c)
+			if o := w.serverOwner(); o != nil {
+				w.fail("the owner the old edge confirmed is recorded for the newly pinned key: %+v", o)
+			}
+			w.wantLost(c.err, "the pinned edge key changed", rerunAdvice)
+		}},
+		{"the owner is recorded and the code cannot be destroyed: the claimant is told to link", false, func(w *claimWalk) {
+			w.claim(alice)
+			w.deliverNext()
+			c := w.answerReaches("owner")
+			path := w.a.state.path(claimFile)
+			if err := errors.Join(os.Rename(path, path+".away"), os.MkdirAll(filepath.Join(path, "busy"), 0o700)); err != nil {
+				w.fail("make the claim code undeletable: %v", err)
+			}
+			w.resume(c)
+			if err := errors.Join(os.RemoveAll(path), os.Rename(path+".away", path)); err != nil {
+				w.fail("restore the claim code: %v", err)
+			}
+			if c.err == nil || !strings.Contains(c.err.Error(), "cloudfield link "+w.a.serverID) ||
+				!strings.Contains(c.err.Error(), "directory not empty") || strings.Contains(c.err.Error(), rerunAdvice) {
+				w.fail("claim whose code could not be destroyed: %v, want the link advice and the removal's error", c.err)
+			}
+			w.owned(alice)
 		}},
 		{"issuance refuses an owned server", false, func(w *claimWalk) {
 			w.claim(alice)
