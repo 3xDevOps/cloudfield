@@ -202,7 +202,6 @@ type Store interface {
 	// (store/publish_refusals.go).
 	SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error
 	DeletePublishRefusal(ctx context.Context, run, key domain.RunID) error
-	DeletePublishRefusals(ctx context.Context, run domain.RunID) (int64, error)
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
