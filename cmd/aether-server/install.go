@@ -90,7 +90,7 @@ func sudoPrefix() string {
 }
 
 func configFlag(configPath string) string {
-	if configPath == serversetup.DefaultConfigPath {
+	if configPath == serversetup.ConfigFile() {
 		return ""
 	}
 	return " --config " + shellquote.Quote(configPath)
