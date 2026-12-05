@@ -114,7 +114,14 @@ func newBaseReceiveServing(t *testing.T, serve func(checkout string) guestpb.Git
 	r.write(t, "notes.txt", "a change\n")
 	r.commit(t, "notes")
 
-	socket := filepath.Join(t.TempDir(), "vsock.sock")
+	// A unix socket path must fit in 108 bytes; the test's own TempDir
+	// carries its name and, under make test-kvm, a longer parent.
+	sockDir, err := os.MkdirTemp("", "vs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	socket := filepath.Join(sockDir, "vsock.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
