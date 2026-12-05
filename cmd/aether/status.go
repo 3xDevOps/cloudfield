@@ -175,7 +175,7 @@ func gatherStatus() (statusReport, error) {
 	}
 	r.Server = &info
 	if perr := cli.UpgradeRequired(info); perr != nil {
-		r.Next = protocol.UpdateCommand
+		r.Next = updateCommand()
 		return r, perr
 	}
 	if info.Member.Pending {

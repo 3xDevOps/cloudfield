@@ -338,6 +338,23 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 	}
 }
 
+// A super admin runs the server update on this machine; anyone else hands it
+// to one, whose machine may have no cfd.
+func TestServerUpdateRefusalNamesTheCommandForWhoRunsIt(t *testing.T) {
+	if cli.SelfCommand() == "cloudfield" {
+		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	}
+	for role, want := range map[string]string{
+		"super_admin": cli.SelfCommand() + " server update",
+		"member":      "cloudfield server update",
+	} {
+		info := protocol.ServerInfoResult{ServerVersion: "v0.9.0", Member: protocol.Member{Role: role}, Features: []string{protocol.FeatureWorkspaceAccess}}
+		if err := requireLogins(info, "--as"); err == nil || !strings.HasSuffix(err.Error(), "; update the server with "+want) {
+			t.Errorf("requireLogins for a %s = %v; want it to end with %q", role, err, want)
+		}
+	}
+}
+
 func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 	agents := &fakeReply{result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", LoginCommand: "claude auth login", Installed: true}}}}
 	old := fakeControlMethods(t, map[string]*fakeReply{

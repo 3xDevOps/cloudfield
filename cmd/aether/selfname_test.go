@@ -121,6 +121,9 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if _, errOut := run(tc.path, "sessions", "--needs-you", "--archived"); !strings.Contains(errOut, tc.name+": "+tc.name+" sessions: --needs-you and --archived cannot be used together\n") {
 				t.Errorf("sessions --needs-you --archived printed %q, want the refusal naming %s", errOut, tc.name)
 			}
+			if _, errOut := run(tc.path, "sessions"); !strings.Contains(errOut, tc.name+": not linked; run "+tc.name+" link <host:port>, or "+tc.name+" login and then aether link --claim <code>\n") {
+				t.Errorf("sessions not linked printed %q, want the refusal naming %s, and aether for the claim link", errOut, tc.name)
+			}
 			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then aether link --claim <code>; or "+tc.name+" link <host:port>\n") {
 				t.Errorf("status =\n%s\nwant the next step naming %s, and aether for the claim link", out, tc.name)
 			}

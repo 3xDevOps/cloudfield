@@ -51,7 +51,7 @@ func needAutoAllow(c *protocol.Client, flag string) error {
 		return err
 	}
 	if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-		return fmt.Errorf("%s: server %s has no Always allow and asks every time; update the server with cloudfield server update", flag, info.ServerVersion)
+		return fmt.Errorf("%s: server %s has no Always allow and asks every time; update the server with %s", flag, info.ServerVersion, serverUpdateCommand(info))
 	}
 	return nil
 }

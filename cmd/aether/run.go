@@ -156,13 +156,13 @@ func runRun(args []string) error {
 			return err
 		}
 		if len(repos) > 0 && !slices.Contains(info.Features, protocol.FeatureMultiRepo) {
-			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *permission != "" && !slices.Contains(info.Features, protocol.FeaturePermission) {
-			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *login != "" {
 			if err := requireLogins(info, "--login"); err != nil {
