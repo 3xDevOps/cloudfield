@@ -1,7 +1,11 @@
 package store
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +109,64 @@ func TestNewWorkspaceHasQuestionsOnUntilAPersonChooses(t *testing.T) {
 	}
 	if on, setAt, setBy := read(); on || setAt == nil || setBy == nil || *setBy != string(m.ID) {
 		t.Fatalf("after a choice: questions %v set at %v by %v; want off by %s", on, setAt, setBy, m.ID)
+	}
+}
+
+// The upgrade logs a count and each workspace it turned questions on in,
+// and only the count when there are more than questionsOnListed. Not
+// parallel: it swaps the default logger.
+func TestQuestionsOnMigrationReportsTheWorkspacesItTurnedOn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unset  int
+		listed bool
+	}{
+		{"named", 2, true},
+		{"many", questionsOnListed + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "aether.db")
+			raw := openLegacy(t, path, questionsChoiceSchema-1)
+			for i := range tc.unset {
+				if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, questions) VALUES (?, ?, 1, '{}', 'main', '', '', 0)`,
+					fmt.Sprintf("ws-%02d", i), fmt.Sprintf("unset %02d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := raw.Exec(`
+				INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, questions) VALUES
+					('ws-off', 'chose off', 1, '{}', 'main', '', '', 0),
+					('ws-on', 'chose on', 1, '{}', 'main', '', '', 1);
+				INSERT INTO events (id, ts, workspace_id, run_id, actor_id, type, payload) VALUES
+					('e1', 10, 'ws-off', '', 'm1', 'workspace.timeline', '{"kind":"note","message":"workspace settings: questions set to off"}'),
+					('e2', 20, 'ws-on', '', 'm1', 'workspace.timeline', '{"kind":"note","message":"workspace settings: questions set to on"}');
+			`); err != nil {
+				t.Fatal(err)
+			}
+			if err := raw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			db, err := Open(path)
+			slog.SetDefault(previous)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+			log := buf.String()
+			count := fmt.Sprintf("store: migration %d turned questions on in %d workspaces where no person had set it", questionsOnMigration, tc.unset)
+			if !strings.Contains(log, count) {
+				t.Fatalf("log %q lacks %q", log, count)
+			}
+			named := strings.Contains(log, `store: questions turned on in workspace \"unset 00\" (ws-00)`)
+			if named != tc.listed {
+				t.Fatalf("log %q names the first workspace = %v, want %v", log, named, tc.listed)
+			}
+			if strings.Contains(log, "chose off") || strings.Contains(log, "chose on") {
+				t.Fatalf("log %q names a workspace a person set", log)
+			}
+		})
 	}
 }

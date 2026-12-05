@@ -1345,6 +1345,9 @@ answered, not a stop. Questions are on in every new workspace. On upgrade, a
 workspace keeps its value only if a person ever set it (the server finds the
 timeline note `workspace settings: questions set to on|off` that
 `workspace.settings` writes); every other existing workspace gets questions on.
+The server log of that upgrade says how many, and names each one (up to 20):
+`store: migration 138 turned questions on in 2 workspaces where no person had set it`,
+then `store: questions turned on in workspace "web" (ws-…)` per workspace.
 The dashboard's workspace settings dialog shows a **Questions** switch with the
 line "Questions is on. Turn it off here or with
 `cloudfield workspace settings --questions off`." A workspace admin turns them
