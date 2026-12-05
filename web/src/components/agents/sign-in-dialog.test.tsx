@@ -801,7 +801,7 @@ describe('sign-in dialog: switching the default login', () => {
 
   async function signInWith(client: Api, kind: string, after: AgentLogin) {
     const user = userEvent.setup()
-    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
     await user.click(await within(dialog).findByRole('radio', { name: kind }))
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
@@ -816,7 +816,7 @@ describe('sign-in dialog: switching the default login', () => {
     const user = userEvent.setup()
     const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
-    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
     expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
     expect(client.agentLoginCheck).toHaveBeenCalledWith('claude')
     expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
@@ -830,7 +830,7 @@ describe('sign-in dialog: switching the default login', () => {
     const user = userEvent.setup()
     const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
-    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
     await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
@@ -852,7 +852,7 @@ describe('sign-in dialog: switching the default login', () => {
     expect(client.agentLoginCheck).not.toHaveBeenCalled()
     act(() => closeSignIn())
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
-    dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
     expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
     expect(within(dialog).queryByRole('alert')).toBeNull()
   })
@@ -861,7 +861,7 @@ describe('sign-in dialog: switching the default login', () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
-    expect(within(dialog).getByRole('alert').textContent).toBe('You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json), so Claude Code may still use it. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
+    expect(within(dialog).getByRole('alert').textContent).toBe('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json). Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
     expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
   })
 
@@ -913,7 +913,7 @@ describe('sign-in dialog: switching the default login', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Anthropic Console', ada)
     const alert = within(dialog).getByRole('alert').textContent
-    expect(alert).toContain('You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription.')
+    expect(alert).toContain('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console.')
     expect(alert).toContain('Your default login did not change')
     expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
     expect(within(dialog).getByRole('button', { name: 'Start again' })).toBeDefined()

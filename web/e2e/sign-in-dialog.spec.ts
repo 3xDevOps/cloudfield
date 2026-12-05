@@ -234,7 +234,7 @@ test('Switch account beside Run signs a signed-in default login in with the Cons
     await claudeRow(page).getByRole('button', { name: 'Run Claude Code' }).waitFor()
     await claudeRow(page).getByRole('button', { name: 'Switch the account of Claude Code' }).click()
     const dialog = signInDialog(page)
-    await expect(dialog.getByRole('heading', { name: 'Sign in to Claude Code again' })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Switch Claude Code account' })).toBeVisible()
     await chooseKind(dialog, 'Anthropic Console')
     await dialog.getByRole('button', { name: 'Start sign-in' }).click()
     await expectLink(dialog)
@@ -242,7 +242,7 @@ test('Switch account beside Run signs a signed-in default login in with the Cons
     await pasteCode(dialog, code)
     await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 })
     if (code === 'console-ivy') {
-      await expect(dialog.getByRole('alert')).toHaveText(/^You chose Anthropic Console, but ~\/\.claude\/\.credentials\.json still holds a Claude subscription\. /)
+      await expect(dialog.getByRole('alert')).toHaveText(/^Claude Code may still use your Claude subscription: ~\/\.claude\/\.credentials\.json still holds it, though you chose Anthropic Console\. /)
       await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max')
     } else {
       await expect(dialog.getByRole('status').first()).toHaveText('Console · ivy@example.com · Test OrgBilled per useBilled per use to Test Org')

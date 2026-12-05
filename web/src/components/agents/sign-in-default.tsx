@@ -34,7 +34,7 @@ type Ended = { agent: AgentInfo } | { error: string }
  */
 function kindMismatch(chosen: SignInKind, kind: AgentLogin['kind']): string | null {
   if (chosen === 'console' && kind === 'subscription') {
-    return 'You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json), so Claude Code may still use it. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
+    return 'Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json). Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
   }
   if (chosen === 'subscription' && kind === 'console') {
     return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code in a session uses that profile unless a workspace variable signs it in or ANTHROPIC_PROFILE names another.'
@@ -141,7 +141,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   }
   const header = (
     <DialogHeader>
-      <DialogTitle>Sign in to {name}{target.mode === 'again' && ' again'}</DialogTitle>
+      <DialogTitle>{target.switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
       {command && !ended && (
         <DialogDescription>
           Runs <span className="font-code">{command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
