@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -85,15 +86,14 @@ func (o Origin) String() string {
 // nobody watches a connector turn in the panel.
 func (o Origin) parks() bool { return o.Door == protocol.AssistantDoorConnector }
 
-// Covers reports whether a turn from o may pass method without a card:
-// any Aether door, or a connector whose grant holds one of the scopes
-// method needs, which scopes names (no scope for a method no connector may
-// call).
-func (o Origin) Covers(method string, scopes func(method string) []string) bool {
-	if o.Door != protocol.AssistantDoorConnector {
-		return true
+// ForGrant is o as grant.Decide reads it; running is whether a queued turn
+// runs. Its name is what the server knows: person for a member's own turn,
+// whatever door the client named, or connector:<id>.
+func (o Origin) ForGrant(running bool) grant.Origin {
+	if o.Door == protocol.AssistantDoorConnector {
+		return grant.Origin{Name: "connector:" + o.ConnectorID, Connector: true, Scopes: o.Scopes, Running: running}
 	}
-	return scopes != nil && slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(o.Scopes, s) })
+	return grant.Origin{Name: "person", Running: running}
 }
 
 // Card is one of a member's approval cards and the origin of the turn that
@@ -224,7 +224,7 @@ func (r *confirmations) leave(id string, ch chan error) (answered bool, err erro
 // conversation's generation. A pending card of the conversation with the
 // same call is c's card instead, so approving the call runs it once. Unless
 // the card parks, the returned channel receives the member's decision.
-func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantConfirmation, origin Origin) (chan error, int64, error) {
+func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantConfirmation, origin Origin, park bool) (chan error, int64, error) {
 	r := m.confirms
 	// Two equal calls at once must not both find no card and make two.
 	m.raising.Lock()
@@ -247,7 +247,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
-		if origin.parks() {
+		if park {
 			return nil, conv.Generation, nil
 		}
 		answer := r.wait(c.ID, m.turnNow())
@@ -266,7 +266,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	c.ID, c.CreatedAt = rand.Text(), r.now().UTC()
 	c.ExpiresAt = c.CreatedAt.Add(r.ttl)
-	if origin.parks() {
+	if park {
 		c.ExpiresAt = c.CreatedAt.Add(r.parkTTL)
 	}
 	c.State, c.Origin = protocol.AssistantCardPending, origin.AssistantOrigin
@@ -276,7 +276,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	row.Generation = conv.Generation
 	var answer chan error
-	if !origin.parks() {
+	if !park {
 		answer = r.wait(c.ID, m.turnNow())
 	}
 	if err = s.cfg.Store.AddAssistantCard(context.WithoutCancel(ctx), row); err != nil {
@@ -614,7 +614,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		}
 		return
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil, "")
 	_, _ = srv.Call(ctx, c.Method, c.Params)
 }
 

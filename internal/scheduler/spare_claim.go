@@ -15,13 +15,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// claimFor makes launch out of its member's spare for that kind of launch,
-// or out of the one a subsession of parent was reserved under the session
-// ID reserved of, and returns the run with its kind. It returns nil, nil
+// claimFor makes launch out of one of its member's spares for that kind of
+// launch, or out of the one a subsession of parent was reserved under the
+// session ID reserved of, and returns the run with its kind. It returns nil, nil
 // for a launch that goes on cold. A subsession never does under a spare's
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
-	kind, spareable := spareTargetOf(launch, opts, profile, parent)
+	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
 	switch {
 	case reserved == "" && !spareable:
 		// A launch no spare can stand in for leaves the member's spare.
@@ -94,12 +94,13 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		s.mu.Unlock()
 	}
 	resumed := time.Since(resuming)
-	// The spare started at another commit than the launch's base. It becomes
-	// the session a launch from that base starts, which its workspace's
-	// setup would have run in: its agent has opened no conversation yet,
-	// and opens it in the switched checkout.
+	// The spare started at the head of its workspace's base branch, and the
+	// launch starts from another commit or branch, as every subsession
+	// does. It becomes the session a launch from that base starts, which
+	// its workspace's setup would have run in: its agent has opened no
+	// conversation yet, and opens it in the switched checkout.
 	switching := time.Now()
-	if run.BaseCommit != launch.BaseCommit {
+	if run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch {
 		if plan.SetupScript != "" {
 			miss("its workspace's setup ran at another commit than the launch's base")
 			return nil, nil
@@ -108,7 +109,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			miss("switch its checkout to the launch's base: " + err.Error())
 			return nil, nil
 		}
-		run.BaseCommit = launch.BaseCommit
+		run.BaseCommit, run.BaseBranch = launch.BaseCommit, launch.BaseBranch
 	}
 	switched := time.Since(switching)
 	// The choice is written while the row is still a spare's, as a cold
@@ -230,8 +231,6 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 		return nil, nil, nil, "another workspace"
 	case run.Harness != launch.Harness || run.Mode != launch.Mode:
 		return nil, nil, nil, "another agent or mode"
-	case run.BaseBranch != launch.BaseBranch:
-		return nil, nil, nil, "another base branch"
 	}
 	if s.cfg.Profiles != nil {
 		latest, latestErr := s.cfg.Profiles.Latest(ctx, string(run.MemberID), run.Harness)

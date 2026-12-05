@@ -250,3 +250,67 @@ func TestGrantMigrationOnAnExistingDatabase(t *testing.T) {
 		t.Error("audit.approval took a value outside grant, rule, auto and card")
 	}
 }
+
+func TestDelegateAuthorityReadsGrantCeilingAndPauseTogether(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	by := GrantWriter{By: m.ID, Via: "cli"}
+
+	if _, err := db.DelegateAuthority(ctx, m.ID, "ws-missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("authority in a missing workspace = %v; want ErrNotFound", err)
+	}
+	if _, err := db.PauseDelegates(ctx, m.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	a, err := db.DelegateAuthority(ctx, m.ID, w.ID)
+	if err != nil || a.Grant != nil || a.Ceiling != nil || a.Pause != nil {
+		t.Fatalf("authority with no grant = %+v, %v; want nothing read past the grant", a, err)
+	}
+	g, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions}, Writer: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.SetCeiling(ctx, w.ID, []GrantCapability{CapObserve}, 0, by); err != nil {
+		t.Fatal(err)
+	}
+	a, err = db.DelegateAuthority(ctx, m.ID, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Grant == nil || a.Grant.ID != g.ID || a.Grant.Version != 1 || a.Ceiling == nil || a.Ceiling.Version != 1 ||
+		!slices.Equal(a.Ceiling.Capabilities, []GrantCapability{CapObserve}) || a.Pause == nil || a.Pause.Via != "cli" {
+		t.Fatalf("authority = grant %+v ceiling %+v pause %+v", a.Grant, a.Ceiling, a.Pause)
+	}
+}
+
+func TestDelegateEngagedByAnyGrantOrPause(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	by := GrantWriter{By: m.ID, Via: "cli"}
+	engaged := func(want bool, when string) {
+		t.Helper()
+		if got, err := db.DelegateEngaged(ctx, m.ID); err != nil || got != want {
+			t.Fatalf("engaged %s = %v, %v; want %v", when, got, err, want)
+		}
+	}
+	engaged(false, "with nothing")
+	if _, err := db.PauseDelegates(ctx, m.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(true, "while paused")
+	if _, err := db.ResumeDelegates(ctx, m.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(false, "after resume")
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapObserve}, Writer: by}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RevokeGrant(ctx, m.ID, w.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(true, "with a revoked grant")
+}

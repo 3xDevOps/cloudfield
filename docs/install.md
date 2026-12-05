@@ -93,7 +93,7 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   With `session-runtime vm`, the server keeps each member who launches
   Enhanced sessions
   [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
-  a launch, at most 24 at once, and makes one only while twice that memory
+  a launch, at most 16 at once, and makes one only while twice that memory
   reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
   server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
   each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
@@ -1880,8 +1880,9 @@ What you leave out is recreated on start, with these effects:
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
 > ([security.md](security.md#github-credentials-and-signing-keys)). To move one
-> member's sign-ins instead, they run `cloudfield export --logins`
-> ([privacy.md](privacy.md#sign-ins)).
+> member's Claude Code logins instead, they run `cloudfield export --logins`,
+> then `cloudfield import --logins` on the new server, and sign Codex and
+> GitHub in again there ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

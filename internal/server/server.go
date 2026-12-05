@@ -52,6 +52,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // Defaults for the server configuration.
@@ -404,6 +405,21 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 				slog.Warn("server: record run commit failed", "run", run, "error", recordErr)
 			}
 		},
+		TellRun: func(ctx context.Context, run domain.RunID, body, key string) error {
+			if s.sched == nil {
+				return errors.New("server: the scheduler is not running")
+			}
+			c, coordErr := s.sched.RequireCoordination()
+			if coordErr != nil {
+				return coordErr
+			}
+			inbox, ok := c.(watch.RunNotifier)
+			if !ok {
+				return errors.New("server: this server has no session inboxes")
+			}
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			return notifyErr
+		},
 	}); err != nil {
 		return nil, err
 	}
@@ -605,6 +621,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
+		QuestionScopes:  sshd.QuestionAnswerScopes,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

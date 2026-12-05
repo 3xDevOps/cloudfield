@@ -49,6 +49,7 @@ var (
 	_ runtime.SaveRuntime          = (*Runtime)(nil)
 	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
 	_ runtime.HaltRuntime          = (*Runtime)(nil)
+	_ runtime.EndRuntime           = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -313,6 +314,18 @@ func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) 
 		return r.vms.stop(ctx, key, grace)
 	}
 	return r.Docker.Stop(ctx, id, grace)
+}
+
+// End kills a VM's unit, which a halted or frozen guest does not hold up as
+// it does a graceful stop; a container is killed with no grace.
+func (r *Runtime) End(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "end")
+	}
+	if key, ok := vmKey(id); ok {
+		return r.vms.end(ctx, key)
+	}
+	return r.Docker.Stop(ctx, id, 0)
 }
 
 func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
