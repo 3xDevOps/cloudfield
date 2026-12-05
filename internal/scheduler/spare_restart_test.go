@@ -203,7 +203,8 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 	if kept := e.subsessionSpares(t); !slices.Equal(kept, pool) {
 		t.Fatalf("the next server keeps %q for subsessions, want the pool %q as it was made", kept, pool)
 	}
-	if now, err := e.sched.cfg.Store.ListSpareRuns(t.Context()); err != nil || !slices.Equal(runIDsOf(now), runIDsOf(made)) {
+	now, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+	if err != nil || !slices.Equal(runIDsOf(now), runIDsOf(made)) {
 		t.Fatalf("the next server has the spares %q, %v; want those the last one left, %q", runIDsOf(now), err, runIDsOf(made))
 	}
 	if got := e.sched.ReserveSpare(t.Context(), two, e.child(two, "", "", movedBaseCommit)); got != pool[0] {
