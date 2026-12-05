@@ -60,23 +60,7 @@ func TestKVMGitViewKeepsStagingInsideTheCheckout(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	var swaps sync.WaitGroup
-	swaps.Go(func() {
-		fresh := filepath.Join(t.TempDir(), "fresh.tmp")
-		for n := 0; ; n++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			_ = unix.Renameat2(unix.AT_FDCWD, file, unix.AT_FDCWD, link, unix.RENAME_EXCHANGE)
-			_ = unix.Renameat2(unix.AT_FDCWD, file, unix.AT_FDCWD, link, unix.RENAME_EXCHANGE)
-			if os.WriteFile(fresh, []byte(fmt.Sprintf("%0*d\n", len(marker)-1, n)), 0o644) == nil {
-				_ = os.Rename(fresh, file)
-			}
-		}
-	})
+	stop := swapWithLink(t, file, link, len(marker))
 	ctx := t.Context()
 	// Each way the server stages the checkout, and what it returns.
 	stages := []struct {
@@ -112,8 +96,7 @@ func TestKVMGitViewKeepsStagingInsideTheCheckout(t *testing.T) {
 			t.Fatalf("%s read a path outside its view", stages[i].name)
 		}
 	}
-	close(stop)
-	swaps.Wait()
+	stop()
 	store, err := e.snapshotStorePath("run-view")
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +119,167 @@ func TestKVMGitViewKeepsStagingInsideTheCheckout(t *testing.T) {
 			t.Fatalf("no %s succeeded: %v", stage.name, failed[i])
 		}
 		t.Logf("%s: %d times; the last failure: %v", stage.name, staged[i], failed[i])
+	}
+}
+
+// swapWithLink keeps exchanging file and link, and rewriting file with
+// size bytes, until stop is called.
+func swapWithLink(t *testing.T, file, link string, size int) (stop func()) {
+	done := make(chan struct{})
+	var swaps sync.WaitGroup
+	swaps.Go(func() {
+		fresh := filepath.Join(t.TempDir(), "fresh.tmp")
+		for n := 0; ; n++ {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			_ = unix.Renameat2(unix.AT_FDCWD, file, unix.AT_FDCWD, link, unix.RENAME_EXCHANGE)
+			_ = unix.Renameat2(unix.AT_FDCWD, file, unix.AT_FDCWD, link, unix.RENAME_EXCHANGE)
+			if os.WriteFile(fresh, []byte(fmt.Sprintf("%0*d\n", size-1, n)), 0o644) == nil {
+				_ = os.Rename(fresh, file)
+			}
+		}
+	})
+	return func() {
+		close(done)
+		swaps.Wait()
+	}
+}
+
+// TestKVMGitViewCommitsOnlyTheCheckout commits, again and again, a checkout
+// whose file keeps changing places with a link to a made-up file in the
+// workspace repository's objects folder: no object anywhere holds it.
+func TestKVMGitViewCommitsOnlyTheCheckout(t *testing.T) {
+	e, checkout, _, _ := viewCheckout(t, true)
+	repo, err := e.existingRepoPath("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := []byte("made-up-object-" + rand.Text() + "\n")
+	planted := filepath.Join(repo, "objects", "info", "made-up")
+	if err = os.WriteFile(planted, marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file, link := filepath.Join(checkout, "a.txt"), filepath.Join(checkout, "b.txt")
+	putFile(t, file, "inside\n")
+	if err = os.Symlink(planted, link); err != nil {
+		t.Fatal(err)
+	}
+	stop := swapWithLink(t, file, link, len(marker))
+	commits := 0
+	var failed error
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+		if _, commitErr := e.CommitAll(t.Context(), "run-view", "work", domain.GitIdentity{}, nil); commitErr != nil {
+			failed = commitErr
+			continue
+		}
+		commits++
+	}
+	stop()
+	store, err := e.snapshotStorePath("run-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{store, repo, filepath.Join(checkout, ".git")} {
+		if _, statErr := os.Stat(filepath.Join(dir, "objects")); errors.Is(statErr, fs.ErrNotExist) {
+			continue
+		}
+		objects, readErr := exec.Command("git", "--git-dir", dir, "cat-file", "--batch-all-objects", "--batch").Output()
+		if readErr != nil {
+			t.Fatalf("read the objects of %s: %v", dir, readErr)
+		}
+		if bytes.Contains(objects, marker) {
+			t.Fatalf("a commit read a path outside the checkout into %s", dir)
+		}
+	}
+	if commits == 0 {
+		t.Fatalf("no commit succeeded: %v", failed)
+	}
+	t.Logf("%d commits; the last failure: %v", commits, failed)
+}
+
+// TestKVMGitViewKeepsLinksInTheCheckout reads, stages and commits a
+// checkout with links in it: each is a link, its target its content, and a
+// git that opens a path through one is refused.
+func TestKVMGitViewKeepsLinksInTheCheckout(t *testing.T) {
+	e, checkout, outside, _ := viewCheckout(t, true)
+	const run = domain.RunID("run-view")
+	putFile(t, filepath.Join(checkout, "sub", "s.txt"), "s\n")
+	links := map[string]string{"to-file": "file.txt", "to-dir": "sub", "to-outside": outside, "dangling": "nowhere"}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(checkout, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := e.diffStats(ctx, run, checkout, meta.Base)
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	status, err := e.gitCheckout(ctx, run, checkout, "status", "--porcelain")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	listed, err := e.gitCheckout(ctx, run, checkout, "ls-files", "--others", "--exclude-standard")
+	if err != nil {
+		t.Fatalf("ls-files: %v", err)
+	}
+	patch, err := e.RunPatch(ctx, run, PatchRequest{})
+	if err != nil {
+		t.Fatalf("live patch: %v", err)
+	}
+	fileDiff, err := e.FileDiff(ctx, run, "to-outside")
+	if err != nil {
+		t.Fatalf("file diff: %v", err)
+	}
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	tree, err := e.writeSnapshotTreeLocked(ctx, run, checkout)
+	lock.Unlock()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := gitOutput(t, store, "ls-tree", tree)
+	commit, err := e.CommitAll(ctx, run, "links", domain.GitIdentity{}, nil)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	committed := gitOutput(t, checkout, "ls-tree", commit)
+	for name, target := range links {
+		stat := fmt.Sprint(files)
+		for what, got := range map[string]string{"stats": stat, "status": status, "ls-files": listed} {
+			if !strings.Contains(got, name) {
+				t.Errorf("%s = %q, want %s in it", what, got, name)
+			}
+		}
+		if !strings.Contains(patch.Text, "diff --git a/"+name+" b/"+name+"\nnew file mode 120000\n") ||
+			!strings.Contains(patch.Text, "+++ b/"+name+"\n@@ -0,0 +1 @@\n+"+target+"\n") {
+			t.Errorf("live patch = %q, want %s as a link to %s", patch.Text, name, target)
+		}
+		for what, listing := range map[string]string{"snapshot": snapshot, "commit": committed} {
+			if !strings.Contains(listing, "120000 blob ") || !strings.Contains(listing, "\t"+name) {
+				t.Errorf("%s = %q, want %s as a link", what, listing, name)
+			}
+		}
+		if got := gitOutput(t, checkout, "cat-file", "blob", commit+":"+name); got != target {
+			t.Errorf("the commit holds %q for %s, want %q", got, name, target)
+		}
+	}
+	if !strings.Contains(fileDiff.Text, "+"+outside+"\n") {
+		t.Errorf("file diff = %q, want the link's target", fileDiff.Text)
+	}
+	if _, err = e.gitCheckout(ctx, run, checkout, "hash-object", filepath.Join(checkout, "to-file")); err == nil || !strings.Contains(err.Error(), "Too many levels of symbolic links") {
+		t.Errorf("git hash-object through a link: %v; want it refused", err)
 	}
 }
 
@@ -203,8 +347,8 @@ func TestKVMGitViewReadsObjectsOnlyFromTheCheckout(t *testing.T) {
 
 // TestKVMGitViewReadsTheCheckout runs each read of a checkout in a view, over
 // one checkout with an edit, an untracked file, a .gitmodules and a nested
-// repository, then over its history once that borrows the workspace
-// repository's objects.
+// repository; once its history borrows the workspace repository's objects,
+// a read over the checkout is refused.
 func TestKVMGitViewReadsTheCheckout(t *testing.T) {
 	e, checkout, _, _ := viewCheckout(t, true)
 	const run = domain.RunID("run-view")
@@ -287,8 +431,10 @@ func TestKVMGitViewReadsTheCheckout(t *testing.T) {
 			if repo, borrowErr := e.borrowedRepo(store); borrowErr != nil || repo == "" {
 				t.Fatalf("the history borrows %q, %v; want the workspace repository", repo, borrowErr)
 			}
-			return stats() + "\n" + patch(PatchRequest{From: tree})
-		}, []string{"file.txt", "new.txt", "+again"}},
+			_, _, statsErr := e.diffStats(t.Context(), run, checkout, meta.Base)
+			_, patchErr := e.RunPatch(t.Context(), run, PatchRequest{From: tree})
+			return fmt.Sprint(statsErr, "\n", patchErr)
+		}, []string{"which are not the session's\n", "which are not the session's"}},
 	} {
 		got := step.read()
 		for _, want := range step.want {

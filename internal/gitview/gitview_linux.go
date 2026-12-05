@@ -68,6 +68,8 @@ func (g *Git) Command(ctx context.Context, view View, args ...string) *exec.Cmd 
 			flag = "--rw-nofollow"
 		case b.Write:
 			flag = "--rw"
+		case b.NoSymfollow:
+			flag = "--ro-nosymfollow"
 		}
 		argv = append(argv, flag, b.Target, b.Source)
 	}

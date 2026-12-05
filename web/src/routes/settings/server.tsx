@@ -117,7 +117,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         {info.staging_git_unconfined && (
           <SettingRow
             label="Staging git"
-            help="The git that stages session checkouts runs on the host, not in a view of that checkout alone. A view needs the server to run as root, outside a container that forbids mounts, on Linux 5.6 or newer; without those, the server does not start with git-view on."
+            help="The git that stages session checkouts runs on the host, not in a view of that checkout alone. A view needs the server to run as root, outside a container that forbids mounts, on Linux 5.14 or newer; without those, the server does not start with git-view on."
           >
             <p className={cn(verbatim, 'text-state-needs-you')}>staging git is not confined: git-view is false</p>
             <CopyableCommand command="sudo cloudfield-server config set git-view true" wrap />

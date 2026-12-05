@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -556,7 +557,8 @@ func TestLaunchCloneDoesNotRetryOtherErrors(t *testing.T) {
 
 // TestPublishRefusesABranchTheWorkspaceCannotRead commits a new file in a
 // checkout whose fork-point tree object was rewritten to list that file:
-// the branch is not published, and the workspace repository stays whole.
+// the branch is not published, and the workspace repository stays whole and
+// gets no object file, however often the publish is tried.
 func TestPublishRefusesABranchTheWorkspaceCannotRead(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -591,9 +593,26 @@ func TestPublishRefusesABranchTheWorkspaceCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tip, err := e.PublishRunBranch(ctx, "run1")
-	if err == nil {
-		t.Errorf("published %s, which names an object the workspace repository lacks", tip)
+	files := func() string {
+		var paths []string
+		walkErr := filepath.WalkDir(filepath.Join(repo, "objects"), func(path string, _ fs.DirEntry, err error) error {
+			paths = append(paths, path)
+			return err
+		})
+		if walkErr != nil {
+			t.Fatal(walkErr)
+		}
+		return strings.Join(paths, "\n")
+	}
+	before := files()
+	for range 2 {
+		tip, publishErr := e.PublishRunBranch(ctx, "run1")
+		if publishErr == nil {
+			t.Errorf("published %s, which names an object the workspace repository lacks", tip)
+		}
+	}
+	if after := files(); after != before {
+		t.Errorf("the refused publishes left files in the workspace repository:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 	if _, err = e.git(ctx, repo, "rev-list", "--objects", "--all"); err != nil {
 		t.Fatalf("the workspace repository is incomplete: %v", err)

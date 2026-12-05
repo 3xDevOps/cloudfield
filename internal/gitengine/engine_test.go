@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -524,5 +525,35 @@ func TestDisableWorkspaceMirrorOrdersPolicyBeforeAtomicDelete(t *testing.T) {
 		Auth:       domain.MirrorAuthPublic,
 	}); err != nil {
 		t.Fatalf("restore mirror policy: %v", err)
+	}
+}
+
+// TestAnOldKernelRefusesTheViewWithItsRelease starts nothing: it gives New's
+// error check the helper's answer on a kernel that cannot mount a folder
+// following no link, and a made-up kernel release.
+func TestAnOldKernelRefusesTheViewWithItsRelease(t *testing.T) {
+	osrelease := filepath.Join(t.TempDir(), "osrelease")
+	if err := os.WriteFile(osrelease, []byte("5.10.0-test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for helper, want := range map[string]string{
+		"git view: set attributes /data/checkouts: invalid argument":         "*gitengine.OldKernelError",
+		"git view: set attributes /data/checkouts: function not implemented": "*gitengine.OldKernelError",
+		"git view: bind /data/checkouts: permission denied":                  "*gitengine.ViewError",
+	} {
+		err := viewError(fmt.Errorf("git view: start /usr/bin/git --version in a view: exit status 125: %s", helper), "/data/checkouts", osrelease)
+		if got := fmt.Sprintf("%T", err); got != want {
+			t.Fatalf("%s: %s, want %s", helper, got, want)
+		}
+		if want == "*gitengine.ViewError" {
+			continue
+		}
+		wantText := "gitengine: git view: start /usr/bin/git --version in a view: exit status 125: " + helper +
+			": the view staging git runs in needs Linux 5.14 or newer; this host runs Linux 5.10.0-test. " +
+			"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; " +
+			"the server then runs staging git outside any view, where it reaches every file the server can"
+		if err.Error() != wantText {
+			t.Fatalf("the start error is\n%s\nwant\n%s", err, wantText)
+		}
 	}
 }

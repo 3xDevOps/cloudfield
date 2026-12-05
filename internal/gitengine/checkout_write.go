@@ -246,7 +246,7 @@ func (e *Engine) fetchCheckoutCommits(ctx context.Context, reader, dst, repo str
 // fetchFromReader brings into dst what wants reach in reader and haves do
 // not.
 func (e *Engine) fetchFromReader(ctx context.Context, reader, dst string, wants, haves []string) error {
-	if err := e.sendObjects(ctx, reader, dst, wants, haves); err != nil {
+	if err := e.sendObjects(ctx, reader, dst, nil, wants, haves); err != nil {
 		return fmt.Errorf("gitengine: read the checkout's objects: %w", err)
 	}
 	return nil
@@ -272,10 +272,11 @@ func (e *Engine) sharedTips(ctx context.Context, repo, from string) ([]string, e
 	return shared, nil
 }
 
-// sendObjects indexes in to, as one pack, what wants reach in from and haves
-// do not, so no object file to already reaches is touched. Each side runs
-// in its own repository's view: to receives bytes, never a path of from.
-func (e *Engine) sendObjects(ctx context.Context, from, to string, wants, haves []string) error {
+// sendObjects indexes in to, with env added to the engine's, as one pack,
+// what wants reach in from and haves do not, so no object file to already
+// reaches is touched. Each side runs in its own repository's view: to
+// receives bytes, never a path of from.
+func (e *Engine) sendObjects(ctx context.Context, from, to string, env, wants, haves []string) error {
 	index, err := e.repoCommand(ctx, to, "-C", to, "-c", "safe.directory=*", "index-pack", "--stdin")
 	if err != nil {
 		return err
@@ -297,7 +298,7 @@ func (e *Engine) sendObjects(ctx context.Context, from, to string, wants, haves 
 		}
 		return err
 	}
-	index.Env = e.gitEnv()
+	index.Env = append(e.gitEnv(), env...)
 	index.Stdin = io.MultiReader(bytes.NewReader(header[:]), reader)
 	out, err := index.CombinedOutput()
 	_ = reader.Close()
@@ -306,6 +307,56 @@ func (e *Engine) sendObjects(ctx context.Context, from, to string, wants, haves 
 		return fmt.Errorf("gitengine: index objects from %s: %w: %s", from, err, strings.TrimSpace(string(out)))
 	}
 	return packErr
+}
+
+// receiveBranch brings into repo, as one pack, what head reaches in from and
+// haves do not. The pack is indexed in a quarantine in repo's objects and
+// moved in only once every object head reaches beyond repo's refs is
+// there; otherwise the quarantine is removed and repo is left as it was. A
+// repo that already holds head receives nothing.
+func (e *Engine) receiveBranch(ctx context.Context, from, repo, head string, haves []string) error {
+	// index-pack checks no links, so this check is what keeps a ref from
+	// naming objects repo lacks.
+	complete := []string{"rev-list", "--objects", "--quiet", head, "--not", "--all"}
+	if e.hasObject(ctx, repo, head) {
+		_, err := e.git(ctx, repo, complete...)
+		return err
+	}
+	objects := filepath.Join(repo, "objects")
+	quarantine, err := os.MkdirTemp(objects, "tmp_objdir-incoming-")
+	if err != nil {
+		return fmt.Errorf("gitengine: quarantine objects: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(quarantine) }()
+	if err = os.MkdirAll(filepath.Join(quarantine, "info"), 0o700); err != nil {
+		return fmt.Errorf("gitengine: quarantine objects: %w", err)
+	}
+	if err = os.WriteFile(filepath.Join(quarantine, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return fmt.Errorf("gitengine: quarantine objects: %w", err)
+	}
+	env := []string{"GIT_OBJECT_DIRECTORY=" + quarantine}
+	if err = e.sendObjects(ctx, from, repo, env, []string{head}, haves); err != nil {
+		return err
+	}
+	if _, err = e.gitIn(ctx, repo, append(e.gitEnv(), env...), complete...); err != nil {
+		return err
+	}
+	files, err := os.ReadDir(filepath.Join(quarantine, "pack"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: receive objects: %w", err)
+	}
+	// git reads a pack through its index, so the index moves last.
+	for _, index := range []bool{false, true} {
+		for _, f := range files {
+			if strings.HasSuffix(f.Name(), ".idx") != index {
+				continue
+			}
+			if err = os.Rename(filepath.Join(quarantine, "pack", f.Name()), filepath.Join(objects, "pack", f.Name())); err != nil {
+				return fmt.Errorf("gitengine: receive objects: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // installPack writes into the checkout's objects a pack of what wants reach

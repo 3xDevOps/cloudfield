@@ -94,6 +94,38 @@ func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
 
 func (e *ViewError) Unwrap() error { return e.err }
 
+// OldKernelError is New's error when the kernel cannot mount the checkouts
+// folder following no link, which a view needs. Release is the kernel's
+// release from /proc/sys/kernel/osrelease.
+type OldKernelError struct {
+	Release string
+	err     error
+}
+
+func (e *OldKernelError) Error() string {
+	return fmt.Sprintf("gitengine: %v: the view staging git runs in needs Linux 5.14 or newer; this host runs Linux %s. "+
+		"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; "+
+		"the server then runs staging git outside any view, where it reaches every file the server can", e.err, e.Release)
+}
+
+func (e *OldKernelError) Unwrap() error { return e.err }
+
+// viewError is New's error for err, from starting git in a view of
+// checkouts: an OldKernelError when the helper could not mount checkouts
+// following no link, with the release read from osrelease.
+func viewError(err error, checkouts, osrelease string) error {
+	msg := err.Error()
+	if !strings.Contains(msg, "git view: set attributes "+checkouts+": ") ||
+		!strings.HasSuffix(msg, ": invalid argument") && !strings.HasSuffix(msg, ": function not implemented") {
+		return &ViewError{err: err}
+	}
+	release, readErr := os.ReadFile(osrelease)
+	if readErr != nil {
+		return &ViewError{err: fmt.Errorf("%w; read the kernel release: %w", err, readErr)}
+	}
+	return &OldKernelError{Release: strings.TrimSpace(string(release)), err: err}
+}
+
 // Relay passes on what the diff watch of a checkout reports, under the
 // checkout's key, and asks the server which of a capture's blob ids the
 // workspace repository lacks; start marks a count's first question.
@@ -248,14 +280,15 @@ func New(cfg Config) (*Engine, error) {
 	var view *gitview.Git
 	var viewRoot string
 	if cfg.GitView {
-		// The check binds the checkouts folder too, so a file system that
-		// refuses a bind fails here and not at a session's first staging.
+		// The check binds the checkouts folder as a view binds a checkout,
+		// so a file system or kernel that refuses that bind fails here and
+		// not at a session's first staging.
 		var checkouts string
 		if checkouts, err = filepath.EvalSymlinks(cfg.CheckoutsDir); err == nil {
 			viewRoot, err = os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-view-")
 		}
 		if err == nil {
-			view, err = gitview.New(cfg.GitPath, viewRoot, gitview.View{Binds: []gitview.Bind{{Target: cfg.CheckoutsDir, Source: checkouts}}})
+			view, err = gitview.New(cfg.GitPath, viewRoot, gitview.View{Binds: []gitview.Bind{{Target: cfg.CheckoutsDir, Source: checkouts, NoSymfollow: true}}})
 		}
 		if err != nil {
 			_ = checkoutsRoot.Close()
@@ -263,7 +296,7 @@ func New(cfg Config) (*Engine, error) {
 			if viewRoot != "" {
 				_ = os.Remove(viewRoot)
 			}
-			return nil, &ViewError{err: err}
+			return nil, viewError(err, cfg.CheckoutsDir, "/proc/sys/kernel/osrelease")
 		}
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())

@@ -19,7 +19,7 @@ import (
 // checkoutView is what a git over workTree, a session checkout, with gitDir,
 // objects and index sees in its view: the checkout and the empty exec
 // folder read-only, gitDir and the index's folder read-write, and the object
-// folders objects borrows read-only. When those include the checkout's own
+// folders objects borrows read-only, which must all be the session's. When those include the checkout's own
 // objects folder, it is read-write instead where the kernel can mount it
 // following no link (gitview.Bind's NoFollow). It is nil when the engine
 // runs git without views.
@@ -30,6 +30,11 @@ func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview
 	borrowed, err := e.borrowedObjects(objects)
 	if err != nil {
 		return nil, err
+	}
+	for _, p := range borrowed {
+		if !e.sessionPath(p.target) {
+			return nil, fmt.Errorf("gitengine: git over the checkout %s would read the objects in %s, which are not the session's", workTree, p.target)
+		}
 	}
 	view, err := e.viewOf([]string{gitDir, filepath.Dir(index)}, append(borrowed, viewPath{workTree, workTree}, viewPath{e.noExecDir, e.noExecDir}))
 	if err != nil {
@@ -81,8 +86,9 @@ type viewPath struct{ target, host string }
 // An alternates entry naming a checkout's objects is bound at that path,
 // and the helper opens it without following a link, so git reads that
 // folder and no other through it. Where the whole checkout is bound
-// read-only, the entry resolves inside it, and a link the session made
-// there leads only to what the view holds.
+// read-only, the entry resolves inside it. A checkout's folder is bound so
+// that opening a path through a link in it fails; git still reads a link
+// itself.
 func (e *Engine) viewOf(write []string, read []viewPath) (*gitview.View, error) {
 	type access struct {
 		host  string
@@ -117,7 +123,7 @@ func (e *Engine) viewOf(write []string, read []viewPath) (*gitview.View, error) 
 		if err != nil {
 			return nil, err
 		}
-		view.Binds = append(view.Binds, gitview.Bind{Target: target, Source: source, Write: a.write})
+		view.Binds = append(view.Binds, gitview.Bind{Target: target, Source: source, Write: a.write, NoSymfollow: !a.write && e.inCheckout(target)})
 	}
 	return view, nil
 }

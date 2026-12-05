@@ -270,11 +270,24 @@ history store and the command's scratch folders read-write, the object
 folders they borrow read-only (the checkout's own, and the workspace
 repository's for evidence, for the session-end commit and for a history
 whose checkout is removed), git with its loader and libraries, `/dev/null`
-and `/dev/urandom`. On Linux 5.14 or newer the checkout's `.git/objects` is
-read-write and follows no link where the view borrows it, so git refreshes
-the time of an object the checkout holds; on an older kernel it stays
-read-only and git writes a copy of that object into the history store
-instead, which counts against the snapshot size limit. That git runs with
+and `/dev/urandom`. A git that reads the checkout's work tree borrows only
+the checkout's own objects and the command's scratch folders: the
+session-end commit stages there and moves the tree it wrote, as a pack, to
+the repository that borrows the workspace repository's objects and makes the
+commit. A read of a checkout whose history borrows the workspace
+repository's objects is refused. Each folder of the checkout is mounted so
+that opening a path through a link in it fails with `ELOOP`, while git
+still reads the link itself, so a link in the checkout is staged as a link.
+The checkout's `.git/objects` is read-write where the view borrows it, so
+git refreshes the time of an object the checkout holds rather than write a
+copy into the history store. Both mounts need Linux 5.14, so the view
+staging git runs in (`git-view`, on by default) needs Linux 5.14 or newer.
+On an older kernel the server does not start, and its error ends: "the view
+staging git runs in needs Linux 5.14 or newer; this host runs Linux
+<release>. Update the kernel to Linux 5.14 or newer, or turn the view off
+with `sudo cloudfield-server config set git-view false`; the server then
+runs staging git outside any view, where it reaches every file the server
+can". That git runs with
 `no_new_privs` and no capability but `CAP_DAC_READ_SEARCH` and
 `CAP_FOWNER`, gets `EPERM` from `open_by_handle_at`, `name_to_handle_at`,
 `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,

@@ -13,10 +13,12 @@ const Failed = 125
 
 // Bind is one path of a view: git finds Source at Target, read-only unless
 // Write. A NoFollow bind is a folder inside a read-only one, read-write
-// where the kernel can mount it following no link, else read-only.
+// where the kernel can mount it following no link, else read-only. A
+// NoSymfollow bind is read-only, and the kernel follows no link inside it;
+// a view that has one needs Linux 5.14.
 type Bind struct {
-	Target, Source  string
-	Write, NoFollow bool
+	Target, Source               string
+	Write, NoFollow, NoSymfollow bool
 }
 
 // View is what a git sees besides its own files, /dev/null and /dev/urandom.
