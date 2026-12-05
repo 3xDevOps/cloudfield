@@ -33,17 +33,19 @@ func (s *Service) keepEvents(ctx context.Context) {
 	}
 }
 
-// granted is whether run is member's own live run, not one they received
-// and have not adopted, in a workspace where their grant observes.
-func (s *Service) granted(ctx context.Context, member domain.MemberID, id domain.RunID) (bool, error) {
+// granted is run id as read, and whether it is member's own live run, not
+// one they received and have not adopted, in a workspace where their grant
+// observes.
+func (s *Service) granted(ctx context.Context, member domain.MemberID, id domain.RunID) (*domain.Run, bool, error) {
 	if s.events == nil {
-		return false, nil
+		return nil, false, nil
 	}
 	run, err := s.store.GetRun(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("session %s: %w", id, err)
+		return nil, false, fmt.Errorf("session %s: %w", id, err)
 	}
-	return s.covers(ctx, member, run, s.events.Observes)
+	ok, err := s.covers(ctx, member, run, s.events.Observes)
+	return run, ok, err
 }
 
 type observer func(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
@@ -164,25 +166,34 @@ func (s *Service) sweep(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		for _, listed := range runs {
-			run, needs, _, merr := s.matchedNeeds(ctx, listed)
-			if merr != nil {
-				errs = append(errs, merr)
-				continue
+		for _, run := range runs {
+			if err = s.recordNeeds(ctx, m, run); err != nil {
+				errs = append(errs, err)
 			}
-			r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
-			for _, n := range needs {
-				if n.input != nil {
-					r.inputs[n.key] = n.input
-				}
-				e, ok := s.eventOf(m, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key})
-				if !ok {
-					continue
-				}
-				if err = s.events.Record(ctx, e); err != nil {
-					errs = append(errs, err)
-				}
-			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// recordNeeds records member's event for each need run stands in now, as
+// the watch path would for its notices.
+func (s *Service) recordNeeds(ctx context.Context, member domain.MemberID, run *domain.Run) error {
+	run, needs, _, err := s.matchedNeeds(ctx, run)
+	if err != nil {
+		return err
+	}
+	r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
+	var errs []error
+	for _, n := range needs {
+		if n.input != nil {
+			r.inputs[n.key] = n.input
+		}
+		e, ok := s.eventOf(member, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key})
+		if !ok {
+			continue
+		}
+		if err = s.events.Record(ctx, e); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

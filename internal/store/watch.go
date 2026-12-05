@@ -47,7 +47,8 @@ type Watch struct {
 	// and only the run-wait methods change.
 	OwnerRunID domain.RunID
 	// Held is set while a grant of its owner keeps its expiry moving
-	// forward; only HoldWatch and ReleaseWatch change it.
+	// forward. HoldWatch sets it; ReleaseWatch and the watch ending clear
+	// it.
 	Held bool
 }
 
@@ -360,8 +361,9 @@ func (d *DB) updateWatch(ctx context.Context, db execer, w *Watch) error {
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
-	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`, version = version + 1 WHERE id = ? AND version = ?`,
-		append(args, w.ID, w.Version)...)
+	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`, held = CASE WHEN ? IN ('done', 'expired') THEN 0 ELSE held END,
+		version = version + 1 WHERE id = ? AND version = ?`,
+		append(args, w.State, w.ID, w.Version)...)
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
@@ -556,7 +558,7 @@ func (d *DB) ExpireWatches(ctx context.Context, now time.Time) ([]*Watch, error)
 		return nil, fmt.Errorf("store: expire watches: drop paused pushes: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx,
-		`UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, version = version + 1
+		`UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, held = 0, version = version + 1
 		 WHERE state IN ('active', 'paused', 'error') AND expires_at <= ?1 AND owner_run_id IS NULL
 		 RETURNING `+watchColumns, at)
 	if err != nil {

@@ -118,9 +118,62 @@ func TestDeletingAHeldWatchIsRefused(t *testing.T) {
 	}
 }
 
+// A held watch whose session ended is released, and its owner can delete
+// it, even when its held mark outlived the end.
+func TestAHeldWatchWhoseSessionEndedCanBeDeleted(t *testing.T) {
+	t.Parallel()
+	h := newEventsHarness(t)
+	run := h.run(h.ada, "Fix the login redirect")
+	var w *store.Watch
+	h.eventually("a held watch on Ada's session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+	h.status(run, domain.RunAbandoned, "", "abandoned")
+	h.eventually("the watch done", func() bool { return h.watchState(w.ID).State == protocol.WatchDone })
+	if got := h.watchState(w.ID); got.Held {
+		t.Fatal("a done watch is still held")
+	}
+	if err := h.db.HoldWatch(h.ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Delete(h.ctx, h.ada.ID, w.ID); err != nil {
+		t.Fatalf("deleting a held watch whose session ended = %v; want it deleted", err)
+	}
+}
+
+// A permission prompt raised before a new held watch first reads its
+// session is taken as seen, so it is not announced, and still gets
+// exactly one event.
+func TestANeedBeforeTheHeldWatchGetsOneEventAndNoNotice(t *testing.T) {
+	t.Parallel()
+	h := newEventsHarness(t)
+	writer := store.GrantWriter{By: h.ada.ID, Via: "cli"}
+	revoked, err := h.db.RevokeGrant(h.ctx, h.ada.ID, h.ws.ID, writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sweep that runs on the first pass is over before the prompt.
+	h.settle()
+	run := h.run(h.ada, "Fix the login redirect")
+	h.runs.request(run.ID, "p1", "permission", "Run the migration?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if _, err = h.db.SetGrant(h.ctx, store.GrantChange{Member: h.ada.ID, Workspace: h.ws.ID, BaseVersion: revoked.Version,
+		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	var w *store.Watch
+	h.eventually("a held watch on Ada's session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+	h.settle()
+	if notes := h.notices(w.ID); len(notes) != 0 {
+		t.Fatalf("notices of the new held watch = %q; want none for the prompt raised before it", bodies(notes))
+	}
+	e := &store.MemberEvent{MemberID: h.ada.ID, NeedKey: domain.InputNeed(run.ID, "p1"), Kind: "probe", State: store.MemberEventOpen}
+	if created, err := h.db.RecordMemberEvent(h.ctx, e); err != nil || created || e.Kind != memberevent.KindInput {
+		t.Fatalf("the prompt's event: created by the probe = %v, %v (%+v); want the one the held watch's follow recorded", created, err, e)
+	}
+}
+
 // A session that already needed its owner when their grant began is not
-// announced again by the held watch: its own notification told them, and
-// the sweep records the need as an event.
+// announced again by the held watch: its own notification told them.
 func TestAGrantDoesNotResendAStandingNeed(t *testing.T) {
 	t.Parallel()
 	h := newEventsHarness(t)

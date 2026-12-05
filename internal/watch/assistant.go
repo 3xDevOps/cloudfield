@@ -59,9 +59,10 @@ const followKeyPrefix = "assistant:"
 // the watch is held: followGranted keeps its expiry DefaultExpiry ahead
 // until that stops holding, and a renewal does not take the run's need as
 // seen. A new held watch does, since the session's own notification
-// already told the member, and the sweep records the need as an event.
+// already told the member; the needs it takes as seen are recorded as
+// events here instead.
 func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain.RunID) (protocol.WatchResult, error) {
-	held, err := s.granted(ctx, member, run)
+	r, held, err := s.granted(ctx, member, run)
 	if err != nil {
 		return protocol.WatchResult{}, err
 	}
@@ -70,6 +71,9 @@ func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain
 		return res, err
 	}
 	if err = s.store.HoldWatch(ctx, res.Watch.ID); err != nil {
+		return protocol.WatchResult{}, err
+	}
+	if err = s.recordNeeds(ctx, member, r); err != nil {
 		return protocol.WatchResult{}, err
 	}
 	return res, nil

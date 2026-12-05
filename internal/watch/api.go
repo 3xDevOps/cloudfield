@@ -652,7 +652,7 @@ func (s *Service) Delete(ctx context.Context, member domain.MemberID, id string)
 	if err != nil {
 		return err
 	}
-	if w.Held {
+	if w.Held && w.State != protocol.WatchDone && w.State != protocol.WatchExpired {
 		return s.heldRefusal(ctx, w, "be deleted")
 	}
 	if err := s.store.DeleteWatch(ctx, id); err != nil {
