@@ -1772,10 +1772,11 @@ its VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
 busy"` marks a launch that looked for no spare because another start of the
-member still held their cache lock after the 250 ms a launch waits for it:
-the spare stays, and a subsession is launched again when the lock is free.
-`scheduler: removed a spare session whose subsession did not start` marks the spare of a subsession that was
-cancelled or refused first. To count how many launches a spare served, compare
+member held their cache lock, for a member's own launch still after the
+250 ms it waits: the spare stays, and a subsession is launched again when
+the lock is free. `scheduler: removed a spare session whose subsession did
+not start` marks the spare of a subsession that was cancelled or refused
+first. To count how many launches a spare served, compare
 the `launch claimed` lines with the `launch steps` lines of sessions that
 are not spares. `scheduler: spare session
 ready member=<member id> run=<run id> took=<duration> paused=true` marks a
