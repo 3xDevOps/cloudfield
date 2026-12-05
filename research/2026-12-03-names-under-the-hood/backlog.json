@@ -30,7 +30,7 @@
   "group": "server-host",
   "release": "R1",
   "title": "feat(server): read both the aether and cloudfield server layouts",
-  "does": "Every server reads /etc/cloudfield/server.conf else /etc/aether, either database name, either unit name, cloudfield.slice when its unit file exists else aether.slice, cloudfield-omp else aether-omp; start guards (a)-(e) refuse a start that would make a new database or host key; one schema step. Writes no new name on an existing host. The VM half (--slice= in internal/runtime/vm/unit.go:39) waits for the multi-machine VM unit pull request; the container half does not.",
+  "does": "Every server reads /etc/cloudfield/server.conf else /etc/aether, either database name, either unit name, cloudfield.slice when its unit file exists else aether.slice, cloudfield-omp else aether-omp; start guards (a)-(e) refuse a start that would make a new database or host key; one schema step. Writes no new name on an existing host. The VM half (--slice= in internal/runtime/vm/unit.go:39) waits for the multi-machine VM unit pull request; the container half does not. cloudfield.slice for new containers and the cloudfield-omp lookup moved to the row for the host-move cases that need a real machine (SH-MACHINE): no container harness case can show them (a session container needs the session image and Sysbox, omp's brokers /dev/kvm).",
   "files": [
    "internal/serversetup/config.go",
    "internal/serversetup/unit.go",

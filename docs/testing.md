@@ -461,7 +461,7 @@ and asserts what the release does there today:
 | --- | --- |
 | `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
 | `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
-| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
+| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `manual-rollback-cloudfield-names`: the by-hand rollback's blocks, read from `docs/install.md`, print a planted swap record naming the Cloudfield files, and the block for those names puts the release back from the `.prev` files over a stand-in that cannot start, the old names still links, the unit running `/usr/local/bin/cloudfield-server` and the release closing the trial as rolled back; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
 | `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
 | `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
 | `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds the link, not the database; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
@@ -471,13 +471,22 @@ and asserts what the release does there today:
 | `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
 | `tree-reads-cloudfield-db` | on layout H with the `aether.db` link removed, the server built from the tree serves `cloudfield.db` to the pinned client on the same key and makes no `aether.db` |
 | `tree-rollback-old-record-through-link` | on layout H, a swap record planted as the release's updater writes it, naming the `aether.db` link and a snapshot taken before a workspace was added; the server built from the tree, under trial, migrates `cloudfield.db` and fails to bind its SSH port (a socket unit holds it) until it rolls back; the release, then the tree's server again, serve the snapshot's workspaces and not the later one, and `aether.db` is still a link to `cloudfield.db` |
+| `guard-c-link-without-data` | on layout H with `/var/lib/cloudfield` set aside, as with a data disk that is not mounted, the server built from the tree refuses to start (exit status 1, the refusal in the journal names `findmnt /var/lib/cloudfield`) and makes no database or host key in the `/var/lib/cloudfield` systemd makes |
+| `guard-refusal-writes-nothing` | the release's layout with the `cloudfield-server` and `cloudfield` links and the `cloudfield-server.service` alias removed, the server built from the tree as `aether-server`, and `/var/lib/aether` a link to an empty `/var/lib/cloudfield`: the start under systemd refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three names still absent |
+| `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `dca20fcfa` (schema v141, before this step), each put back by hand, refuse the database |
+| `tree-links-old-names` | on layout H with `aether-server`, `aether` and `aether-server.service` removed, the server built from the tree, started as `cloudfield-server`, links each old name to its Cloudfield file and logs the `sudo systemctl daemon-reload` systemd needs before it loads both unit names as one; after it, `systemctl restart aether-server` runs `/usr/local/bin/cloudfield-server` |
+| `guard-refusal-makes-no-old-names` | layout H with the same three names removed and `/var/lib/cloudfield` set aside: the start of the server built from the tree as `cloudfield-server` refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three old names still absent |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
-cases, which need `migrate-names`, the start guards, the restore steps or
-a machine, are added by the rows that implement them.
+cases that need `migrate-names`, the restore steps, more of the start
+guards or a machine are added by the rows that implement them.
 
-The last two cases run an `aether-server` built from the checkout in place
-of the release, named by `CLOUDFIELD_SYSTEMD_TREE`; without it they skip. Build it with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
+The last seven cases run an `aether-server` built from the checkout in
+place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
+`downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
+build of `dca20fcfa`, whose newest migration is v141.
+Without them those cases skip.
+Build each with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
 
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access
@@ -606,14 +615,24 @@ ACP_LIVE=1 go test -tags integration -run TestLiveEnhancedRunsWithoutPermissionP
 ## Real agents against a mock model
 
 `TestIntegrationRealAgents` (`internal/server/realagents_integration_test.go`)
-launches real Claude Code and Codex sessions, Standard, Enhanced and Background,
-on real Docker, and checks that each report an agent makes, or fails to make,
+launches real Claude Code, Codex, OpenCode 1 and OpenCode 2 sessions,
+Standard, Enhanced and Background, on real Docker, and checks that each report an agent makes, or fails to make,
 leaves the session in the state the dashboard shows. A mock model in the test
 process (`internal/server/mockmodel_integration_test.go`) serves streaming
 Anthropic `/v1/messages` and OpenAI `/v1/responses`. Each prompt the test
 sends carries a tag, `aether-script:<turn>;`, naming the script the mock
 plays for that turn: one tool call per step, then a text answer. The mock
 answers each report reminder Cloudfield sends with `aether-internal report`.
+The sessions run on an internal Docker network the test creates. They reach
+the host, where the mock listens on the network's gateway, and nothing else,
+so an agent that sends a turn to any other model fails the case.
+
+Both OpenCode majors install an executable named `opencode`. The agents image
+puts OpenCode 1 in `/usr/local/bin` and OpenCode 2 in `/opt/opencode-2/bin`.
+OpenCode 1 sessions run as the first test member. OpenCode 2 sessions run as
+the second, whose `~/.local/bin/opencode`, first on a session's PATH, links to
+OpenCode 2. Each home's `~/.config/opencode/opencode.json` points OpenCode's
+`anthropic` provider at the mock.
 
 One Standard and one Enhanced session per agent play these turns in order. The
 launch starts `turn`, mail starts `wake`, and `run.inject` starts the rest:
@@ -624,7 +643,7 @@ launch starts `turn`, mail starts `wake`, and `run.inject` starts the rest:
 | `wake` | gets mail while idle | a new turn, where Cloudfield can wake the session |
 | `waiting` | reports `waiting --for ci` | `waiting-ci` with the summary |
 | `answered` | reports `answered` | `answered`, not Needs you |
-| `late-report` | reports `waiting --for process` from a detached process five seconds later | the report landing after the session parked, then `waiting-tools` |
+| `late-report` | reports `waiting --for process` from a detached process fifteen seconds later | the report landing after the session parked, then `waiting-tools` |
 | `compaction` | claims more tokens than its context holds, compacts, then reports | the reporting rules still in the next request, then `answered` |
 | `subagent` | starts a subagent that runs for eight seconds | not Needs you at any point while it runs, the subagent never reminded, then the turn ends like `turn` |
 | `needs-input` | reports `needs-input` | `needs-you`, Needs you |
@@ -643,10 +662,43 @@ Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
 `waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. Cloudfield gets no
-signal for a Codex subagent, and Standard Claude Code's Stop hook can arrive
-without the subagent among its background tasks, so those sessions can read as
-idle; the test logs their idle states as a known gap and fails any other.
+still running in the background. Cloudfield gets no signal for a Codex
+subagent, nor for an Enhanced OpenCode 2 subagent (#2093), which always runs in the
+background. Standard Claude Code's Stop hook can arrive without the subagent
+among its background tasks. Those sessions can read as idle; the test logs
+their idle states as a known gap and fails any other.
+
+Standard OpenCode sessions are not held or reminded
+([harnesses.md](harnesses.md)). Their `turn` and `subagent` turns must end
+`waiting` with cause `turn-end` and no reminder. OpenCode 1 takes minutes to
+start a session while any plugin is configured (#2097), and a Standard launch
+loads two. If the model gets no request from the Standard OpenCode 1 session
+within two minutes and the session is still running and working, the test logs
+that as a known gap. It then requires only the instructions note on the
+timeline and that the session does not need you. A session that exited or
+parked instead fails the case.
+Enhanced OpenCode 1 can stop working after it compacts (#2092). If the session
+does not park within two minutes of the `compaction` turn or a later one, is
+still running and working, the model was asked for a compaction summary, and
+the turn's final request (its report, or its last step's output) never
+reached the model, the test logs that as a known gap and skips the remaining turns. Otherwise the
+turn's checks run.
+
+Standard OpenCode 2 sessions launch with Cloudfield's provider pin, so a turn
+answered by another provider's model fails the case. The pin leaves the model
+within the provider open
+([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)): the mock answers
+whatever Anthropic model a request names. On a loaded host, OpenCode 2's
+terminal can still start the first turn on the first model it lists, one of
+OpenCode's free models from its bundled catalog, before the configured model is
+listed. The pin then fails that turn with `Model unavailable:
+opencode/<model>`. For that one error on a Standard OpenCode 2 session's first
+turn, the test logs `known gap (#2120)` and launches the session once more. It
+takes the gap only when the turn ended `agent failed` before any request
+reached the mock and OpenCode's log in the member's home gained
+`ModelUnavailableError: Model unavailable: opencode/`. Any other error, a later
+turn, another mode or a second refusal still fails the case. The tolerance goes
+when #2120 closes.
 
 Two Background sessions per agent check that a Background session is never reminded:
 one reports `success` and finishes awaiting review, the only Background state
@@ -739,8 +791,9 @@ mock received.
 
 ### Bumping the pinned versions
 
-`images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION` and
-`CODEX_VERSION`; the ACP adapters follow `internal/harness/acpregistry.json`,
+`images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION`,
+`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1) and
+`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2); the ACP adapters follow `internal/harness/acpregistry.json`,
 the versions members install. The smoke image takes each vendor's latest
 release; this one is pinned so a vendor release cannot fail an unrelated pull
 request.
@@ -750,7 +803,7 @@ each one it moved: the adapters in `acpregistry.json` and
 `internal/harness/acp.go` to the versions the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
 lists, each adapter's `CLIVersion` to the CLI that release installs, the
-two CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
+four CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
 broker runs, in `internal/serversetup/omp.go`, to the newest GitHub release
 with its SHA-256 and size. It needs curl, jq and npm. Run the two commands
 above on the result, and fix what the new releases broke in the same pull

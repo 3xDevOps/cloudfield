@@ -34,7 +34,16 @@ func init() {
 func viewCheckout(t *testing.T, view bool) (e *Engine, checkout, outside string, marker []byte) {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), GitView: view})
+	cfg := Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")}
+	if view {
+		v, err := NewView("git", cfg.CheckoutsDir)
+		if err != nil {
+			t.Fatalf("NewView: %v", err)
+		}
+		t.Cleanup(func() { _ = v.Close() })
+		cfg.View = v
+	}
+	e, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -508,7 +517,12 @@ func TestKVMGitViewRemovesACheckoutKeptElsewhere(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(elsewhere, 0o755), os.Symlink(elsewhere, filepath.Join(dir, "checkouts"))); err != nil {
 		t.Fatal(err)
 	}
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), GitView: true})
+	v, err := NewView("git", filepath.Join(dir, "checkouts"))
+	if err != nil {
+		t.Fatalf("NewView: %v", err)
+	}
+	t.Cleanup(func() { _ = v.Close() })
+	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), View: v})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

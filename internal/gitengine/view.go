@@ -16,6 +16,88 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
+// View is git that started in a view of an engine's checkouts folder.
+type View struct {
+	git *gitview.Git
+	// root is the empty folder every view's root is mounted on.
+	root string
+}
+
+// ViewError is NewView's error when git cannot start in a view.
+type ViewError struct{ err error }
+
+func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
+
+func (e *ViewError) Unwrap() error { return e.err }
+
+// OldKernelError is NewView's error when git cannot start in a view on a
+// kernel older than the view needs. Release is the kernel's release from
+// /proc/sys/kernel/osrelease.
+type OldKernelError struct {
+	Release string
+	err     error
+}
+
+func (e *OldKernelError) Error() string {
+	return fmt.Sprintf("gitengine: %v: the view staging git runs in needs Linux 5.14 or newer; this host runs Linux %s. "+
+		"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; "+
+		"the server then runs staging git without a view.", e.err, e.Release)
+}
+
+func (e *OldKernelError) Unwrap() error { return e.err }
+
+// viewError is NewView's error for err, from starting git in a view: an
+// OldKernelError when the kernel release read from osrelease is older than
+// the view needs, whichever step failed first.
+func viewError(err error, osrelease string) error {
+	data, readErr := os.ReadFile(osrelease)
+	if readErr != nil {
+		return &ViewError{err: fmt.Errorf("%w; read the kernel release: %w", err, readErr)}
+	}
+	release := strings.TrimSpace(string(data))
+	var major, minor int
+	if _, scanErr := fmt.Sscanf(release, "%d.%d", &major, &minor); scanErr == nil && (major < 5 || major == 5 && minor < 14) {
+		return &OldKernelError{Release: release, err: err}
+	}
+	return &ViewError{err: err}
+}
+
+// NewView creates checkoutsDir, the CheckoutsDir of the engine to be given
+// the view, and starts gitPath once in a view of it. The caller closes the
+// view after the engine.
+func NewView(gitPath, checkoutsDir string) (*View, error) {
+	dir, err := filepath.Abs(checkoutsDir)
+	if err == nil {
+		err = os.MkdirAll(dir, 0o755)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: create %s: %w", checkoutsDir, err)
+	}
+	// The check binds the checkouts folder as a view binds a checkout,
+	// so a file system or kernel that refuses that bind fails here and
+	// not at a session's first staging.
+	var checkouts, root string
+	var git *gitview.Git
+	if checkouts, err = filepath.EvalSymlinks(dir); err == nil {
+		root, err = os.MkdirTemp(filepath.Dir(dir), ".git-view-")
+	}
+	if err == nil {
+		git, err = gitview.New(gitPath, root, gitview.View{Binds: []gitview.Bind{{Target: dir, Source: checkouts, NoSymfollow: true}}})
+	}
+	if err != nil {
+		if root != "" {
+			_ = os.Remove(root)
+		}
+		return nil, viewError(err, "/proc/sys/kernel/osrelease")
+	}
+	return &View{git: git, root: root}, nil
+}
+
+// Close removes the view's root folder.
+func (v *View) Close() error {
+	return os.Remove(v.root)
+}
+
 // checkoutView is what a git over workTree, a session checkout, with gitDir,
 // objects and index sees in its view: the checkout and the empty exec
 // folder read-only, gitDir and the index's folder read-write, and the object

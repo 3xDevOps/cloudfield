@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,53 @@ func TestLinkGivesEachBinaryItsSecondName(t *testing.T) {
 		}
 	}
 	assertLayout(t, dir, "bin")
+}
+
+// On a host moved to the Cloudfield names the real files have the second
+// names, and the first names are what Link makes.
+func TestLinkGivesAMovedHostItsOldNames(t *testing.T) {
+	skipOnWindows(t)
+	dir := t.TempDir()
+	writeBinaries(t, dir, "bin", "cloudfield", "cloudfield-server")
+	for range 2 {
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for bin, link := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server"} {
+		if info, err := os.Lstat(filepath.Join(dir, bin)); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("%s = %v, %v; want the regular file kept", bin, info, err)
+		}
+		if target, err := os.Readlink(filepath.Join(dir, link)); err != nil || target != bin {
+			t.Fatalf("%s -> %q, %v; want a link to %s", link, target, err, bin)
+		}
+	}
+}
+
+// A plain file at the second name of an entry not marked moved, such as
+// another program's cfd, is never taken as the binary.
+func TestLinkTakesNoOtherNameAsTheBinary(t *testing.T) {
+	skipOnWindows(t)
+	was := newNames
+	t.Cleanup(func() { newNames = was })
+	newNames = append(slices.Clone(was), struct {
+		bin, link string
+		moved     bool
+	}{bin: "aether", link: "cfd"})
+	dir := t.TempDir()
+	writeBinaries(t, dir, "someone else's", "cfd")
+	if err := Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "aether")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("aether: %v, want none", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "cfd")); err != nil || string(data) != "someone else's" {
+		t.Fatalf("cfd = %q, %v; want it untouched", data, err)
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "cfd")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("cfd = %v, %v; want the regular file", info, err)
+	}
 }
 
 func TestLinkSkipsABinaryThatIsNotThere(t *testing.T) {

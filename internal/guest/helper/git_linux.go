@@ -100,7 +100,11 @@ func serveGit() error {
 	if err = os.Setenv("MUTAGEN_DATA_DIRECTORY", filepath.Join(gitDir, "mutagen")); err != nil {
 		return err
 	}
-	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, GitView: true}, cfg.Checkouts)
+	view, err := gitengine.NewView("git", gitDir)
+	if err != nil {
+		return err
+	}
+	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, View: view}, cfg.Checkouts)
 	if err != nil {
 		return err
 	}
@@ -115,7 +119,7 @@ func serveGit() error {
 	return server.Serve(hostOnly{listener})
 }
 
-// checkGitView starts git once in a view of dir, as the git service's engine
+// checkGitView starts git once in a view of dir, as the git service
 // does before it serves, so that a kernel that cannot make the view fails
 // the boot with the view's own error. PID 1 runs it before it reaps its
 // children, whose exits would otherwise not reach this wait.

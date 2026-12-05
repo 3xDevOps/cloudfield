@@ -773,11 +773,6 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		}
 		return fmt.Sprintf("Session %s's question: %s.", in.RunID, res.Status), map[string]any{"run_id": in.RunID, "status": res.Status}, nil
 	case protocol.AttentionKindAsk:
-		// The assistant answers no question a session asked a person:
-		// that waits for grants.
-		if c.surface == Assistant {
-			return "", nil, invalid("the assistant does not answer a session's question to its owner; the member answers it in Needs you or with cloudfield answer")
-		}
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}

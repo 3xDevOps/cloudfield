@@ -111,6 +111,7 @@ var memberRefs = map[string]bool{
 	"delegate_grant_versions.written_by":       false,
 	"delegate_ceilings.written_by":             false,
 	"delegate_pauses.member_id":                false,
+	"delegate_actions.member_id":               false,
 	"delegate_pauses.paused_by":                false,
 }
 

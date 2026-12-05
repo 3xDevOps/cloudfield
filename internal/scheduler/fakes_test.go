@@ -41,6 +41,8 @@ type fakeRuntime struct {
 	waitCalls   int
 	startErr    error
 	waitErr     error
+	// waitHook runs at the start of every Wait.
+	waitHook    func()
 	inspectWait time.Duration
 	// inspectHook runs at the start of every Inspect.
 	inspectHook func(id runtime.ID)
@@ -483,8 +485,11 @@ func (r *fakeRuntime) execTTYCalls() []fakeExecTTYCall {
 func (r *fakeRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	r.mu.Lock()
 	r.waitCalls++
-	waitErr := r.waitErr
+	waitErr, hook := r.waitErr, r.waitHook
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if waitErr != nil {
 		return runtime.ExitStatus{}, waitErr
 	}

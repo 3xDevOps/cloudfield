@@ -159,6 +159,9 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	skipped := entry.moving || entry.usageLimit != message
+	if entry.moving && entry.usageLimit == message {
+		entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
+	}
 	claimed := !skipped && s.usageMovableLocked(entry, terminal) && !entry.finalizing && !entry.exitObserved
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
@@ -181,8 +184,19 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 		s.finalizeWithReason(entry, reason)
 		return usageEnded, ""
 	}
-	if s.releaseMoveClaim(entry) {
+	if finalized, _ := s.releaseMoveClaim(entry); finalized {
 		return usageEnded, ""
+	}
+	// A revoke recheck that claimed the run during the release's probe
+	// would refuse the stop; it follows the limit once it lets go.
+	s.mu.Lock()
+	reclaimed := entry.moving
+	if reclaimed {
+		entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
+	}
+	s.mu.Unlock()
+	if reclaimed {
+		return usageSkipped, ""
 	}
 	// The claim may have kept an earlier move from sending its continuation.
 	if swap := s.acp.owedContinuation(entry); swap != nil {
@@ -196,13 +210,20 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 // the claim to the claim's owner, so a container that exited or was killed
 // meanwhile is finalized here. A move that already completed released its
 // claim and has nothing left to release. It reports whether it finalized the
-// run.
-func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
+// run, and the usage limit the claim held back, which only the release that
+// let go of the claim gets.
+func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Report) {
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	held := entry.moving
+	var limit *agentstatus.Report
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+		limit, entry.usageHeld = entry.usageHeld, nil
+		// A release that holds nothing leaves another release's replay.
+		if limit != nil {
+			entry.usageReplay = limit
+		}
 		// A reader that read the run during the claim held its needs back,
 		// and cleared them. A container that exited meanwhile stays held.
 		if !entry.exitYielded {
@@ -216,7 +237,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 	s.mu.Unlock()
 	entry.lifecycleMu.Unlock()
 	if !held {
-		return false
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ExitProbeTimeout)
 	st, err := s.cfg.Runtime.Wait(ctx, cid)
@@ -237,7 +258,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 		if yielded {
 			s.startSupervision(entry)
 		}
-		return false
+		return false, limit
 	}
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
@@ -252,7 +273,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 		s.recordExitObserved(entry, st.Code)
 		s.finalize(entry, st.Code)
 	}
-	return true
+	return true, nil
 }
 
 // continueExitedRun moves a headless run whose agent exited on its usage
@@ -401,9 +422,9 @@ func (s *Scheduler) continueStandard(entry *supervised, message string) {
 	}
 }
 
-// resumeUsageMove starts the move a live run's persisted usage limit still
-// owes after a restart, once recovery has reconciled the run's development
-// resources.
+// resumeUsageMove starts the move a live run's recorded usage limit still
+// owes, after a restart or a revoke recheck that held it back, once recovery
+// has reconciled the run's development resources.
 func (s *Scheduler) resumeUsageMove(entry *supervised) {
 	s.mu.Lock()
 	message, mode, acp := entry.usageLimit, entry.launchMode, entry.acp
@@ -446,15 +467,25 @@ func (s *Scheduler) goMove(move func()) {
 // on the usage limit, and reports whether it did. The move runs behind the
 // agent's hook, which must return at once; when the run is not moved, the
 // report applies as it would have without fallback. An error is the input
-// updates' alone: the move has started by then.
-func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, report agentstatus.Report) (bool, error) {
+// updates' alone: the move has started by then. A report for which current,
+// if set, does not hold under the same lock is dropped.
+func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	if current != nil && (entry == nil || !current(entry)) {
+		s.mu.Unlock()
+		return true, nil
+	}
 	if entry != nil && entry.moving {
+		entry.usageReplay = nil
 		// The move in flight replaces the agent that reported this, unless
 		// the report is the replacement's: the move follows that limit once
-		// it is done.
+		// it is done. A revoke recheck that keeps the agent follows its limit
+		// once it lets go.
 		newSession := false
+		if entry.containerID == entry.moveFrom {
+			entry.usageHeld = &report
+		}
 		if entry.containerID != "" && entry.containerID != entry.moveFrom {
 			newSession = s.recordReportedSessionLocked(entry, report.SessionID)
 			s.setUsageLimitLocked(entry, report.Reason)
@@ -468,6 +499,7 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 	movable := entry != nil && s.usageMovableLocked(entry, true) && !entry.finalizing && !entry.exitObserved
 	newSession := movable && s.recordReportedSessionLocked(entry, report.SessionID)
 	if movable {
+		entry.usageReplay = nil
 		s.setUsageLimitLocked(entry, report.Reason)
 	}
 	s.mu.Unlock()

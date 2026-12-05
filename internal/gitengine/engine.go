@@ -81,53 +81,13 @@ type Config struct {
 	// place of the bus and the workspace repository: inside a VM, where the
 	// git service runs this engine, the server publishes them.
 	Relay Relay
-	// GitView runs the git that stages or reads a session checkout in a
-	// view of that checkout alone (internal/gitview). New fails when git
-	// cannot start in one.
-	GitView bool
+	// View, when set, runs the git that stages or reads a session checkout
+	// in a view of that checkout alone (internal/gitview). NewView makes it.
+	View *View
 	// TellRun, when set, writes body to a session's inbox, which its page
 	// shows and its agent is woken for; a repeat of key adds nothing. It
 	// tells a session its commit or branch publish was refused.
 	TellRun func(ctx context.Context, run domain.RunID, body, key string) error
-}
-
-// ViewError is New's error when git cannot start in a view.
-type ViewError struct{ err error }
-
-func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
-
-func (e *ViewError) Unwrap() error { return e.err }
-
-// OldKernelError is New's error when git cannot start in a view on a kernel
-// older than the view needs. Release is the kernel's
-// release from /proc/sys/kernel/osrelease.
-type OldKernelError struct {
-	Release string
-	err     error
-}
-
-func (e *OldKernelError) Error() string {
-	return fmt.Sprintf("gitengine: %v: the view staging git runs in needs Linux 5.14 or newer; this host runs Linux %s. "+
-		"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; "+
-		"the server then runs staging git without a view.", e.err, e.Release)
-}
-
-func (e *OldKernelError) Unwrap() error { return e.err }
-
-// viewError is New's error for err, from starting git in a view: an
-// OldKernelError when the kernel release read from osrelease is older than
-// the view needs, whichever step failed first.
-func viewError(err error, osrelease string) error {
-	data, readErr := os.ReadFile(osrelease)
-	if readErr != nil {
-		return &ViewError{err: fmt.Errorf("%w; read the kernel release: %w", err, readErr)}
-	}
-	release := strings.TrimSpace(string(data))
-	var major, minor int
-	if _, scanErr := fmt.Sscanf(release, "%d.%d", &major, &minor); scanErr == nil && (major < 5 || major == 5 && minor < 14) {
-		return &OldKernelError{Release: release, err: err}
-	}
-	return &ViewError{err: err}
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
@@ -166,8 +126,7 @@ type Engine struct {
 	// every git as its home.
 	noExecDir string
 	// view, when set, starts the git calls given a view in one.
-	view     *gitview.Git
-	viewRoot string
+	view *gitview.Git
 	// viewWrapper, set by tests only, starts in front of view's helper.
 	viewWrapper string
 	mu          sync.Mutex
@@ -291,26 +250,8 @@ func New(cfg Config) (*Engine, error) {
 		return nil, fmt.Errorf("gitengine: create an empty exec folder: %w", err)
 	}
 	var view *gitview.Git
-	var viewRoot string
-	if cfg.GitView {
-		// The check binds the checkouts folder as a view binds a checkout,
-		// so a file system or kernel that refuses that bind fails here and
-		// not at a session's first staging.
-		var checkouts string
-		if checkouts, err = filepath.EvalSymlinks(cfg.CheckoutsDir); err == nil {
-			viewRoot, err = os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-view-")
-		}
-		if err == nil {
-			view, err = gitview.New(cfg.GitPath, viewRoot, gitview.View{Binds: []gitview.Bind{{Target: cfg.CheckoutsDir, Source: checkouts, NoSymfollow: true}}})
-		}
-		if err != nil {
-			_ = checkoutsRoot.Close()
-			_ = os.Remove(noExecDir)
-			if viewRoot != "" {
-				_ = os.Remove(viewRoot)
-			}
-			return nil, viewError(err, "/proc/sys/kernel/osrelease")
-		}
+	if cfg.View != nil {
+		view = cfg.View.git
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
 	return &Engine{
@@ -318,7 +259,6 @@ func New(cfg Config) (*Engine, error) {
 		checkoutsRoot:      checkoutsRoot,
 		noExecDir:          noExecDir,
 		view:               view,
-		viewRoot:           viewRoot,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
@@ -363,9 +303,6 @@ func (e *Engine) Close() error {
 	e.prunesRunning.Wait()
 	e.preparing.Wait()
 	err := os.Remove(e.noExecDir)
-	if e.viewRoot != "" {
-		err = errors.Join(err, os.Remove(e.viewRoot))
-	}
 	if e.checkoutsRoot != nil {
 		err = errors.Join(err, e.checkoutsRoot.Close())
 	}

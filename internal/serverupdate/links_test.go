@@ -116,6 +116,21 @@ func TestLinkUnitLeavesAnythingElseAtTheName(t *testing.T) {
 	}
 }
 
+// On a host moved to the Cloudfield names the unit file has the second
+// name, and the first is the alias LinkUnit makes.
+func TestLinkUnitGivesAMovedUnitItsOldName(t *testing.T) {
+	units := t.TempDir()
+	if err := os.WriteFile(filepath.Join(units, serverunit.Alias), []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := (Host{UnitDir: units}).LinkUnit(); err != nil || !created {
+		t.Fatalf("LinkUnit = %v, %v; want the old name created", created, err)
+	}
+	if target, err := os.Readlink(filepath.Join(units, "aether-server.service")); err != nil || target != serverunit.Alias {
+		t.Fatalf("aether-server.service -> %q, %v; want a link to %s", target, err, serverunit.Alias)
+	}
+}
+
 func TestLinkUnitWithoutTheUnitLinksNothing(t *testing.T) {
 	units := t.TempDir()
 	if created, err := (Host{UnitDir: units}).LinkUnit(); err != nil || created {

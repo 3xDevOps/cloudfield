@@ -1266,17 +1266,36 @@ systemd unit that runs as root, and `cloudfield server update` refuses when the
 server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
-After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand:
+After a rollback, `sudo journalctl -u aether-server -u cloudfield-server -n 50`
+shows why: the journal files it under the real unit's name. If the new binary
+cannot start far enough to roll back, restore the old one by hand. Stop the
+server and read the swap record:
 
 ```sh
 sudo systemctl stop aether-server
+sudo cat /var/lib/aether/server-update/swap.json
+```
+
+The record is `server-update/swap.json` in the data directory: replace
+`/var/lib/aether` if you set another `data-dir`. Its `binaries` are the real files the update replaced; each previous one is
+beside it as `<path>.prev`. Where they are `/usr/local/bin/aether-server`
+and `/usr/local/bin/aether`, as a release installs them:
+
+```sh
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
 ```
 
-Put the database back too only if
-`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+Where they are `/usr/local/bin/cloudfield-server` and
+`/usr/local/bin/cloudfield`, on a host whose real files carry the
+Cloudfield names:
+
+```sh
+sudo mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/cloudfield-server
+sudo mv /usr/local/bin/cloudfield.prev /usr/local/bin/cloudfield
+```
+
+Put the database back too only if the swap record shows a `snapshot` and
 that file exists. `<database>` and `<snapshot>` are the `database` and
 `snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
 pointing at `cloudfield.db`; the snapshot goes onto the file it reaches,
@@ -1314,6 +1333,10 @@ sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv "$tmp" "$db"
 ```
 
+If that `mv` fails, the snapshot is still intact at `<snapshot>`: run
+`sudo rm -f "$tmp"`, fix what the error names, and run these steps again
+from `mktemp`.
+
 If the numbers match, rename the snapshot itself:
 
 ```sh
@@ -1321,7 +1344,8 @@ sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv <snapshot> "$db"
 ```
 
-If `mv` fails, the snapshot is still at `<snapshot>`.
+If `mv` fails, the snapshot is still at `<snapshot>`: leave the server
+stopped, fix what the error names, and run these two lines again.
 
 Then start the old binary:
 
@@ -1882,6 +1906,26 @@ What you leave out is recreated on start, with these effects:
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
   rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
   adding `--gpu` if you installed it that way.
+
+Where `/var/lib/aether` is a link, as on a host whose data directory is on
+a data disk, and `data-dir` is `/var/lib/aether` or `/var/lib/cloudfield`,
+a server refuses to start while neither `data-dir` nor the directory the
+link leads to holds `cloudfield.db`, `aether.db` or
+`ssh/host_ed25519_key`: a start there would make a new database and host
+key, which every member's client sees as a host key change. The refusal
+names the link, the directory it resolves to, the missing database and
+`findmnt` on that directory. Where that directory is not
+`/var/lib/cloudfield`, it also names the way to start a new server there
+on purpose: `sudo cloudfield-server config set data-dir <directory>
+--config <file>`, with the config file the command read; a `data-dir`
+other than the two paths above is not checked. A lookup that fails for
+another reason than a missing file is printed instead. `serve` runs the
+check before it writes anything, including the second names of the
+binaries and the unit. `setup` and `install` run it before they write
+the unit, the config file or a host key, and `status`, `update`,
+`member`, `edge`, `device`, `host join-code`, `host list`,
+`host remove`, `slack`, `dictation` and `vm install` run it before they
+open the database or the host key.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
