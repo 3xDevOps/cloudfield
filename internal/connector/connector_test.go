@@ -1091,3 +1091,6 @@ func (f *fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	defer f.mu.Unlock()
 	return f.retention, nil
 }
+func (*fakeRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
+	return nil
+}

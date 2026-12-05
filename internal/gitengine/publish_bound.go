@@ -144,13 +144,84 @@ type publishTooLarge struct {
 	bound  int64
 	commit bool
 	pack   *packOverBound
+	// refused is a branch publish's refusal, nil for a commit's.
+	refused *RefusedPublish
 }
 
 func (p *publishTooLarge) Error() string {
 	return "gitengine: " + strings.ReplaceAll(p.notice(), "\n", " ")
 }
 
-func (p *publishTooLarge) Unwrap() error { return errPackTooLarge }
+func (p *publishTooLarge) Unwrap() []error {
+	if p.refused == nil {
+		return []error{errPackTooLarge}
+	}
+	return []error{errPackTooLarge, p.refused}
+}
+
+// RefusedPublish is a session branch Cloudfield did not publish: its
+// workspace's bound refused the commits, or a retry found a member moved or
+// deleted the branch (Outcome).
+type RefusedPublish struct {
+	domain.PublishRefusal
+}
+
+func (r *RefusedPublish) Error() string {
+	return fmt.Sprintf("gitengine: branch %s of session %s not published: %s", r.Branch, r.Key, r.Outcome)
+}
+
+// PublishRefusals lists every RefusedPublish err holds, such as one per
+// repository from PublishRunBranch.
+func PublishRefusals(err error) []domain.PublishRefusal {
+	var out []domain.PublishRefusal
+	var walk func(error)
+	walk = func(err error) {
+		switch e := err.(type) {
+		case nil:
+		case *RefusedPublish:
+			out = append(out, e.PublishRefusal)
+		case interface{ Unwrap() []error }:
+			for _, inner := range e.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(e.Unwrap())
+		}
+	}
+	walk(err)
+	return out
+}
+
+// PublishRefusalNote is what an ended session's page says about r. The
+// command names the repository as one shell argument.
+func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
+	switch r.Outcome {
+	case domain.PublishBranchMoved:
+		return fmt.Sprintf("Cloudfield did not publish branch %s: a member moved it to a commit that does not hold the session's HEAD %s. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.",
+			r.Branch, r.Head)
+	case domain.PublishBranchDeleted:
+		return fmt.Sprintf("Cloudfield did not publish branch %s: a member deleted it, and no ref of the workspace holds the session's HEAD %s. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.",
+			r.Branch, r.Head)
+	}
+	size, setting := fmt.Sprintf("%s (%d bytes)", readableSize(r.Size), r.Size), fmt.Sprintf("to at least %d bytes", r.Size)
+	if !r.Whole {
+		size, setting = "at least "+size, fmt.Sprintf("above %d bytes", r.Size)
+	}
+	return fmt.Sprintf("Cloudfield did not publish branch %s: its new commits are %s, over this workspace's %s bound. To publish them, an operator raises the bound on the server, setting it %s:\n%s\nThe commits are kept; the server publishes them within the hour after that, or when it next starts.",
+		r.Branch, size, readableSize(r.Bound), setting, e.PublishRefusalCommand(r))
+}
+
+// PublishRefusalCommand sets r's workspace bound to r's size, which lets
+// its commits through, or to "<bytes>" when that size is a lower bound.
+func (e *Engine) PublishRefusalCommand(r domain.PublishRefusal) string {
+	// The row's workspace is one a publish found, so its id is valid.
+	repo, _ := e.repoPath(r.Workspace)
+	value := "<bytes>"
+	if r.Whole {
+		value = strconv.FormatInt(r.Size, 10)
+	}
+	return setBoundCommand(repo, value)
+}
 
 // notice is the refusal as the session's page and its agent read it.
 func (p *publishTooLarge) notice() string {
@@ -208,9 +279,13 @@ func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMe
 	if !errors.As(err, &pack) {
 		return err
 	}
+	parent, _ := domain.ParentRun(key)
 	r := packRefusal{
 		head: head, bound: bound, episode: "publish:" + before,
-		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, pack: pack},
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, pack: pack, refused: &RefusedPublish{domain.PublishRefusal{
+			Run: parent, Key: key, Workspace: meta.Workspace, Branch: meta.Branch, Tip: before, Head: head,
+			Size: pack.size, Whole: pack.whole, Bound: bound, Outcome: domain.PublishRefused,
+		}}},
 	}
 	e.mu.Lock()
 	prior, ok := e.refused[key]
@@ -551,6 +626,115 @@ func (e *Engine) branchPublished(ctx context.Context, run domain.RunID, meta run
 		return tip, nil
 	}
 	return head, nil
+}
+
+// ErrNothingToPublish is a retry of a refused publish that finds the
+// session's checkout, its identity record or its workspace repository gone.
+var ErrNothingToPublish = errors.New("gitengine: nothing of the session is kept to publish")
+
+// RetryRefusedPublish publishes again, under the bound the workspace has
+// now, the HEAD of the kept checkout of r.Key, an ended session's
+// repository whose publish was refused; a VM's is the HEAD its last publish
+// staged. The branch moves only from the tip read here: from r.Tip to any
+// HEAD, such as an amended commit, or from a tip a member pushed that the
+// HEAD descends from. It writes nothing over a branch a member moved
+// elsewhere or deleted, and returns a RefusedPublish with that outcome. It
+// returns nil once a ref of the workspace holds the HEAD, and
+// ErrNothingToPublish when nothing of the session is kept to publish. The publish has no deadline: it ends
+// itself once its pack stops arriving. A retry with the HEAD, the bound
+// and the branch tip unchanged since the refusal returns it at once.
+// owner is the workspace the session runs in, whose stream the branch's
+// event goes to.
+func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, owner domain.WorkspaceID) error {
+	checkout, err := e.checkoutPath(r.Key)
+	if err != nil {
+		return err
+	}
+	if _, err = os.Stat(checkout); errors.Is(err, os.ErrNotExist) {
+		return e.nothingToPublish(ctx, r, "has no checkout")
+	} else if err != nil {
+		return fmt.Errorf("gitengine: retry the publish of session %s: %w", r.Key, err)
+	}
+	meta, err := e.readRunMeta(r.Key)
+	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && meta.Spare) {
+		return e.nothingToPublish(ctx, r, "has no identity record")
+	}
+	if err != nil {
+		return err
+	}
+	if err = e.checkBranchName(ctx, meta.Branch); err != nil {
+		return err
+	}
+	repo, tip, err := e.publishedTip(ctx, r.Key, meta)
+	if errors.Is(err, ErrRepoNotFound) {
+		return fmt.Errorf("%w: %w", ErrNothingToPublish, err)
+	}
+	if err != nil {
+		return err
+	}
+	var head, store, reported string
+	if meta.VM {
+		store, head, reported, err = e.stagedHead(ctx, r.Key, meta)
+		if err == nil && reported != "" && reported != head {
+			err = fmt.Errorf("gitengine: retry the publish of session %s: its VM reported HEAD %s, which was never copied to the server", r.Key, reported)
+		}
+	} else if head, err = e.checkoutHead(ctx, r.Key, checkout); err == nil {
+		store, err = e.snapshotStorePath(r.Key)
+	}
+	if err != nil || head == "" {
+		return err
+	}
+	unpublished := &RefusedPublish{r}
+	unpublished.Head = head
+	if r.Outcome == domain.PublishRefused && head == r.Head && tip == r.Tip {
+		bound, boundErr := e.workspaceBound(ctx, repo, defaultPublishBound)
+		if boundErr != nil {
+			return boundErr
+		}
+		if bound == r.Bound {
+			return unpublished
+		}
+	}
+	switch {
+	case tip != "" && (head == tip || e.isAncestor(ctx, repo, head, tip)):
+		return nil
+	case tip == r.Tip:
+	case tip == "":
+		if held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head); held != "" {
+			return nil
+		}
+		unpublished.Outcome = domain.PublishBranchDeleted
+		return unpublished
+	case !e.isAncestor(ctx, store, tip, head):
+		unpublished.Outcome = domain.PublishBranchMoved
+		return unpublished
+	}
+	if _, err = e.registerWatch(owner, r.Key, meta); err != nil {
+		return err
+	}
+	if !meta.VM {
+		_, err = e.publishCheckout(ctx, r.Key, meta, checkout, repo, tip, head, tip != r.Tip)
+		return err
+	}
+	bound, err := e.publishBound(ctx, r.Key, repo, head)
+	if err != nil {
+		return err
+	}
+	_, err = e.importVMHead(ctx, r.Key, meta, repo, store, head, tip, bound)
+	return err
+}
+
+// nothingToPublish is ErrNothingToPublish for r's session, which lacks
+// what, or nil when r's branch already holds the refused HEAD: checkout
+// cleanup publishes a HEAD before it removes the checkout.
+func (e *Engine) nothingToPublish(ctx context.Context, r domain.PublishRefusal, what string) error {
+	if repo, err := e.existingRepoPath(r.Workspace); err == nil && e.checkBranchName(ctx, r.Branch) == nil {
+		tip, tipErr := e.refTip(ctx, repo, "refs/heads/"+r.Branch)
+		if tipErr == nil && tip != "" && (tip == r.Head || e.isAncestor(ctx, repo, r.Head, tip)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: session %s %s", ErrNothingToPublish, r.Key, what)
 }
 
 // publishedTip is run's workspace repository and its branch's tip there, ""
