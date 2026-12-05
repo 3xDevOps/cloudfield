@@ -307,6 +307,32 @@ func TestUpdateFromEitherNameWritesTheRealFiles(t *testing.T) {
 	}
 }
 
+// A macOS install made by the installer with a release before cfd holds
+// aether and the cloudfield link, and that release saved one of the two in a
+// launchd unit or core.sshCommand. Its updater renames the new binary over
+// aether; the new binary's start makes cfd, and each saved path runs it.
+func TestStartAfterAnUpdateFromBeforeCfdLinksItAndKeepsSavedPaths(t *testing.T) {
+	skipOnWindows(t)
+	dir := t.TempDir()
+	writeBinaries(t, dir, "old", "aether")
+	if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	writeBinaries(t, dir, "new", ".aether.new")
+	if err := os.Rename(filepath.Join(dir, ".aether.new"), filepath.Join(dir, "aether")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	assertCfd(t, dir)
+	for _, saved := range []string{"aether", "cloudfield", "cfd"} {
+		if got, err := os.ReadFile(filepath.Join(dir, saved)); err != nil || string(got) != "new" {
+			t.Fatalf("%s = %q, %v; want the new binary", saved, got, err)
+		}
+	}
+}
+
 // TestUpdateKeepsACompanionThatIsALink is the host the layout exists to
 // avoid, where aether is a link to the file under the new name: the
 // update replaces the file the link resolves to, so the link stays a link
