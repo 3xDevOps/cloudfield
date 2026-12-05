@@ -401,7 +401,7 @@ The connector has these tools and no others:
 | --- | --- | --- |
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
-| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
+| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on (`needs_you`, its most urgent need), each question it asks its owner (`questions`, by `answer_id`), its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked; a session the server ended names the dashboard, where opening it answers | `read` |
 | `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
@@ -412,7 +412,7 @@ The connector has these tools and no others:
 | `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
-| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
+| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
 | `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Relaunch a closed session that kept its sandbox, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
@@ -976,7 +976,8 @@ succeeds with `state: "not_found"`, so a retry is safe.
 a replacement (`supersedes`) that went through returns the note that replaced
 the old one. A step that failed after the note was stored does not fail the
 call: the result still holds the note's `id`, and names the step in
-`warnings` and in a `Warning:` sentence of the text.
+`warnings` and in a `Warning:` sentence of the text. `aether_memory_pin`
+does the same for a pin or unpin that is stored.
 
 `aether_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `aether_pr_status`

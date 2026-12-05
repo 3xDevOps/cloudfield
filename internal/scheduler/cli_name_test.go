@@ -42,6 +42,35 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	}
 }
 
+// The server runs its binary from the new path only in a container or
+// session VM whose mounts include it: one an older server created, which
+// has only the old path, gets the old one, and so does one it cannot
+// inspect.
+func TestContainerServerFollowsTheContainersMounts(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime()
+	created := func(name string, paths ...string) runtime.ID {
+		var mounts []runtime.Mount
+		for _, p := range paths {
+			mounts = append(mounts, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary})
+		}
+		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	both := created("both", coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath)
+	old := created("old", coordtransport.BinaryPath, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
+	for name, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
+		for cid, want := range map[runtime.ID]string{both: coordtransport.CloudfieldBinaryPath, old: coordtransport.BinaryPath, "": coordtransport.BinaryPath, "gone": coordtransport.BinaryPath} {
+			if got := s.containerServer(t.Context(), cid); got != want {
+				t.Errorf("%s: containerServer(%q) = %s, want %s", name, cid, got, want)
+			}
+		}
+	}
+}
+
 // A wake prompt names the command the session's container has, now and
 // after it turns out to be a container an older server created. The
 // turn-end report reminder keeps its lead under either name, because

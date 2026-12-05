@@ -58,6 +58,21 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 	return detachErr
 }
 
+// runHalted reports whether run's VM is halted in memory, so its guest
+// answers nothing. One the brake also froze is not asked: a frozen monitor
+// answers nothing until the call times out.
+func (s *Scheduler) runHalted(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	entry := s.runs[run]
+	var cid runtime.ID
+	if entry != nil {
+		cid = entry.containerID
+	}
+	s.mu.Unlock()
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	return ok && entry != nil && !s.vmFrozen(cid) && vms.Halted(ctx, cid)
+}
+
 // takeUpTerminals takes up the agent's terminal of entry's VM, which a halt
 // let go of, and has the development terminals reattach behind it: they
 // also reattach on their next use.

@@ -173,7 +173,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	// it survives a concurrent checkout removal detaching the run's store.
 	var checkoutObjects string
 	if checkout != "" {
-		if _, checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
+		if checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
 			return EvidenceRevision{}, err
 		}
 	}
@@ -419,6 +419,9 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 		return err
 	}
 	defer release()
+	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer

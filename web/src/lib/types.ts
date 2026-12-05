@@ -106,8 +106,36 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'ask'
 
-/** One session that waits on the caller, under the first Needs you row that holds for it. */
+/**
+ * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
+ * `defaulted`: nobody answered by its deadline and the session went ahead on its default; a different answer still
+ * reaches it, as a late answer. `ended`: the session ended; `to_parent`: an answer then reaches its live parent session.
+ */
+export interface AttentionQuestion {
+  id: string
+  text: string
+  source: 'ask' | 'report' | 'needs-input'
+  options?: { id: string; label: string }[]
+  pick?: string
+  reason?: string
+  default?: string
+  deadline?: string
+  urgency: 'blocking' | 'soon' | 'fyi'
+  in_person?: boolean
+  state: 'open' | 'defaulted'
+  ended?: boolean
+  to_parent?: boolean
+  /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
+  answers?: boolean
+}
+
+export interface QuestionAnswerResult {
+  state: string
+}
+
+/** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
   run_id: string
@@ -120,6 +148,7 @@ export interface AttentionItem {
   stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
+  question?: AttentionQuestion
 }
 
 export interface RunInputRespondResult {
@@ -397,6 +426,8 @@ export interface Workspace {
   owner_member_id?: string
   /** The caller's role in this workspace; absent from a server older than workspace access. */
   role?: Member['role']
+  /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
+  questions?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */
@@ -480,6 +511,8 @@ export interface AgentLoginSignIn {
   name: string
   /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
   replaces?: string
+  /** It runs the agent's console_login_command. */
+  console?: boolean
   /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
   ends_at: string
 }
@@ -748,8 +781,16 @@ export interface MemoryBriefResult {
   text: string
 }
 
+/** `warnings` name what failed after the change was stored, such as its Activity entry. */
+export interface MemoryPinResult {
+  item: MemoryItem
+  warnings?: string[]
+}
+
+/** `warnings` name what failed after the notes were deleted. */
 export interface MemoryRmResult {
   ids: string[]
+  warnings?: string[]
 }
 
 export interface ServerInfo {
@@ -1508,6 +1549,8 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
+  /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
+  console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
@@ -2943,7 +2986,15 @@ export interface PreferenceDeleteResult {
 
 // Wire types of member.export and member.import (internal/protocol/export.go).
 
-export type PortableSection = 'preferences' | 'notes'
+export type PortableSection = 'preferences' | 'notes' | 'recipe'
+
+/** Every call names its sections, so the dry run shown and the file downloaded hold the same ones. */
+export interface MemberExportParams {
+  only: PortableSection[]
+  /** The client shows the recipe. */
+  recipe?: boolean
+  dry_run?: boolean
+}
 
 export interface MemberExportResult {
   /** Absent on a dry run. */
@@ -2954,6 +3005,8 @@ export interface MemberExportResult {
   preferences: number
   notes: number
   note_workspaces: number
+  /** The environment recipe, absent when the file holds none. */
+  recipe?: { label: string; size: number }
   scan: { scanner: string; version: string }
   left_out: { item: string; reason: string }[]
   never_included: string[]
@@ -2968,6 +3021,10 @@ export interface MemberImportParams {
   dry_run?: boolean
   /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
   plan?: string
+  /** The client shows the file's recipe; without it the server lists the recipe as left alone. */
+  recipe?: boolean
+  /** On a write, the SHA-256 of the recipe the preview showed; without it the server leaves the recipe out. */
+  recipe_sha256?: string
 }
 
 export interface MemberImportItem {
@@ -2983,6 +3040,10 @@ export interface MemberImportItem {
   files?: string[]
   enabled?: boolean
   pinned_for_me?: boolean
+  /** The environment recipe (item `recipe`): where in the home it is written, its size and SHA-256. */
+  path?: string
+  size?: number
+  sha256?: string
   outcome: 'add' | 'skip' | 'leave'
   reason?: string
   id?: string

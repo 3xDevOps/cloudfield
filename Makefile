@@ -290,7 +290,7 @@ agents-image:
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
 	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage)$$' -v ./internal/server
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on

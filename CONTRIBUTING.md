@@ -429,7 +429,7 @@ and commit what it writes. The launcher's background colour is
 ## Android shell
 
 `android/` is a Kotlin WebView app that loads a server's dashboard or, in
-Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
+Cloudfield Edge mode, the local gateway of the `cloudfield` CLI it carries
 ([docs/install.md](docs/install.md#android-app)). It builds in containers
 pinned by digest, so it needs Docker and no Android SDK:
 

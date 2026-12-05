@@ -26,6 +26,9 @@ const (
 	// BinaryPath is the staged server binary path. It serves the MCP entry
 	// point and harness lifecycle hooks.
 	BinaryPath = "/opt/aether/aether-server"
+	// CloudfieldBinaryPath is the same binary under the new product name.
+	// A container made by an older server has only BinaryPath.
+	CloudfieldBinaryPath = "/opt/cloudfield/cloudfield-server"
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/aether-internal"
 	// CloudfieldCLIPath is the same CLI under the new product name. A

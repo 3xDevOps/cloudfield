@@ -22,23 +22,28 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// keptCall runs one call of s through k as the service does, with the
-// operation's metadata unless n is 0, and counts the runs of its handler.
-// heard is the service run the guest names as heard before the operation.
+// keptCall runs one call of s through its gate and k as the service does,
+// with the operation's metadata unless n is 0, and counts the runs of its
+// handler. heard is the service run the guest names as heard before the
+// operation, and locks the LocksKey values it sends. enter, when set, runs
+// in the handler before the call does.
 type keptCall struct {
 	t     *testing.T
 	s     *server
 	k     *kept
 	heard string
+	locks []string
 	conn  uint64
 	runs  int
+	enter func()
 }
 
-// lockRelease and getlk send their request to LockRelease and Getlk
-// rather than Lock.
+// lockRelease, getlk and fsync send their request to LockRelease, Getlk
+// and Fsync rather than Lock and Release.
 type (
 	lockRelease struct{ *guestpb.HomeLockRequest }
 	getlk       struct{ *guestpb.HomeLockRequest }
+	fsync       struct{ *guestpb.HomeHandleRequest }
 )
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
@@ -48,10 +53,15 @@ func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, 
 // doIn makes the call under ctx, as read from connection conn.
 func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below uint64, attempt int, req any) (any, error) {
 	ctx = context.WithValue(ctx, connKey{}, conn)
+	md := metadata.MD{}
 	if n != 0 {
-		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
-			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard))
+		md = metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
+			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard)
 	}
+	if c.locks != nil {
+		md.Set(LocksKey, c.locks...)
+	}
+	ctx = metadata.NewIncomingContext(ctx, md)
 	var method string
 	var handler grpc.UnaryHandler
 	switch r := req.(type) {
@@ -67,6 +77,19 @@ func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below 
 		method, handler = "Rename", func(ctx context.Context, _ any) (any, error) { return c.s.Rename(ctx, r) }
 	case *guestpb.HomeHandleRequest:
 		method, handler = "Release", func(ctx context.Context, _ any) (any, error) { return c.s.Release(ctx, r) }
+	case fsync:
+		req = r.HomeHandleRequest
+		method, handler = "Fsync", func(ctx context.Context, _ any) (any, error) { return c.s.Fsync(ctx, r.HomeHandleRequest) }
+	case *guestpb.HomeSetattrRequest:
+		method, handler = "Setattr", func(ctx context.Context, _ any) (any, error) { return c.s.Setattr(ctx, r) }
+	case *guestpb.HomeMknodRequest:
+		method, handler = "Mknod", func(ctx context.Context, _ any) (any, error) { return c.s.Mknod(ctx, r) }
+	case *guestpb.HomeSymlinkRequest:
+		method, handler = "Symlink", func(ctx context.Context, _ any) (any, error) { return c.s.Symlink(ctx, r) }
+	case *guestpb.HomeLinkRequest:
+		method, handler = "Link", func(ctx context.Context, _ any) (any, error) { return c.s.Link(ctx, r) }
+	case *guestpb.HomeRemoveRequest:
+		method, handler = "Remove", func(ctx context.Context, _ any) (any, error) { return c.s.Remove(ctx, r) }
 	case *guestpb.HomeLockRequest:
 		method, handler = "Lock", func(ctx context.Context, _ any) (any, error) { return c.s.Lock(ctx, r) }
 	case lockRelease:
@@ -78,8 +101,17 @@ func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below 
 	default:
 		c.t.Fatalf("no handler for %T", req)
 	}
-	counted := func(ctx context.Context, req any) (any, error) { c.runs++; return handler(ctx, req) }
-	return c.k.intercept(ctx, req, &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/" + method}, counted)
+	counted := func(ctx context.Context, req any) (any, error) {
+		c.runs++
+		if c.enter != nil {
+			c.enter()
+		}
+		return handler(ctx, req)
+	}
+	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/" + method}
+	return c.s.gate(c.k.service)(ctx, req, info, func(ctx context.Context, req any) (any, error) {
+		return c.k.intercept(ctx, req, info, counted)
+	})
 }
 
 func (c *keptCall) errno(boot string, n, below uint64, attempt int, req any) syscall.Errno {

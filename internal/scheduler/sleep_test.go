@@ -107,6 +107,13 @@ func (e *testEnv) restartAfter(t *testing.T, down func()) *Scheduler {
 		t.Fatal(err)
 	}
 	down()
+	return e.startNextACP(t)
+}
+
+// startNextACP starts the scheduler a server restart starts, once the one
+// before it is closed.
+func (e *testEnv) startNextACP(t *testing.T) *Scheduler {
+	t.Helper()
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir

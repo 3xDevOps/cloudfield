@@ -93,8 +93,9 @@ func TestPushRefusesWithoutTheAetherRemote(t *testing.T) {
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
-	if !strings.Contains(err.Error(), "aether remote") {
-		t.Fatalf("message = %q", err)
+	want := local + " has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `" + cli.SelfCommand() + " link <server-address-or-id> --repo <path> --workspace <name-or-id>`"
+	if err.Error() != want {
+		t.Fatalf("message = %q, want %q", err, want)
 	}
 }
 

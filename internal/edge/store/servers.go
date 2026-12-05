@@ -96,13 +96,13 @@ func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgepr
 	var storedPolicy edgeproto.AccessPolicy
 	var storedOrigin, storedBuild sql.NullString
 	var storedAt sql.NullInt64
-	if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
-		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil &&
-		storedName == name && storedPolicy == policy &&
+	read := s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
+		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil
+	if read && storedName == name && storedPolicy == policy &&
 		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
 		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nil
 	}
-	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
+	err = oneRow(s.exec(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy), enrollQuery, name, policy, origin, build, at, id))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return false, false, nil
@@ -129,7 +129,7 @@ func (s *Store) RefreshEnrolled(ctx context.Context, seen []Seen) error {
 	if len(seen) == 0 {
 		return nil
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wRefreshEnrolled)
 	if err != nil {
 		return fmt.Errorf("edgestore: refresh enrollment times: %w", err)
 	}
@@ -184,7 +184,7 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // records nothing and returns nil, so a repeated report succeeds.
 func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgeproto.AccessPolicy,
 	owner edgeproto.Principal, e Enrollment, now time.Time) error {
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wRecordClaim)
 	if err != nil {
 		return fmt.Errorf("edgestore: record claim: %w", err)
 	}
@@ -249,7 +249,7 @@ func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Pr
 			return nil
 		}
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wTransferOwner)
 	if err != nil {
 		return fmt.Errorf("edgestore: transfer owner: %w", err)
 	}
@@ -281,7 +281,7 @@ func (s *Store) DropOwner(ctx context.Context, id string) error {
 	if s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NULL FROM servers WHERE id = ?`, id).Scan(&ownerless) == nil && ownerless {
 		return nil
 	}
-	err := oneRow(s.exec(ctx, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, wDropOwner, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: drop owner: %w", err)
 	}
@@ -304,7 +304,7 @@ func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 
 // DeleteServer forgets a server with its directory.
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
-	err := oneRow(s.exec(ctx, `DELETE FROM servers WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, wDeleteServer, `DELETE FROM servers WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: delete server: %w", err)
 	}
@@ -315,7 +315,7 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 // owner owns it. It fails, forgetting nothing, with ErrNotFound for a
 // server that is not claimed and ErrNotOwner for one owner does not own.
 func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeproto.Account) error {
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wDeleteOwned)
 	if err != nil {
 		return fmt.Errorf("edgestore: delete server: %w", err)
 	}
@@ -343,10 +343,13 @@ func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeprot
 }
 
 // ReplaceDirectory replaces a claimed server's directory with entries in
-// one transaction. The caller validates the entries. A directory equal to
-// the stored one, in the same order, records nothing: the server pushes
-// its directory at every enrollment. Only a read that proves it skips the
-// writer.
+// one transaction. The caller validates the entries. A member entry for
+// an account whose deletion the server is owed (PendingDeletions) is not
+// stored: the server has not removed it yet. A directory equal to the
+// stored one, in the same order, records nothing unless the server also
+// stores a member entry for an account whose deletion it is owed: the
+// server pushes its directory at every enrollment. Only a read that
+// proves it skips the writer.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
 	return s.replaceDirectory(ctx, serverID, entries, nil)
 }
@@ -365,13 +368,13 @@ func (s *Store) ReplaceRetriedDirectory(ctx context.Context, serverID string, en
 }
 
 func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed *time.Time) error {
-	if same, err := s.sameDirectory(ctx, serverID, entries); err == nil && same {
+	if same, err := s.sameDirectory(ctx, serverID, entries, pushed); err == nil && same {
 		return nil
 	}
 	if s.directoryTx != nil {
 		s.directoryTx()
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wReplaceDirectory)
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
@@ -394,6 +397,10 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 			return ErrDeletionOwed
 		}
 	}
+	owed, err := owedAccounts(ctx, tx, serverID)
+	if err != nil {
+		return fmt.Errorf("edgestore: replace directory: read deletions owed: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM directory_entries WHERE server_id = ?`, serverID); err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
@@ -406,6 +413,9 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 	}
 	defer insert.Close() //nolint:errcheck // closed with the transaction
 	for _, e := range entries {
+		if e.Kind == edgeproto.EntryMember && owed[edgeproto.AccountDeleted{Provider: e.Provider, Subject: e.Subject}] {
+			continue
+		}
 		r := storedEntry(e)
 		if _, err := insert.ExecContext(ctx, serverID, r.kind, r.provider, r.subject, r.login, r.email, r.role, r.expires); err != nil {
 			return fmt.Errorf("edgestore: replace directory: %w", err)
@@ -434,10 +444,20 @@ func storedEntry(e edgeproto.DirectoryEntry) entryRow {
 // sameDirectory reports whether the claimed server serverID stores
 // exactly entries, in their order: the first entry that matches an
 // account gives its role, and rows are inserted, so numbered, in the
-// order pushed.
-func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) (bool, error) {
+// order pushed. It reports false while serverID stores a member entry
+// for an account whose deletion it is owed, or, for a retried push
+// (pushed not nil), is owed a deletion recorded at or after pushed.
+func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed *time.Time) (bool, error) {
+	var since sql.NullInt64
+	if pushed != nil {
+		since = sql.NullInt64{Int64: unix(*pushed), Valid: true}
+	}
 	rows, err := s.rdb.QueryContext(ctx, `SELECT e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at
-		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id WHERE s.id = ? ORDER BY e.rowid`, serverID)
+		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id
+		WHERE s.id = ? AND NOT EXISTS (SELECT 1 FROM pending_account_deletions d WHERE d.server_id = s.id
+			AND (d.created_at >= ? OR EXISTS (SELECT 1 FROM directory_entries m WHERE m.server_id = s.id
+				AND m.kind = 'member' AND m.provider = d.provider AND m.subject = d.subject)))
+		ORDER BY e.rowid`, serverID, since)
 	if err != nil {
 		return false, err
 	}

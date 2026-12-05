@@ -84,6 +84,64 @@ func checkDeleted(t *testing.T, h *harness, f accountFixture) {
 	}
 }
 
+// An account is deleted while a server it belongs to stays connected,
+// and that server pushes a directory still naming it.
+func TestDirectoryReplaceKeepsOwedDeletions(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1", Login: "owner"}
+	gone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "gone"}
+	stays := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "8", Login: "stays"}
+	elsewhere := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "9", Login: "elsewhere"}
+	id, other := testServerID(t), testServerID(t)
+	h.claim(t, id, "alpha", owner)
+	h.claim(t, other, "beta", owner)
+	member := func(a edgeproto.Account) edgeproto.DirectoryEntry {
+		return edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "collaborator"}
+	}
+	push := func(server string, accounts ...edgeproto.Account) {
+		t.Helper()
+		var d edgeproto.Directory
+		for _, a := range accounts {
+			d.Entries = append(d.Entries, member(a))
+		}
+		if err := h.svc.ReplaceDirectory(ctx, server, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []edgeproto.Account{gone, stays, elsewhere} {
+		if _, err := h.svc.store.SignIn(ctx, a, h.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push(id, gone, stays)
+	push(other, elsewhere)
+	for _, a := range []edgeproto.Account{gone, elsewhere} {
+		if _, err := h.svc.store.DeleteAccount(ctx, a.Provider, a.Subject, h.clock.Now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		if _, err := h.svc.Admit(ctx, id, gone); !errors.Is(err, edgeproto.RefusalNotMember) {
+			t.Errorf("a directory replace keeps owed deletions: %s, the deleted account: %v, want %v", when, err, edgeproto.RefusalNotMember)
+		}
+		for _, a := range []edgeproto.Account{stays, elsewhere} {
+			if role, err := h.svc.Admit(ctx, id, a); err != nil || role != "collaborator" {
+				t.Errorf("a directory replace keeps owed deletions: %s, %s: %q, %v; want collaborator", when, a.Login, role, err)
+			}
+		}
+	}
+
+	push(id, gone, stays, elsewhere)
+	check("push naming the deleted account")
+	if err := (relayDirectory{h.svc}).DeletionApplied(ctx, id, edgeproto.AccountDeleted{Provider: gone.Provider, Subject: gone.Subject}); err != nil {
+		t.Fatal(err)
+	}
+	push(id, stays, elsewhere)
+	check("push after the deletion was received")
+}
+
 func sameAccount(a, b edgeproto.Account) bool {
 	return a.Provider == b.Provider && a.Subject == b.Subject
 }

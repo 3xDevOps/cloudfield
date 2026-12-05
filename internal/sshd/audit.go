@@ -74,6 +74,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
 	protocol.MethodMemberImport:          true,
+	protocol.MethodMemberSignInsExport:   true,
 
 	protocol.MethodHostSet:          true,
 	protocol.MethodHostRemove:       true,
@@ -186,6 +187,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
+	// A sign-ins file that was returned had its entry written first.
+	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
+		return
+	}
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
@@ -215,7 +220,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
-	case protocol.MethodMemberExport:
+	case protocol.MethodMemberExport, protocol.MethodMemberSignInsExport:
 		target = res.SHA256
 	case protocol.MethodMemberImport:
 		// The file arrived even when the import refused it.

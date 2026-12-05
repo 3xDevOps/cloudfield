@@ -59,7 +59,8 @@ const (
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
@@ -314,6 +315,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
+	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -346,8 +348,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
+	var captureBootLimit time.Duration
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
+		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
 			return nil, err
 		}
 		s.rt = s.docker
@@ -365,11 +368,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			captureBootLimit = vm.BootTimeout
 			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
 			if userErr != nil {
 				slog.Warn("server: no user for omp's auth broker; omp in session VMs cannot sign in", "error", userErr)
@@ -425,6 +429,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	homes, herr := memberhome.New(homesRoot, filepath.Join(cfg.DataDir, "home-caches"), removeAgentFiles)
 	if herr != nil {
 		return nil, fmt.Errorf("server: create member homes: %w", herr)
+	}
+	for name, spec := range cfg.Harnesses {
+		// A definition whose login is the home itself starts but never
+		// mounts it (the scheduler refuses to share it), so it has nothing
+		// to guard.
+		if paths, pathErr := (harness.Profile{Name: name, CredentialPaths: spec.CredentialPaths}).LoginPaths(); pathErr == nil {
+			homes.GuardLoginPaths(paths)
+		}
 	}
 	logins, lerr := memberhome.NewLogins(filepath.Join(cfg.DataDir, "logins"))
 	if lerr != nil {
@@ -506,6 +518,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
+		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -526,6 +539,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantIssuer:      cfg.AssistantIssuer,
 
 		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
+		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err
 	}
@@ -802,11 +816,16 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
-	for _, ws := range workspaces {
+	ids := make([]domain.WorkspaceID, len(workspaces))
+	for i, ws := range workspaces {
 		if _, err := s.git.InitWorkspaceRepo(ctx, ws.ID); err != nil {
 			return errors.Join(fmt.Errorf("server: init repo for workspace %s: %w", ws.ID, err), s.Close())
 		}
+		ids[i] = ws.ID
 	}
+	// Before the services, the scheduler, SSH and the dashboard start,
+	// which clone and write the repositories.
+	s.git.CompactWorkspaceRepos(ctx, ids)
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
@@ -878,6 +897,9 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			return "", nil
 		}
+		if err := s.git.PinRecordedTrees(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("server: pin recorded snapshot trees in workspace repositories; an evidence prune pins its own first", "error", err)
+		}
 		if err := s.git.ShareDetachedHistory(runCtx, workspaceOf); err != nil && runCtx.Err() == nil {
 			slog.Warn("server: share diff history with workspace repositories", "error", err)
 		}
@@ -907,6 +929,11 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil && runCtx.Err() == nil {
 			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
 		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireKnowledge(runCtx, s.db)
 	}()
 	go func() {
 		defer wg.Done()

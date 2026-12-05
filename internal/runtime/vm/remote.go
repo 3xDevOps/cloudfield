@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -25,6 +27,9 @@ type Hosts interface {
 	Runs(ctx context.Context) ([]HostRun, error)
 	Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error)
 	List(ctx context.Context, host domain.HostID) (*hostpb.ListReply, error)
+	// DialGuest opens a stream to port of run's VM through its host's
+	// tunnel; a writer ends its half with CloseWrite.
+	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
 }
 
 // HostRun is a run whose VM lives on a host, at a generation.
@@ -41,6 +46,9 @@ type HostRun struct {
 // read as a VM of this server.
 type remote struct {
 	hosts Hosts
+	// newHelper is a helper client over a dialer, as dialHelper is over a
+	// vsock path.
+	newHelper func(guest.Dialer) (helper, error)
 
 	mu  sync.Mutex
 	vms map[string]*remoteVM
@@ -56,17 +64,27 @@ type remoteVM struct {
 	// user, so before the first List an empty User would read as root;
 	// inspect reports success only after listSeen.
 	listSeen bool
+	// fresh is a boot this server asked for whose Main no attach has
+	// seen yet, as the engine's fresh.
+	fresh bool
+	// groupFrozen is the host's last answer that its VM group is frozen, so a
+	// routed exec would stall on a frozen monitor; set from each List.
+	groupFrozen bool
+	helper      helper
+	git         *guest.Git
 }
 
 // remoteWaitPoll is how often Wait asks a host for its VMs.
 const remoteWaitPoll = 2 * time.Second
 
+// TODO(E3b): look a run missing from vms up by Hosts.Machine, so a run
+// placed on a host after the runtime started is found without its create.
 func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	runs, err := hosts.Runs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: read the sessions that run on other machines: %w", err)
 	}
-	m := &remote{hosts: hosts, vms: map[string]*remoteVM{}}
+	m := &remote{hosts: hosts, newHelper: tunnelHelper, vms: map[string]*remoteVM{}}
 	for _, r := range runs {
 		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
 	}
@@ -125,7 +143,135 @@ func (m *remote) destroy(ctx context.Context, v *remoteVM) error {
 func (m *remote) forget(run string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if v := m.vms[run]; v != nil {
+		closeGuest(v)
+	}
 	delete(m.vms, run)
+}
+
+func closeGuest(v *remoteVM) {
+	if v.helper != nil {
+		_ = v.helper.Close()
+	}
+	if v.git != nil {
+		_ = v.git.Close()
+	}
+	v.helper, v.git = nil, nil
+}
+
+func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
+	return func(ctx context.Context) (net.Conn, error) { return m.hosts.DialGuest(ctx, v.run, port) }
+}
+
+// running is v's VM as its host lists it now, when it runs Main. A VM the
+// host definitively does not run carries guest.ErrVMNotRunning; a transient
+// List failure surfaces as itself, so a caller does not read it as not
+// running and serve a stale recorded tree.
+func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
+	st, err := m.listed(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, v.gone())
+	}
+	if !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
+		return nil, fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+	}
+	return st, nil
+}
+
+// guest is the helper of key's VM on its host and what a command in it
+// runs as, for engine.guestFor; ok is false for a VM of this server.
+func (m *remote) guest(ctx context.Context, key string) (helper, *record, bool, error) {
+	v, ok := m.on(key)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	st, err := m.running(ctx, v, "exec in")
+	if err != nil {
+		return nil, nil, true, err
+	}
+	m.mu.Lock()
+	frozen := v.groupFrozen
+	m.mu.Unlock()
+	// A frozen VM group holds the monitor, so an exec dialed into it would
+	// stall until ctx ends; refuse it instead.
+	if frozen {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: the machine's VMs are frozen", v.run, v.host)
+	}
+	// A paused or frozen guest would hold the exec until ctx ends.
+	if st.GetPaused() || st.GetFrozen() || len(st.GetHolds()) > 0 {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: it is paused", v.run, v.host)
+	}
+	// A partial or half-created VM lists no real user; the guest reads an
+	// empty user as root, so a routed exec must wait until the host has
+	// sourced the run's own user rather than run it privileged.
+	if st.GetPartial() || st.GetUser() == "" {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: the host has not sourced its user yet", v.run, v.host)
+	}
+	h, err := m.helperOf(v)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	return h, &record{Key: key, User: st.GetUser(), Env: st.GetEnv(), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo()}, true, nil
+}
+
+func tunnelHelper(dial guest.Dialer) (helper, error) {
+	c, err := guest.NewClient(dial)
+	if err != nil {
+		return nil, err
+	}
+	return guestClient{c}, nil
+}
+
+func (m *remote) helperOf(v *remoteVM) (helper, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v.helper == nil {
+		h, err := m.newHelper(m.dialer(v, guest.APIPort))
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: connect to the helper of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		v.helper = h
+	}
+	return v.helper, nil
+}
+
+// attach is Main's output of v's VM, from its start for the first attach
+// after a boot this server asked for.
+func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
+	if _, err := m.running(ctx, v, "attach to"); err != nil {
+		return nil, err
+	}
+	h, err := m.helperOf(v)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	fromStart := v.fresh
+	v.fresh = false
+	m.mu.Unlock()
+	return h.Process(guest.MainID).Attach(fromStart), nil
+}
+
+// gitClient is the git service of v's running VM. A VM not running answers
+// guest.ErrVMNotRunning, from running; a transient List failure surfaces as
+// itself, so Files does not serve the old recorded tree of a live VM.
+func (m *remote) gitClient(ctx context.Context, v *remoteVM) (*guest.Git, error) {
+	if _, err := m.running(ctx, v, "reach the git service of"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v.git == nil {
+		g, err := guest.NewGit(m.dialer(v, guest.GitPort))
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: connect to the git service of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		v.git = g
+	}
+	return v.git, nil
 }
 
 // create admits run's VM on host and makes it.
@@ -220,6 +366,9 @@ func (m *remote) answer(v *remoteVM, op string, reply *hostpb.CallReply) error {
 		v.state = nil
 		return nil
 	}
+	if op == "boot" {
+		v.fresh = true
+	}
 	if st := reply.GetState(); st != nil {
 		// A call's reply carries no environment, user or working directory.
 		if old := v.state; old != nil {
@@ -245,6 +394,7 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	}
 	m.mu.Lock()
 	v.state = found
+	v.groupFrozen = list.GetGroupFrozen()
 	if found != nil {
 		v.listSeen = true
 	}

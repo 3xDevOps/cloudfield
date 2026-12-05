@@ -29,7 +29,7 @@ credentials out of the report.
 | [Member home and environment](#the-agent-container) | Your home is mounted only into your own environment and your own sessions. | Every session you launch can read and replace your agent logins and gh token, and sign with your commit signing key. |
 | [Who can act on a session](#who-can-see-and-act-on-a-session) | Viewers can only watch. Every action is attributed on the workspace timeline. | By default every collaborator can type into, message and kill your sessions, which hold your home. |
 | [Account sharing](#account-sharing) | A recipient's session gets your agent login, not your home. | The recipient's session can copy, overwrite or log out your login. A copied refresh token outlives a revoke. An `omp` share is as broad as sharing your home. |
-| [GitHub credentials](#github-credentials-and-signing-keys) | The gh token stays in your home and the private signing key on the server, out of the database and out of saved images. Sessions sign through an agent and cannot copy the key. | Any of your sessions can act as you on GitHub within the token's scopes, including registering a signing key of its own. |
+| [GitHub credentials](#github-credentials-and-signing-keys) | The gh token stays in your home and the private signing key on the server, out of the database and out of saved images. Sessions sign through an agent and cannot copy the key. No call returns the token but a [sign-ins export](privacy.md#sign-ins) you make, encrypted. | Any of your sessions can act as you on GitHub within the token's scopes, including registering a signing key of its own. |
 | [Workspace secrets](#workspace-secrets) | Hidden in settings, never returned by the API, masked in setup script output. | Every process in every session of the workspace reads them, and anyone who can launch or message a session can make it print one. |
 | [Assistant](#the-assistant) | Its own sandbox, home and sign-in, which your sessions and account share recipients cannot see or change. Launching, messaging and stopping sessions and saving the environment wait for your click. | A prompt that steers it can redirect the rest of its running session. Starting it needs the vendor's sign-in service. Auto-approve removes the click, and an approval rule removes it for one kind of action. |
 | [Remote development and browser companion](#remote-development-and-browser-isolation) | Terminals, the app browser and captures need permission to steer the session. Chromium mounts none of your files. | Pages and captures can contain secrets. Anyone who can view the session can read a retained capture. |
@@ -42,7 +42,7 @@ credentials out of the report.
 | [Hosts](#hosts) | A machine joins only with a single-use code printed by root on the server, after proving its key. It pins the server's key, signs in as a reserved user no member can use, and reaches only its heartbeat and report calls. | Whoever is root on a host holds its key. Compare its fingerprint before turning it on. |
 | [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership. By default a person approves every new device. | Under `edge-access account`, a taken-over GitHub account or edge admits a device. The edge sees connection metadata. |
 | [Connectors](#chatgpt-and-claude-connectors) | A connector acts as one member through the tools of the scopes they granted, with that member's permissions. | TLS ends at the edge, so a compromised edge sees connector traffic and tokens. Under `edge-access account` a GitHub sign-in at the edge authorizes one without a code. |
-| [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
+| [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. No call returns it but a [sign-ins export](privacy.md#sign-ins) you make, encrypted. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
 | [Slack](#slack) | The bot connects out to Slack and acts as one linked member: it messages runs and answers requests once, with that member's permissions. | Whoever controls the linked Slack account acts as you on your sessions. Slack keeps the messages it was sent. |
 | [Coordination](#coordination-between-sessions) | Sessions message only allowed peers in their workspace. A message grants no control. | Sessions in one workspace share a repository and can influence each other through files. |
 | [Team memory](#team-memory) | Only members pin notes into briefs. Notes with secrets are refused. Agents cannot delete. | A note can be wrong or planted. It is data, never an instruction. |
@@ -420,8 +420,21 @@ What it does not protect:
 - A session that can act as its owner can turn it on for its own requests.
   Your sessions hold your home: a `cloudfield` CLI login or a connector token
   an agent finds there is yours, and the server cannot tell its call from one
-  you made. Keep CLI logins and connector tokens out of the homes and
-  workspace secrets your sessions mount.
+  you made. With a CLI login it can also export your sign-ins with a
+  passphrase it picks, your Linear key and added Claude Code logins included
+  ([privacy.md](privacy.md#sign-ins)). Keep CLI logins and connector tokens
+  out of the homes and workspace secrets your sessions mount.
+- Any program on a tailnet device the server knows as yours, including
+  another OS user's or a background program on a shared, untagged machine,
+  is you to the server too: it can turn always allow on and export your
+  sign-ins. Tag a machine you share
+  ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)), or do
+  not share the device you sign in from.
+- A device admitted as you through an edge under `edge-access account` is
+  you too, and can export your sign-ins, your Linear key included. After
+  losing a device, revoke it on the server and the edge
+  ([edge.md](edge.md#revoking-access)), then rotate your Linear key and the
+  API keys and GitHub token an export carries.
 - The server cannot tell the dashboard `cloudfield gui` serves from the CLI
   on the same device, so "only from the dashboard" for the member setting is
   kept by the CLI offering no command for it, not enforced against that
@@ -628,7 +641,8 @@ Claude Code writes there. A login's tokens are bearer secrets. They exist
 there, in the sign-in's container while it runs, and in the container of every
 session on the login, a closed session's kept container included. The server
 reads a login to learn its usage, its kind and whether it is signed out; no RPC
-returns its content. `agent.login.list` gives an added login's signed-out
+returns its content but a [sign-ins export](privacy.md#sign-ins) you make,
+encrypted. `agent.login.list` gives an added login's signed-out
 reason as `problem`, the words a launch on it is refused with.
 
 On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
@@ -1142,7 +1156,9 @@ listed but cannot be read, downloaded, edited, renamed or moved: each shipped
 agent's login files, `.env` and `.env.*`, anything ending in `.pem`,
 everything in `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`,
 `~/.git-credentials` and `~/.netrc`. You can still delete one or upload over
-it. The lock keeps credential bytes out of the browser. It is not a boundary
+it. The lock keeps credential bytes out of the browser; only a
+[sign-ins export](privacy.md#sign-ins) you make carries named fields of some
+of them off the server, encrypted. It is not a boundary
 against you, since your terminal reads the same home, and a credential under
 another name is not recognized. Whatever you upload or edit is visible to your
 environment and every session you launch.
@@ -1481,7 +1497,8 @@ so the dashboard can list their issues.
 - The key sits in `<data-dir>/linear/<member-id>.key`, mode `0600` in a `0700`
   directory, readable by the server administrator. It is not mounted into a
   container, set as an environment variable or reachable from the coordination
-  socket.
+  socket. No call returns it but a [sign-ins export](privacy.md#sign-ins) you
+  make, encrypted.
 - Linear scopes the key to what you chose when you created it. Cloudfield only
   reads issues with it.
 - `cloudfield member remove` and a member merge delete the file. Revoke the key

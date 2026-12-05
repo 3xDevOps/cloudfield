@@ -30,7 +30,31 @@ type checkoutVMs struct {
 	down    map[runtime.ID]bool
 	bootErr error
 	// bootHook, when set, is the boot's outcome.
-	bootHook func() error
+	bootHook func(context.Context) error
+	// booting holds, for each VM a capture boots, a channel that closes as
+	// the boot ends: its git service answers nothing until then, as a
+	// guest's dial waits for a booting guest.
+	booting map[runtime.ID]chan struct{}
+}
+
+// untilBooted waits for a boot of run's VM for capture to end.
+func (r *checkoutVMs) untilBooted(ctx context.Context, run domain.RunID) error {
+	c := r.byName(string(run))
+	if c == nil {
+		return nil
+	}
+	r.mu.Lock()
+	booted := r.booting[c.id]
+	r.mu.Unlock()
+	if booted == nil {
+		return nil
+	}
+	select {
+	case <-booted:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *checkoutVMs) setDown(id runtime.ID, down bool) {
@@ -64,11 +88,22 @@ func (r *checkoutVMs) Restore(ctx context.Context, id runtime.ID) error {
 
 func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.boots.Add(1)
+	booted := make(chan struct{})
 	r.mu.Lock()
 	err, hook := r.bootErr, r.bootHook
+	if r.booting == nil {
+		r.booting = map[runtime.ID]chan struct{}{}
+	}
+	r.booting[id] = booted
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.booting, id)
+		r.mu.Unlock()
+		close(booted)
+	}()
 	if hook != nil {
-		err = hook()
+		err = hook(ctx)
 	}
 	if err != nil {
 		return err
@@ -82,6 +117,8 @@ func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.setDown(id, false)
 	return nil
 }
+
+func (r *checkoutVMs) EndCapture(runtime.ID) {}
 
 func (r *checkoutVMs) Capacity(context.Context) (runtime.HostCapacity, error) {
 	if r.refuse.Load() {
@@ -106,9 +143,27 @@ type vmCheckoutGit struct {
 
 	mu    sync.Mutex
 	final map[domain.RunID]bool
+	// publishHook, when set, runs before each publication of a session
+	// whose VM serves, as the one after a capture boot.
+	publishHook func(context.Context) error
+}
+
+func (g *vmCheckoutGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	hook := g.publishHook
+	g.mu.Unlock()
+	if hook != nil && g.rt.serves(run) {
+		if err := hook(ctx); err != nil {
+			return "", err
+		}
+	}
+	return g.fakeGit.PublishRunBranch(ctx, run)
 }
 
 func (g *vmCheckoutGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+	if err := g.rt.untilBooted(ctx, run); err != nil {
+		return "", err
+	}
 	if !g.rt.serves(run) {
 		return "", fmt.Errorf("fake git: session %s: %w", run, guest.ErrVMNotRunning)
 	}
@@ -134,6 +189,9 @@ func (g *vmCheckoutGit) StartDiffWatch(ctx context.Context, workspace domain.Wor
 }
 
 func (g *vmCheckoutGit) evidenceErr(run domain.RunID) error {
+	if err := g.rt.untilBooted(context.Background(), run); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	final := g.final[run]
 	g.mu.Unlock()

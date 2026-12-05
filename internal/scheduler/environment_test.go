@@ -604,6 +604,31 @@ func TestTerminalFingerprintHasNoCloudfieldNames(t *testing.T) {
 	}
 }
 
+// A kept Environment terminal mounts the server binary at neither of its
+// paths, so the one this release adds to sessions leaves the spec its
+// fingerprint hashes as an earlier server built it.
+func TestTerminalFingerprintHasNoServerBinaryMount(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	st, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	c, err := e.rt.get(runtime.ID(st.ContainerID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mountFor(c.spec, coordtransport.CLIPath); !ok {
+		t.Fatalf("terminal mounts %+v lack the coordination CLI, so coordination is not on", c.spec.Mounts)
+	}
+	for _, p := range []string{coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath} {
+		if _, ok := mountFor(c.spec, p); ok {
+			t.Errorf("terminal mounts %s, which changes every kept terminal's fingerprint", p)
+		}
+	}
+}
+
 // Every container the scheduler makes goes through createContainer, the
 // only Create call in the package's code, whatever the runtime is named.
 func TestContainersAreCreatedThroughCreateContainer(t *testing.T) {

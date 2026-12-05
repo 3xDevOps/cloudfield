@@ -62,6 +62,12 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
 ## Server prerequisites
 
 - Linux; a headless server is fine. Windows and macOS run only clients.
+  Naming which session holds a lock on a home file (`home.locks`,
+  [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
+  descriptor information (`/proc/<pid>/fdinfo`) carries the file's inode. On
+  an older kernel the lookup answers `could not read the host's locks; the
+  server log has the cause`, and the server log says `hostproc: this kernel's
+  fdinfo names no inode; naming lock holders needs Linux 5.14 or newer`.
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in
@@ -684,7 +690,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `aether` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard; your tailnet login identifies you. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
@@ -849,7 +855,7 @@ after the key and value of `config set`.
 | `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A relaunched session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
-| `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
+| `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
@@ -1599,7 +1605,7 @@ pointer mark is in `update.json` beside `config.json`.
 ### What an update does not change
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
-  pin, a server removes the `aether-browser` tags of earlier releases that it
+  pin, a server removes the `aether-browser` and `cloudfield-browser` tags of earlier releases that it
   no longer uses: from Docker those it created a browser companion from
   since its upgrade to a version that lists browser tags, and
   with `session-runtime vm` also those in its own image store
@@ -1816,7 +1822,9 @@ What you leave out is recreated on start, with these effects:
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
-> ([security.md](security.md#github-credentials-and-signing-keys)).
+> ([security.md](security.md#github-credentials-and-signing-keys)). To move one
+> member's sign-ins instead, they run `cloudfield export --logins`
+> ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

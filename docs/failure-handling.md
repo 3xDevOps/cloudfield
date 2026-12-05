@@ -586,11 +586,11 @@ also untags from the server's own image store under `<data-dir>/vm/images`,
 which no other server uses, every default standard tag nothing of this server
 uses, and every such default browser tag when the browser image is the release
 default; the list does not govern that store. A server lists its build's
-default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it. A server
+default `ghcr.io/3xdevops/cloudfield-standard:<tag>` (`aether-standard` for a release whose manifest lacks it) while it runs on it, and keeps the same tag under the other name. A server
 started with another `--standard-image` lists no tag of that default, so a
 test server started with `--standard-image busybox:1.36` leaves a real
 server's standard images alone. A server lists its build's default
-`ghcr.io/3xdevops/aether-browser:<tag>` once Docker has created a session's
+`ghcr.io/3xdevops/cloudfield-browser:<tag>` (or `aether-browser`) once Docker has created a session's
 browser companion from it, and only when the browser image is the release
 default. A companion in a session VM runs from the browser disk the VM booted
 with and lists nothing, and resuming a paused companion lists nothing either,
@@ -1657,17 +1657,24 @@ restored one's include `resume-transcript`, `session-ready` and `replay`.
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
 logs neither line. It logs one of these, a claim or a miss with what
 differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the agent having the task.
-Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
-checkout to the launch's base, 0 when that had not moved. `waited` is how
-long the spare was ready before the launch:
+claim's `took` runs from finding the spare to the launch returning. Of it,
+`compare` is checking that the spare is the session the launch would
+start, `resume` the start of the spare's vCPUs, `base` bringing its
+checkout to the launch's base, 0 when that had not moved, and `session`
+making the session the launcher's: its branch, its row and the name of the
+branch in its checkout. `waited` is how long the spare was ready before the
+launch. The rest ran after the launch returned, and the line is written
+when it ends: `model_effort` is setting the model and effort on the agent,
+and `prompt` sending the task, until the agent takes it or 1.5 seconds
+pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the
+prompt failed. A launch with no task has neither:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> model_effort=<duration> prompt=<duration> prompt_accepted=agent
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
@@ -2125,7 +2132,12 @@ sessions first
 ([Recover from disk pressure](#recover-from-disk-pressure)). A server
 restart or update leaves sleeping VMs asleep; the next use wakes them. A VM
 asleep in memory stays paused in memory across it, and its
-`--vm-unload-after` runs on from its sleep. The new server holds no
+`--vm-unload-after` runs on from its sleep. The stop does not wait for it:
+a paused guest answers nothing, so the server closes its connection to the
+agent without asking the guest, as a kill of the server does. On a
+bare-metal test host a stop over 1, 5 and 20 such VMs took 10, 24 and 47 ms
+(`TestKVMServerStopDoesNotWaitOnHaltedVMs`); asking each guest first took
+9 seconds whatever their number. The new server holds no
 connection into it, so its next wake runs it again and reattaches to its
 agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
@@ -2206,7 +2218,11 @@ failure the periodic tries stop:
   in 6 tries, ... Last error: <error>`, and the session shows `Evidence
   preservation failed; cleanup stopped retrying and keeps the sandbox until
   the session is deleted`. Such a session cannot be relaunched. **Free
-  sandbox…** tries the capture once more and returns its error. **Delete
+  sandbox…** tries the capture once more and returns its error. A close
+  tries it too, except inside the last failed boot's backoff, which a
+  server restart forgets: then it boots nothing and fails with `... a
+  close after <time> boots the VM to commit it again`; nothing boots it
+  before a person closes or deletes again. **Delete
   run** (`cloudfield delete <session-id>`) makes that try too, and removes
   the VM and what it holds whether the try works or fails. A try the host
   is too short of memory to boot the VM for is not made: the delete fails
@@ -2239,7 +2255,32 @@ without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
 hold writes its disks do not, and a VM the disk guard holds only has its
-vCPUs started. One such boot runs at a time on the server. It passes the
+vCPUs started. The boot runs on the server, not in the call that needs it,
+one on the server at a time, and holds its session from its start until
+it has recorded its outcome and stopped the VM: no other close, kill,
+release, delete, acknowledged close, periodic retry or checkout cleanup
+acts on the session meanwhile. A call that needs the session waits until
+20 seconds after the boot started, or after the call started when that
+is earlier; past that, the call fails with `Cloudfield is booting the VM
+to commit its work, and gives up by <time>` (or that it is about to boot
+it, is committing the work, or waits for another session's boot, each
+with when that gives up) and the boot goes on. A call after the boot ended
+sees its outcome: a failure the caller did not wait for is the next
+capture's error. The checkout cleanup leaves a session whose boot runs for
+its next pass. Until the boot's VM is stopped, the VM serves its checkout
+only to the boot's own commit, so a `files.write` or file sync to it fails
+as for a stopped VM, and the memory guard does not freeze it. The boot
+gives up 90 seconds after it started, the VM runtime's wait for a booting
+or restored guest: that covers its wait for another session's boot, the
+memory check, the wait for the VM's lock and the guest's helper. A boot
+that timed out waiting for its guest is a failed boot like any other; one
+that timed out before it booted, waiting for another session's boot or
+for memory, waits for the next try. The commit and publication after the
+boot get 60 seconds, as a finishing session's do, and the stop after them
+30 seconds, its wait for the VM's lock and power-off included. A boot that
+committed the work leaves no boot error: the session shows `Evidence
+preservation failed; cleanup will retry` until a capture succeeds. A
+server shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A
@@ -2331,6 +2372,38 @@ less free, or less than what they may write plus 128 MiB, with
 that error; a refused store waits for the next start, and the server logs
 `server: share diff history with workspace repositories`.
 
+A push, a session's publish, a mirror refresh, a file save or an evidence
+capture can leave loose objects in the workspace repository, and the server
+turns off the `git gc` that git would start after a fetch or push. Instead the
+server compacts the workspace repositories when it starts, before it starts
+its services, the scheduler, SSH or the dashboard, so nothing writes into a
+repository while it is compacted, and at most once a day: before it packs
+anything it writes the time to `repos/.compacted` in the data directory, and a
+start within 24 hours of it skips compaction (a missing, unreadable or future
+time means it runs). It spends at most 10 seconds in all, so it never adds
+more than about 15 seconds to a start (10 seconds, then `SIGKILL` 5 seconds
+after `SIGTERM` if git has not stopped). Each repository with 6,700 or more
+loose objects gets one pack, the repository with the most loose objects first,
+of up to 10,000 of them or 32 MiB of their content, reachable or not, made
+with `git pack-objects --window=0` in a scratch directory under `repos/` and
+moved in once complete and written to disk; the server then deletes the loose
+files of the objects the new pack's index lists. An object larger than 32 MiB
+stays loose, and so does an object whose loose file has more than one link: it
+is neither counted nor packed until its other links are gone. A pack that a
+stopped start moved in without its index is removed at the next start,
+whatever the time in `repos/.compacted`. It deletes no object, packs no refs
+and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))
+deletes objects, and its `git gc` folds the packs together. The remaining
+loose objects, and repositories the 10 seconds did not reach, wait for the
+next day's start; the server logs
+`gitengine: the start's compaction time is spent; a later day's start compacts the rest`
+or
+`gitengine: compaction of a workspace repository stopped; a later day's start retries it`
+when that happens. On an 8-CPU host at load 3 to 5, a server whose workspace
+repository held 100,000 loose objects began answering on its SSH address 7.0
+to 7.2 seconds after it started, against 0.9 to 1.2 seconds before this
+compaction existed, and 0.1 seconds on a second start the same day.
+
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup
 is still retrying counts only while its container exists: Cloudfield asks Docker
@@ -2344,7 +2417,12 @@ commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
 When that boot fails, the close fails with its error, such as
 `scheduler: capture evidence: scheduler: boot the stopped VM to commit its
 work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
-close after it while the boot fails. The session, and the `cleanup_pending`
+close after it while the boot fails. A guest whose helper never answers
+fails the boot after 90 seconds with `... did not answer: ... context
+deadline exceeded`; a close that waited 20 seconds for it fails first with
+`Cloudfield is booting the VM to commit its work, and gives up by <time>`,
+and the boot's error is stored when it fails, on the session's sidecar
+when no sandbox owner holds it. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
 first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.

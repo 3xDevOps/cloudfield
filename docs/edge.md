@@ -443,6 +443,33 @@ first connection with the proof holds no `signs.json`. After restoring it, the
 server accepts connections without the proof until the next one with it; check
 the `key proof` line of `edge status`.
 
+The server's `hello` also asks the edge to sign its control messages
+(`sign_frames`). An edge that does sends its `ready` and every later message in
+a signed envelope, numbered from 0, signed with its key for this server, the
+address the server dialed, the nonce and the protocol of this connection. The
+server verifies the `ready` under the key it names before it accepts or pins
+that key, refuses one that does not verify, and records the first connection
+with a signed `ready` in `signs.json` too. From then on it refuses a `ready`
+from that key that is not signed, on the running connection, `edge move` and
+`edge leave`, before it applies anything in it, and the `key proof` line reads:
+
+```
+key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused
+```
+
+The refusal, in the log and after `disconnected since <time>:`, names both ways
+back:
+
+```
+the edge at https://<edge-host> presented the pinned key SHA256:<key> but did not sign its control messages on this connection (the ready is not signed); it has signed them since <date>, and since then this server refuses a connection without them. Ask the edge's operator; if they rolled the edge back, update it again or accept it with `sudo cloudfield-server edge trust` (with the service's --config <file>, if it has one)
+```
+
+A later message that is not signed, does not verify, or is not the next number
+closes the control connection without applying it, and the server reconnects:
+`closed the control connection: frame <n>: <reason>`. An edge that never signs
+its control messages keeps working as before, and `edge trust` removes this
+record with the rest of `signs.json`.
+
 ### Signing in and linking
 
 ```sh
@@ -962,6 +989,22 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 - 1000 members and open invitations per server.
 - Login and email invitations match only within 24 hours of the account's last
   GitHub sign-in.
+- `edge.db` syncs to disk only the writes that take access away or change who
+  owns or may reach a server: sign-outs and device revocations, blocks and
+  unblocks, account and server removal, claims and owner changes, a change of a
+  server's access policy, retired sign-ins, the servers an account reached and
+  the account deletions owed to them, a sign-in, which can take a GitHub login
+  from another account, a device sign-in code's denial and its use, and the month's egress count,
+  so a spent budget stays spent. A
+  killed edge loses no committed write. A power loss or kernel crash can roll
+  back every other write since the last sync to disk, at one of those or at a
+  checkpoint of the write-ahead log, never one of them, and the database stays
+  consistent: a browser signs in again, a device sign-in code approved just
+  before is pending again until it is approved again or expires (if its
+  creation rolled back too, the CLI reports it expired and
+  `cloudfield login` starts again), and a
+  server's directory goes back to the one it pushed before until it
+  reconnects and pushes again; the server refuses a removed member itself.
 
 ## Running your own edge
 
@@ -2139,7 +2182,11 @@ deletion recorded while the store waits for the database is seen too. The edge
 logs `relay: directory not stored; closing the control channel` with the server
 id and an error ending `relay: an account deletion owed to the server came after
 this push`, and closes the control connection. The server connects again, receives
-the deletion, and pushes its whole directory, which the edge stores.
+the deletion, and pushes its whole directory, which the edge stores. The edge
+stores no member entry from a server's directory for an account while that
+server has a deletion pending for the account. The edge forgets a pending
+deletion when the server reports it applied it, or, as the oldest of more than
+1000 pending for that server, when another is recorded.
 
 A directory that is wrong, rather than unstorable, shows in one of five ways:
 
@@ -2188,7 +2235,8 @@ flat-rate or capped by the provider.
 owners, owed deletions and blocks; secrets only as SHA-256 hashes), `edge_key`
 (the Ed25519 signing key, mode 0600), `backups/`, lock files and, with the
 edge's own certificates, `acme/`. Keep it on a local filesystem: `flock` does not
-lock across NFS.
+lock across NFS. What a power loss can roll back in `edge.db` is under
+[Limits](#limits).
 
 Copy `edge_key` once, offline, right after the first start. It never changes,
 and whoever holds a copy can act as the edge, so encrypt it. If it is lost while
@@ -2257,6 +2305,21 @@ restore that backup with the new binary or image (older releases have no
 `restore`), then start the older one. Writes made since the upgrade are lost. To
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
+
+#### Rolling back below signed control messages
+
+An edge signs its control messages to every server whose `hello` asks for it
+([Checking the connection](#checking-the-connection)), and such a server records
+that it does. Rolling the edge back to a release that does not sign them is
+refused by every server that has recorded them: each keeps retrying and logs
+`... did not sign its control messages on this connection (the ready is not
+signed) ...`, until the edge is updated again or that server's operator runs
+`sudo cloudfield-server edge trust`, with the service's `--config <file>` if it
+has one. The updater's protocol check on
+`--rollback` does not cover this: signing is a capability the server asks for,
+not an edge protocol number, so `aether-edge-update --rollback` goes to such a
+release without a warning. Roll back below it only when you can update again or
+reach every server's operator.
 
 ### Automatic updates
 
@@ -2442,7 +2505,10 @@ since. To roll back anyway, add `--restore-backup`. While the edge's
 edge protocol 6 or later in version --json`. Remove the setting first, or add
 `--drop-origin-pairs` to cut off the servers enrolled at the other pairs. The
 rollback after a failed update returns to the release that ran before and is
-never refused.
+never refused. Neither check covers a rollback below the release that signs
+control messages, which servers refuse until the edge is updated again or each
+runs `edge trust` ([Rolling back below signed control
+messages](#rolling-back-below-signed-control-messages)).
 
 ### Promoting an edge release to stable
 

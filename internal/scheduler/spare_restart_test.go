@@ -1,10 +1,14 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -55,6 +59,81 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 			rt.Halted(t.Context(), cid), rt.halts.unhalts.Load(), agentsIn(rt, cid)-agents)
 	}
 	waitFor(t, "the member's session adopted", func() bool { return e.sched.acp.session(first.ID) != nil })
+}
+
+// A launch that claims a spare the last server left attaches to its agent
+// before it returns, and still returns before that agent has the task,
+// which it gets once. A spare whose agent cannot be attached to is missed
+// while it is nobody's session: the launch starts cold, and its task goes
+// once, to the agent it starts.
+func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
+	t.Parallel()
+	for name, attaches := range map[string]bool{
+		"its agent is attached to":        true,
+		"its agent cannot be attached to": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt := newSpareEnv(t)
+			e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+			spare := e.waitSpare(t)
+			cid := e.cid(t, spare)
+			agent := rt.all()[len(rt.all())-1]
+			agents := agentsIn(rt, cid)
+			e.sched = e.restartACP(t)
+			if kept := e.spare(); kept != spare {
+				t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
+			}
+			if !attaches {
+				var refuse func(context.Context, runtime.ID) (runtime.Attachment, error)
+				refuse = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+					if id == cid {
+						return nil, errors.New("fake runtime: attach failed")
+					}
+					e.rt.mu.Lock()
+					e.rt.attachHook = nil
+					e.rt.mu.Unlock()
+					att, err := e.rt.Attach(ctx, id)
+					e.rt.mu.Lock()
+					e.rt.attachHook = refuse
+					e.rt.mu.Unlock()
+					return att, err
+				}
+				e.rt.mu.Lock()
+				e.rt.attachHook = refuse
+				e.rt.mu.Unlock()
+			}
+			began := time.Now()
+			launched := e.launchClaude(t, acpmock.PromptWait, domain.LaunchOptions{})
+			took := time.Since(began)
+			if !attaches {
+				if launched.ID == spare {
+					t.Fatalf("the launch claimed spare %s, whose agent it could not attach to", spare)
+				}
+				vm := e.cid(t, launched.ID)
+				waitFor(t, "the task at the agent the launch started", func() bool {
+					return slices.ContainsFunc(rt.all(), func(exec *acpExec) bool {
+						return exec.identity.ContainerID == vm && slices.Equal(sentPrompts(t, exec), []string{acpmock.PromptWait})
+					})
+				})
+				if got := sentPrompts(t, agent); len(got) != 0 {
+					t.Fatalf("the missed spare's agent was prompted %q, want nothing", got)
+				}
+				return
+			}
+			if launched.ID != spare || took >= 1500*time.Millisecond {
+				t.Fatalf("the launch made %s after %s, want the spare %s before its agent's 1.5 s to take the task ran out", launched.ID, took, spare)
+			}
+			e.opened(t, spare)
+			row, err := e.db.GetRun(t.Context(), spare)
+			if err != nil || row.HarnessSessionID == "" {
+				t.Fatalf("claimed row = %+v, %v; want its agent session recorded once the task was sent", row, err)
+			}
+			if got := sentPrompts(t, agent); !slices.Equal(got, []string{acpmock.PromptWait}) || agentsIn(rt, cid) != agents {
+				t.Fatalf("the spare's agent was prompted %q and %d agents started in its VM, want the task once at the agent the last server started", got, agentsIn(rt, cid)-agents)
+			}
+		})
+	}
 }
 
 // A lead's spare is kept as that lead's: its next subsession is reserved

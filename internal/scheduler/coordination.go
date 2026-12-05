@@ -213,7 +213,10 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 			}
 		}
 	}()
-	mounts = []runtime.Mount{{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary}}
+	mounts = []runtime.Mount{
+		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
+		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
+	}
 	for _, m := range cliMounts {
 		m.Kind = runtime.MountServerBinary
 		mounts = append(mounts, m)
@@ -339,6 +342,21 @@ func (s *Scheduler) containerCLI(ctx context.Context, cid runtime.ID) string {
 		return coordhooks.OldCLI
 	}
 	return coordhooks.NewCLI
+}
+
+// containerServer is the path of the staged server binary for a command
+// the server runs in the existing container or session VM cid: the new path
+// only where its mounts, a VM's from its stored record, include it, as a
+// session's do since it was added.
+func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string {
+	if cid == "" {
+		return coordtransport.BinaryPath
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
+	if err != nil || !slices.Contains(info.MountTargets, coordtransport.CloudfieldBinaryPath) {
+		return coordtransport.BinaryPath
+	}
+	return coordtransport.CloudfieldBinaryPath
 }
 
 func cliMounts(bin string) []runtime.Mount {

@@ -12,8 +12,9 @@ import (
 )
 
 // No tool of the bridge, in a session or for the assistant, exports or
-// imports a member's preferences and notes: calling every tool never sends
-// either method, even to a socket that would serve it.
+// imports a member's preferences and notes, or exports their sign-ins:
+// calling every tool never sends any of the methods, even to a socket that
+// would serve it.
 func TestBridgeToolsNeverExport(t *testing.T) {
 	status, err := json.Marshal(protocol.CoordStatusResult{RunID: "run-self", Capabilities: []string{protocol.MethodChildOptions}})
 	if err != nil {
@@ -25,7 +26,8 @@ func TestBridgeToolsNeverExport(t *testing.T) {
 		}
 		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidParams, Message: "refused in this test"}}
 	})
-	rpc := &rpcServer{answers: map[string]any{protocol.MethodMemberExport: protocol.MemberExportResult{}, protocol.MethodMemberImport: protocol.MemberImportResult{}}}
+	rpc := &rpcServer{answers: map[string]any{protocol.MethodMemberExport: protocol.MemberExportResult{}, protocol.MethodMemberImport: protocol.MemberImportResult{},
+		protocol.MethodMemberSignInsExport: protocol.MemberSignInsExportResult{}}}
 	for name, cs := range map[string]*mcp.ClientSession{
 		"session": session(t, coord.path, nil),
 		"assistant": assistantSession(t, rpc, func(context.Context, protocol.AssistantConfirmation) error {
@@ -42,7 +44,7 @@ func TestBridgeToolsNeverExport(t *testing.T) {
 			}
 		}
 	}
-	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport} {
+	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport, protocol.MethodMemberSignInsExport} {
 		for _, req := range coord.seen() {
 			if req.Method == method {
 				t.Fatalf("a session tool sent %s", req.Method)
