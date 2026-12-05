@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"os"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -19,7 +19,7 @@ func init() {
 
 func runResume(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield resume <session-id>")
+		return errors.New(named("usage: cloudfield resume <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		return actOnRun(c, os.Stdout, protocol.MethodRunResume, args[0])

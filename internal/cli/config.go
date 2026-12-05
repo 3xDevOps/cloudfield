@@ -5,7 +5,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -269,7 +268,14 @@ func Dir() (string, error) {
 }
 
 // ErrNotLinked reports that no local server link has been saved.
-var ErrNotLinked = errors.New("not linked; run cloudfield link <host:port>, or cloudfield login and then aether link --claim <code>")
+var ErrNotLinked error = notLinkedError{}
+
+type notLinkedError struct{}
+
+func (notLinkedError) Error() string {
+	name := SelfCommand()
+	return "not linked; run " + name + " link <host:port>, or " + name + " login and then aether link --claim <code>"
+}
 
 // Load reads the linked-server config. Missing files surface as a
 // "not linked" error.

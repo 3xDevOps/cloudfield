@@ -51,7 +51,7 @@ func runUpdate(args []string) error {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	if *jsonOut && !*check {
-		return errors.New("--json only reports a check; re-run as: cloudfield update --check --json")
+		return errors.New(named("--json only reports a check; re-run as: cloudfield update --check --json"))
 	}
 	if *check && *tag != "" {
 		return errors.New("--version installs a tag and --check installs nothing; pick one")
@@ -349,7 +349,7 @@ func serverFirst(w io.Writer, target selfupdate.Release, server linkedServer) er
 	running := printable(server.version)
 	switch {
 	case cli.ServerFirst(server.release(), target, server.admin, server.capable):
-		return fmt.Errorf("update the server first: cloudfield server update (the server runs %s and this installs %s; --force skips this check)",
+		return fmt.Errorf(named("update the server first: cloudfield server update (the server runs %s and this installs %s; --force skips this check)"),
 			running, target.Version)
 	case server.admin:
 		_, _ = fmt.Fprintf(w, "the server runs %s; update it first on the server host: %s\n", running, printable(strings.Join(server.manual, ", then ")))

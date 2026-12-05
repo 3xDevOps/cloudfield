@@ -45,7 +45,7 @@ flowchart LR
 | Old name | New name | Note |
 | --- | --- | --- |
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
-| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the errors and next steps of `workspace`, `member` and `agent` say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`. |
+| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so on Windows type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
@@ -1742,7 +1742,8 @@ For a client from v0.8.7-beta.15 on, the refusal names `cloudfield update`,
 then `aether update` if `cloudfield` is not found: an older updater, or
 `install.sh` before v0.9.0-beta.3, leaves such a client with only `aether`.
 An older client, which has no `cloudfield` command, is told `aether update`
-alone. Run the command, or **Update now** on the dashboard's update screen,
+alone. `cfd link` and `cfd status` find the refusal themselves and name
+the update command by the CLI's own name, as the table above says. Run the command, or **Update now** on the dashboard's update screen,
 then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cfd link --repo` afterwards to set the
 git remote. Development builds (`dev` or a bare commit) are never refused.

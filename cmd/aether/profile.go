@@ -27,7 +27,7 @@ func init() {
 
 func runProfile(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield profile <push|status|rollback> [flags]")
+		return errors.New(named("usage: cloudfield profile <push|status|rollback> [flags]"))
 	}
 	switch args[0] {
 	case "push":
@@ -60,7 +60,7 @@ func profilePush(args []string) error {
 		return err
 	}
 	if *agent == "" {
-		return fmt.Errorf("usage: cloudfield profile push --agent <agent> [--skip-secret <file> ...] [--allow-secret <file> ...]")
+		return errors.New(named("usage: cloudfield profile push --agent <agent> [--skip-secret <file> ...] [--allow-secret <file> ...]"))
 	}
 	if len(allow) > 0 && *workspace == "" {
 		return fmt.Errorf("profile push: --allow-secret requires --workspace")
@@ -85,7 +85,7 @@ func profilePush(args []string) error {
 		// version, so print the command rather than leave it to be
 		// retyped.
 		if s.Reason == cliprofile.ExcludeVendoredSecret {
-			fmt.Printf("  to send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>\n",
+			fmt.Printf(named("  to send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>\n"),
 				*agent, shellquote.Path(s.Path))
 		}
 	}
@@ -109,7 +109,7 @@ func profileStatus(args []string) error {
 		return err
 	}
 	if *agent == "" {
-		return fmt.Errorf("usage: cloudfield profile status --agent <agent>")
+		return errors.New(named("usage: cloudfield profile status --agent <agent>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		res, err := cliprofile.Status(c, *agent)
@@ -128,7 +128,7 @@ func profileRollback(args []string) error {
 		return err
 	}
 	if *agent == "" || fs.NArg() < 1 {
-		return fmt.Errorf("usage: cloudfield profile rollback --agent <agent> <snapshot-id>")
+		return errors.New(named("usage: cloudfield profile rollback --agent <agent> <snapshot-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		snap, err := cliprofile.Rollback(c, *agent, fs.Arg(0))
@@ -157,8 +157,8 @@ func secretRefusal(harnessName string, flagged []cliprofile.Exclusion) error {
 	b.WriteString(head)
 	for _, f := range flagged {
 		fmt.Fprintf(&b, "\n  %s: %s", f.Path, f.Detail)
-		fmt.Fprintf(&b, "\n    leave it out:   cloudfield profile push --agent %s --skip-secret %s", harnessName, shellquote.Path(f.Path))
-		fmt.Fprintf(&b, "\n    send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>",
+		fmt.Fprintf(&b, named("\n    leave it out:   cloudfield profile push --agent %s --skip-secret %s"), harnessName, shellquote.Path(f.Path))
+		fmt.Fprintf(&b, named("\n    send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>"),
 			harnessName, shellquote.Path(f.Path))
 	}
 	return errors.New(b.String())

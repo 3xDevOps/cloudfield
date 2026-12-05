@@ -29,13 +29,13 @@ func ownPrompts(r protocol.Run) string {
 func promptsLine(r protocol.Run) string {
 	switch a := r.AutoAllow; {
 	case a != nil && a.From == domain.AutoAllowMember:
-		return fmt.Sprintf("always allow, from %s's setting since %s; a person changes that setting in the dashboard under Settings > Launch, and cloudfield session set %s --permission-prompts ask turns it off for this session", a.SetBy, a.SetAt, r.ID)
+		return fmt.Sprintf(named("always allow, from %s's setting since %s; a person changes that setting in the dashboard under Settings > Launch, and cloudfield session set %s --permission-prompts ask turns it off for this session"), a.SetBy, a.SetAt, r.ID)
 	case a != nil && a.From == domain.AutoAllowParent:
-		return fmt.Sprintf("always allow, inherited from its parent session, turned on by %s at %s; cloudfield session set %s --permission-prompts ask turns it off for this session", a.SetBy, a.SetAt, r.ID)
+		return fmt.Sprintf(named("always allow, inherited from its parent session, turned on by %s at %s; cloudfield session set %s --permission-prompts ask turns it off for this session"), a.SetBy, a.SetAt, r.ID)
 	case a != nil:
-		return fmt.Sprintf("always allow, turned on by %s at %s from the %s; cloudfield session set %s --permission-prompts ask turns it off", a.SetBy, a.SetAt, a.Client, r.ID)
+		return fmt.Sprintf(named("always allow, turned on by %s at %s from the %s; cloudfield session set %s --permission-prompts ask turns it off"), a.SetBy, a.SetAt, a.Client, r.ID)
 	case r.AutoAllowLostBy != "":
-		return fmt.Sprintf("ask: always allow was turned off because %s may no longer steer this session; cloudfield session set %s --permission-prompts allow turns it on", r.AutoAllowLostBy, r.ID)
+		return fmt.Sprintf(named("ask: always allow was turned off because %s may no longer steer this session; cloudfield session set %s --permission-prompts allow turns it on"), r.AutoAllowLostBy, r.ID)
 	case r.AutoAllowOff == domain.AutoAllowSession:
 		return "ask, set on this session"
 	case r.AutoAllowOff == domain.AutoAllowParent:
@@ -51,7 +51,7 @@ func needAutoAllow(c *protocol.Client, flag string) error {
 		return err
 	}
 	if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-		return fmt.Errorf("%s: server %s has no Always allow and asks every time; update the server with cloudfield server update", flag, info.ServerVersion)
+		return fmt.Errorf("%s: server %s has no Always allow and asks every time; update the server with %s", flag, info.ServerVersion, serverUpdateCommand(info))
 	}
 	return nil
 }
