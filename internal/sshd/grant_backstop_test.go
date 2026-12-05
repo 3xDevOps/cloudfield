@@ -88,18 +88,23 @@ func (cardReadFault) AssistantCard(context.Context, domain.MemberID, string) (*s
 	return nil, errors.New("disk I/O error")
 }
 
-// TestGrantBackstopShowsACardReadFault: a call an approved card vouches for
-// is refused with the store's error, not as if no card vouched for it.
+// TestGrantBackstopShowsACardReadFault: once the member uses grants, a call
+// an approved card vouches for is refused with the store's error, not as if
+// no card vouched for it; before, the fault changes nothing.
 func TestGrantBackstopShowsACardReadFault(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) { c.Store = cardReadFault{c.Store.(storetest.Unscoped)} })
-	ctx := context.Background()
+	ctx := grants.WithVoucher(context.Background(), grants.Voucher{Card: "card-1"})
+	assistant := e.srv.AssistantLocal(e.member.ID)
+	run := json.RawMessage(`{"run_id":"` + string(e.run.ID) + `"}`)
+	if _, perr := assistant.Call(ctx, protocol.MethodRunPause, run); perr != nil {
+		t.Fatalf("run.pause with no grants when its card cannot be read: %v", perr)
+	}
 	if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.run.WorkspaceID,
 		Capabilities: []store.GrantCapability{store.CapObserve}, Writer: store.GrantWriter{By: e.member.ID, Via: "dashboard"}}); err != nil {
 		t.Fatal(err)
 	}
-	run := json.RawMessage(`{"run_id":"` + string(e.run.ID) + `"}`)
-	_, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(ctx, grants.Voucher{Card: "card-1"}), protocol.MethodRunResume, run)
+	_, perr := assistant.Call(ctx, protocol.MethodRunResume, run)
 	if perr == nil || perr.Code != protocol.CodeInternal || !strings.Contains(perr.Message, "read the approved card card-1: disk I/O error") {
 		t.Fatalf("run.resume when its card cannot be read = %v; want the store's error", perr)
 	}

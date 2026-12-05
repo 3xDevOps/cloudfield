@@ -379,6 +379,9 @@ func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
 	for _, ws := range workspaces {
 		var a *store.Authority
 		a, err = d.Store.DelegateAuthority(ctx, c.Member, ws)
+		if errors.Is(err, store.ErrNotFound) && ws != workspace {
+			continue
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			return refuse("workspace " + string(ws) + " not found"), nil
 		}

@@ -22,11 +22,13 @@ type fakeStore struct {
 	// says for the others.
 	revokedIn []domain.WorkspaceID
 	authErr   error
-	engaged   bool
-	pause     *store.Pause
-	run       *domain.Run
-	question  *store.Question
-	reads     int
+	// goneIn are workspaces that no longer exist.
+	goneIn   []domain.WorkspaceID
+	engaged  bool
+	pause    *store.Pause
+	run      *domain.Run
+	question *store.Question
+	reads    int
 	// engagedErr is DelegateEngaged's fault.
 	engagedErr error
 }
@@ -45,6 +47,9 @@ func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, ws d
 	f.reads++
 	if f.authErr != nil {
 		return nil, f.authErr
+	}
+	if slices.Contains(f.goneIn, ws) {
+		return nil, store.ErrNotFound
 	}
 	if slices.Contains(f.revokedIn, ws) {
 		return &store.Authority{Grant: &store.Grant{ID: "grant-" + string(ws), Version: 3, Revoked: true}, Ceiling: f.authority.Ceiling}, nil
@@ -288,6 +293,10 @@ func TestDecideUnattended(t *testing.T) {
 			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
 			f.revokedIn = []domain.WorkspaceID{"ws-2"}
 		}, Refuse, "your grant in workspace ws-2 is revoked"},
+		{"session whose extra workspace was deleted", protocol.MethodRunInject, own, false, func(f *fakeStore) {
+			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
+			f.goneIn = []domain.WorkspaceID{"ws-2"}
+		}, Park, "no running turn"},
 		{"grant covers", protocol.MethodQuestionAnswer, answer, false, nil, Park, "no running turn"},
 		{"rule may cover", protocol.MethodRunKill, own, false, nil, Park, "no running turn"},
 		{"nothing covers", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Park, "no running turn"},

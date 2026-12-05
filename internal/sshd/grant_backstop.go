@@ -29,10 +29,11 @@ func (s *Server) grantBackstop(ctx context.Context, member domain.MemberID, meth
 	if !ok {
 		return nil
 	}
+	var cardErr error
 	if v.Card != "" {
 		card, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return &protocol.Error{Code: protocol.CodeInternal, Message: method + " was not run: read the approved card " + v.Card + ": " + err.Error()}
+			cardErr = err
 		}
 		if err == nil && card.State == protocol.AssistantCardRunning && card.Method == method && card.Params == string(params) {
 			return nil
@@ -45,6 +46,9 @@ func (s *Server) grantBackstop(ctx context.Context, member domain.MemberID, meth
 	}
 	if decision.Kind != grants.Park && decision.Kind != grants.Refuse {
 		return nil
+	}
+	if cardErr != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + " was not run: read the approved card " + v.Card + ": " + cardErr.Error()}
 	}
 	return &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + decision.Reason}
 }
