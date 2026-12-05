@@ -420,11 +420,9 @@ func TestIntegrationRealAgents(t *testing.T) {
 							if want.subagent != "" {
 								// Its answer is its last request. Standard Claude Code
 								// runs it in the background, so the main turn can end
-								// waiting on it. Aether misses a Codex subagent and an
-								// Enhanced OpenCode 2 one, which always runs in the
-								// background, and a Standard Claude Code Stop can omit
-								// its background one.
-								gapAllowed := agent == "codex" || ag.name == "opencode-2" && mode == domain.LaunchACP || mode == domain.LaunchTUI
+								// waiting on it. Aether misses a Codex subagent, and a
+								// Standard Claude Code Stop can omit its background one.
+								gapAllowed := agent == "codex" || mode == domain.LaunchTUI
 								var gaps, wrong []string
 								a.waitFor(ctx, t, "the subagent's answer", func() bool {
 									if len(a.subagentBodies(want.subagent)) == 0 {
@@ -448,11 +446,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 									return false
 								})
 								if len(gaps) > 0 {
-									issue := ""
-									if ag.name == "opencode-2" && mode == domain.LaunchACP {
-										issue = " (#2093)"
-									}
-									t.Logf("known gap: Aether misses this agent's subagent, so the run showed %s while it worked%s", strings.Join(slices.Compact(gaps), ", "), issue)
+									t.Logf("known gap: Aether misses this agent's subagent, so the run showed %s while it worked", strings.Join(slices.Compact(gaps), ", "))
 								}
 								if len(wrong) > 0 {
 									t.Errorf("while the subagent ran the run was %s, want running and working, or waiting on its task, and never needing you", strings.Join(slices.Compact(wrong), ", "))

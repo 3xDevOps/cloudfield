@@ -76,6 +76,11 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// ChildUpdates marks opencode acp: the session asks it for its child
+	// sessions' updates, holds the run while a child runs, and takes agent
+	// output that arrives with no prompt open while it waits on one for a
+	// turn the agent runs on its own.
+	ChildUpdates bool
 	// HiddenSubagents keeps the session from declaring subagent sessions,
 	// for an agent whose child sessions Cloudfield does not read.
 	HiddenSubagents bool
@@ -377,6 +382,10 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 				s.taskEndedLocked(it.ToolCall.Task.ID, "stopped")
 			}
 		}
+		s.mu.Unlock()
+	}
+	if cfg.ClaudeCode || cfg.ChildUpdates {
+		s.mu.Lock()
 		if adopt != nil {
 			s.adoptTasksLocked(LastItem(log, KindBackground))
 		} else {
@@ -398,6 +407,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
+	s.conn.childUpdates = cfg.ChildUpdates
 	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
@@ -849,10 +859,14 @@ func (s *Session) inputsLocked() {
 }
 
 func (s *Session) update(parent string, raw json.RawMessage) {
-	var head updateHead
-	_ = json.Unmarshal(raw, &head)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.updateLocked(parent, raw)
+}
+
+func (s *Session) updateLocked(parent string, raw json.RawMessage) {
+	var head updateHead
+	_ = json.Unmarshal(raw, &head)
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
 	launch := head.Meta.ClaudeCode.ParentToolUseID

@@ -665,10 +665,9 @@ The `wake` turn runs where Cloudfield can wake the session: every Enhanced sessi
 Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
-`waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. Cloudfield gets no signal for a Codex
-subagent, nor for an Enhanced OpenCode 2 subagent (#2093), which always runs in the
-background. Standard Claude Code's Stop hook can arrive without the subagent
+`waiting-agents` when Standard Claude Code or Enhanced OpenCode 2 ends the turn
+with the subagent still running in the background. Cloudfield gets no signal
+for a Codex subagent. Standard Claude Code's Stop hook can arrive without the subagent
 among its background tasks. Those sessions can read as idle; the test logs
 their idle states as a known gap and fails any other.
 

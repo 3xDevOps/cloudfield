@@ -799,6 +799,15 @@ between turns.
   tasks keep running in Claude Code.
 - A task that never ends keeps the session working until you press Stop, as long as
   the agent sends something within three times `--stall-threshold`.
+- OpenCode 2 runs every subagent in the background. Cloudfield asks
+  `opencode acp` for its child sessions' statuses
+  (`_meta["opencode/child-session-updates"]` in `initialize`), so the session
+  stays `waiting-agents` until the subagent completes, fails or is interrupted,
+  and the turn OpenCode starts on its result shows as an autonomous turn. OpenCode
+  reports no result for that turn, so it ends after two minutes of quiet. A
+  subagent's tool calls show in the timeline while the prompt that started it
+  runs, as `<subagent title>: <tool>` calls of the main agent; after that they
+  are not shown. OpenCode 1 sends no statuses.
 - Other agents report no background tasks. Output they send with no prompt open
   is logged under their last turn and changes no state.
 
