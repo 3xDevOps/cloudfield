@@ -263,7 +263,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	}
 	// A share that fails once it pinned the fork point leaves no pin and the
 	// store as it was.
-	if err = e.shareHistory(ctx, "run1", store, repo, strings.Repeat("1", len(base))); err == nil {
+	if err = e.shareHistory(ctx, "run1", store, repo, false, strings.Repeat("1", len(base))); err == nil {
 		t.Fatal("a share that packs a missing object succeeded")
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", historyPinRoot); pins != "" || objectBytes(t, store) != whole {
@@ -307,7 +307,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.shareHistory(ctx, "run1", store, ""); err != nil {
+	if err = e.shareHistory(ctx, "run1", store, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {

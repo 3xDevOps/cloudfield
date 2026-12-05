@@ -1,11 +1,13 @@
 package gitengine
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -449,5 +451,104 @@ func TestARemovalThatStoppedAfterTheDetachFinishes(t *testing.T) {
 	}
 	if _, err := os.Stat(checkout); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the checkout is still there: %v", err)
+	}
+}
+
+// TestASharedHistoryIsCheckedOnce removes two checkouts, so their histories
+// borrow the workspace repository, then has one history's refs also reach a
+// blob only the workspace repository holds and drops both marks, as a
+// history shared before the mark has none. The check leaves the other
+// history borrowing and gives this one its own copy of what it holds and of
+// the fork point, borrowing nothing and no longer reading that blob. Each is
+// marked, the counts are logged, and a marked history is not checked again.
+func TestASharedHistoryIsCheckedOnce(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-checked", "run-checked")
+	repo, err := e.repoPath("ws-checked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	other, _, err := e.CreateRunCheckout(ctx, "ws-checked", "run-fine", "main", "write", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := map[domain.RunID]string{}
+	for run, dir := range map[domain.RunID]string{"run-checked": checkout, "run-fine": other} {
+		putFile(t, filepath.Join(dir, "new.txt"), "made-up new for "+string(run)+"\n")
+		if _, err = e.writeWatchSnapshot(ctx, run, dir, "", func(string) error { return nil }); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		if err = e.RemoveRunCheckout(ctx, run); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		if stores[run], err = e.snapshotStorePath(run); err != nil {
+			t.Fatal(err)
+		}
+		if borrowed, borrowErr := e.borrowedRepo(stores[run]); borrowErr != nil || borrowed != repo {
+			t.Fatalf("the history of %s borrows %q (%v)", run, borrowed, borrowErr)
+		}
+		if _, err = os.Stat(filepath.Join(stores[run], sharedChecked)); err != nil {
+			t.Fatalf("the shared history of %s is not marked: %v", run, err)
+		}
+	}
+	marker := "made-up held only by the workspace repository " + rand.Text() + "\n"
+	hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
+	hash.Stdin = strings.NewReader(marker)
+	out, err := hash.Output()
+	if err != nil {
+		t.Fatalf("git hash-object: %v", err)
+	}
+	id := strings.TrimSpace(string(out))
+	reach := func(run domain.RunID) {
+		store := stores[run]
+		mktree := exec.Command("git", "--git-dir", store, "mktree")
+		mktree.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		mktree.Stdin = strings.NewReader("100644 blob " + id + "\theld.txt\n")
+		tree, mktreeErr := mktree.Output()
+		if mktreeErr != nil {
+			t.Fatalf("git mktree: %v", mktreeErr)
+		}
+		runCheckoutGit(t, store, "--git-dir", store, "update-ref", "refs/aether/made-up", strings.TrimSpace(string(tree)))
+	}
+	reach("run-checked")
+	for _, store := range stores {
+		if err = os.Remove(filepath.Join(store, sharedChecked)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	if err = e.CheckSharedHistory(ctx); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if !strings.Contains(logged.String(), "checked=2 kept_shared=1 unshared=1") {
+		t.Fatalf("the check logged:\n%s", logged.String())
+	}
+	for run, store := range stores {
+		if _, err = os.Stat(filepath.Join(store, sharedChecked)); err != nil {
+			t.Fatalf("the checked history of %s is not marked: %v", run, err)
+		}
+	}
+	if borrowed, borrowErr := e.borrowedRepo(stores["run-fine"]); borrowErr != nil || borrowed != repo {
+		t.Fatalf("the history of run-fine borrows %q (%v)", borrowed, borrowErr)
+	}
+	store := stores["run-checked"]
+	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != "" {
+		t.Fatalf("the history of run-checked borrows %q (%v)", borrowed, borrowErr)
+	}
+	if held, readErr := exec.Command("git", "--git-dir", store, "cat-file", "-p", id).Output(); readErr == nil || strings.Contains(string(held), marker) {
+		t.Fatalf("the history of run-checked reads %s (%v)", id, readErr)
+	}
+	runCheckoutGit(t, store, "--git-dir", store, "rev-list", "--objects", "refs/aether/base")
+	if pins := runCheckoutGit(t, repo, "--git-dir", repo, "for-each-ref", historyPinRoot+"run-checked"); pins != "" {
+		t.Fatalf("the workspace repository still pins the fork point of run-checked: %s", pins)
+	}
+	reach("run-fine")
+	if err = e.CheckSharedHistory(ctx); err != nil {
+		t.Fatalf("second check: %v", err)
+	}
+	if borrowed, borrowErr := e.borrowedRepo(stores["run-fine"]); borrowErr != nil || borrowed != repo {
+		t.Fatalf("a marked history was checked again: it borrows %q (%v)", borrowed, borrowErr)
 	}
 }

@@ -186,7 +186,7 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return err
 	}
-	if err = e.shareHistory(ctx, run, store, repo); err != nil {
+	if err = e.shareHistory(ctx, run, store, repo, false); err != nil {
 		return err
 	}
 	return e.removeIndexCopies(run, store)
@@ -279,13 +279,14 @@ func (e *Engine) packOwn(ctx context.Context, from string, env []string, to stri
 // repackHistory writes into store one pack of what roots reach in it and
 // returns its name and the repository the store may borrow from: repo, or
 // "" for none. Every object roots reach is listed, none left out; shared
-// are those of base, the fork-point tree, that lister, the workspace
-// repository the store borrows or would, lists itself. The store borrows
-// repo only when it lacks no listed object and the pack holds every one
-// that is not shared under its id. Otherwise the pack also holds the
-// listed shared objects, and the store borrows nothing; replaced names the
-// first pack, which the caller removes.
-func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store string, roots []string, base, lister, repo string) (name, lend, replaced string, err error) {
+// are those of base, the fork-point tree, that the workspace repository
+// the store borrows, lender, or would, repo, lists itself. The store
+// borrows repo only when it lacks no listed object and the pack holds
+// every one that is not shared under its id; with ownOnly, only one in the
+// store's own objects counts, not one it reads through lender. Otherwise
+// the pack also holds the listed shared objects, and the store borrows
+// nothing; replaced names the first pack, which the caller removes.
+func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store string, roots []string, base, lender, repo string, ownOnly bool) (name, lend, replaced string, err error) {
 	shared := make(map[string]bool)
 	var own, missing []string
 	err = e.eachObject(ctx, store, e.gitEnv(), roots, func(id string) {
@@ -297,7 +298,7 @@ func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store stri
 		own = append(own, id)
 	}, "--missing=print")
 	if err == nil {
-		err = e.sharedObjects(ctx, lister, []string{base}, func(id string) {
+		err = e.sharedObjects(ctx, cmp.Or(lender, repo), []string{base}, func(id string) {
 			if _, listed := shared[id]; listed {
 				shared[id] = true
 			}
@@ -313,6 +314,18 @@ func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store stri
 		}
 		return shared[id]
 	})
+	if ownOnly {
+		inStore := make(map[string]bool)
+		if err = ownObjects(ctx, e.cfg.GitPath, filepath.Join(store, "objects"), own, inStore); err != nil {
+			return "", "", "", err
+		}
+		own = slices.DeleteFunc(own, func(id string) bool {
+			if !inStore[id] {
+				missing = append(missing, id)
+			}
+			return !inStore[id]
+		})
+	}
 	name, held, err := e.packOwn(ctx, store, e.gitEnv(), store, own)
 	if err != nil {
 		return "", "", "", err
@@ -346,12 +359,13 @@ const historyPinRoot = "refs/aether/sessions/"
 // refs/aether refs reach beyond the fork-point tree, which it then borrows
 // from repo under a pin (repackHistory). With repo empty, a repo that lacks
 // part of the tree, or a pack that lacks another object those refs reach,
-// the store keeps all of it and borrows nothing. Older packs, and loose
+// the store keeps all of it and borrows nothing; with ownOnly, an object
+// counts only in the store's own objects. Older packs, and loose
 // objects a pack holds, go, so a caller that can gives every tree the event
 // log recorded a ref first. The caller holds repoMaintenanceMu, so no
 // evidence prune that started before the pin can drop the tree, and then the
 // snapshot lock of key.
-func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo string, keep ...string) (err error) {
+func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo string, ownOnly bool, keep ...string) (err error) {
 	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
 	if err != nil {
 		return err
@@ -388,7 +402,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	if err != nil {
 		return err
 	}
-	name, lend, replaced, err := e.repackHistory(ctx, key, store, strings.Fields(roots), base, cmp.Or(lender, repo), repo)
+	name, lend, replaced, err := e.repackHistory(ctx, key, store, strings.Fields(roots), base, lender, repo, ownOnly)
 	if err == nil && repo != "" && lend == "" {
 		_, err = e.git(ctx, repo, "update-ref", "-d", historyPinRoot+string(key))
 	}
@@ -397,6 +411,11 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	}
 	if err = e.switchAlternates(ctx, store, lend, key); err != nil {
 		return err
+	}
+	if lend != "" {
+		if err = os.WriteFile(filepath.Join(store, sharedChecked), nil, 0o600); err != nil {
+			return fmt.Errorf("gitengine: mark the history of session %s checked: %w", key, err)
+		}
 	}
 	if lender != "" {
 		// The store holds its own copy now of all but the fork-point tree,
@@ -658,7 +677,7 @@ func (e *Engine) unshareStore(ctx context.Context, key domain.RunID, repo string
 		return err
 	}
 	defer release()
-	return e.shareHistory(ctx, key, store, "")
+	return e.shareHistory(ctx, key, store, "", false)
 }
 
 // ShareDetachedHistory shares the fork point of each removed checkout's store
@@ -737,7 +756,7 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 		return err
 	}
 	defer release()
-	return e.shareHistory(ctx, key, store, repo)
+	return e.shareHistory(ctx, key, store, repo, false)
 }
 
 // PinRecordedTrees adds the recorded trees of every diff history that

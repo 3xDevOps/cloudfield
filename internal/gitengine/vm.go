@@ -403,7 +403,7 @@ func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) error {
 	if meta.FinalTree != "" && e.hasObject(ctx, store, meta.FinalTree) {
 		keep = append(keep, meta.FinalTree)
 	}
-	if err = e.shareHistory(ctx, run, store, repo, keep...); err != nil {
+	if err = e.shareHistory(ctx, run, store, repo, false, keep...); err != nil {
 		return fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
 	}
 	return nil

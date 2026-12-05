@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
@@ -452,4 +454,114 @@ func readHashes(out *bufio.Reader, held map[string]bool) error {
 			held[fields[0]] = true
 		}
 	}
+}
+
+// sharedChecked, in a history store, marks one that borrows a workspace
+// repository's objects as checked: shared by shareHistory, or passed by
+// checkSharedStore.
+const sharedChecked = "shared-checked"
+
+// sharedCheckPause spaces the checks of CheckSharedHistory, which runs
+// beside the sessions the server serves.
+const sharedCheckPause = 200 * time.Millisecond
+
+// CheckSharedHistory checks, once each, the diff histories that borrow a
+// workspace repository's objects and carry no sharedChecked mark, one at a
+// time with sharedCheckPause between them (checkSharedStore), and logs how
+// many it checked, kept shared and gave their own copy.
+func (e *Engine) CheckSharedHistory(ctx context.Context) error {
+	stores, err := os.ReadDir(e.cfg.CheckoutsDir)
+	if err != nil {
+		return fmt.Errorf("gitengine: list diff history: %w", err)
+	}
+	var errs []error
+	var checked, unshared int
+	for _, entry := range stores {
+		key, ok := strings.CutSuffix(entry.Name(), snapshotStoreSuffix)
+		if !ok || !entry.IsDir() {
+			continue
+		}
+		did, borrows, checkErr := e.checkSharedStore(ctx, domain.RunID(key))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if checkErr != nil {
+			errs = append(errs, fmt.Errorf("gitengine: check the history of session %s: %w", key, checkErr))
+		}
+		if !did {
+			continue
+		}
+		checked++
+		if !borrows {
+			unshared++
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(sharedCheckPause):
+		}
+	}
+	slog.Info("gitengine: checked the diff histories that borrow a workspace repository", "checked", checked, "kept_shared", checked-unshared, "unshared", unshared)
+	return errors.Join(errs...)
+}
+
+// checkSharedStore checks the store of key when its checkout is gone, it
+// borrows a workspace repository's objects and it is not marked checked:
+// every object its refs reach beyond the fork-point tree must be in its own
+// objects (unheld). When one is not, shareHistory gives the store its own
+// copy of what it holds and of the fork-point tree, and it borrows nothing.
+// The store is then marked checked. A store whose checkout is still there
+// is shared again when the checkout is removed.
+func (e *Engine) checkSharedStore(ctx context.Context, key domain.RunID) (checked, borrows bool, err error) {
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return false, false, err
+	}
+	e.repoMaintenanceMu.Lock()
+	defer e.repoMaintenanceMu.Unlock()
+	lock := e.snapshotLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	checkout, err := e.checkoutPath(key)
+	if err != nil {
+		return false, false, err
+	}
+	mark := filepath.Join(store, sharedChecked)
+	for _, path := range []string{mark, checkout} {
+		if _, err = os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return false, false, err
+		}
+	}
+	repo, err := e.borrowedRepo(store)
+	if err != nil || repo == "" {
+		return false, false, err
+	}
+	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
+	if err != nil {
+		return false, false, err
+	}
+	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+	if err != nil {
+		return false, false, err
+	}
+	s := sessionObjects{run: key, store: store, repo: repo, given: []string{strings.TrimSpace(base)}}
+	rest, err := e.unheld(ctx, s, store, e.gitEnv(), strings.Fields(roots), nil)
+	if ctx.Err() != nil {
+		return false, false, ctx.Err()
+	}
+	if err != nil || len(rest) > 0 {
+		release, reserveErr := e.reserveShare(ctx, store, "")
+		if reserveErr != nil {
+			return false, false, reserveErr
+		}
+		err = e.shareHistory(ctx, key, store, repo, true)
+		release()
+		if err != nil {
+			return false, false, err
+		}
+		if repo, err = e.borrowedRepo(store); err != nil {
+			return false, false, err
+		}
+	}
+	return true, repo != "", os.WriteFile(mark, nil, 0o600)
 }

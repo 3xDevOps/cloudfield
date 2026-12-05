@@ -313,7 +313,15 @@ repository's objects for the fork point only if its own pack, indexed by
 content, holds every object its snapshots reach that the workspace
 repository does not list from the fork-point tree; otherwise it keeps all
 of its own and borrows nothing. From then on a read of the checkout
-through that history, as when its removal failed halfway, is refused. A view that cannot be set up refuses the command with the step that failed,
+through that history, as when its removal failed halfway, is refused.
+Once it has recovered its sessions, the server checks, in the background
+and one at a time, each history whose checkout is gone, that already
+borrows a workspace repository's objects and is not yet marked
+`shared-checked` in its folder. One whose snapshots reach an object
+outside the fork-point tree that its own objects do not hold keeps its own
+copy of what it holds and of the fork point and borrows nothing. When the
+check finishes, the server logs how many histories it checked, kept shared
+and unshared. A view that cannot be set up refuses the command with the step that failed,
 for example `git view: bind <path>: <error>`; it is never run again without
 one. The server starts git in a view of its checkouts folder at startup, before it
 opens or migrates the database, and does not start when that fails, so an update that cannot set it up rolls
