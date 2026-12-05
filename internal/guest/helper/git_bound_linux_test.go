@@ -760,3 +760,36 @@ func TestAStoppedVMKeepsItsDiskWhileItsCommitWasRefused(t *testing.T) {
 		t.Fatalf("RemoveRunCheckout once the commit is published: %v", err)
 	}
 }
+
+// A VM that resets a refused HEAD back to the tip it published keeps a
+// member's push made on that tip since, and its stopped VM's cleanup does
+// not publish the refused HEAD once the bound is raised.
+func TestAVMResetToItsPublishedTipKeepsAMembersPush(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	published := commitRandomIn(t, p.checkout, "small.bin", 100)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != published {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, published)
+	}
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	work := t.TempDir()
+	runGit(t, work, "clone", "--quiet", "--branch", p.branch, p.repo, work)
+	member := commitRandomIn(t, work, "member.bin", 100)
+	runGit(t, work, "push", "--quiet", "origin", p.branch)
+	runGit(t, p.checkout, "reset", "--quiet", "--hard", published)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != member {
+		t.Fatalf("PublishRunBranch after the reset = %q, %v; want the member's %s", got, err, member)
+	}
+	p.down.Store(true)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != member {
+		t.Fatalf("%s = %s after cleanup, want the member's %s", p.branch, got, member)
+	}
+}
