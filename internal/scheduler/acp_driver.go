@@ -480,6 +480,10 @@ const (
 	// being sent, which the agent may be working on: a Background run's task
 	// is not started again either.
 	openSent
+	// openTakeUp reattaches to the keeper of a session asleep in a halted
+	// VM and adopts its session, and fails rather than start or stop an
+	// agent: the session's wake does what this could not.
+	openTakeUp
 )
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
@@ -593,7 +597,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
-	if (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
+	if how == openTakeUp && (!kept || fresh) {
+		return errors.New("the session records no agent under a keeper to reattach to")
+	}
+	if (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh {
 		reach := ctx
 		if how == openWake {
 			var stop context.CancelFunc
@@ -615,7 +622,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
 		} else {
-			if unreached {
+			if unreached || how == openTakeUp {
 				return fmt.Errorf("%w: %w", errKeeperUnreached, err)
 			}
 			slog.Warn("scheduler: reattach to the agent's keeper", "run", entry.runID, "error", err)
@@ -715,7 +722,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Cwd:            d.s.cfg.WorktreeMount,
 		MCPServers:     mcp,
 		SessionID:      sessionID,
-		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent,
+		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent || how == openTakeUp,
 		Logger:         slog.Default().With("run", runID),
 		AutoAllow:      oneShot,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
@@ -809,6 +816,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if err != nil {
 		close(published)
 		r.release()
+		if how == openTakeUp {
+			return fmt.Errorf("adopt the agent's session: %w", err)
+		}
 		if stopErr := d.stopExec(exec); stopErr != nil {
 			slog.Warn("scheduler: stop the failed ACP server", "run", runID, "error", stopErr)
 		} else {
