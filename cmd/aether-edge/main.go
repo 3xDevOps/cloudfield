@@ -126,7 +126,7 @@ commands:
 }
 
 func serve(args []string) (err error) {
-	o, err := parseOptions(args, envname.Getenv)
+	o, err := parseOptions(args, os.Getenv)
 	if err != nil {
 		return err
 	}

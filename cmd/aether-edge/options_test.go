@@ -114,9 +114,11 @@ func TestClientSecrets(t *testing.T) {
 	if _, err := parseOptions(base, envOf(nil)); err == nil || !strings.Contains(err.Error(), "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE") {
 		t.Errorf("client id without a secret: %v", err)
 	}
-	if _, err := parseOptions(append(base, "--github-client-secret-file", file),
-		envOf(map[string]string{"AETHER_EDGE_GITHUB_CLIENT_SECRET": "fake"})); err == nil || !strings.Contains(err.Error(), "both CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET and") {
-		t.Errorf("secret from both the environment and a file: %v", err)
+	for _, name := range []string{"AETHER_EDGE_GITHUB_CLIENT_SECRET", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"} {
+		if _, err := parseOptions(append(base, "--github-client-secret-file", file),
+			envOf(map[string]string{name: "fake"})); err == nil || !strings.Contains(err.Error(), "both "+name+" and") {
+			t.Errorf("secret from both %s and a file: %v", name, err)
+		}
 	}
 	// A secret is never a flag: its value would show in the process list.
 	if _, err := parseOptions(append(base, "--github-client-secret", "fake"), envOf(nil)); err == nil {

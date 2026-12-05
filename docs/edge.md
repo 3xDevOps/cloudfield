@@ -1324,7 +1324,8 @@ publish it from a container. `0.0.0.0/0` and `::/0` are refused.
 
 ### Without a reverse proxy
 
-Delete `CLOUDFIELD_EDGE_PROXY_LISTEN` from the environment file and set
+Delete `CLOUDFIELD_EDGE_PROXY_LISTEN` and `AETHER_EDGE_PROXY_LISTEN`, whichever
+the environment file sets, and set
 `CLOUDFIELD_EDGE_ACME_EMAIL`. The edge obtains a certificate for each name with
 TLS-ALPN-01 on `:443` and caches them in `<data>/acme/`. Leave port 80 closed.
 Give the unit the capability to bind `:443` with `sudo systemctl edit
@@ -1491,7 +1492,11 @@ is the whole configuration. The `AETHER_EDGE_*` spelling of every variable in
 this guide, `AETHER_EDGE_UPDATE_*` ones included, still works: when both are set
 and not empty, the `CLOUDFIELD_EDGE_*` one wins, without a warning. An edge image
 or updater older than v0.8.7 reads only the `AETHER_EDGE_*` spelling, so keep it
-in an environment file until no rollback to such a release is possible. The edge checks its options before it binds anything
+in an environment file until no rollback to such a release is possible. To remove
+or change a setting, edit it under each spelling that is set. The same holds
+across Compose files: a `CLOUDFIELD_EDGE_*` key in a newer packaged
+`compose.yaml` wins over the `AETHER_EDGE_*` key an override file sets, so rename
+the override's keys in the same edit that takes the newer file. The edge checks its options before it binds anything
 and names the problem, such as `no GitHub OAuth app is configured; set
 --github-client-id and its client secret`.
 

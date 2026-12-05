@@ -64,7 +64,8 @@ type options struct {
 
 const maxSecretFileSize = 4 << 10
 
-func parseOptions(args []string, getenv func(string) string) (options, error) {
+func parseOptions(args []string, environ func(string) string) (options, error) {
+	getenv := func(name string) string { return envname.Get(environ, name) }
 	var o options
 	fs := flag.NewFlagSet("aether-edge serve", flag.ContinueOnError)
 	env := func(name, fallback string) string {
@@ -198,7 +199,8 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 			return options{}, err
 		}
 	}
-	if o.github, err = githubApp(*githubID, getenv("AETHER_EDGE_GITHUB_CLIENT_SECRET"), *githubSecretFile); err != nil {
+	const secretVar = "AETHER_EDGE_GITHUB_CLIENT_SECRET"
+	if o.github, err = githubApp(*githubID, getenv(secretVar), envname.SetName(environ, secretVar), *githubSecretFile); err != nil {
 		return options{}, err
 	}
 	return o, nil
@@ -508,12 +510,13 @@ func checkLoopback(flagName, addr string) error {
 }
 
 // githubApp returns the GitHub OAuth app, or nil when it has neither a
-// client id nor a secret. The secret comes from env or from secretFile,
-// not both. A secret file holding only white space holds no secret: the
-// systemd unit gives the edge such a file when the real one is missing.
-func githubApp(clientID, envSecret, secretFile string) (*edge.OAuthApp, error) {
+// client id nor a secret. The secret comes from envSecret, set under the
+// variable envName, or from secretFile, not both. A secret file holding
+// only white space holds no secret: the systemd unit gives the edge such a
+// file when the real one is missing.
+func githubApp(clientID, envSecret, envName, secretFile string) (*edge.OAuthApp, error) {
 	if envSecret != "" && secretFile != "" {
-		return nil, errors.New("both CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET and --github-client-secret-file are set; keep one")
+		return nil, fmt.Errorf("both %s and --github-client-secret-file are set; keep one", envName)
 	}
 	secret := envSecret
 	if secretFile != "" {
