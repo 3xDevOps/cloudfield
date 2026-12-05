@@ -119,7 +119,7 @@ func serveGit() error {
 	return server.Serve(hostOnly{listener})
 }
 
-// checkGitView starts git once in a view of dir, as the git service's engine
+// checkGitView starts git once in a view of dir, as the git service
 // does before it serves, so that a kernel that cannot make the view fails
 // the boot with the view's own error. PID 1 runs it before it reaps its
 // children, whose exits would otherwise not reach this wait.
