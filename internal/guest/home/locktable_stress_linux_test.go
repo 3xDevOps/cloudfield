@@ -28,9 +28,11 @@ import (
 // finds its handle's entry gone. Every call carries an operation number and
 // done-below, and the service's kept table decides whether it runs: a live
 // call always does, and an earlier attempt the guest gave up on, delivered
-// late, never changes the service. LOCKTABLE_STRESS_SEEDS raises the number
-// of seeds; LOCKTABLE_STRESS_SEED replays one, or with
-// LOCKTABLE_STRESS_SEEDS starts the run there.
+// late, never changes the service's lock state as the model sees it. A late
+// Release runs, being exempt, and the model queues Release ghosts only after
+// the Release was answered 0, when the handle is already released.
+// LOCKTABLE_STRESS_SEEDS raises the number of seeds; LOCKTABLE_STRESS_SEED
+// replays one, or with LOCKTABLE_STRESS_SEEDS starts the run there.
 func TestLockTableStress(t *testing.T) {
 	first, seeds := uint64(1), uint64(50)
 	if v := os.Getenv("LOCKTABLE_STRESS_SEEDS"); v != "" {

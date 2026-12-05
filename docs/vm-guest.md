@@ -400,9 +400,9 @@ mounted. It is package `internal/guest/home`, API
     compares with the highest done-below of the lock boot, and of any
     other boot since a call of another boot last came in between. A
     `Release` is the exception and still runs: the kernel sends it once
-    nothing uses the file and handle ids are never reused, so it closes a
-    handle the helper let go or finds it closed, where a refusal would
-    leave it open. Nor does the service run a call read from a connection
+    nothing uses the file and handle ids are never reused within a
+    boot, so it closes a handle the helper let go or finds it closed,
+    where a refusal would leave it open. Nor does the service run a call read from a connection
     older than the newest one the guest has called on, since the guest
     dials again only after its connection failed.
   - Any other repeat may have run on an earlier run of the service, since
