@@ -129,7 +129,55 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	if as != "" {
 		return addLogin(out, agent, as, console)
 	}
-	return typeInTerminal(loginCommand(agent, console))
+	again := "cloudfield agent login " + shellquote.Quote(agent.Name)
+	if console {
+		again += " --console"
+	}
+	return signInInTab(out, agent, loginCommand(agent, console), again)
+}
+
+// tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit.
+const tabLimitRefusal = "terminal: at most 6 tabs"
+
+// signInInTab runs command in a new terminal tab and attaches this terminal
+// to it until the tab closes. Typed into a tab already open, the command
+// would reach whatever program runs there.
+func signInInTab(out io.Writer, agent protocol.AgentInfo, command, again string) error {
+	tab := newLoginTab(agent.Name)
+	cfg, err := cli.Load()
+	if err != nil {
+		return err
+	}
+	conn, err := cli.Dial(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	cols, rows := termSize()
+	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
+	if err != nil && ack.Error == tabLimitRefusal {
+		return fmt.Errorf("%w\nthe sign-in runs in a terminal tab of its own, never in one already open. "+
+			"Close a tab you no longer need: cloudfield terminal status lists them, and typing exit in cloudfield terminal --tab <name> closes that tab. "+
+			"Then run %s again", err, again)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts, and the tab closes when it ends\n", command, tab); err != nil {
+		return err
+	}
+	if _, err = io.WriteString(stream, command+"; exit\n"); err != nil {
+		return err
+	}
+	// A member terminal records no steerer, so there is no replay to mute.
+	return describeTerminalEnd(copyRaw(stream, 0))
+}
+
+// newLoginTab names a new terminal tab for a sign-in of agent.
+func newLoginTab(agent string) string {
+	return "login-" + agent + "-" + strings.ToLower(rand.Text()[:6])
 }
 
 // subscriptionNote says, before a sign-in of an agent that offers the
@@ -189,7 +237,7 @@ func checkDefaultSignIn(c *protocol.Client, agent protocol.AgentInfo) error {
 // may end between the lookup and the attach, leaving a fresh shell that
 // would never start the sign-in.
 func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
-	tab := "login-" + agent.Name + "-" + strings.ToLower(rand.Text()[:6])
+	tab := newLoginTab(agent.Name)
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
