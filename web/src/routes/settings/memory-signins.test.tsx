@@ -169,7 +169,7 @@ describe('sign-ins export', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
 
     const alert = await within(dialog).findByRole('alert')
-    expect(alert.textContent).toMatch(/^your sign-ins changed since the list; run the export again; the download of cloudfield-export-\d{4}-\d{2}-\d{2}\.json started; the sign-ins file was not made$/)
+    expect(alert.textContent).toMatch(/^your sign-ins changed since the list; run the export again; the download of cloudfield-export-\d{4}-\d{2}-\d{2}\.json started; no sign-ins file was returned$/)
     expect(alert.textContent).not.toContain(pass)
     expect(saveFile).toHaveBeenCalledOnce()
     await waitFor(() => expect(memberSignInsExport).toHaveBeenLastCalledWith({ dry_run: true }))
@@ -199,6 +199,9 @@ describe('sign-ins export', () => {
     expect(new URLSearchParams(window.location.search).get('page')).toBe('settings')
     seal.resolve(sealedResult())
     expect(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' })).toBeDefined()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Export' })).toBe(dialog)
     await backFromSettings()
     expect(useStore.getState().route.name).toBe('settings')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
@@ -246,6 +249,7 @@ describe('sign-ins export', () => {
     for (const name of untick) await userEvent.click(within(dialog).getByRole('checkbox', { name }))
     expect(within(dialog).getByRole('button', { name: 'Nothing to export yet' }).hasAttribute('disabled')).toBe(true)
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    expect(await within(dialog).findByText('Type a passphrase twice, or select Make one for me.')).toBeDefined()
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the sign-ins file' }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' }))
@@ -409,6 +413,22 @@ describe('sign-ins import', () => {
     expect(within(dialog).queryByLabelText('Passphrase')).toBeNull()
   })
 
+  it('reads the Last line again on leaving after a refused import, which may be audited already', async () => {
+    const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (p.dry_run) return importPreview()
+      throw new ApiError(403, 'member.signins.import: you may not launch sessions; nothing was imported', -32001)
+    })
+    const auditList = vi.fn(async () => ({ entries: [] }))
+    const dialog = await pick(fakeApi({ memberSignInsImport, auditList }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 sign-in' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('you may not launch sessions; nothing was imported')
+    const reads = auditList.mock.calls.length
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(auditList.mock.calls.length).toBe(reads + 2))
+  })
+
   it('refuses a file over 1 MiB before reading it', async () => {
     const memberSignInsImport = vi.fn()
     const dialog = await pick(fakeApi({ memberSignInsImport }), new File([new Uint8Array((1 << 20) + 1)], 'big.age'))
@@ -472,7 +492,7 @@ describe('through the real API client', () => {
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: /Sign-ins/ }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^server unreachable: ssh: connection reset by peer; the download of cloudfield-export-[\d-]+\.json started; no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows whether it did$/)
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^server unreachable: ssh: connection reset by peer; the download of cloudfield-export-[\d-]+\.json started; no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be$/)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the sign-ins file' }))
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toMatch(/^the download of cloudfield-export-[\d-]+\.json started; the sign-ins file arrived damaged: its SHA-256 is [0-9a-f]{64}, the server sent f{64}; it was not saved, and its export is in your audit history$/))
     expect(vi.mocked(saveFile)).toHaveBeenCalledOnce()

@@ -174,7 +174,18 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
         />
       )}
       {file && !sealed && <ImportDialog key={`${file.name}:${file.lastModified}`} client={client} file={file} onClose={() => setFile(null)} onImported={onImported} />}
-      {sealed && <SignInsImportDialog key={`${file.name}:${file.lastModified}`} client={client} file={file} onClose={() => setFile(null)} onImported={() => setAudited((n) => n + 1)} />}
+      {sealed && (
+        <SignInsImportDialog
+          key={`${file.name}:${file.lastModified}`}
+          client={client}
+          file={file}
+          onClose={() => {
+            setFile(null)
+            setAudited((n) => n + 1)
+          }}
+          onImported={() => setAudited((n) => n + 1)}
+        />
+      )}
     </>
   )
 }
@@ -301,8 +312,8 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       } catch (err) {
         if (err instanceof ApiError && err.code === codeConflict) setListed((n) => n + 1)
         throw new Error(outcomeUnknown(err)
-          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows whether it did`
-          : `${errorSentence(err)}; ${started}the sign-ins file was not made`)
+          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be`
+          : `${errorSentence(err)}; ${started}no sign-ins file was returned`)
       }
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
@@ -323,10 +334,12 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
     saveFile(new Blob([sealed.bytes], { type: 'application/octet-stream' }), sealed.file.name)
     setSealed({ ...sealed, requested: true })
   }
+  // While the server makes the sign-ins file, and while the made one waits for Save, only Done leaves.
   const close = () => {
-    if (sealing) return
+    if (!sealing && !sealed) onClose()
+  }
+  const done = () => {
     if (sealed) onSaved({ ...(readable && { readable }), signIns: { ...sealed.file, requested: sealed.requested } })
-    else onClose()
   }
 
   const secrets = plan?.left_out.filter((l) => l.reason.startsWith('secret detected at ')).length ?? 0
@@ -345,7 +358,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)]" showCloseButton={!sealing}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)]" showCloseButton={!sealing && !sealed}>
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>One readable JSON file. Keep it somewhere you trust.</DialogDescription>
@@ -421,10 +434,10 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooter}>
-          {signInsBlocked && signInsBlocked !== insecureWords && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && plan && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {signInsBlocked && signInsBlocked !== insecureWords && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
-              <Button variant="secondary" onClick={close}>Done</Button>
+              <Button variant="secondary" onClick={done}>Done</Button>
               <Button onClick={saveSealed}>{sealed.requested ? 'Save the sign-ins file again' : 'Save the sign-ins file'}</Button>
             </>
           ) : (
