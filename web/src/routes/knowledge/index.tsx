@@ -192,7 +192,7 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
 function Capped({ what }: { what: string }) {
   return (
     <p role="status" className="px-4 pt-3 pb-1 text-ui-sm text-muted">
-      Showing the newest {listLimit} {what}. Older ones are not listed: <Code>knowledge.list</Code> and <Code>cloudfield knowledge ls</Code> stop at {listLimit}; <Code>cloudfield knowledge show ID</Code> reads one by id.
+      Showing the newest {listLimit} {what}. Older ones are not listed: <Code>knowledge.list</Code> and <Code>cfd knowledge ls</Code> stop at {listLimit}; <Code>cfd knowledge show ID</Code> reads one by id.
     </p>
   )
 }
