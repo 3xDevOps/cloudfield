@@ -702,8 +702,8 @@ func TestEdgeHandshakeFloodKeepsDirectPathOpen(t *testing.T) {
 const testClaimCode = "wqc4lsjvzdzrwq3k5dabdtajwj-abcdefghijklmnop"
 
 // fakeClaimCode stands in for the edge agent's claim code state: five
-// attempts, the code destroyed once it claimed, and the admin member the
-// code names, if any.
+// attempts, the code destroyed once it claimed or, when it names an admin
+// member, once the claim called admit, and that admin member, if any.
 type fakeClaimCode struct {
 	mu       sync.Mutex
 	left     int
@@ -714,7 +714,7 @@ type fakeClaimCode struct {
 
 func newFakeClaimCode() *fakeClaimCode { return &fakeClaimCode{left: edgeproto.ClaimCodeAttempts} }
 
-func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) error {
+func (f *fakeClaimCode) attempt(code string, claim func(admin string, admit func() error) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attempts = append(f.attempts, code)
@@ -726,7 +726,7 @@ func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) err
 		return edgeproto.RefusalClaimWrong
 	}
 	f.left--
-	if err := claim(f.admin); err != nil {
+	if err := claim(f.admin, func() error { f.used = f.admin != ""; return nil }); err != nil {
 		return err
 	}
 	f.used = true

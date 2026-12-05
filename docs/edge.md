@@ -360,7 +360,27 @@ succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
 first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
-shows `ownership report refused: <reason>`.
+shows `ownership report refused: <reason>`. A claim while the server is not
+connected to the edge is refused by the edge with `server is not connected to
+the edge` and spends no attempt. A claim already open is served by the control
+connection enrolled when the server admits the account, which may have
+replaced the one the claim arrived on. If none is enrolled then, the claim is
+refused before anyone is admitted, with ``the claim failed on the server: the
+server is not connected to <edge url>; retry once `cloudfield-server edge
+status` shows it connected``. When the server finds no connection before it
+removes an `--admin` code, or for any other code, the claim spends one of the
+code's attempts and a retry uses the same code. When it finds none only after
+removing an `--admin` code, the error adds ``this code is used, so get a new
+one with `sudo cloudfield-server edge claim-code --admin <member id>` `` with
+the member the code named, and a retry needs that new code. The
+server destroys the code before it records the owner, so a server stopped in
+between keeps neither. The claiming account is then already an admin, except
+with a code from `claim-code --admin` (below), where a stop before the bind
+leaves it unbound. If `edge status` then shows no owner, run `sudo
+cloudfield-server edge claim-code --admin <member id>` with the id of the
+existing admin member: the one the claiming account became, or the one the
+`--admin` code named. Without `--admin` the command refuses and lists the
+admins.
 
 ### Checking the connection
 
@@ -836,7 +856,11 @@ the account they now use, or runs `cloudfield link --claim <code>`. The server b
 the account to that member, approves the device and becomes owned by that
 account. It creates no member and raises no role: a member who is not an admin is
 refused (`is collaborator, not an admin; the claim was refused`), as is an account
-bound to another member. Find the member id with `cloudfield member list`.
+bound to another member. Find the member id with `cloudfield member list`. The
+code is used up right before the server binds the account, so a claim that is
+refused or stops after that point needs a new code, and the claiming account
+may not be bound to the member yet. Run `claim-code --admin` again with the
+same member id; the person then claims with the new code as before.
 
 ### Ownership and deleting an account
 
@@ -2660,7 +2684,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 
 | Command | Effect |
 | --- | --- |
-| `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code |
+| `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code. The edge accepts a server's claim report that arrives within 60 seconds of granting the claim connection, and can record it after the removal. To keep a pending claim from being recorded, use `servers block`, which no claim passes |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
 | `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
