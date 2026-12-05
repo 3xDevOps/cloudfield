@@ -761,9 +761,10 @@ the transaction to end, so a live update reaches the dashboard that much
 later.
 
 The rewrite frees pages and so stops the file growing; it does not shrink
-it. To see how many bytes of `aether.db` are free pages, with the server
+it. To see how many bytes of the database are free pages, with the server
 running (`sqlite3` is SQLite's command-line shell, from the package of that
-name):
+name; where `/var/lib/aether/cloudfield.db` exists, name that file in both
+commands):
 
 ```sh
 sudo sqlite3 -readonly /var/lib/aether/aether.db \
@@ -1859,15 +1860,24 @@ as a SQLite database, waits for whoever holds it. Run
 ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)):
 
 - A session holds the lock until the process that took it lets go or exits.
-  A `paused` session's processes do not run: resume it with
-  `cloudfield resume <session-id>` so they can let go, or end it for good
-  with `cloudfield kill <session-id>`, which removes its sandbox.
+  Ask its agent to end that process with
+  `cloudfield message <session-id> "stop the process that locks <path>"`;
+  in an Enhanced session the message waits for a running turn to end, or
+  joins it with `--steer`. A `paused` session's processes do not run: resume
+  it with `cloudfield resume <session-id>` so they can let go. Or end the
+  session with `cloudfield kill <session-id>`, which stops its processes and
+  removes its sandbox; it cannot be reopened, and its checkout is kept for
+  `--checkout-ttl` (72 hours by default). For another member's session these
+  commands can be refused with
+  `cloudfield: rpc error -32001: run.<method>: permission denied: ...`: ask
+  that member.
 - A session shown with a closed status (`completed`, `merged`, `abandoned`,
   `failed`, `interrupted`) still holds the lock while its sandbox is kept
   paused: closing a Standard session on a Docker host keeps its container
   paused with its memory, 7 days by default
   ([What stays after a session ends](#what-stays-after-a-session-ends)).
-  **Free sandbox…** removes that sandbox.
+  **Free sandbox…** in the dashboard, or `cloudfield kill <session-id>`,
+  removes that sandbox; the session's history stays.
 - `unknown holder` is a lock the server cannot name: another member's
   Environment terminal, a session not related to you, a process outside every
   session, a `flock` whose taker has exited, an OFD lock a container session

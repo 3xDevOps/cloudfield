@@ -24,7 +24,7 @@ func configCmd(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("config", flag.ExitOnError)
-	path := fs.String("config", serversetup.DefaultConfigPath, "options file to read or write")
+	path := fs.String("config", serversetup.ConfigFile(), "options file to read or write")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
