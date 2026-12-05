@@ -861,7 +861,8 @@ With `--session-runtime vm`, the server stops VMs from taking the host's
 last memory in two steps: a brake that freezes them at once, and a memory
 guard that then frees memory by saving them to disk.
 
-While less than three tenths of the host's memory are available, the guard
+While less than three tenths of the host's memory, or 5 GiB if that is
+more, are available, the guard
 saves one VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) each
 check, the longest asleep first, as it stands: nobody waits on it, and its
 memory is back before the host is short. It takes only a VM asleep for an
@@ -1429,7 +1430,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
 | `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
-| `save` | The memory guard, or an admission short of memory, saved a session VM to disk. Not counted: the guard's save of a VM asleep in memory for an hour or more, which is no shortage | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `save` | The memory guard, or an admission short of memory, saved a session VM to disk. Not counted: the guard's save of a VM asleep in memory for an hour or more before the host is short of memory, at the line or to make room for a session it saved while it worked, which is no shortage. Once the host is short, the guard counts its save of such a VM | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
 | `save` | A session VM was saved to disk while its agent had a live background task it does not wait for, which only an Enhanced Claude Code session reports: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
 

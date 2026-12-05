@@ -605,7 +605,8 @@ mounted. It is package `internal/guest/home`, API
   The guard (`checkVMMemory` and `saveForMemory`,
   `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
   a save holds up the next for at most 30 seconds (`memorySaveHold`).
-  While less than three tenths of the host's memory are available, or a
+  While less than three tenths of the host's memory, or 5 GiB if that is
+  more, are available, or a
   VM it saved waits for room to wake, it
   saves a VM halted in memory for an hour or more the same way
   (`unloadAsleep`), which frees
