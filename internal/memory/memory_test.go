@@ -62,6 +62,9 @@ func newFixture(t *testing.T) *fixture {
 	if err := db.CreateWorkspace(ctx, ws); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetWorkspaceKnowledge(ctx, ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, db: db, log: log, bus: bus, svc: svc, ws: ws}
 	f.dana = f.member("Dana", domain.RoleCollaborator)
 	return f

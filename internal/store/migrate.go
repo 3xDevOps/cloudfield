@@ -3193,6 +3193,11 @@ ALTER TABLE audit ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE audit ADD COLUMN grant_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
 `,
+	// v137: the per-workspace knowledge switch, off (the old brief) for
+	// every workspace until an admin turns it on.
+	`
+ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -48,8 +48,8 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	}
 	var keys map[string]json.RawMessage
 	_ = json.Unmarshal(params, &keys)
-	if _, steer := keys["steer_others"]; !steer && p.Questions != nil {
-		return s.workspaceQuestions(ctx, member, id, *p.Questions)
+	if _, steer := keys["steer_others"]; !steer && (p.Questions != nil || p.Knowledge != nil) {
+		return s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge)
 	}
 
 	var workspaceRuns []*domain.Run
@@ -93,8 +93,8 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
-	if p.Questions != nil {
-		if _, perr := s.workspaceQuestions(ctx, member, id, *p.Questions); perr != nil {
+	if p.Questions != nil || p.Knowledge != nil {
+		if _, perr := s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge); perr != nil {
 			return nil, perr
 		}
 	}
@@ -117,25 +117,38 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
 }
 
-// workspaceQuestions turns a workspace's questions on or off and notes it
-// in the workspace timeline.
-func (s *Server) workspaceQuestions(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, on bool) (any, *protocol.Error) {
-	if err := s.cfg.Store.SetWorkspaceQuestions(ctx, id, on); err != nil {
-		return nil, rpcError(err)
+// workspaceSwitches turns each of a workspace's questions and knowledge
+// switches that the request sets on or off, and notes each in the
+// workspace timeline.
+func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, questions, knowledge *bool) (any, *protocol.Error) {
+	for _, sw := range []struct {
+		name string
+		on   *bool
+		set  func(context.Context, domain.WorkspaceID, bool) error
+	}{
+		{"questions", questions, s.cfg.Store.SetWorkspaceQuestions},
+		{"knowledge", knowledge, s.cfg.Store.SetWorkspaceKnowledge},
+	} {
+		if sw.on == nil {
+			continue
+		}
+		if err := sw.set(ctx, id, *sw.on); err != nil {
+			return nil, rpcError(err)
+		}
+		state := "off"
+		if *sw.on {
+			state = "on"
+		}
+		_, _ = s.cfg.Bus.Publish(ctx, events.Event{
+			WorkspaceID: id,
+			ActorID:     member,
+			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: " + sw.name + " set to " + state},
+		})
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	state := "off"
-	if on {
-		state = "on"
-	}
-	_, _ = s.cfg.Bus.Publish(ctx, events.Event{
-		WorkspaceID: ws.ID,
-		ActorID:     member,
-		Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: questions set to " + state},
-	})
 	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
 }
 
