@@ -73,6 +73,7 @@ describe('workspace settings questions switch', () => {
   it('shows the on line beside the switch', async () => {
     const dialog = await open()
     expect(dialog.getByRole('switch', { name: 'Questions' }).getAttribute('aria-checked')).toBe('true')
+    expect(dialog.getByText(/take the default at its deadline if nobody answers\. Off: they report that they need input and wait\./)).toBeDefined()
     expect(
       dialog.getByText((_, el) => el?.id === 'workspace-questions-help' && el.textContent === 'Questions is on. Turn it off here or with cloudfield workspace settings --questions off.'),
     ).toBeDefined()

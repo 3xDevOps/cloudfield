@@ -147,9 +147,12 @@ export function WorkspaceSettingsDialog({
                 />
                 <Label htmlFor="workspace-questions">Questions</Label>
               </div>
+              <p className="text-ui-sm text-muted">
+                Sessions ask you with options and a default, keep working, and take the default at its deadline if nobody answers. Off: they report that they need input and wait.
+              </p>
               <p id="workspace-questions-help" className="text-ui-sm text-muted">
                 Questions is {questions ? 'on' : 'off'}. Turn it {questions ? 'off' : 'on'} here or with{' '}
-                <code className="font-code">cloudfield workspace settings --questions {questions ? 'off' : 'on'}</code>.
+                <code className="whitespace-nowrap font-code">cloudfield workspace settings --questions {questions ? 'off' : 'on'}</code>.
               </p>
             </div>
           )}
