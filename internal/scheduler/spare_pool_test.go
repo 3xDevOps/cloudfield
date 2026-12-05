@@ -44,7 +44,7 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	e.git.mu.Lock()
 	e.git.onSwitch = func() { atSwitch = agent.conversations() }
 	e.git.mu.Unlock()
-	if got := e.sched.ReserveSpare(t.Context(), two, e.child(two, "", "", movedBaseCommit)); got != spare {
+	if got := e.reserveFor(t, two, e.child(two, "", "", movedBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the second lead's subsession, want the pool's spare %s", got, spare)
 	}
 	claimed, err := e.subsession(t, two, "claimed", spare, movedBaseCommit)
@@ -100,7 +100,7 @@ func TestABurstOfSubsessionsTakesThePoolsSparesThenStartsCold(t *testing.T) {
 	// The starts come first, as a lead's calls do, each reserving a spare.
 	var reserved []domain.RunID
 	for range 3 {
-		reserved = append(reserved, e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", movedBaseCommit)))
+		reserved = append(reserved, e.reserveFor(t, parent, e.child(parent, "", "", movedBaseCommit)))
 	}
 	if !slices.Equal(reserved, []domain.RunID{pool[0], pool[1], ""}) {
 		t.Fatalf("three starts at once reserved %q, want the pool's %q and none", reserved, pool)
@@ -153,7 +153,7 @@ func TestASubsessionNoSpareStandsInForIsReservedUnderNone(t *testing.T) {
 	} {
 		lead, c := *parent, e.child(parent, "", "", testBaseCommit)
 		change(&lead, c)
-		if got := e.sched.ReserveSpare(t.Context(), &lead, c); got != "" {
+		if got := e.reserveFor(t, &lead, c); got != "" {
 			t.Errorf("%s: reserved the spare %s", name, got)
 		}
 	}
@@ -164,7 +164,7 @@ func TestASubsessionNoSpareStandsInForIsReservedUnderNone(t *testing.T) {
 		}
 	}
 	script("true")
-	if got := e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)); got != "" {
+	if got := e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)); got != "" {
 		t.Errorf("a workspace with a setup script: reserved the spare %s", got)
 	}
 	script("")

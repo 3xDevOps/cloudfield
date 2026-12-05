@@ -17,7 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -420,37 +419,43 @@ func (s *Scheduler) takeSpare(member domain.MemberID, target spareTarget, reserv
 	return nil
 }
 
-// ReserveSpare returns the session ID of a ready spare of c's owner that
-// c, a subsession parent is about to start, can start as: c is then
-// reserved under it so its launch claims that spare. It returns "" when
-// they have none of c's kind, or when no spare stands in for the launch c
-// is started with, which would remove the one it was reserved under.
-// Whichever session of the member parent is, the spare is of the same
-// member, workspace, agent, account and permission tier as the subsession.
-func (s *Scheduler) ReserveSpare(ctx context.Context, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
-	// A workspace or an agent that cannot be read fails the launch.
-	ws, err := s.cfg.Store.GetWorkspace(ctx, c.WorkspaceID)
+// ReserveSpare returns the session ID of a ready spare of member that a
+// subsession about to be launched with these arguments, those of
+// LaunchWithOptions, can start as: the subsession is then reserved under it
+// so its launch claims that spare. It returns "" when they have none of
+// that kind, or when no spare stands in for the launch, which would remove
+// the one it was reserved under. It builds the run the launch builds and
+// asks spareTargetOf as the launch does, so the two decide alike.
+func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) domain.RunID {
+	// No spare stands in for any of these, and the launch captures a base
+	// or checks an added login for them first.
+	if opts.FromCommit == "" || len(opts.ExtraWorkspaces) > 0 || opts.AccountLogin.Added() {
+		return ""
+	}
+	// What cannot be read here fails the launch.
+	_, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, task, opts.Model, opts.Effort)
 	if err != nil {
 		return ""
 	}
-	profile, _, err := s.launchProfile(ctx, c.OwnerID, c.AccountID, c.Harness)
+	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
 	if err != nil {
 		return ""
 	}
-	// The launch the subsession is started with, as far as it is known
-	// before its account's logins are measured.
-	launch := &domain.Run{
-		WorkspaceID: c.WorkspaceID, MemberID: c.OwnerID, AccountMemberID: c.AccountID, AccountLogin: loginOf(c.AccountLogin),
-		Harness: c.Harness, Mode: c.Mode, ACP: c.Mode == domain.LaunchACP, Model: c.Model, Permission: parent.Permission,
-		Extras: parent.Extras, LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	perUse, err := s.LoginPerUse(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, harness)
+	if err != nil {
+		return ""
 	}
-	target, spareable := spareTargetOf(launch, ws, domain.LaunchOptions{FromCommit: c.BaseCommit}, profile, true)
+	launch, err := s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, nil, opts)
+	if err != nil {
+		return ""
+	}
+	target, spareable := spareTargetOf(launch, ws, opts, profile, true)
 	if !spareable {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if m := s.members[c.OwnerID]; m != nil && m.slots[target] != nil {
+	if m := s.members[member]; m != nil && m.slots[target] != nil {
 		for _, sp := range m.slots[target].spares {
 			if sp.ready && !sp.reserved {
 				sp.reserved = true

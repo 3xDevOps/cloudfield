@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -145,6 +147,20 @@ func (e *testEnv) child(parent *domain.Run, key string, id domain.RunID, base st
 	}
 }
 
+// reserveFor asks for a spare for c, a subsession of parent, with the launch
+// its dispatch starts it with on the login c names.
+func (e *testEnv) reserveFor(t *testing.T, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
+	t.Helper()
+	opts := domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, RequestedAccount: c.AccountID, AccountLogin: loginOf(c.AccountLogin),
+		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}
+	for _, extra := range parent.Extras {
+		opts.ExtraWorkspaces = append(opts.ExtraWorkspaces, extra.WorkspaceID)
+	}
+	return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.AccountID, c.Task, c.Harness, c.Mode, opts)
+}
+
 // subsession reserves a subsession of parent under the session ID id, a
 // new one when that is empty, and launches it from the lead's commit base.
 func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id domain.RunID, base string) (*domain.Run, error) {
@@ -204,7 +220,7 @@ func (e *testEnv) subsessionSpares(t *testing.T) []domain.RunID {
 // reserve reserves the lead's spare for its next subsession.
 func (e *testEnv) reserve(t *testing.T, parent *domain.Run, spare domain.RunID) {
 	t.Helper()
-	if got := e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)); got != spare {
+	if got := e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the lead's next subsession, want its spare %s", got, spare)
 	}
 }
@@ -322,7 +338,7 @@ func TestAReservedSpareIsDroppedAndTheLeadGetsAnother(t *testing.T) {
 	}
 	e.opened(t, third.ID)
 	waitFor(t, "another spare for the lead's subsessions", func() bool {
-		return e.sched.ReserveSpare(t.Context(), parent, e.child(parent, "", "", testBaseCommit)) != ""
+		return e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)) != ""
 	})
 }
 

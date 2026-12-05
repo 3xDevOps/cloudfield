@@ -82,10 +82,10 @@ func TestASubsessionWhoseModelIsInItsSandboxIsReservedUnderNoSpare(t *testing.T)
 	}
 	e.opened(t, first.ID)
 	spare := e.subsessionSpares(t)[0]
-	if got := e.sched.ReserveSpare(t.Context(), parent, e.openCodeChild(parent, "", "provider/model")); got != "" {
+	if got := e.reserveFor(t, parent, e.openCodeChild(parent, "", "provider/model")); got != "" {
 		t.Fatalf("a subsession with a model in its sandbox was reserved under the spare %s, which started with none", got)
 	}
-	if got := e.sched.ReserveSpare(t.Context(), parent, e.openCodeChild(parent, "", "")); got != spare {
+	if got := e.reserveFor(t, parent, e.openCodeChild(parent, "", "")); got != spare {
 		t.Fatalf("reserved %q for a subsession with no model, want the pool's spare %s", got, spare)
 	}
 }

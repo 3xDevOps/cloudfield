@@ -258,10 +258,14 @@ by its member, among the largest storage owners.
   ID, and its launch claims that spare alone. The spare's sandbox started
   with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
   lead: the lead is recorded with the reservation, and the agent's
-  instructions name it when the conversation opens. A subsession no spare
-  can stand in for (extra repositories, a Linear issue in its task or on
-  its lead, an added login, a workspace with a setup script, a model its
-  agent takes in its environment) reserves
+  instructions name it when the conversation opens. The server chooses the
+  subsession's account and login when the lead asks for it, as it does
+  again when the subsession starts, and reserves a spare for that launch.
+  A subsession no spare can stand in for (extra repositories, a Linear
+  issue in its task or on its lead, an added login, also one the server
+  chose because it comes first among the account's logins, a move to
+  another account by usage fallback, a workspace with a setup script, a
+  model its agent takes in its environment) reserves
   none. Nor does one that is queued behind its lead's limit of busy
   subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
   stays for your other leads. A spare whose subsession is cancelled or
