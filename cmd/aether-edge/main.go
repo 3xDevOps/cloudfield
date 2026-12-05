@@ -283,7 +283,7 @@ func listenPublic(addr string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if errors.Is(err, fs.ErrPermission) {
 		return nil, fmt.Errorf("public listener: %w; ports below 1024 need a privilege this user lacks: "+
-			"listen on a higher port such as :8443 (--listen, AETHER_EDGE_LISTEN) and forward 443 to it", err)
+			"listen on a higher port such as :8443 (--listen, CLOUDFIELD_EDGE_LISTEN) and forward 443 to it", err)
 	} else if err != nil {
 		return nil, fmt.Errorf("public listener: %w", err)
 	}

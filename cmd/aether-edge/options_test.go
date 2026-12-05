@@ -111,12 +111,12 @@ func TestClientSecrets(t *testing.T) {
 	if err != nil || o.github.ClientSecret != "fake-secret-from-env" {
 		t.Fatalf("secret from the environment: %+v %v", o.github, err)
 	}
-	if _, err := parseOptions(base, envOf(nil)); err == nil {
-		t.Error("client id without a secret accepted")
+	if _, err := parseOptions(base, envOf(nil)); err == nil || !strings.Contains(err.Error(), "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE") {
+		t.Errorf("client id without a secret: %v", err)
 	}
 	if _, err := parseOptions(append(base, "--github-client-secret-file", file),
-		envOf(map[string]string{"AETHER_EDGE_GITHUB_CLIENT_SECRET": "fake"})); err == nil {
-		t.Error("secret from both the environment and a file accepted")
+		envOf(map[string]string{"AETHER_EDGE_GITHUB_CLIENT_SECRET": "fake"})); err == nil || !strings.Contains(err.Error(), "both CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET and") {
+		t.Errorf("secret from both the environment and a file: %v", err)
 	}
 	// A secret is never a flag: its value would show in the process list.
 	if _, err := parseOptions(append(base, "--github-client-secret", "fake"), envOf(nil)); err == nil {
@@ -254,7 +254,7 @@ func TestEnvExampleListsEveryVariable(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range variable.FindAllSubmatch(src, -1) {
-			if !regexp.MustCompile(`(?m)^#?` + string(m[1]) + `=`).Match(example) {
+			if !regexp.MustCompile(`(?m)^#?` + envname.New(string(m[1])) + `=`).Match(example) {
 				t.Errorf("%s reads %s, which packaging/edge/aether-edge.env.example does not list", name, m[1])
 			}
 		}
@@ -389,7 +389,7 @@ func TestRetiringPairs(t *testing.T) {
 		t.Errorf("plain HTTP origin on port 443: %+v, %v", o.retiring, err)
 	}
 	_, err = parseOptions(append(slices.Clone(origins), "--retiring-pairs", "https://edge.example.test https://edge2.example.net"), envOf(nil))
-	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (AETHER_EDGE_ORIGIN_PAIRS)" {
+	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (CLOUDFIELD_EDGE_ORIGIN_PAIRS)" {
 		t.Errorf("one pair: %v", err)
 	}
 }

@@ -193,7 +193,7 @@ func TestRelaysList(t *testing.T) {
 			t.Fatal(err)
 		}
 		if listed == nil {
-			if got := list(); got != "this edge lists no regional relays; list them in --regional-relays (AETHER_EDGE_REGIONAL_RELAYS) and restart it\n" {
+			if got := list(); got != "this edge lists no regional relays; list them in --regional-relays (CLOUDFIELD_EDGE_REGIONAL_RELAYS) and restart it\n" {
 				t.Errorf("relays list without relays: %q", got)
 			}
 			if got := list("--json"); got != "[]\n" {

@@ -919,7 +919,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
 `packaging/edge/upgrade.json` records what an edge upgrade needs:
 `min_upgrade_from`, the `manual_steps` an operator must take, and the edge
 store schema, protocol and file hashes. A pull request that adds an edge
-migration, protocol version or `AETHER_EDGE_*` variable, or changes the edge
+migration, protocol version or `CLOUDFIELD_EDGE_*` variable, or changes the edge
 image or unit, updates it; `go test ./internal/edge/cmd/release-edge` fails
 until it does. Never remove a step. `min_upgrade_from` and each step's `since`
 name a beta or stable release, never a `-nightly.N` tag: an edge orders itself
