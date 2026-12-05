@@ -44,6 +44,9 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	g.SetLimit(haltedTakeUps)
 	for _, entry := range halted {
 		g.Go(func() error {
+			if ctx.Err() != nil {
+				return nil
+			}
 			timed, cancel := context.WithTimeout(runtime.WithParts(runtime.WithSteps(ctx)), haltedTakeUpTimeout)
 			defer cancel()
 			working, err := s.takeUpHaltedRun(timed, entry, vms)
@@ -102,21 +105,19 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 			runtime.Part(ctx, "diff_watch")
 		}
 		runtime.Step(ctx, "reattach")
-		if err != nil {
-			letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
-			_ = s.whileLettingGo(letGoCtx, entry, func() error { return nil })
-			cancel()
-		}
 	}
 	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
 	runtime.Step(ctx, "halt")
+	err = errors.Join(err, haltErr)
 	s.mu.Lock()
-	entry.paused = true
-	entry.asleepHalted = haltErr == nil
-	entry.asleepHeld = err == nil && haltErr == nil
+	entry.paused, entry.asleepHalted, entry.asleepHeld = true, haltErr == nil, err == nil
 	s.mu.Unlock()
-	if err = errors.Join(err, haltErr); err != nil {
-		return false, err
+	if err != nil {
+		// A wake that found the agent's session still open would stop the
+		// agent to open it anew.
+		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+		defer cancel()
+		return false, s.whileLettingGo(letGoCtx, entry, func() error { return err })
 	}
 	s.startSupervision(entry)
 	runtime.LogSteps(ctx, "scheduler: take-up steps", append([]any{"run", entry.runID}, cpuAttrs(ctx, cpu)...)...)

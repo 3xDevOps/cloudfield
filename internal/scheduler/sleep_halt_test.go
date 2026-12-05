@@ -20,13 +20,16 @@ import (
 type haltRuntime struct {
 	*memoryRuntime
 	unhalts atomic.Int32
-	// beforeHalt, when set, runs in each Halt before the VM stops.
-	beforeHalt func()
+	// beforeHalt, when set, runs in each Halt before the VM stops, and
+	// its error fails the Halt with the VM still running.
+	beforeHalt func() error
 }
 
 func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error {
 	if r.beforeHalt != nil {
-		r.beforeHalt()
+		if err := r.beforeHalt(); err != nil {
+			return err
+		}
 	}
 	return r.Pause(ctx, id)
 }
@@ -237,11 +240,12 @@ func TestAWakeDuringTheTakeUpOfAHaltedVMWaitsForItAndOnlyRunsTheVMAgain(t *testi
 	}
 	reattached, halt := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	hr.beforeHalt = func() {
+	hr.beforeHalt = func() error {
 		once.Do(func() {
 			close(reattached)
 			<-halt
 		})
+		return nil
 	}
 	s2 := e.startNextACP(t)
 	<-reattached
@@ -279,7 +283,10 @@ func TestATakeUpThatFindsNoAgentLeavesTheHaltedVMToItsWake(t *testing.T) {
 	hr.dropAdapters(t)
 	halted := make(chan struct{})
 	var once sync.Once
-	hr.beforeHalt = func() { once.Do(func() { close(halted) }) }
+	hr.beforeHalt = func() error {
+		once.Do(func() { close(halted) })
+		return nil
+	}
 	s2 := e.startNextACP(t)
 	<-halted
 	waitFor(t, "the VM halted again", func() bool { return hr.Halted(t.Context(), cid) })
@@ -294,6 +301,33 @@ func TestATakeUpThatFindsNoAgentLeavesTheHaltedVMToItsWake(t *testing.T) {
 	waitItems(t, s2, run, "the wake's notice and the turn", func(items []acphost.Item) bool {
 		return hasNotice("Agent restarted")(items) && turnEnded("end_turn", 2)(items)
 	})
+}
+
+// A take-up whose VM does not halt again lets go of the agent it reattached
+// to: a wake that found its session open would stop the agent to open it.
+func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var failed atomic.Bool
+	hr.beforeHalt = func() error {
+		if failed.CompareAndSwap(false, true) {
+			return errors.New("halt: the monitor did not answer")
+		}
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	waitFor(t, "the take-up's halt", failed.Load)
+	e.prompt(t, s2, run, "after the failed take-up")
+	items := waitItems(t, s2, run, "a turn after the failed take-up", turnEnded("end_turn", 2))
+	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) {
+		t.Fatalf("the wake after a take-up that could not halt the VM restarted the agent: %d agents", len(hr.all()))
+	}
 }
 
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {

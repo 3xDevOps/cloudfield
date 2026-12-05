@@ -2246,8 +2246,9 @@ bare-metal test host a stop over 1, 5 and 20 such VMs took 10, 24 and 47 ms
 connection into it. Once its running sessions are back, it takes up each
 such VM, two at a time and the session asleep latest first: it runs the VM
 again for as long as reattaching to the agent takes and pauses it again.
-The session stays asleep meanwhile, since when it was, and nothing is noted
-in it. Its wake then only runs the CPUs again, as before the restart: on
+Every process in the VM runs for that time. The session stays asleep
+meanwhile, since when it was, and nothing is noted in it, unless its agent
+started a turn in that time: then the server wakes the session. Its wake then only runs the CPUs again, as before the restart: on
 the bare-metal test host a take-up took 77 to 90 ms and 7 ms of the VM's
 CPU, and the wake after it 14 ms (`TestKVMARestartTakesUpHaltedSessions`).
 A wake that arrives during a take-up waits for it, at most 30 seconds. A
