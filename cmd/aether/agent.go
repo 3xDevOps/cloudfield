@@ -416,15 +416,18 @@ func installShippedAgent(w io.Writer, agent protocol.AgentInfo, enhanced bool) e
 }
 
 // installInOwnTab runs the install script in a terminal tab of its own and
-// attaches this terminal to it until the script ends. sh -c runs it as the
-// server's agent.install does; exec closes the tab when it ends.
+// attaches this terminal to it until the tab closes. sh -c runs it as the
+// server's agent.install does. Only a successful install exits the tab: the
+// server reports every closed tab as exit status 0, so a failed one stays at
+// its shell with the error on screen.
 func installInOwnTab(out io.Writer, agent protocol.AgentInfo, enhanced bool) error {
 	script := agentInstallScript(agent, enhanced)
 	again := "cloudfield agent add " + shellquote.Quote(agent.Name)
 	if enhanced {
 		again += " --enhanced"
 	}
-	return runInOwnTab(out, newAgentTab("install", agent.Name), "install", script, "exec sh -c "+shellquote.Quote(script), again)
+	return runInOwnTab(out, newAgentTab("install", agent.Name), "install", script, "sh -c "+shellquote.Quote(script)+" && exit",
+		". The tab closes when the install succeeds; if it fails, the tab stays open at its shell with the error, and exit closes it", again)
 }
 
 func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {

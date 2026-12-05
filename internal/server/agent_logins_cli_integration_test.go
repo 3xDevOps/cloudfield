@@ -613,9 +613,10 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 
 // tabsRuntime runs the Environment terminal's main tab as cat, which takes
 // whatever is typed for its input, and each further tab as a stand-in
-// shell that runs "exec env <command>" by printing a sign-in's last line,
-// and "exec sh -c <script>" by printing an install's, and exiting. Nothing
-// typed runs.
+// shell that runs "exec env <command>" by printing a sign-in's last line
+// and exiting, and "sh -c <script> && exit" by printing an install's and
+// exiting, or, for a codex script, by printing the error of an environment
+// without npm and staying at its prompt until exit. Nothing typed runs.
 type tabsRuntime struct {
 	*e2eRuntime
 	mu     sync.Mutex
@@ -681,11 +682,18 @@ func (r *tabsRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []string,
 				_, _ = io.WriteString(outW, "\r\nLogin successful.\r\n")
 				return
 			}
-			if strings.HasPrefix(string(line), "exec sh -c ") {
+			typed := string(line)
+			line = line[:0]
+			switch {
+			case typed == "exit":
+				return
+			case strings.HasPrefix(typed, "sh -c ") && strings.HasSuffix(typed, " && exit") && strings.Contains(typed, "codex"):
+				_, _ = io.WriteString(outW, "\r\nnpm is not in this environment's PATH, and codex installs through npm\r\n$ ")
+				continue
+			case strings.HasPrefix(typed, "sh -c ") && strings.HasSuffix(typed, " && exit"):
 				_, _ = io.WriteString(outW, "\r\nInstalled.\r\n")
 				return
 			}
-			line = line[:0]
 			_, _ = io.WriteString(outW, "\r\n$ ")
 		}
 	}()
@@ -794,9 +802,10 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 
 // TestIntegrationAgentAddOwnTab installs a shipped agent from a terminal
 // while the main tab runs a program: the install script runs in a new tab
-// of its own and nothing is typed into the main tab, and at the tab limit
-// the CLI refuses with the server's error instead. The stand-in shell runs
-// no script.
+// of its own and nothing is typed into the main tab, a failed install
+// leaves its tab at the shell with the error, and at the tab limit the CLI
+// refuses with the server's error instead. The stand-in shell runs no
+// script.
 func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -804,10 +813,12 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	ada, _ := startTabsServer(ctx, t, rt)
 	claude, _ := harness.Lookup("claude")
 	script, enhanced := claude.InstallCommand(false), claude.InstallCommand(true)
+	codex, _ := harness.Lookup("codex")
+	const ends = "; follow its prompts. The tab closes when the install succeeds; if it fails, the tab stays open at its shell with the error, and exit closes it\n"
 
 	shown, code := ada.onTerminal(nil, "agent", "add", "claude")
 	t.Logf("$ cloudfield agent add claude\n%s", shown)
-	if code != 0 || !regexp.MustCompile(`(?m)^running `+regexp.QuoteMeta(script)+` in terminal tab install-claude-[a-z0-9]{6}; follow its prompts, and the tab closes when it ends\n`).MatchString(shown) ||
+	if code != 0 || !regexp.MustCompile(`(?m)^running `+regexp.QuoteMeta(script)+` in terminal tab install-claude-[a-z0-9]{6}`+regexp.QuoteMeta(ends)).MatchString(shown) ||
 		!strings.Contains(shown, "Installed.\n") {
 		t.Fatalf("agent add claude on a terminal = %d:\n%s", code, shown)
 	}
@@ -816,8 +827,16 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	if code != 0 || !regexp.MustCompile(`(?m)^running `+regexp.QuoteMeta(enhanced)+` in terminal tab install-claude-[a-z0-9]{6}; `).MatchString(shown) {
 		t.Fatalf("agent add claude --enhanced on a terminal = %d:\n%s", code, shown)
 	}
-	if main, shells, lines := rt.typed(); main != "" || shells != 2 || !reflect.DeepEqual(lines, []string{"exec sh -c " + shellquote.Quote(script), "exec sh -c " + shellquote.Quote(enhanced)}) {
-		t.Fatalf("typed into the main tab %q; %d tabs opened, typed %q; want nothing in the main tab and a tab of its own for each install", main, shells, lines)
+	shown, code = ada.onTerminal(map[string]string{"codex installs through npm\r\n$ ": "exit\r"}, "agent", "add", "codex")
+	t.Logf("$ cloudfield agent add codex   (no npm in the environment)\n%s", shown)
+	if code != 0 || !strings.Contains(shown, "\nnpm is not in this environment's PATH, and codex installs through npm\n$ ") {
+		t.Fatalf("agent add codex failing on a terminal = %d:\n%s", code, shown)
+	}
+	if main, shells, lines := rt.typed(); main != "" || shells != 3 || !reflect.DeepEqual(lines, []string{
+		"sh -c " + shellquote.Quote(script) + " && exit", "sh -c " + shellquote.Quote(enhanced) + " && exit",
+		"sh -c " + shellquote.Quote(codex.InstallCommand(false)) + " && exit", "exit",
+	}) {
+		t.Fatalf("typed into the main tab %q; %d tabs opened, typed %q; want nothing in the main tab, a tab of its own for each install and the failed one left at its shell", main, shells, lines)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -842,7 +861,7 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 		"Then run cloudfield agent add claude --enhanced again\n") {
 		t.Fatalf("agent add claude --enhanced at the tab limit = %d:\n%s", code, shown)
 	}
-	if main, shells, _ := rt.typed(); main != "" || shells != 7 {
-		t.Fatalf("at the tab limit: typed into the main tab %q, %d tabs opened; want nothing typed and the five tabs t1 to t5 after the two installs'", main, shells)
+	if main, shells, _ := rt.typed(); main != "" || shells != 8 {
+		t.Fatalf("at the tab limit: typed into the main tab %q, %d tabs opened; want nothing typed and the five tabs t1 to t5 after the three installs'", main, shells)
 	}
 }

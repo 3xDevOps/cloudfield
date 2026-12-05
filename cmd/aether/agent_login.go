@@ -136,7 +136,7 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	command := loginCommand(agent, console)
 	// exec makes the sign-in the tab's own process, so the tab closes when it
 	// ends, Ctrl-C included; env runs a command that starts with VAR=value.
-	return runInOwnTab(out, newAgentTab("login", agent.Name), "sign-in", command, "exec env "+command, again)
+	return runInOwnTab(out, newAgentTab("login", agent.Name), "sign-in", command, "exec env "+command, ", and the tab closes when it ends", again)
 }
 
 // tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit.
@@ -144,9 +144,10 @@ const tabLimitRefusal = "terminal: at most 6 tabs"
 
 // runInOwnTab types typed into a new terminal tab named tab and attaches
 // this terminal to it until the tab closes. Typed into a tab already open,
-// it would reach whatever program runs there. step names what runs, and
-// again the command that retries it after the tab limit refused the tab.
-func runInOwnTab(out io.Writer, tab, step, command, typed, again string) error {
+// it would reach whatever program runs there. step names what runs, ends
+// says when the tab closes, and again is the command that retries it after
+// the tab limit refused the tab.
+func runInOwnTab(out io.Writer, tab, step, command, typed, ends, again string) error {
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
@@ -168,7 +169,7 @@ func runInOwnTab(out io.Writer, tab, step, command, typed, again string) error {
 		return err
 	}
 	defer func() { _ = stream.Close() }()
-	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts, and the tab closes when it ends\n", command, tab); err != nil {
+	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts%s\n", command, tab, ends); err != nil {
 		return err
 	}
 	if _, err = io.WriteString(stream, typed+"\n"); err != nil {
