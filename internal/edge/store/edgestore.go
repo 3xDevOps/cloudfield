@@ -62,6 +62,10 @@ type Store struct {
 	// directoryTx, when set, runs before a directory store begins its
 	// transaction; tests commit a write there.
 	directoryTx func()
+	// writeHook, when set, sees the writer connection each write holds,
+	// set to its synchronous level, before the write uses it; tests read
+	// the level there.
+	writeHook func(c *sql.Conn, name string)
 }
 
 // Open opens (creating if necessary) the database at path and applies
@@ -125,41 +129,52 @@ func withReaders(db *sql.DB, path string) (*Store, error) {
 }
 
 // writer waits at most writerWait, or until ctx ends if that is sooner,
-// for the writer connection. Only the wait is bounded: the write that
-// follows runs under ctx alone. The caller closes the connection.
-func (s *Store) writer(ctx context.Context) (*sql.Conn, error) {
+// for the writer connection, set to commit at w's level. Only the wait is
+// bounded: the write that follows runs under ctx alone. The caller calls
+// done, which returns the connection.
+func (s *Store) writer(ctx context.Context, w write) (c *sql.Conn, done func(), err error) {
 	wctx, cancel := context.WithTimeout(ctx, s.writerWait)
 	defer cancel()
-	c, err := s.db.Conn(wctx)
-	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		return nil, fmt.Errorf("%w: waited %s for the writer connection", ErrBusy, s.writerWait)
+	c, err = s.db.Conn(wctx)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, fmt.Errorf("%w: waited %s for the writer connection", ErrBusy, s.writerWait)
+		}
+		return nil, nil, err
 	}
-	return c, err
+	if err = syncFor(ctx, c, w); err != nil {
+		release(ctx, c, w)
+		return nil, nil, err
+	}
+	if s.writeHook != nil {
+		s.writeHook(c, w.name)
+	}
+	return c, func() { release(ctx, c, w) }, nil
 }
 
-func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	c, err := s.writer(ctx)
+func (s *Store) exec(ctx context.Context, w write, query string, args ...any) (sql.Result, error) {
+	c, done, err := s.writer(ctx, w)
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close() //nolint:errcheck // returns the connection to the pool
+	defer done()
 	return c.ExecContext(ctx, query, args...)
 }
 
 // begin starts a transaction on the writer connection; end rolls it back
 // unless it committed, and returns the connection.
-func (s *Store) begin(ctx context.Context) (tx *sql.Tx, end func(), err error) {
-	c, err := s.writer(ctx)
+func (s *Store) begin(ctx context.Context, w write) (tx *sql.Tx, end func(), err error) {
+	c, done, err := s.writer(ctx, w)
 	if err != nil {
 		return nil, nil, err
 	}
 	if tx, err = c.BeginTx(ctx, nil); err != nil {
-		c.Close() //nolint:errcheck // the begin error takes precedence
+		done()
 		return nil, nil, err
 	}
 	return tx, func() {
 		tx.Rollback() //nolint:errcheck // no-op after Commit
-		c.Close()     //nolint:errcheck // returns the connection to the pool
+		done()
 	}, nil
 }
 
@@ -175,7 +190,7 @@ func openRW(path string) (*sql.DB, error) {
 	// SQLite could not create its temporary files outside the data
 	// directory.
 	dsn := "file:" + url.PathEscape(path) +
-		"?_pragma=busy_timeout(" + strconv.FormatInt(busyTimeout.Milliseconds(), 10) + ")&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)&_txlock=immediate"
+		"?_pragma=busy_timeout(" + strconv.FormatInt(busyTimeout.Milliseconds(), 10) + ")&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(memory)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: open %s: %w", path, err)
@@ -427,7 +442,17 @@ func prepare(db *sql.DB, path string, steps []migration) error {
 		return fmt.Errorf("edgestore: database schema version %d is newer than this binary supports (%d); %s",
 			s.Version, supported, restoreHint(path, supported, s.CompatFloor))
 	}
-	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("edgestore: migrate: %w", err)
+	}
+	if err = syncFor(ctx, c, wPrepare); err != nil {
+		release(ctx, c, wPrepare)
+		return err
+	}
+	defer release(ctx, c, wPrepare)
+	if _, err = c.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version      INTEGER PRIMARY KEY,
 		applied_at   INTEGER NOT NULL,
 		compat_floor INTEGER
@@ -444,13 +469,13 @@ func prepare(db *sql.DB, path string, steps []migration) error {
 		}
 	}
 	if !hasFloor {
-		if _, err := db.Exec(`ALTER TABLE schema_migrations ADD COLUMN compat_floor INTEGER;
+		if _, err := c.ExecContext(ctx, `ALTER TABLE schema_migrations ADD COLUMN compat_floor INTEGER;
 			UPDATE schema_migrations SET compat_floor = version`); err != nil {
 			return fmt.Errorf("edgestore: add schema_migrations.compat_floor: %w", err)
 		}
 	}
 	for v := s.Version + 1; v <= supported; v++ {
-		tx, err := db.Begin()
+		tx, err := c.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("edgestore: begin migration %d: %w", v, err)
 		}

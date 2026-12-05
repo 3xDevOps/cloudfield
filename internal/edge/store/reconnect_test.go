@@ -150,7 +150,7 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 func TestReconnectDuringFirstClaim(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, write{name: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
