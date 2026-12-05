@@ -18,7 +18,7 @@ import (
 // ws1 seeded.
 func pushEngine(t *testing.T, dir string) (*Engine, string) {
 	t.Helper()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -414,7 +414,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			}
 		},
 	}); err != nil {
-		if cfg.GitView {
+		if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
 			err = fmt.Errorf("%w; to run git without a view, set git-view false: cloudfield-server config set git-view false", err)
 		}
 		return nil, err

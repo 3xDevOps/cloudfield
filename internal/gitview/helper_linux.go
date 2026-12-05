@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -15,23 +16,25 @@ import (
 
 // Main is the git-view subcommand:
 //
-//	git-view --root R [--ro|--rw|--exe TARGET SOURCE]... -- GIT ARGS...
+//	git-view --root R [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS...
 //
-// Started in a new mount namespace, it mounts an empty tmpfs on R, binds
+// In a mount namespace of its own, it mounts an empty tmpfs on R, binds
 // each SOURCE at TARGET beneath it, makes R its root and starts GIT. --exe
-// binds git's own files. Any failure prints the step that failed and
-// exits non-zero.
+// binds git's own files. --rw-nofollow binds a folder inside an --ro one
+// read-write, following no link; see bindNoFollow. Any failure prints the
+// step that failed and exits non-zero.
 func Main(args []string) int {
 	// Credentials and no_new_privs are per thread, and execve keeps the
 	// calling thread's.
 	runtime.LockOSThread()
 	_, _ = fmt.Fprintln(os.Stderr, run(args))
-	return 1
+	return Failed
 }
 
 type mount struct {
 	target, source string
 	flags          uintptr
+	noFollow       bool
 }
 
 const (
@@ -42,13 +45,17 @@ const (
 )
 
 func run(args []string) error {
-	root, mounts, argv, err := parse(args)
-	if err != nil {
+	// Nothing may change mounts before newNamespace confirms this: in the
+	// server's own namespace every mount below would be the host's. The
+	// namespace is this thread's, which execve keeps.
+	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+		return step("unshare", "the mount namespace", err)
+	}
+	if err := newNamespace(); err != nil {
 		return err
 	}
-	// Nothing may change mounts before this: in the server's own namespace
-	// every mount below would be the host's.
-	if err = newNamespace(); err != nil {
+	root, mounts, noFollow, argv, err := parse(args)
+	if err != nil {
 		return err
 	}
 	if err = unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
@@ -59,6 +66,11 @@ func run(args []string) error {
 	}
 	for _, m := range mounts {
 		if err = bind(root, m); err != nil {
+			return err
+		}
+	}
+	for _, m := range noFollow {
+		if err = bindNoFollow(root, m); err != nil {
 			return err
 		}
 	}
@@ -104,37 +116,50 @@ func execve(argv, env []string) error {
 	return errno
 }
 
-func parse(args []string) (root string, mounts []mount, argv []string, err error) {
-	flags := map[string]uintptr{"--ro": readOnly, "--rw": readWrite, "--exe": program}
+func parse(args []string) (root string, mounts, noFollow []mount, argv []string, err error) {
+	flags := map[string]uintptr{"--ro": readOnly, "--rw": readWrite, "--exe": program, "--rw-nofollow": readWrite}
 	for len(args) > 0 && args[0] != "--" {
 		switch f := args[0]; {
 		case f == "--root" && len(args) > 1:
 			root, args = args[1], args[2:]
 		case flags[f] != 0 && len(args) > 2:
-			mounts = append(mounts, mount{target: args[1], source: args[2], flags: flags[f]})
+			m := mount{target: args[1], source: args[2], flags: flags[f], noFollow: f == "--rw-nofollow"}
+			if m.noFollow {
+				noFollow = append(noFollow, m)
+			} else {
+				mounts = append(mounts, m)
+			}
 			args = args[3:]
 		default:
-			return "", nil, nil, step("parse", f, errors.New("unknown or incomplete option"))
+			return "", nil, nil, nil, step("parse", f, errors.New("unknown or incomplete option"))
 		}
 	}
 	if len(args) < 2 || !absolute(root) {
-		return "", nil, nil, step("parse", root, errors.New("usage: git-view --root R [--ro|--rw|--exe TARGET SOURCE]... -- GIT ARGS"))
+		return "", nil, nil, nil, step("parse", root, errors.New("usage: git-view --root R [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS"))
 	}
 	// git names its temporary object files from /dev/urandom.
 	for _, dev := range []string{"/dev/null", "/dev/urandom"} {
 		mounts = append(mounts, mount{target: dev, source: dev, flags: device})
 	}
-	for i, m := range mounts {
+	all := append(slices.Clone(mounts), noFollow...)
+	for i, m := range all {
 		if !absolute(m.target) || !absolute(m.source) {
-			return "", nil, nil, step("parse", m.target+" "+m.source, errors.New("not a clean absolute path"))
+			return "", nil, nil, nil, step("parse", m.target+" "+m.source, errors.New("not a clean absolute path"))
 		}
-		for _, other := range mounts[:i] {
-			if within(m.target, other.target) || within(other.target, m.target) {
-				return "", nil, nil, step("parse", m.target, fmt.Errorf("overlaps %s", other.target))
+		inside := false
+		for _, other := range all[:i] {
+			switch {
+			case m.noFollow && !other.noFollow && other.flags == readOnly && within(other.target, m.target) && m.target != other.target:
+				inside = true
+			case within(m.target, other.target) || within(other.target, m.target):
+				return "", nil, nil, nil, step("parse", m.target, fmt.Errorf("overlaps %s", other.target))
 			}
 		}
+		if m.noFollow && !inside {
+			return "", nil, nil, nil, step("parse", m.target, errors.New("not inside an --ro folder"))
+		}
 	}
-	return root, mounts, args[1:], nil
+	return root, mounts, noFollow, args[1:], nil
 }
 
 func absolute(path string) bool {
@@ -146,12 +171,12 @@ func within(dir, path string) bool {
 	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
-// newNamespace confirms this process has a mount namespace of its own, not
+// newNamespace confirms this thread has a mount namespace of its own, not
 // its parent's or init's.
 func newNamespace() error {
-	own, err := os.Readlink("/proc/self/ns/mnt")
+	own, err := os.Readlink("/proc/thread-self/ns/mnt")
 	if err != nil {
-		return step("read namespace", "/proc/self/ns/mnt", err)
+		return step("read namespace", "/proc/thread-self/ns/mnt", err)
 	}
 	for _, pid := range []int{os.Getppid(), 1} {
 		path := fmt.Sprintf("/proc/%d/ns/mnt", pid)
@@ -205,13 +230,15 @@ func bind(root string, m mount) error {
 }
 
 // dropPrivileges sets no_new_privs and keeps of every capability only
-// CAP_DAC_READ_SEARCH, which reads checkout files the session's user owns.
+// CAP_DAC_READ_SEARCH, which reads checkout files only the session's user
+// may read, and CAP_FOWNER, which lets git refresh the time of an object
+// the checkout's objects folder already holds.
 func dropPrivileges() error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return step("set", "no_new_privs", err)
 	}
 	for c := 0; c < 64; c++ {
-		if c == unix.CAP_DAC_READ_SEARCH {
+		if c == unix.CAP_DAC_READ_SEARCH || c == unix.CAP_FOWNER {
 			continue
 		}
 		if err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0); errors.Is(err, unix.EINVAL) {
@@ -220,12 +247,74 @@ func dropPrivileges() error {
 			return step("drop", fmt.Sprintf("capability %d", c), err)
 		}
 	}
-	keep := uint32(1) << unix.CAP_DAC_READ_SEARCH
+	keep := uint32(1)<<unix.CAP_DAC_READ_SEARCH | uint32(1)<<unix.CAP_FOWNER
 	data := [2]unix.CapUserData{{Effective: keep, Permitted: keep}}
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &data[0]); err != nil {
 		return step("drop", "capabilities", err)
 	}
 	return nil
+}
+
+// bindNoFollow mounts m.source at m.target, a folder inside an --ro bind
+// whose content the session writes, read-write, nosuid, nodev, noexec and
+// following no link. Both ends are opened without following a link, the
+// target beneath root, and the mount goes onto the opened target, never by
+// a path. Where either end is a link or missing, or the kernel cannot mount
+// without following links (before Linux 5.14), the folder stays as the
+// --ro bind shows it.
+func bindNoFollow(root string, m mount) error {
+	how := &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS}
+	src, err := unix.Openat2(unix.AT_FDCWD, m.source, how)
+	if unavailable(err) {
+		return nil
+	}
+	if err != nil {
+		return step("open", m.source, err)
+	}
+	defer func() { _ = unix.Close(src) }()
+	top, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return step("open", root, err)
+	}
+	defer func() { _ = unix.Close(top) }()
+	how.Resolve |= unix.RESOLVE_BENEATH
+	dst, err := unix.Openat2(top, strings.TrimPrefix(m.target, "/"), how)
+	if unavailable(err) {
+		return nil
+	}
+	if err != nil {
+		return step("open", m.target, err)
+	}
+	defer func() { _ = unix.Close(dst) }()
+	tree, err := unix.OpenTree(src, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if errors.Is(err, unix.ENOSYS) {
+		return nil
+	}
+	if err != nil {
+		return step("bind", m.target, err)
+	}
+	defer func() { _ = unix.Close(tree) }()
+	attr := &unix.MountAttr{
+		Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NOSYMFOLLOW,
+		Attr_clr: unix.MOUNT_ATTR_RDONLY,
+	}
+	err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
+		return nil
+	}
+	if err != nil {
+		return step("set attributes", m.target, err)
+	}
+	if err = unix.MoveMount(tree, "", dst, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+		return step("bind", m.target, err)
+	}
+	return nil
+}
+
+// unavailable reports an open that found a link or nothing where a folder
+// was expected.
+func unavailable(err error) bool {
+	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EXDEV)
 }
 
 func step(name, path string, err error) error {

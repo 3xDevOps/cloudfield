@@ -1,6 +1,7 @@
 package gitview
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,17 +14,21 @@ func init() {
 	}
 }
 
-// TestGitViewStopsInItsParentsMountNamespace starts the helper the way the
-// server does but without a new mount namespace: it must stop before it
-// changes any mount.
+// TestGitViewStopsInItsParentsMountNamespace starts the helper without a
+// new mount namespace and without the right to make one: it must stop
+// before it changes any mount. TestKVMGitViewMakesItsOwnMountNamespace
+// covers root.
 func TestGitViewStopsInItsParentsMountNamespace(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may make a mount namespace; TestKVMGitViewMakesItsOwnMountNamespace covers it")
+	}
 	root := t.TempDir()
 	shown := t.TempDir()
 	out, err := exec.Command(os.Args[0], Command, "--root", root, "--ro", shown, shown, "--", "/bin/true").CombinedOutput()
-	if err == nil {
-		t.Fatalf("the helper ran in its parent's mount namespace: %s", out)
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != Failed {
+		t.Fatalf("the helper exited with %v, want status %d: %s", err, Failed, out)
 	}
-	if !strings.HasPrefix(string(out), "git view: check namespace /proc/") {
+	if !strings.HasPrefix(string(out), "git view: unshare the mount namespace: ") {
 		t.Fatalf("the helper failed at another step: %s", out)
 	}
 	if entries, readErr := os.ReadDir(root); readErr != nil || len(entries) > 0 {

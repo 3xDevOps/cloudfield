@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestKVMGitViewShowsOnlyItsPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	g, err := New("git", root)
+	g, err := New("git", root, View{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -56,6 +57,37 @@ func TestKVMGitViewShowsOnlyItsPaths(t *testing.T) {
 		t.Fatalf("a view bound a path through a link: %s", out)
 	} else {
 		t.Logf("%s", out)
+	}
+	after, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the host's mounts changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if entries, readErr := os.ReadDir(root); readErr != nil || len(entries) > 0 {
+		t.Fatalf("the view root changed: %v %v", entries, readErr)
+	}
+}
+
+// TestKVMGitViewMakesItsOwnMountNamespace starts the helper as root without
+// a new mount namespace from its parent: it makes its own, git runs, and
+// the host's mounts stay as they were.
+func TestKVMGitViewMakesItsOwnMountNamespace(t *testing.T) {
+	before, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	g, err := New("git", root, View{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	shown := t.TempDir()
+	cmd := g.Command(t.Context(), View{Binds: []Bind{{Target: shown, Source: shown}}}, "--version")
+	cmd.SysProcAttr = nil
+	if out, runErr := cmd.CombinedOutput(); runErr != nil || !strings.HasPrefix(string(out), "git version ") {
+		t.Fatalf("git in a view the helper made: %v: %s", runErr, out)
 	}
 	after, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {

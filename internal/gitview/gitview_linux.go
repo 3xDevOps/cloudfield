@@ -24,9 +24,9 @@ type Git struct {
 }
 
 // New lists the files git needs to start, git, its loader, its libraries
-// and /etc/ld.so.cache, and starts git --version once in an empty view.
-// root must be an empty folder only the server can write.
-func New(gitPath, root string) (*Git, error) {
+// and /etc/ld.so.cache, and starts git --version once in check. root must
+// be an empty folder only the server can write.
+func New(gitPath, root string, check View) (*Git, error) {
 	path, err := exec.LookPath(gitPath)
 	if err == nil {
 		path, err = filepath.Abs(path)
@@ -41,7 +41,7 @@ func New(gitPath, root string) (*Git, error) {
 	g := &Git{root: root, path: path, files: files}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := g.Command(ctx, View{}, "--version")
+	cmd := g.Command(ctx, check, "--version")
 	cmd.Env = []string{"LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	out, err := cmd.CombinedOutput()
 	if err == nil && !strings.HasPrefix(string(out), "git version ") {
@@ -62,7 +62,10 @@ func (g *Git) Command(ctx context.Context, view View, args ...string) *exec.Cmd 
 	}
 	for _, b := range view.Binds {
 		flag := "--ro"
-		if b.Write {
+		switch {
+		case b.NoFollow:
+			flag = "--rw-nofollow"
+		case b.Write:
 			flag = "--rw"
 		}
 		argv = append(argv, flag, b.Target, b.Source)

@@ -16,7 +16,7 @@ var errLinuxOnly = errors.New("git view: needs Linux")
 type Git struct{}
 
 // New refuses: a view needs Linux.
-func New(string, string) (*Git, error) { return nil, errLinuxOnly }
+func New(string, string, View) (*Git, error) { return nil, errLinuxOnly }
 
 // Command is never reached: New refuses.
 func (*Git) Command(context.Context, View, ...string) *exec.Cmd { panic(errLinuxOnly) }
@@ -24,5 +24,5 @@ func (*Git) Command(context.Context, View, ...string) *exec.Cmd { panic(errLinux
 // Main refuses.
 func Main([]string) int {
 	_, _ = fmt.Fprintln(os.Stderr, errLinuxOnly)
-	return 1
+	return Failed
 }

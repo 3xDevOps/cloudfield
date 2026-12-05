@@ -11,44 +11,96 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
-// checkoutView is what a git over workTree, a session checkout, with gitDir,
-// objects and index sees in its view: the checkout read-only, gitDir and
-// the index's folder read-write, the object folders objects borrows from
-// the checkout's store read-only, and the empty exec folder. It is nil when
-// the engine runs git without views.
+// checkoutView is what a git over workTree, a session checkout, with
+// gitDir, objects and index sees in its view: the checkout read-only but
+// for its objects folder (gitview.Bind's NoFollow), gitDir and the
+// index's folder read-write, the object folders objects borrows from the
+// checkout's store read-only, and the empty exec folder. When the store
+// is in use and borrows a workspace repository's objects, as the history
+// of a removed checkout does, that objects folder is in the view
+// read-only, where git finds it. It is nil when the engine runs git
+// without views.
 func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview.View, error) {
 	if e.view == nil {
 		return nil, nil
 	}
 	store := workTree + snapshotStoreSuffix
-	paths := []string{workTree, gitDir}
+	binds := [][2]string{{workTree, workTree}, {gitDir, gitDir}}
 	write := map[string]bool{gitDir: true}
 	if dir := filepath.Dir(index); !within(gitDir, dir) {
-		paths = append(paths, dir)
+		binds = append(binds, [2]string{dir, dir})
 		write[dir] = true
 	}
-	alternates, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", objects, err)
+	alternates, err := alternateDirs(objects)
+	if err != nil {
+		return nil, err
 	}
-	for line := range bytes.SplitSeq(alternates, []byte("\n")) {
-		dir := filepath.Clean(string(line))
-		if within(store, dir) && !within(gitDir, dir) {
-			paths = append(paths, dir)
+	usesStore := within(store, gitDir)
+	for _, dir := range alternates {
+		if within(store, dir) {
+			usesStore = true
+			if !within(gitDir, dir) {
+				binds = append(binds, [2]string{dir, dir})
+			}
 		}
 	}
-	paths = append(paths, e.noExecDir)
+	if usesStore {
+		repo, borrowErr := e.borrowedRepo(store)
+		if borrowErr != nil {
+			return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", store, borrowErr)
+		}
+		if repo != "" {
+			// The one alternate borrowObjects wrote, as git in the view
+			// resolves it from the store's objects folder.
+			lent, lentErr := alternateDirs(filepath.Join(store, "objects"))
+			if lentErr != nil {
+				return nil, lentErr
+			}
+			if len(lent) == 1 {
+				binds = append(binds, [2]string{lent[0], filepath.Join(repo, "objects")})
+			}
+		}
+	}
+	binds = append(binds, [2]string{e.noExecDir, e.noExecDir})
 	view := &gitview.View{}
-	for _, path := range paths {
+	for _, b := range binds {
+		target, path := b[0], b[1]
 		// Every folder holding one of these is the server's, so links in
 		// it are resolved here; the helper refuses one in what remains.
 		parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
 		if resolveErr != nil {
 			return nil, fmt.Errorf("gitengine: resolve %s: %w", filepath.Dir(path), resolveErr)
 		}
-		view.Binds = append(view.Binds, gitview.Bind{Target: path, Source: filepath.Join(parent, filepath.Base(path)), Write: write[path]})
+		view.Binds = append(view.Binds, gitview.Bind{Target: target, Source: filepath.Join(parent, filepath.Base(path)), Write: write[target]})
 	}
+	// Git refreshes the time of an object it finds here rather than write
+	// a copy into gitDir. The session owns this path, so nothing in it is
+	// resolved here.
+	view.Binds = append(view.Binds, gitview.Bind{
+		Target: filepath.Join(workTree, ".git", "objects"), Source: filepath.Join(view.Binds[0].Source, ".git", "objects"), NoFollow: true,
+	})
 	return view, nil
+}
+
+// alternateDirs is the object folders objects/info/alternates names, each
+// as git finds it from objects.
+func alternateDirs(objects string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("gitengine: read the alternates of %s: %w", objects, err)
+	}
+	var dirs []string
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		dir := string(bytes.TrimSpace(line))
+		if dir == "" {
+			continue
+		}
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(objects, dir)
+		}
+		dirs = append(dirs, filepath.Clean(dir))
+	}
+	return dirs, nil
 }
 
 // within reports whether path is dir or beneath it.

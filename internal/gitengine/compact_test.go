@@ -184,7 +184,7 @@ func wrappedGitEngine(t *testing.T, sub, script string) (*Engine, string) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts"), GitPath: gitPath})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts"), GitPath: gitPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +548,7 @@ func TestStartupCompactionStampsBeforeItPacks(t *testing.T) {
 // runs in the repository, are absolute.
 func TestStartupCompactionWithARelativeDataDir(t *testing.T) {
 	t.Chdir(t.TempDir())
-	e, err := New(Config{ReposDir: filepath.Join("data", "repos"), CheckoutsDir: filepath.Join("data", "checkouts")})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join("data", "repos"), CheckoutsDir: filepath.Join("data", "checkouts")})
 	if err != nil {
 		t.Fatal(err)
 	}

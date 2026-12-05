@@ -87,6 +87,13 @@ type Config struct {
 	GitView bool
 }
 
+// ViewError is New's error when git cannot start in a view.
+type ViewError struct{ err error }
+
+func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
+
+func (e *ViewError) Unwrap() error { return e.err }
+
 // Relay passes on what the diff watch of a checkout reports, under the
 // checkout's key, and asks the server which of a capture's blob ids the
 // workspace repository lacks; start marks a count's first question.
@@ -124,10 +131,12 @@ type Engine struct {
 	// view, when set, starts the git calls given a view in one.
 	view     *gitview.Git
 	viewRoot string
-	mu       sync.Mutex
-	watches  map[domain.RunID]watcher
-	registry map[domain.RunID]runInfo
-	closed   bool
+	// viewWrapper, set by tests only, starts in front of view's helper.
+	viewWrapper string
+	mu          sync.Mutex
+	watches     map[domain.RunID]watcher
+	registry    map[domain.RunID]runInfo
+	closed      bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -213,16 +222,22 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.RemoveCheckout == nil {
 		cfg.RemoveCheckout = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
-	for _, dir := range []string{cfg.ReposDir, cfg.CheckoutsDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("gitengine: create %s: %w", dir, err)
+	// A view's git starts in its root, so every path it is given is absolute.
+	for _, dir := range []*string{&cfg.ReposDir, &cfg.CheckoutsDir} {
+		abs, err := filepath.Abs(*dir)
+		if err == nil {
+			err = os.MkdirAll(abs, 0o755)
 		}
+		if err != nil {
+			return nil, fmt.Errorf("gitengine: create %s: %w", *dir, err)
+		}
+		*dir = abs
 	}
 	checkoutsRoot, err := os.OpenRoot(cfg.CheckoutsDir)
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: open checkouts root: %w", err)
 	}
-	noExecDir, err := os.MkdirTemp(filepath.Dir(filepath.Clean(cfg.CheckoutsDir)), ".git-noexec-")
+	noExecDir, err := os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-noexec-")
 	if err != nil {
 		_ = checkoutsRoot.Close()
 		return nil, fmt.Errorf("gitengine: create an empty exec folder: %w", err)
@@ -230,8 +245,14 @@ func New(cfg Config) (*Engine, error) {
 	var view *gitview.Git
 	var viewRoot string
 	if cfg.GitView {
-		if viewRoot, err = os.MkdirTemp(filepath.Dir(filepath.Clean(cfg.CheckoutsDir)), ".git-view-"); err == nil {
-			view, err = gitview.New(cfg.GitPath, viewRoot)
+		// The check binds the checkouts folder too, so a file system that
+		// refuses a bind fails here and not at a session's first staging.
+		var checkouts string
+		if checkouts, err = filepath.EvalSymlinks(cfg.CheckoutsDir); err == nil {
+			viewRoot, err = os.MkdirTemp(filepath.Dir(cfg.CheckoutsDir), ".git-view-")
+		}
+		if err == nil {
+			view, err = gitview.New(cfg.GitPath, viewRoot, gitview.View{Binds: []gitview.Bind{{Target: cfg.CheckoutsDir, Source: checkouts}}})
 		}
 		if err != nil {
 			_ = checkoutsRoot.Close()
@@ -239,7 +260,7 @@ func New(cfg Config) (*Engine, error) {
 			if viewRoot != "" {
 				_ = os.Remove(viewRoot)
 			}
-			return nil, fmt.Errorf("gitengine: %w", err)
+			return nil, &ViewError{err: err}
 		}
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
@@ -597,7 +618,11 @@ func (e *Engine) gitCommand(ctx context.Context, view *gitview.View, args ...str
 	if view == nil || e.view == nil {
 		return exec.CommandContext(ctx, e.cfg.GitPath, args...)
 	}
-	return e.view.Command(ctx, *view, args...)
+	cmd := e.view.Command(ctx, *view, args...)
+	if e.viewWrapper != "" {
+		cmd.Path, cmd.Args = e.viewWrapper, append([]string{e.viewWrapper}, cmd.Args[1:]...)
+	}
+	return cmd
 }
 
 // gitEnv is the sanitized environment for every git invocation: PATH for
