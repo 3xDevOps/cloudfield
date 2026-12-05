@@ -18,7 +18,7 @@ import { GitHubConnect, githubSubStep } from '@/routes/onboarding/github-connect
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
 import type { Capability } from '@/lib/capability'
-import { useIsAdmin } from '@/store/hooks'
+import { useCommandName, useIsAdmin } from '@/store/hooks'
 
 const addAgentSubStep = '@custom'
 
@@ -44,6 +44,7 @@ export function AgentStep({
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const loading = useDelayed(agents === null && error === null)
   const canSetUp = caps.hasMethod('agent.install') || caps.hasWS('terminal')
+  const cli = useCommandName()
   const settingUp = agents?.find((agent) => agent.name === setup)
   const [returnFocusTo, setReturnFocusTo] = useState('')
   const openSetup = (name: string) => {
@@ -110,7 +111,7 @@ export function AgentStep({
           )}
           {!canSetUp && (
             <p className="text-ui-sm text-muted">
-              This gateway cannot install agents; run <code className="font-code">cloudfield agent add</code> from a terminal instead.
+              This gateway cannot install agents; run <code className="font-code">{cli} agent add</code> from a terminal instead.
             </p>
           )}
         </div>

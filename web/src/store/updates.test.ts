@@ -6,6 +6,7 @@ import {
   checkClient,
   checkForUpdates,
   clientTarget,
+  commandName,
   readServerStatus,
   serverStatusPending,
   SERVER_UPDATE_TIMEOUT_MS,
@@ -290,6 +291,26 @@ describe('checkForUpdates', () => {
     expect(s.getState().clientCheckError).toBe('update.check: github.com: no such host')
     expect(s.getState().clientChecking).toBe(false)
     expect(s.getState().serverChecking).toBe(false)
+  })
+})
+
+describe('commandName', () => {
+  it.each([
+    ['cfd update', 'cfd'],
+    ['cloudfield update', 'cloudfield'],
+    ['aether update', 'aether'],
+    [undefined, 'cloudfield'],
+    ['rm -rf / update', 'cloudfield'],
+    ['toString', 'cloudfield'],
+  ])('names %s from the gateway as %s', async (command, name) => {
+    const s = store()
+    const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus({ update_command: command as UpdateStatus['update_command'] })) })
+    await checkClient(s, client)
+    expect(commandName(s.getState().update)).toBe(name)
+  })
+
+  it('names cloudfield where the server serves the page and no update.check runs', () => {
+    expect(commandName(store().getState().update)).toBe('cloudfield')
   })
 })
 

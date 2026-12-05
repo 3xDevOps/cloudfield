@@ -26,6 +26,13 @@ surfaces on the capabilities descriptor while keeping shared Files,
 configuration, runs and terminal surfaces available through either transport.
 This guide describes the dashboard's routes, store and components.
 
+A command the reader runs on their own machine names the client by
+`useCommandName` (`src/store/hooks.ts`): the name in the local gateway's
+`update.check` `update_command` (`cfd`, `cloudfield` or `aether`, whichever
+that gateway proved runs its binary), else `cloudfield`. A page the server
+serves, and a command the reader hands to an admin or runs on another
+computer, say `cloudfield`; hints that take an `aether://` link say `aether`.
+
 ## Runtime boundary and commands
 
 `src/app/page.tsx` is a minimal Next App Router page. It loads

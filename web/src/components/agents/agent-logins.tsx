@@ -23,6 +23,7 @@ import type { AgentLogin, AgentLoginListResult, Member, UsageProvider } from '@/
 import { currentWindows, limitWords, UsageMeters } from '@/routes/settings/usage'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 /** Only Claude Code has added logins. */
@@ -456,6 +457,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   addedRefusedBy?: string
 }) {
   const usage = useLoginUsage(client, logins)
+  const cli = useCommandName()
   useClock()
   const { pending, error, act } = useLoginControls(onChanged)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -479,7 +481,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
     <section aria-label="Claude Code logins" className="flex min-w-0 basis-full flex-col gap-3 border-t border-seam pt-3 sm:pl-11">
       <p className="text-ui-sm text-muted">
         {lone && !lone.automatic
-          ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">cloudfield agent logins auto {lone.name} on</span>.</>
+          ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">{cli} agent logins auto {lone.name} on</span>.</>
           : `Sessions start on the first automatic login in your order with usage left, and move to the first other one with usage left when it runs out.${lone ? '' : ' A login with Automatic off is used only when you pick it at launch.'}`}
         {sharedWith && (sharedWith.length > 0
           ? ` Your account is shared with ${names(sharedWith)}: logins on for shares serve their sessions too.`

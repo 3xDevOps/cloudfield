@@ -15,7 +15,7 @@ import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 function SetupStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
   return (
@@ -54,6 +54,7 @@ export function AgentSetup({
 }) {
   const commandSource = useRef<HTMLElement>(null)
   const caps = useCapability()
+  const cli = useCommandName()
   const [agent, setAgent] = useState(initial)
   const [mode, setMode] = useState<SetupMode>(() => requireEnhanced ? 'acp' : setupMode(initial, useStore.getState().launchDefaults[initial.name]?.mode))
   const [installing, setInstalling] = useState(false)
@@ -195,7 +196,7 @@ export function AgentSetup({
           ) : (
             <>
               <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {canInstall ? `log in. ${login?.hint ?? ''}` : 'install the agent:'}</p>
-              <CodeBlock>{['cloudfield terminal', canInstall ? login?.command : typedInstall].filter(Boolean).join('\n')}</CodeBlock>
+              <CodeBlock>{[`${cli} terminal`, canInstall ? login?.command : typedInstall].filter(Boolean).join('\n')}</CodeBlock>
             </>
           )
         )}
