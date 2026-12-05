@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -752,5 +754,61 @@ func TestAVMPublishesUnderADataDirectoryWithAColon(t *testing.T) {
 	head := commitRandomIn(t, p.checkout, "small.bin", 100)
 	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
 		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, head)
+	}
+}
+
+// stagedAs answers Stage with the ids a test gives in place of the real ones.
+type stagedAs struct {
+	*gitService
+	tree, head string
+}
+
+func (s stagedAs) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
+	reply, err := s.gitService.Stage(ctx, req)
+	if err == nil {
+		if s.tree != "" {
+			reply.Tree = s.tree
+		}
+		if s.head != "" {
+			reply.Head = s.head
+		}
+	}
+	return reply, err
+}
+
+// The server checks the ids a VM's final commit reports before any git
+// reads them.
+func TestTheServerChecksTheIDsAVMsFinalCommitReports(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, reported := range map[string]stagedAs{
+		"head": {head: "zzreported-head"},
+		"tree": {tree: "zzreported-tree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			seen := filepath.Join(dir, "seen")
+			script := "#!/bin/sh\ncase \"$*\" in *zzreported*) echo \"$*\" >> '" + seen + "' ;; esac\nexec '" + realGit + "' \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			p := newGitPair(t, func(real *gitService) guestpb.GitServer {
+				reported.gitService = real
+				return reported
+			})
+			ctx := testContext(t)
+			if err := os.WriteFile(filepath.Join(p.checkout, "note.txt"), []byte("one line\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.host.CommitAll(ctx, testRun, "note", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil); !errors.Is(err, gitengine.ErrInvalidObjectID) {
+				t.Fatalf("CommitAll = %v, want %v", err, gitengine.ErrInvalidObjectID)
+			}
+			if got, _ := os.ReadFile(seen); len(got) != 0 {
+				t.Fatalf("git read the reported %s: %s", name, got)
+			}
+		})
 	}
 }
