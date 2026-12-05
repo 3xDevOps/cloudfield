@@ -955,8 +955,9 @@ the same reason the helper must hold no regular file of the file service
 open while it can start a child: since Linux 6.18.53 and 7.3, the guest's
 kernel among them, the child's exec closes its close-on-exec files before
 it releases the helper, and that close is a request only the helper can
-answer. Its only such opens, the `aether.seed` copies and the creation of a
-missing bind target, run at boot before any child can start. A
+answer. Its only such opens, the `aether.seed` copies, the creation of a
+missing bind target and go-fuse's check of a new mount, run at boot before
+any child can start. A
 start that does not report back within 10 seconds is killed and fails with
 gRPC status `DEADLINE_EXCEEDED` and exit code 126: nothing of the program
 runs. The helper waits for a start without holding its process table, so a

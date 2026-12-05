@@ -39,12 +39,12 @@ var forwarded = []os.Signal{
 // while it can start a child, or it hangs the same way: since Linux 6.18.53
 // and 7.3, the guest's kernel among them, the child's exec closes its
 // close-on-exec files before it releases PID 1, and that close is a request
-// only PID 1 can answer. Its only such opens, in seed and ensureTarget, run
-// at boot before any child can start. The child starts in / with only its own GODEBUG in its
-// environment, so its Go runtime ignores the program's GOMEMLIMIT or
-// GODEBUG. It sets no_new_privs on itself when asked, since Go cannot set it
-// between fork and exec, then enters its working directory and executes the
-// program.
+// only PID 1 can answer. Its only such opens, in seed, ensureTarget and
+// go-fuse's mount check, run at boot before any child can start. The child
+// starts in / with only its own GODEBUG in its environment, so its Go
+// runtime ignores the program's GOMEMLIMIT or GODEBUG. It sets no_new_privs
+// on itself when asked, since Go cannot set it between fork and exec, then
+// enters its working directory and executes the program.
 const startArg = "start"
 
 // enterRootArg runs the helper binary as the first step of a process
