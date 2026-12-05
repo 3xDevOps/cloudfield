@@ -1,7 +1,5 @@
 //go:build integration && linux
 
-// Package upgradetest holds the client upgrade test apart from cmd/aether,
-// so the suite's root integration job runs it and not the CLI's unit tests.
 package upgradetest
 
 import (
@@ -53,9 +51,10 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 	env := []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home, "XDG_CONFIG_HOME=" + home, "AETHER_NO_UPDATE_CHECK=1"}
 	installed := filepath.Join(bin, "aether")
 
+	const newVersion = "v99.0.0-cfd-upgrade-test"
 	newBin := filepath.Join(root, "build-aether")
 	build := exec.Command("go", "build", "-o", newBin, "-ldflags",
-		"-X github.com/3xDevOps/cloudfield/internal/version.Version=v99.0.0-cfd-upgrade-test", "..")
+		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+newVersion, "..")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/aether: %v\n%s", err, out)
@@ -63,7 +62,6 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 
 	putFile(t, oldSrc, installed)
 	oldVersion := versionOf(t, env, installed)
-	newVersion := versionOf(t, env, newBin)
 	if oldVersion == newVersion {
 		t.Fatalf("%s is this build's version, %s", oldSrc, newVersion)
 	}

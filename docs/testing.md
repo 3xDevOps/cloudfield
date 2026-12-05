@@ -476,12 +476,13 @@ promoted, once `stable.json`'s build reaches the nightly's
 directory, check it and run all four steps:
 
 ```sh
-rel=$(mktemp -d) &&
+asset=aether-linux-$(go env GOHOSTARCH) &&
+  rel=$(mktemp -d) &&
   gh release download v0.11.0-nightly.7 -R 3xDevOps/cloudfield -D "$rel" \
-    -p aether-linux-amd64 -p checksums.txt &&
-  (cd "$rel" && grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -) &&
-  chmod +x "$rel/aether-linux-amd64" &&
-  AETHER_CLIENT_UPGRADE_FROM="$rel/aether-linux-amd64" \
+    -p "$asset" -p checksums.txt &&
+  (cd "$rel" && grep " $asset\$" checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel/$asset" &&
+  AETHER_CLIENT_UPGRADE_FROM="$rel/$asset" \
     AETHER_CLIENT_UPGRADE_BACK_TO=v0.11.0-nightly.7 go test -tags integration \
     -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
 ```
@@ -497,7 +498,9 @@ old=$(mktemp -d) &&
   (cd "$old/src" && CGO_ENABLED=0 go build -o "$old/aether" ./cmd/aether) &&
   AETHER_CLIENT_UPGRADE_FROM="$old/aether" go test -tags integration \
     -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
+status=$?
 git worktree remove "$old/src"
+[ "$status" -eq 0 ]
 ```
 
 The nightly's own `update` to a build with `cfd` cannot use a fake release,
