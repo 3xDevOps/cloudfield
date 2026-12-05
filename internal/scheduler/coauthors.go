@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // coAuthorsPath is where the run's co-author list appears inside its
@@ -278,7 +279,18 @@ func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	if from != "" && from != r.MemberID {
+	credit := from != "" && from != r.MemberID
+	if credit {
+		// A member removed since the handoff has no row to credit, and
+		// would otherwise fail every retry of this phase.
+		_, err := s.cfg.Store.GetMember(ctx, from)
+		if errors.Is(err, store.ErrNotFound) {
+			credit = false
+		} else if err != nil {
+			return fmt.Errorf("scheduler: resolve outgoing handoff owner: %w", err)
+		}
+	}
+	if credit {
 		steerers, err := s.cfg.Store.ListRunSteerers(ctx, run)
 		if err != nil {
 			return fmt.Errorf("scheduler: read session steerers after handoff: %w", err)

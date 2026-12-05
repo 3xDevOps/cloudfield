@@ -136,6 +136,21 @@ func TestHandoffBackStampsTheCoAuthorOnce(t *testing.T) {
 	}
 }
 
+// A handoff whose outgoing owner was removed before its co-author phase ran
+// completes that phase with nobody to credit.
+func TestHandoffFromARemovedMemberCompletes(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	run, _ := e.launchFake(t, "add OAuth login")
+	if err := e.db.DeleteMember(t.Context(), bob.ID, ""); err != nil {
+		t.Fatalf("DeleteMember: %v", err)
+	}
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, bob.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation from a removed member: %v", err)
+	}
+}
+
 type cancelAfterInject struct {
 	PTYHost
 	cancel context.CancelFunc
