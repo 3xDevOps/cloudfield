@@ -1,5 +1,5 @@
-// Package gitview runs git in a view of one session checkout: mount, PID
-// and network namespaces of its own, the mount namespace's root an
+// Package gitview runs git in a view of one session checkout: mount, PID,
+// IPC and network namespaces of its own, the mount namespace's root an
 // otherwise empty read-only folder holding only the paths the caller
 // names, git's own files, /dev/null and /dev/urandom.
 package gitview
