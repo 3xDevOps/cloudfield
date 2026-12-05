@@ -177,7 +177,11 @@ func TestContextKeepsScopedRulesToTheirSessions(t *testing.T) {
 		{child, map[string]string{mine.ID: "for the session's owner", run.ID: "for the parent session"}},
 		{other, map[string]string{repo.ID: "repository lib"}},
 	} {
-		p := f.pack(f.svc, admin, c.r)
+		owner, err := f.db.GetMember(ctx, c.r.MemberID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := f.pack(f.svc, owner, c.r)
 		for _, id := range []string{mine.ID, run.ID, repo.ID} {
 			l, ok := packLine(p, id)
 			if why, want := c.want[id]; ok != want || l.Why != why {
