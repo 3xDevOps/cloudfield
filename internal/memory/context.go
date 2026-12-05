@@ -266,7 +266,7 @@ func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.Knowle
 		if n == 0 {
 			return ""
 		}
-		return fmt.Sprintf("- %s not listed: run `%s knowledge list` for every active item.\n", count(n, "more item"), coordhooks.NewCLI)
+		return "- " + count(n, "more matching item") + " did not fit\n"
 	}
 	n := len(items)
 	indexed := make([]int, n+1)

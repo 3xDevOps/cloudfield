@@ -145,9 +145,9 @@ only when that member reads their own session. It has two blocks:
   rest. The block holds at most 8 KiB: the longest run of items in that
   order that fits in full, then as many of the rest as fit by id with
   `cloudfield-internal knowledge show <id>`, then a line counting those
-  left, pointing to `cloudfield-internal knowledge list`. Once one item is
-  not in full, the pack is marked `overflow`; every item still gets a
-  line in `knowledge.context`. A path rule whose glob is not valid is
+  left. Once one item is not in full, the pack is marked `overflow`. The
+  member preview, `knowledge.context` and `cloudfield knowledge context`,
+  lists every id, the counted ones as `omitted`. A path rule whose glob is not valid is
   left out and listed with the reason; `knowledge.write` refuses such a
   glob. The `hash` is a SHA-256 over each selected item's id, version and
   rendered text, sorted by id, those listed by id or counted included, so
