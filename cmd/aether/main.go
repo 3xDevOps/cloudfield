@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -23,14 +24,14 @@ import (
 func main() {
 	selfupdate.RemoveOld()
 	if err := cli.AcceptNewRunHosts(); err != nil {
-		fmt.Fprintln(os.Stderr, "cloudfield:", err)
+		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)
 	}
 	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
-		fmt.Fprintln(os.Stderr, "cloudfield:", err)
+		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}
@@ -75,7 +76,7 @@ func init() {
 		usage:   "cloudfield version",
 		example: "cloudfield version",
 		run: func([]string) error {
-			_, err := fmt.Println("cloudfield", version.String())
+			_, err := fmt.Println(cli.SelfCommand(), version.String())
 			return err
 		},
 	})
@@ -111,7 +112,7 @@ func dispatch(args []string) error {
 		if strings.Contains(err.Error(), "\n") {
 			sep = "\n"
 		}
-		return fmt.Errorf("%w%ssee cloudfield %s --help", err, sep, helpFlags.Name())
+		return fmt.Errorf("%w%ssee %s %s --help", err, sep, cli.SelfCommand(), helpFlags.Name())
 	}
 	return nil
 }
@@ -133,10 +134,69 @@ func helpCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		_, err = os.Stdout.Write(guide)
+		_, err = io.WriteString(os.Stdout, agentsGuide(string(guide), cli.SelfCommand()))
 		return err
 	}
 	return dispatch(append(args, "--help"))
+}
+
+// agentsQuotes are the places docs/agents.md quotes a command as another
+// program prints it, or as one run on another device: the server's status
+// (internal/sshd/launch_defaults.go, internal/scheduler/agent_login.go),
+// the device approval and the CLI's own output.
+var agentsQuotes = []string{
+	"keeps naming `cloudfield agent login`",
+	"prints the\n`cloudfield device approve` command",
+	"prints\n`cloudfield agent logins remove: nothing was removed`",
+}
+
+// agentsGuide is docs/agents.md with the commands the reader types, in
+// code spans and sh blocks, called name. Text blocks and agentsQuotes
+// quote what someone else prints or types and stay as written.
+func agentsGuide(guide, name string) string {
+	if name == "cloudfield" {
+		return guide
+	}
+	kept := func(at int) bool {
+		for _, quote := range agentsQuotes {
+			if i := strings.Index(guide, quote); i >= 0 && i <= at && at < i+len(quote) {
+				return true
+			}
+		}
+		return false
+	}
+	const span = "`cloudfield"
+	var b strings.Builder
+	inFence, sh, next := false, false, 0
+	for _, line := range strings.SplitAfter(guide, "\n") {
+		start := next
+		next += len(line)
+		switch {
+		case strings.HasPrefix(line, "```"):
+			sh = !inFence && strings.TrimSpace(line[3:]) == "sh"
+			inFence = !inFence
+			b.WriteString(line)
+		case inFence:
+			if rest, ok := strings.CutPrefix(line, "cloudfield "); ok && sh {
+				line = name + " " + rest
+			}
+			b.WriteString(line)
+		default:
+			for i := strings.Index(line, span); i >= 0; i = strings.Index(line, span) {
+				rest := line[i+len(span):]
+				b.WriteString(line[:i])
+				if (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "\n")) && !kept(start+i) {
+					b.WriteString("`" + name)
+				} else {
+					b.WriteString(span)
+				}
+				start += i + len(span)
+				line = rest
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 // Only a help flag right after the command's literal words asks for help:
@@ -198,8 +258,16 @@ func writeHelp(w io.Writer, c command, path string, flags *flag.FlagSet) error {
 	if guide := c.guides[path]; guide != "" {
 		b.WriteString("\nGuide: " + guide + "\n")
 	}
-	_, err := io.WriteString(w, b.String())
+	_, err := io.WriteString(w, named(b.String()))
 	return err
+}
+
+var commandWord = regexp.MustCompile("(^|[\\s(`])cloudfield ")
+
+// named is help text with each command it names called by the name that
+// runs this binary.
+func named(text string) string {
+	return commandWord.ReplaceAllString(text, "${1}"+cli.SelfCommand()+" ")
 }
 
 func parseLeadingArg(fs *flag.FlagSet, args []string) (string, error) {
@@ -221,11 +289,19 @@ func parseLeadingArg(fs *flag.FlagSet, args []string) (string, error) {
 }
 
 func printHelp(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage: cloudfield <command> [args]")
-	_, _ = fmt.Fprintln(w)
-	_, _ = fmt.Fprintln(w, "commands:")
+	name := cli.SelfCommand()
+	_, _ = fmt.Fprintf(w, "usage: %s <command> [args]\n", name)
+	if name == "cfd" {
+		if cli.SelfRunsAs("cloudfield") {
+			_, _ = fmt.Fprintln(w, "aether and cloudfield still work in place of cfd")
+		} else {
+			_, _ = fmt.Fprintln(w, "aether still works in place of cfd")
+		}
+	}
+	var b strings.Builder
+	b.WriteString("\ncommands:\n")
 	sorted := slices.SortedFunc(slices.Values(commands), func(a, b command) int { return strings.Compare(a.name, b.name) })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, c := range sorted {
 		if c.unlisted {
 			continue
@@ -233,7 +309,7 @@ func printHelp(w io.Writer) {
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.short)
 	}
 	_ = tw.Flush()
-	_, _ = fmt.Fprintln(w)
-	_, _ = fmt.Fprintln(w, "start: cloudfield status shows what is set up and the next step; cloudfield <command> --help explains a command")
-	_, _ = fmt.Fprintln(w, "coding agents: cloudfield help agents, or https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md")
+	b.WriteString("\nstart: cloudfield status shows what is set up and the next step; cloudfield <command> --help explains a command\n")
+	b.WriteString("coding agents: cloudfield help agents, or https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md\n")
+	_, _ = io.WriteString(w, named(b.String()))
 }
