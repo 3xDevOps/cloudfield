@@ -371,6 +371,9 @@ type Scheduler struct {
 	loginLocks            map[domain.MemberID]*sync.Mutex
 	terminals             map[domain.MemberID]*terminalSupervision
 	credentialUsers       map[*credentialUserReservation]struct{}
+	// assistantReady holds each member's ready assistant container. Guarded
+	// by mu; an entry changes only under the member's assistantLock.
+	assistantReady map[domain.MemberID]*readyAssistant
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
@@ -1207,7 +1210,8 @@ func recoveryError(ctx context.Context, err error) error {
 	return err
 }
 
-// Close stops supervision and the Start loops. Containers keep running.
+// Close stops supervision and the Start loops and destroys the ready
+// assistant containers. Other containers keep running.
 func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	s.superCancel()
@@ -1223,7 +1227,12 @@ func (s *Scheduler) Close() error {
 	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
 	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
 	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
-	return stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals)
+	released := stoplog.Step("scheduler: ready assistant containers", "each to be destroyed, for 30 seconds at most", func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.ReleaseReadyAssistantContainers(ctx)
+	})
+	return errors.Join(released, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

@@ -641,8 +641,13 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 // Resume picks the members' queues and cards up after a restart: a turn or
 // a card's call that was running is marked interrupted or failed, never run
 // again; waiting prompts and approved cards nothing started run once runs
-// are recovered; a pending card expires on time.
+// are recovered; a pending card expires on time. The ready containers an
+// earlier server process left are removed.
 func (s *Service) Resume(ctx context.Context) error {
+	// Not fatal: each member's next start removes what is left.
+	if err := s.cfg.Host.ReleaseReadyAssistantContainers(ctx); err != nil {
+		slog.Warn("assistant: remove the ready containers an earlier server left", "error", err)
+	}
 	if err := s.resumeQueue(ctx); err != nil {
 		return err
 	}

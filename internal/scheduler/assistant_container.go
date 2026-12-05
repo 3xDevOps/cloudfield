@@ -127,7 +127,7 @@ func (s *Scheduler) memberLock(locks *map[domain.MemberID]*sync.Mutex, member do
 // image, the assistant home, and read-only the instructions, every agent's
 // install and empty managed-settings directories. It mounts nothing from the
 // member's home, which their runs write.
-func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.MemberID) (runtime.Spec, error) {
+func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.MemberID, key string) (runtime.Spec, error) {
 	if s.cfg.AssistantDir == "" {
 		return runtime.Spec{}, errors.New("scheduler: the assistant needs the server's data directory")
 	}
@@ -186,39 +186,49 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		bins = append(bins, path.Join(AssistantInstallPath, agent, "node_modules", ".bin"))
 	}
 	return runtime.Spec{
-		Name:             "assistant-" + string(member),
+		Name:             strings.Replace(key, ":", "-", 1),
 		Image:            image,
 		Env:              map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")},
 		WorkingDir:       AssistantCwd,
 		Command:          assistantIdle,
 		Mounts:           mounts,
 		User:             user,
-		CreationKey:      assistantCreationKey(member),
+		CreationKey:      key,
 		CPULimit:         s.cfg.RunCPULimit,
 		MemoryLimitBytes: s.cfg.RunMemoryBytes,
 		PidsLimit:        s.cfg.RunPidsLimit,
 	}, nil
 }
 
-// createAssistantContainer creates and starts the member's assistant
-// container. Callers hold assistantLock and removed the previous one.
-func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.MemberID) (runtime.ID, error) {
-	spec, err := s.assistantContainerPlan(ctx, member)
+// createAssistantContainer creates and starts a container for the member's
+// assistant under key. Callers hold assistantLock and removed any container
+// under key.
+func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.MemberID, key string) (runtime.ID, runtime.Spec, error) {
+	spec, err := s.assistantContainerPlan(ctx, member, key)
 	if err != nil {
-		return "", err
+		return "", runtime.Spec{}, err
 	}
 	cid, err := s.createContainer(ctx, spec)
 	if err != nil {
-		return "", fmt.Errorf("scheduler: create the assistant container: %w", err)
+		return "", runtime.Spec{}, fmt.Errorf("scheduler: create the assistant container: %w", err)
 	}
 	if err := s.cfg.Runtime.Start(ctx, cid); err != nil {
-		return "", errors.Join(fmt.Errorf("scheduler: start the assistant container: %w", err), s.destroyTerminalContainer(ctx, cid))
+		return "", runtime.Spec{}, errors.Join(fmt.Errorf("scheduler: start the assistant container: %w", err), s.destroyTerminalContainer(ctx, cid))
 	}
-	return cid, nil
+	return cid, spec, nil
 }
 
+// removeAssistantContainer destroys the member's assistant container, under
+// either key, but not the ready one.
 func (s *Scheduler) removeAssistantContainer(ctx context.Context, member domain.MemberID) error {
-	return s.removeByCreationKey(ctx, assistantCreationKey(member))
+	ready := s.readyAssistant(member)
+	var errs []error
+	for _, key := range assistantKeys(member) {
+		if ready == nil || ready.key != key {
+			errs = append(errs, s.removeByCreationKey(ctx, key))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Scheduler) removeByCreationKey(ctx context.Context, key string) error {
@@ -248,13 +258,13 @@ func (s *Scheduler) DiscardAssistantState(ctx context.Context, member domain.Mem
 	return s.sweepAssistantHome(ctx, AssistantHomeDir(s.cfg.AssistantDir, member), false)
 }
 
-// RemoveAssistant destroys the member's assistant and install containers and
-// deletes their whole assistant directory.
+// RemoveAssistant destroys the member's assistant, ready and install
+// containers and deletes their whole assistant directory.
 func (s *Scheduler) RemoveAssistant(ctx context.Context, member domain.MemberID) error {
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	errs := []error{s.removeAssistantContainer(ctx, member), s.removeByCreationKey(ctx, assistantInstallCreationKey(member))}
+	errs := []error{s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member), s.removeByCreationKey(ctx, assistantInstallCreationKey(member))}
 	for _, agent := range assistantAgents {
 		errs = append(errs, s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.AssistantLoginSession(member, agent)))
 	}
