@@ -627,6 +627,9 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if err != nil {
 			out.CleanupError = "Runtime retention could not be checked; resources remain protected"
 		}
+		if refusals, ok := s.cfg.Runs.(PublishRefusals); ok {
+			out.PublishRefusals = refusals.PublishRefusals(context.Background(), run)
+		}
 	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {

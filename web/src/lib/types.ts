@@ -268,6 +268,21 @@ export interface AutoAllow {
   client: 'dashboard' | 'cli' | 'connector'
 }
 
+/**
+ * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
+ * `command` raises the bound enough for it, for a refusal only. `note` is the server's words for all of it.
+ */
+export interface PublishRefusal {
+  branch: string
+  outcome: 'refused' | 'branch-moved' | 'branch-deleted'
+  head: string
+  size: number
+  whole: boolean
+  bound: number
+  command?: string
+  note: string
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -375,6 +390,8 @@ export interface Run {
   container_retained_until?: string
   cleanup_pending?: boolean
   cleanup_error?: string
+  /** The branches of the ended session Cloudfield has not published. */
+  publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
