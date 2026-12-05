@@ -458,7 +458,7 @@ func TestForgetWithoutItsApprovalIsRefused(t *testing.T) {
 	}
 	c := f.svc.preferenceCaller(f.m, nil)
 	conv, cancel := context.WithCancel(context.Background())
-	f.m.actions.hold(conv, protocol.AssistantAction{Method: protocol.MethodAssistantForget}, raw, saved.Preference.UpdatedAt, nil)
+	f.m.actions.hold(conv, protocol.AssistantAction{Method: protocol.MethodAssistantForget}, raw, saved.Preference.UpdatedAt, nil, "")
 	cancel()
 	var refused *protocol.Error
 	if _, err = c.forget(t.Context(), raw); !errors.As(err, &refused) || refused.Code != protocol.CodeDenied || !strings.Contains(err.Error(), "approval for this forget is gone") {

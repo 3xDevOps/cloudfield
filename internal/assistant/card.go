@@ -224,7 +224,7 @@ func (r *confirmations) leave(id string, ch chan error) (answered bool, err erro
 // conversation's generation. A pending card of the conversation with the
 // same call is c's card instead, so approving the call runs it once. Unless
 // the card parks, the returned channel receives the member's decision.
-func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantConfirmation, origin Origin) (chan error, int64, error) {
+func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantConfirmation, origin Origin, park bool) (chan error, int64, error) {
 	r := m.confirms
 	// Two equal calls at once must not both find no card and make two.
 	m.raising.Lock()
@@ -247,7 +247,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
-		if origin.parks() {
+		if park {
 			return nil, conv.Generation, nil
 		}
 		answer := r.wait(c.ID, m.turnNow())
@@ -266,7 +266,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	c.ID, c.CreatedAt = rand.Text(), r.now().UTC()
 	c.ExpiresAt = c.CreatedAt.Add(r.ttl)
-	if origin.parks() {
+	if park {
 		c.ExpiresAt = c.CreatedAt.Add(r.parkTTL)
 	}
 	c.State, c.Origin = protocol.AssistantCardPending, origin.AssistantOrigin
@@ -276,7 +276,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	row.Generation = conv.Generation
 	var answer chan error
-	if !origin.parks() {
+	if !park {
 		answer = r.wait(c.ID, m.turnNow())
 	}
 	if err = s.cfg.Store.AddAssistantCard(context.WithoutCancel(ctx), row); err != nil {
@@ -614,7 +614,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		}
 		return
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, nil)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil, "")
 	_, _ = srv.Call(ctx, c.Method, c.Params)
 }
 
