@@ -98,8 +98,8 @@ func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
 
 func (e *ViewError) Unwrap() error { return e.err }
 
-// OldKernelError is New's error when the kernel cannot mount the checkouts
-// folder following no link, which a view needs. Release is the kernel's
+// OldKernelError is New's error when git cannot start in a view on a kernel
+// older than the view needs. Release is the kernel's
 // release from /proc/sys/kernel/osrelease.
 type OldKernelError struct {
 	Release string
@@ -114,20 +114,20 @@ func (e *OldKernelError) Error() string {
 
 func (e *OldKernelError) Unwrap() error { return e.err }
 
-// viewError is New's error for err, from starting git in a view of
-// checkouts: an OldKernelError when the helper could not mount checkouts
-// following no link, with the release read from osrelease.
-func viewError(err error, checkouts, osrelease string) error {
-	msg := err.Error()
-	if !strings.Contains(msg, "git view: set attributes "+checkouts+": ") ||
-		!strings.HasSuffix(msg, ": invalid argument") && !strings.HasSuffix(msg, ": function not implemented") {
-		return &ViewError{err: err}
-	}
-	release, readErr := os.ReadFile(osrelease)
+// viewError is New's error for err, from starting git in a view: an
+// OldKernelError when the kernel release read from osrelease is older than
+// the view needs, whichever step failed first.
+func viewError(err error, osrelease string) error {
+	data, readErr := os.ReadFile(osrelease)
 	if readErr != nil {
 		return &ViewError{err: fmt.Errorf("%w; read the kernel release: %w", err, readErr)}
 	}
-	return &OldKernelError{Release: strings.TrimSpace(string(release)), err: err}
+	release := strings.TrimSpace(string(data))
+	var major, minor int
+	if _, scanErr := fmt.Sscanf(release, "%d.%d", &major, &minor); scanErr == nil && (major < 5 || major == 5 && minor < 14) {
+		return &OldKernelError{Release: release, err: err}
+	}
+	return &ViewError{err: err}
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
@@ -309,7 +309,7 @@ func New(cfg Config) (*Engine, error) {
 			if viewRoot != "" {
 				_ = os.Remove(viewRoot)
 			}
-			return nil, viewError(err, cfg.CheckoutsDir, "/proc/sys/kernel/osrelease")
+			return nil, viewError(err, "/proc/sys/kernel/osrelease")
 		}
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())

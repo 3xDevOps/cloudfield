@@ -291,8 +291,8 @@ runs staging git without a view." In a view, git runs with
 `CAP_FOWNER`, gets `EPERM` from `open_by_handle_at`, `name_to_handle_at`,
 `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
 `pidfd_getfd`, `pidfd_send_signal`, `keyctl`, `add_key` and `request_key`,
-and reads no system or user git configuration. Objects leave a view only as
-a pack that git outside it indexes. The session-end commit object is
+and reads no system or user git configuration. A git outside any view
+reads objects a view's git wrote only as a pack it indexes itself. The session-end commit object is
 written outside a view, from the tree and parents git wrote in one, because
 `ssh-keygen` signs it; the pack, branch and index it adds to the checkout's
 `.git` are written by the server through handles that follow no link. A

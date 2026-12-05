@@ -529,27 +529,29 @@ func TestDisableWorkspaceMirrorOrdersPolicyBeforeAtomicDelete(t *testing.T) {
 }
 
 // TestAnOldKernelRefusesTheViewWithItsRelease starts nothing: it gives New's
-// error check the helper's answer on a kernel that cannot mount a folder
-// following no link, and a made-up kernel release.
+// error check a helper's failure and a made-up kernel release.
 func TestAnOldKernelRefusesTheViewWithItsRelease(t *testing.T) {
-	osrelease := filepath.Join(t.TempDir(), "osrelease")
-	if err := os.WriteFile(osrelease, []byte("5.10.0-test\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for helper, want := range map[string]string{
-		"git view: set attributes /data/checkouts: invalid argument":         "*gitengine.OldKernelError",
-		"git view: set attributes /data/checkouts: function not implemented": "*gitengine.OldKernelError",
-		"git view: bind /data/checkouts: permission denied":                  "*gitengine.ViewError",
+	for _, c := range []struct{ release, helper, want string }{
+		{"5.10.0-test", "git view: set attributes /data/checkouts: function not implemented", "*gitengine.OldKernelError"},
+		{"5.13.0-test", "git view: set attributes /data/checkouts: invalid argument", "*gitengine.OldKernelError"},
+		{"5.4.0-test", "git view: open /usr/bin/git: function not implemented", "*gitengine.OldKernelError"},
+		{"4.19.0-test", "git view: open /usr/bin/git: function not implemented", "*gitengine.OldKernelError"},
+		{"5.14.0-test", "git view: set attributes /data/checkouts: invalid argument", "*gitengine.ViewError"},
+		{"6.1.0-test", "git view: bind /data/checkouts: permission denied", "*gitengine.ViewError"},
 	} {
-		err := viewError(fmt.Errorf("git view: start /usr/bin/git --version in a view: exit status 125: %s", helper), "/data/checkouts", osrelease)
-		if got := fmt.Sprintf("%T", err); got != want {
-			t.Fatalf("%s: %s, want %s", helper, got, want)
+		osrelease := filepath.Join(t.TempDir(), "osrelease")
+		if err := os.WriteFile(osrelease, []byte(c.release+"\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if want == "*gitengine.ViewError" {
+		err := viewError(fmt.Errorf("git view: start /usr/bin/git --version in a view: exit status 125: %s", c.helper), osrelease)
+		if got := fmt.Sprintf("%T", err); got != c.want {
+			t.Fatalf("%s on %s: %s, want %s", c.helper, c.release, got, c.want)
+		}
+		if c.want == "*gitengine.ViewError" {
 			continue
 		}
-		wantText := "gitengine: git view: start /usr/bin/git --version in a view: exit status 125: " + helper +
-			": the view staging git runs in needs Linux 5.14 or newer; this host runs Linux 5.10.0-test. " +
+		wantText := "gitengine: git view: start /usr/bin/git --version in a view: exit status 125: " + c.helper +
+			": the view staging git runs in needs Linux 5.14 or newer; this host runs Linux " + c.release + ". " +
 			"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; " +
 			"the server then runs staging git without a view."
 		if err.Error() != wantText {
