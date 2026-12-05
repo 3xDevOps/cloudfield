@@ -38,6 +38,9 @@ type checkoutHost struct {
 	git   *gitengine.Engine
 	repos string
 	diffs <-chan events.Event
+	// newGit makes the git engine a server start makes over the same
+	// repositories and checkouts.
+	newGit func() (*gitengine.Engine, error)
 }
 
 func newCheckoutHost(t *testing.T) *checkoutHost {
@@ -68,11 +71,13 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 		},
 	}, SystemdUnits{}, dialHelper)
 	vms := &Runtime{vms: h.e}
-	h.git, err = gitengine.New(gitengine.Config{
-		ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
-		VM: &gitengine.VM{Disks: images, Guest: vms.Git},
-	})
-	if err != nil {
+	h.newGit = func() (*gitengine.Engine, error) {
+		return gitengine.New(gitengine.Config{
+			ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
+			VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+		})
+	}
+	if h.git, err = h.newGit(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.git.Close() })

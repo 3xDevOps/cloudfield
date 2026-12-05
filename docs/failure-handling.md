@@ -1735,8 +1735,8 @@ launch's own `launch steps` line follows. After a claim an `agent start`
 line follows, for the conversation the spare's agent opens then.
 A claim's `took` runs from finding the spare to the launch returning. Of it,
 `compare` is checking that the spare is the session the launch would
-start, `resume` the start of the spare's vCPUs, `base` bringing its
-checkout to the launch's base, 0 when that had not moved, and `session`
+start, `resume` the start of the spare's vCPUs, `base` switching its
+checkout to the launch's base, 0 when the spare started there, and `session`
 making the session the launcher's: its branch, its row and the name of the
 branch in its checkout. `waited` is how long the spare was ready before the
 launch:
@@ -1753,9 +1753,10 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 `reason` is one of `its session ended`, `its session is busy`, `another
 kind of launch`, `another member or account`, `another workspace`, `another
 agent or mode`, `another base branch`, `the member's profile changed`, `the
-member's caches are busy`, `the session's environment changed`, `resume its
-VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
-`bring its checkout to the launch's base: ...`, `name its branch:
+member's caches are busy`, `the session's environment changed`, `its
+workspace's setup ran at another commit than the launch's base`, `resume
+its VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
+`switch its checkout to the launch's base: ...`, `name its branch:
 ...` or `claim its session: ...` with the error of that step, or the error
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are

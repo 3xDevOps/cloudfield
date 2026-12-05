@@ -760,11 +760,13 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
-	// advanced is the spare checkouts brought to a later base, and
-	// advanceErr what that answers instead.
-	advanced   []string
-	advanceErr error
-	root       string
+	// switched is the spare checkouts moved to another base, and
+	// switchErr what that answers instead.
+	switched  []string
+	switchErr error
+	// onSwitch runs as a spare checkout is moved.
+	onSwitch func()
+	root     string
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -833,13 +835,16 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 
 // NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
-func (g *fakeGit) AdvanceSpareBase(_ context.Context, run domain.RunID, commit string) error {
+func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.advanceErr != nil {
-		return g.advanceErr
+	if g.switchErr != nil {
+		return g.switchErr
 	}
-	g.advanced = append(g.advanced, string(run)+" to "+commit)
+	if g.onSwitch != nil {
+		g.onSwitch()
+	}
+	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
 	return nil
 }
 

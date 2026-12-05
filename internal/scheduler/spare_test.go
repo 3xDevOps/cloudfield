@@ -405,13 +405,13 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, e *testEnv) domain.WorkspaceID{
-		"the base moved to a commit its checkout cannot take": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
+		"the base moved and something wrote to its checkout": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
 			e.base.mu.Lock()
 			e.base.result.Commit = movedBaseCommit
 			e.base.mu.Unlock()
 			e.git.mu.Lock()
 			defer e.git.mu.Unlock()
-			e.git.advanceErr = errors.New("not ahead of the spare's base")
+			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
@@ -457,6 +457,11 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			}
 			if len(rt.published) != 0 {
 				t.Fatalf("published the cache of %v", rt.published)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if len(e.git.switched) != 0 {
+				t.Fatalf("switched %v, want the missed spare's checkout left as it was", e.git.switched)
 			}
 		})
 	}
