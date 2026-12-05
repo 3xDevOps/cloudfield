@@ -250,7 +250,8 @@ func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
 	}
 	command := "sudo git -C " + shellquote.Quote(repo) + " update-ref " + ref + " " + head + " " + moved
 	want := "Cloudfield did not publish branch " + branch + ": it is at " + moved + ", which this session did not publish, and the session's HEAD " + head +
-		" does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; if git reports a missing object, the session's next publish copies the commits again:\n" + command
+		" does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at " + moved + " that " + head +
+		" lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:\n" + command
 	if got := told.messages(); len(got) != 1 || got[0] != want {
 		t.Fatalf("the session was told %q, want once:\n%s", got, want)
 	}

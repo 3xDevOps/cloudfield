@@ -499,9 +499,14 @@ to. When the branch is at any other tip, the publish writes nothing and
 the session's inbox gets, once per tip and HEAD:
 
 ```
-Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; if git reports a missing object, the session's next publish copies the commits again:
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at <tip> that <head> lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:
 sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
 ```
+
+The tip may hold commits someone else pushed. Before running the command,
+look at what it drops with `git log <head>..<tip>` in the workspace
+repository. They stay reachable from the branch's reflog until `git gc`
+expires the entry, 30 days by default (`gc.reflogExpireUnreachable`).
 
 A running session's diff watch then leaves the branch where it is. It
 publishes the session's next HEAD only when that HEAD fast-forwards the
