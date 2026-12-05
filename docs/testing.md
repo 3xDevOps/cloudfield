@@ -606,14 +606,24 @@ ACP_LIVE=1 go test -tags integration -run TestLiveEnhancedRunsWithoutPermissionP
 ## Real agents against a mock model
 
 `TestIntegrationRealAgents` (`internal/server/realagents_integration_test.go`)
-launches real Claude Code and Codex sessions, Standard, Enhanced and Background,
-on real Docker, and checks that each report an agent makes, or fails to make,
+launches real Claude Code, Codex, OpenCode 1 and OpenCode 2 sessions,
+Standard, Enhanced and Background, on real Docker, and checks that each report an agent makes, or fails to make,
 leaves the session in the state the dashboard shows. A mock model in the test
 process (`internal/server/mockmodel_integration_test.go`) serves streaming
 Anthropic `/v1/messages` and OpenAI `/v1/responses`. Each prompt the test
 sends carries a tag, `aether-script:<turn>;`, naming the script the mock
 plays for that turn: one tool call per step, then a text answer. The mock
 answers each report reminder Cloudfield sends with `aether-internal report`.
+The sessions run on an internal Docker network the test creates. They reach
+the host, where the mock listens on the network's gateway, and nothing else,
+so an agent that sends a turn to any other model fails the case.
+
+Both OpenCode majors install an executable named `opencode`. The agents image
+puts OpenCode 1 in `/usr/local/bin` and OpenCode 2 in `/opt/opencode-2/bin`.
+OpenCode 1 sessions run as the first test member. OpenCode 2 sessions run as
+the second, whose `~/.local/bin/opencode`, first on a session's PATH, links to
+OpenCode 2. Each home's `~/.config/opencode/opencode.json` points OpenCode's
+`anthropic` provider at the mock.
 
 One Standard and one Enhanced session per agent play these turns in order. The
 launch starts `turn`, mail starts `wake`, and `run.inject` starts the rest:
@@ -624,7 +634,7 @@ launch starts `turn`, mail starts `wake`, and `run.inject` starts the rest:
 | `wake` | gets mail while idle | a new turn, where Cloudfield can wake the session |
 | `waiting` | reports `waiting --for ci` | `waiting-ci` with the summary |
 | `answered` | reports `answered` | `answered`, not Needs you |
-| `late-report` | reports `waiting --for process` from a detached process five seconds later | the report landing after the session parked, then `waiting-tools` |
+| `late-report` | reports `waiting --for process` from a detached process fifteen seconds later | the report landing after the session parked, then `waiting-tools` |
 | `compaction` | claims more tokens than its context holds, compacts, then reports | the reporting rules still in the next request, then `answered` |
 | `subagent` | starts a subagent that runs for eight seconds | not Needs you at any point while it runs, the subagent never reminded, then the turn ends like `turn` |
 | `needs-input` | reports `needs-input` | `needs-you`, Needs you |
@@ -643,10 +653,43 @@ Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
 `waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. Cloudfield gets no
-signal for a Codex subagent, and Standard Claude Code's Stop hook can arrive
-without the subagent among its background tasks, so those sessions can read as
-idle; the test logs their idle states as a known gap and fails any other.
+still running in the background. Cloudfield gets no signal for a Codex
+subagent, nor for an Enhanced OpenCode 2 subagent (#2093), which always runs in the
+background. Standard Claude Code's Stop hook can arrive without the subagent
+among its background tasks. Those sessions can read as idle; the test logs
+their idle states as a known gap and fails any other.
+
+Standard OpenCode sessions are not held or reminded
+([harnesses.md](harnesses.md)). Their `turn` and `subagent` turns must end
+`waiting` with cause `turn-end` and no reminder. OpenCode 1 takes minutes to
+start a session while any plugin is configured (#2097), and a Standard launch
+loads two. If the model gets no request from the Standard OpenCode 1 session
+within two minutes and the session is still running and working, the test logs
+that as a known gap. It then requires only the instructions note on the
+timeline and that the session does not need you. A session that exited or
+parked instead fails the case.
+Enhanced OpenCode 1 can stop working after it compacts (#2092). If the session
+does not park within two minutes of the `compaction` turn or a later one, is
+still running and working, the model was asked for a compaction summary, and
+the turn's final request (its report, or its last step's output) never
+reached the model, the test logs that as a known gap and skips the remaining turns. Otherwise the
+turn's checks run.
+
+Standard OpenCode 2 sessions launch with Cloudfield's provider pin, so a turn
+answered by another provider's model fails the case. The pin leaves the model
+within the provider open
+([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)): the mock answers
+whatever Anthropic model a request names. On a loaded host, OpenCode 2's
+terminal can still start the first turn on the first model it lists, one of
+OpenCode's free models from its bundled catalog, before the configured model is
+listed. The pin then fails that turn with `Model unavailable:
+opencode/<model>`. For that one error on a Standard OpenCode 2 session's first
+turn, the test logs `known gap (#2120)` and launches the session once more. It
+takes the gap only when the turn ended `agent failed` before any request
+reached the mock and OpenCode's log in the member's home gained
+`ModelUnavailableError: Model unavailable: opencode/`. Any other error, a later
+turn, another mode or a second refusal still fails the case. The tolerance goes
+when #2120 closes.
 
 Two Background sessions per agent check that a Background session is never reminded:
 one reports `success` and finishes awaiting review, the only Background state
@@ -739,8 +782,9 @@ mock received.
 
 ### Bumping the pinned versions
 
-`images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION` and
-`CODEX_VERSION`; the ACP adapters follow `internal/harness/acpregistry.json`,
+`images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION`,
+`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1) and
+`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2); the ACP adapters follow `internal/harness/acpregistry.json`,
 the versions members install. The smoke image takes each vendor's latest
 release; this one is pinned so a vendor release cannot fail an unrelated pull
 request.
@@ -750,7 +794,7 @@ each one it moved: the adapters in `acpregistry.json` and
 `internal/harness/acp.go` to the versions the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
 lists, each adapter's `CLIVersion` to the CLI that release installs, the
-two CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
+four CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
 broker runs, in `internal/serversetup/omp.go`, to the newest GitHub release
 with its SHA-256 and size. It needs curl, jq and npm. Run the two commands
 above on the result, and fix what the new releases broke in the same pull
