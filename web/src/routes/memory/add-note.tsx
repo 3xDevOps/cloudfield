@@ -98,7 +98,10 @@ export function Composer({
         ...(onlyMe ? { scope: 'member' as const } : {}),
         ...(pin ? { pin } : {}),
       })
-      for (const warning of result.warnings ?? []) toast.warning(warning)
+      const id = result.item.id
+      for (const warning of result.warnings ?? []) {
+        toast.warning(warning.includes(id) ? warning : `${id}: ${warning}`)
+      }
       if (open.current) onAdded(result)
       else onRefresh()
     } catch (err) {

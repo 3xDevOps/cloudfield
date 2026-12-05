@@ -113,7 +113,7 @@ describe('memory page writes', () => {
     fireEvent.click(composer().getByRole('button', { name: 'Add note' }))
 
     await waitFor(() => expect(footer()).toBe(`Added ${note.id}`))
-    expect(warning.mock.calls).toEqual([[said], ['similar notes could not be listed: index busy']])
+    expect(warning.mock.calls).toEqual([[said], [`${note.id}: similar notes could not be listed: index busy`]])
   })
 
   it('shows an add warning as a toast when the composer closed before the add answered', async () => {
