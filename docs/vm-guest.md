@@ -1457,9 +1457,11 @@ after a start that did not last: PID 1 reaps every child it has, which would
 collect a git's exit before the engine's own wait. It logs on the serial
 console: its output is the helper's own standard error, which the helper
 keeps open ([Boot](#boot)). Its engine runs git in a view of the
-checkouts. A guest kernel that cannot make the view, such as one set with
-`vm-kernel` and built without an option `images/kernel/config-x86_64` sets
-(`CONFIG_SECCOMP_FILTER`, `CONFIG_NET_NS`), fails the boot: the session ends `failed` with a reason
+checkouts. A guest kernel set with `vm-kernel` needs Linux 5.6 or newer
+(5.14 for git to write the checkout's own objects), `CONFIG_NAMESPACES`,
+`CONFIG_NET_NS`, `CONFIG_SECCOMP`, `CONFIG_SECCOMP_FILTER` and
+`CONFIG_TMPFS`, as `images/kernel/config-x86_64` sets them. One that cannot
+make the view fails the boot: the session ends `failed` with a reason
 that names the view's own error, such as `start git in a view; the git
 service cannot serve the checkouts: git view: start /usr/bin/git --version
 in a view: exit status 125: git view: filter system calls: invalid
