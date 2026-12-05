@@ -637,8 +637,10 @@ func (e *Engine) branchPublished(ctx context.Context, run domain.RunID, meta run
 // elsewhere or deleted, and returns a RefusedPublish with that outcome. It
 // returns nil once a ref of the workspace holds the HEAD, and when nothing
 // of the session is kept to publish. The publish has no deadline: it ends
-// itself once its pack stops arriving. owner is the workspace the session
-// runs in, whose stream the branch's event goes to.
+// itself once its pack stops arriving. A retry with the HEAD, the bound
+// and the branch tip unchanged since the refusal returns it at once.
+// owner is the workspace the session runs in, whose stream the branch's
+// event goes to.
 func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, owner domain.WorkspaceID) error {
 	checkout, err := e.checkoutPath(r.Key)
 	if err != nil {
@@ -680,6 +682,15 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 	}
 	unpublished := &RefusedPublish{r}
 	unpublished.Head = head
+	if r.Outcome == domain.PublishRefused && head == r.Head && tip == r.Tip {
+		bound, boundErr := e.workspaceBound(ctx, repo, defaultPublishBound)
+		if boundErr != nil {
+			return boundErr
+		}
+		if bound == r.Bound {
+			return unpublished
+		}
+	}
 	switch {
 	case tip != "" && (head == tip || e.isAncestor(ctx, repo, head, tip)):
 		return nil
