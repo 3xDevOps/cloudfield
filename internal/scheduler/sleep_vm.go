@@ -603,6 +603,7 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	entry.paused = false
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.sleepGen++
+	dropSudoLocked(entry, sudoRestarted)
 	entry.waitStarted = true
 	s.wg.Add(1)
 	s.mu.Unlock()

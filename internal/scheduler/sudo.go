@@ -26,6 +26,10 @@ const sudoTimeout = 10 * time.Minute
 // ErrSudoNotPending is a decision on a sudo request that no longer waits.
 var ErrSudoNotPending = errors.New("no such sudo request waits: it was decided, its command's caller went away, or it timed out")
 
+// sudoRestarted refuses a command whose session's sandbox stopped or was
+// replaced after it asked.
+const sudoRestarted = "the session's sandbox stopped since this command asked, so its request was withdrawn"
+
 // sudoRequest is one sudo command waiting for a person. DecideSudo sends
 // decision when it removes the request from its run's set, both under
 // Scheduler.mu, so a request missing from the set has its decision sent.
@@ -68,8 +72,9 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 	s.mu.Lock()
 	entry := s.runs[id]
 	var cid runtime.ID
+	var gen uint64
 	if entry != nil && !entry.status.Terminal() {
-		cid = entry.containerID
+		cid, gen = entry.containerID, entry.sandboxGen
 	}
 	s.mu.Unlock()
 	if cid == "" {
@@ -79,8 +84,14 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 		if p.NonInteractive {
 			return 0, sudoRefused("a person must allow this command; -n cannot wait for one")
 		}
-		if err = s.awaitSudo(ctx, entry, p); err != nil {
+		if err = s.awaitSudo(ctx, entry, gen, p); err != nil {
 			return 0, err
+		}
+		s.mu.Lock()
+		moved := entry.sandboxGen != gen
+		s.mu.Unlock()
+		if moved {
+			return 0, sudoRefused(sudoRestarted)
 		}
 	}
 	code, err := rt.ExecAttached(ctx, cid, runtime.AttachedExec{
@@ -94,8 +105,8 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 }
 
 // awaitSudo raises p as one of the run's pending requests and returns once a
-// person allows it.
-func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, p protocol.RunSudoParams) error {
+// person allows it. gen is the entry's sandboxGen when p arrived.
+func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, gen uint64, p protocol.RunSudoParams) error {
 	quoted := make([]string, len(p.Argv))
 	for i, arg := range p.Argv {
 		quoted[i] = shellquote.Quote(arg)
@@ -113,6 +124,15 @@ func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, p protocol
 	if s.runs[entry.runID] != entry || entry.status.Terminal() {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session %s", ErrNoLiveEnvironment, entry.runID)
+	}
+	if entry.sandboxGen != gen {
+		s.mu.Unlock()
+		return sudoRefused(sudoRestarted)
+	}
+	// A sleep stops the sandbox once it found no request waiting.
+	if entry.sleeping || !entry.asleepSince.IsZero() {
+		s.mu.Unlock()
+		return sudoRefused(fmt.Sprintf("session %s is asleep or falling asleep, so its sudo request cannot be answered", entry.runID))
 	}
 	// Stamped where it joins the set, so the order and the ages agree.
 	req.opened = time.Now().UTC()
@@ -166,12 +186,18 @@ func (s *Scheduler) withdrawSudo(ctx context.Context, entry *supervised, req *su
 
 // dropSudoLocked withdraws every sudo request of entry, whose sandbox
 // stopped and starts with new processes: a connection that outlived the
-// stop no longer stands for whoever asked. The caller holds s.mu.
+// stop no longer stands for whoever asked. A request still on its way in
+// is refused by the generation it carries. The caller holds s.mu.
 func dropSudoLocked(entry *supervised, why string) {
+	entry.sandboxGen++
+	if len(entry.sudo) == 0 {
+		return
+	}
 	for _, req := range entry.sudo {
 		req.decision <- sudoDecision{withdrawn: why}
 	}
 	entry.sudo = nil
+	entry.inputPublishPending = true
 }
 
 // DecideSudo answers run's sudo request for member; the first decision wins.

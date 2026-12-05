@@ -526,6 +526,9 @@ type supervised struct {
 	// They are published with pendingInputs but never saved: each waits on
 	// a shim connection, which a restart ends.
 	sudo []*sudoRequest
+	// sandboxGen counts the times the sandbox started again or was
+	// replaced; a sudo request runs only in the generation it came from.
+	sandboxGen uint64
 	// closing is set while closeLiveLocked runs, so DecideSudo refuses
 	// before the pause that freezes the agent a Relaunch can thaw.
 	closing bool

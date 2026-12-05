@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -283,9 +284,58 @@ func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 type acpSudoRuntime struct {
 	*acpRuntime
 	ran atomic.Int32
+	// asked, when set, runs as a sudo command arrives.
+	asked func()
 }
 
-func (r *acpSudoRuntime) SettingUp(runtime.ID) bool { return false }
+func (r *acpSudoRuntime) SettingUp(runtime.ID) bool {
+	if r.asked != nil {
+		r.asked()
+	}
+	return false
+}
+
+// holdSudo starts a sudo command of run that stops on its way in until
+// the returned release is called.
+func holdSudo(t *testing.T, e *testEnv, rt *acpSudoRuntime, run domain.RunID) (release func(), done <-chan sudoOutcome) {
+	t.Helper()
+	asked, held := make(chan struct{}), make(chan struct{})
+	rt.asked = func() {
+		close(asked)
+		<-held
+	}
+	out := make(chan sudoOutcome, 1)
+	go func() {
+		code, err := e.sched.Sudo(t.Context(), run, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
+		out <- sudoOutcome{code: code, err: err}
+	}()
+	<-asked
+	return func() { close(held) }, out
+}
+
+// sudoAfterHold is how a held sudo command ends; a request it raised
+// instead is allowed, and the test fails saying what ran.
+func sudoAfterHold(t *testing.T, e *testEnv, rt *acpSudoRuntime, run domain.RunID, done <-chan sudoOutcome) sudoOutcome {
+	t.Helper()
+	var got sudoOutcome
+	ended := false
+	waitFor(t, "the sudo command to end or ask", func() bool {
+		select {
+		case got = <-done:
+			ended = true
+			return true
+		default:
+			return len(e.sched.PendingInputs(run)) != 0
+		}
+	})
+	if !ended {
+		inputs := e.sched.PendingInputs(run)
+		err := e.sched.DecideSudo(t.Context(), run, inputs[0].ID, true, e.member.ID)
+		got = <-done
+		t.Fatalf("the request from the earlier sandbox waits: %+v; allowing it returned %v, Sudo %+v, %d commands ran", inputs, err, got, rt.ran.Load())
+	}
+	return got
+}
 
 func (r *acpSudoRuntime) ExecAttached(context.Context, runtime.ID, runtime.AttachedExec) (int, error) {
 	r.ran.Add(1)
@@ -324,6 +374,101 @@ func TestASudoRequestFromBeforeASleepIsGoneAfterTheRelaunch(t *testing.T) {
 	}
 	if inputs := e.sched.PendingInputs(run.ID); len(inputs) != 0 {
 		t.Fatalf("pending = %+v, want none", inputs)
+	}
+}
+
+// A sudo command that arrives while the session sleeps, or that the
+// sandbox's stop and start overtook on its way in, asks nothing.
+func TestASudoRequestAcrossASleepIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, woken := range []bool{false, true} {
+		var rt *acpSudoRuntime
+		e, _ := newACPEnv(t, func(cfg *Config) {
+			cfg.RunSleepAfter = time.Nanosecond
+			cfg.sleepAnyAgent = true
+			rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+			cfg.Runtime = rt
+		})
+		run := e.launchACP(t, "say pong")
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		release, done := holdSudo(t, e, rt, run.ID)
+		e.sleepRun(t, run.ID)
+		want := "session " + string(run.ID) + " is asleep or falling asleep, so its sudo request cannot be answered"
+		if woken {
+			if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			want = sudoRestarted
+		}
+		release()
+		got := sudoAfterHold(t, e, rt, run.ID, done)
+		if msg := refusal(t, got.err); msg != want || rt.ran.Load() != 0 {
+			t.Fatalf("woken %v: refusal = %q, %d commands ran; want %q and none", woken, msg, rt.ran.Load(), want)
+		}
+	}
+}
+
+// A sudo command on its way in when an account move replaces the sandbox
+// asks nothing, and a request the move withdraws leaves the published set
+// at once.
+func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
+	t.Parallel()
+	var rt *acpSudoRuntime
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = rt
+	})
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	_, waiting := startSudo(t, e.testEnv, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"})
+	release, done := holdSudo(t, e.testEnv, rt, run.ID)
+	replacing, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.createHook = func() {
+		once.Do(func() {
+			close(replacing)
+			<-resume
+		})
+	}
+	limit, ok := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if !ok {
+		t.Fatal("the StopFailure hook was not mapped")
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	<-replacing
+	var last *events.RunInputPayload
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunInputPayload); ok && ev.RunID == run.ID {
+				last = &p
+			}
+		case <-time.After(200 * time.Millisecond):
+			drained = true
+		}
+	}
+	close(resume)
+	if last == nil || len(last.PendingInputs) != 0 {
+		t.Fatalf("published while the move replaces the sandbox: %+v, want an empty set", last)
+	}
+	if got := <-waiting; refusal(t, got.err) != "the session moved to another account's sandbox, so this command's request was withdrawn" {
+		t.Fatalf("waiting request = %+v", got)
+	}
+	e.assertMovedToOwner(t, run.ID, notes)
+	release()
+	got := sudoAfterHold(t, e.testEnv, rt, run.ID, done)
+	if msg := refusal(t, got.err); msg != sudoRestarted || rt.ran.Load() != 0 {
+		t.Fatalf("refusal = %q, %d commands ran; want %q and none", msg, rt.ran.Load(), sudoRestarted)
 	}
 }
 
