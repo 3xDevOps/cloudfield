@@ -152,11 +152,17 @@ func (s *signingServer) ping() {
 // closeReason waits for the edge to close s and returns the reason.
 func (s *signingServer) closeReason() string {
 	s.t.Helper()
+	return s.closed().Reason
+}
+
+// closed waits for the edge to close s and returns its close frame.
+func (s *signingServer) closed() websocket.CloseError {
+	s.t.Helper()
 	var ce websocket.CloseError
 	if err := waitClosed(s.t, s.ws); !errors.As(err, &ce) {
 		s.t.Fatalf("control connection ended with %v, want a close frame", err)
 	}
-	return ce.Reason
+	return ce
 }
 
 func (e *env) signingWrites() int {
@@ -316,8 +322,8 @@ func TestBadServerMessageClosesAndAppliesNothing(t *testing.T) {
 				s := enrollSigning(t, e, newSigner(t), true)
 				s.ping()
 				s.write(fault.data(s, msg.m))
-				if reason := s.closeReason(); !strings.HasPrefix(reason, "frame 1: ") {
-					t.Fatalf("closed with %q, want frame 1's error", reason)
+				if ce := s.closed(); ce.Code != websocket.StatusPolicyViolation || !strings.HasPrefix(ce.Reason, "frame 1: ") {
+					t.Fatalf("closed with %v, want frame 1's error as a policy violation", ce)
 				}
 				e.dir.mu.Lock()
 				defer e.dir.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -162,27 +163,72 @@ func (r *Relay) recordSigning(reg *registration) error {
 // otherwise keep serving unsigned messages after the record.
 func (r *Relay) recordSigningInTurn(ctx context.Context, reg *registration) error {
 	r.mu.Lock()
-	record := reg.signing && reg.claimed && !reg.recorded && reg.signsSince.IsZero() && r.servers[reg.id] == reg
+	record := signingOutstandingLocked(reg) && reg.claimed && r.servers[reg.id] == reg
 	r.mu.Unlock()
 	if !record {
 		return nil
 	}
 	recorded, err := r.dir.RecordSigning(ctx, reg.id)
-	if err != nil {
-		return fmt.Errorf("relay: record that server %s signs its control messages: %w", reg.id, err)
-	}
-	if recorded {
+	switch {
+	case err != nil:
+		return signingWriteError{reg.id, err}
+	case recorded:
 		r.signingRecorded(reg)
+	default:
+		r.mu.Lock()
+		reg.signing = false
+		r.mu.Unlock()
 	}
 	return nil
 }
 
-// signingRecorded notes that the edge wrote the record of reg's server.
+// signingOutstandingLocked reports whether a signed Signing arrived on reg
+// that the edge has yet to record, with no record read at enrollment.
+func signingOutstandingLocked(reg *registration) bool {
+	return reg.signing && reg.signsSince.IsZero()
+}
+
+// signingRecorded notes that the edge wrote the record of reg's server,
+// which consumes the Signing it recorded.
 func (r *Relay) signingRecorded(reg *registration) {
 	r.mu.Lock()
-	reg.recorded = true
+	reg.signing = false
 	r.mu.Unlock()
 	slog.Info("relay: server signs its control messages; unsigned ones are refused from now on", "server", reg.id)
+}
+
+// signingWriteError is a failure to write the record that server serverID
+// signs its control messages. Its close reason starts with the cause: the
+// relay's and the store's context, each naming the server, would push the
+// cause out of a close frame.
+type signingWriteError struct {
+	serverID string
+	err      error
+}
+
+func (e signingWriteError) Error() string {
+	return fmt.Sprintf("relay: record that server %s signs its control messages: %v", e.serverID, e.err)
+}
+
+func (e signingWriteError) Unwrap() error { return e.err }
+
+// reason is the first error in e's chain that does not name the server,
+// and what failed.
+func (e signingWriteError) reason() string {
+	cause := e.err
+	for strings.Contains(cause.Error(), e.serverID) && errors.Unwrap(cause) != nil {
+		cause = errors.Unwrap(cause)
+	}
+	return cause.Error() + " (signing not recorded)"
+}
+
+// closeStatus is the status a server's control channel closes with for
+// cause: a message that is not the next one the server signed is refused.
+func closeStatus(cause error) websocket.StatusCode {
+	if errors.As(cause, new(badFrame)) {
+		return websocket.StatusPolicyViolation
+	}
+	return websocket.StatusNormalClosure
 }
 
 // refusedUnsigned logs the refusal of a server the edge recorded as

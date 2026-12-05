@@ -92,13 +92,11 @@ type registration struct {
 	claimsClosed bool
 	// frames reads the server's messages. signsSince is when the edge
 	// recorded that the server signs them, as read at enrollment. signing
-	// is set once a signed Signing arrived on this connection, and
-	// recorded once the edge holds the record; both are guarded by
-	// Relay.mu.
+	// is set while a signed Signing that arrived on this connection waits
+	// to be recorded, guarded by Relay.mu.
 	frames     *serverFrames
 	signsSince time.Time
 	signing    bool
-	recorded   bool
 }
 
 // send writes m once Ready is sent, or fails when g ends first.
@@ -179,6 +177,10 @@ func readControl(ctx context.Context, ws *websocket.Conn) (edgeproto.Message, []
 func closeReason(err error) string {
 	const maxCloseReason = 123
 	s := err.Error()
+	var w signingWriteError
+	if errors.As(err, &w) {
+		s = w.reason()
+	}
 	if len(s) > maxCloseReason {
 		s = s[:maxCloseReason]
 	}
@@ -500,7 +502,8 @@ type absence struct {
 // closes. Cancelling reg.ctx closes it with the cause as the reason.
 func (r *Relay) serveRegistration(reg *registration) {
 	context.AfterFunc(reg.ctx, func() {
-		_ = reg.ws.Close(websocket.StatusNormalClosure, closeReason(context.Cause(reg.ctx)))
+		cause := context.Cause(reg.ctx)
+		_ = reg.ws.Close(closeStatus(cause), closeReason(cause))
 	})
 	ttl := time.AfterFunc(r.unclaimedTTL, func() {
 		r.mu.Lock()
@@ -539,7 +542,8 @@ func (r *Relay) serveRegistration(reg *registration) {
 			// Close here too: serveControl drops the connection once this
 			// returns, which would cut short the close that carries the
 			// reason, such as why an ownership report was refused.
-			_ = reg.ws.Close(websocket.StatusNormalClosure, closeReason(context.Cause(reg.ctx)))
+			cause := context.Cause(reg.ctx)
+			_ = reg.ws.Close(closeStatus(cause), closeReason(cause))
 			return
 		}
 	}
@@ -662,7 +666,7 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 		return reportRefused("the owner is not the account connection %s was opened for", m.ConnID)
 	}
 	r.mu.Lock()
-	signs := reg.signing
+	signs := signingOutstandingLocked(reg)
 	r.mu.Unlock()
 	if signs {
 		// The claim records the signing too, so it takes the server's turn
@@ -675,13 +679,16 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 		}
 		defer release()
 		r.mu.Lock()
-		signs = r.servers[reg.id] == reg
+		signs = signingOutstandingLocked(reg) && r.servers[reg.id] == reg
 		r.mu.Unlock()
 	}
 	return r.recordOwner(reg, func(ctx context.Context) error {
 		err := r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion, signs)
-		if err == nil && signs {
+		switch {
+		case err == nil && signs:
 			r.signingRecorded(reg)
+		case err != nil && signs && !errors.As(err, new(edgeproto.Refusal)):
+			return signingWriteError{reg.id, err}
 		}
 		return err
 	})
@@ -716,8 +723,9 @@ func (r *Relay) transferReported(reg *registration, m edgeproto.OwnerTransferred
 }
 
 // recordOwner runs record and, once it succeeded, treats reg as claimed.
-// A refusal's text becomes the report's refusal reason; any other failure
-// is logged and reported as internal.
+// A refusal's text becomes the report's refusal reason, and a failure to
+// write the signing record with the claim is returned as it is; any other
+// failure is logged and reported as internal.
 func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) error) error {
 	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
 	err := record(ctx)
@@ -726,6 +734,8 @@ func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) 
 	switch {
 	case errors.As(err, &refusal):
 		return reportRefused("%s", refusal)
+	case errors.As(err, new(signingWriteError)):
+		return err
 	case err != nil:
 		slog.Error("relay: ownership report not recorded", "server", reg.id, "error", err)
 		return reportRefused("internal error")

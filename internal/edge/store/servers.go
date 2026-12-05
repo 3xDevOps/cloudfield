@@ -108,16 +108,24 @@ func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgepr
 		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
 		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nullTime(signs), nil
 	}
-	c, done, err := s.writer(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy))
+	tx, end, err := s.begin(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy))
 	if err != nil {
 		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
 	}
-	err = c.QueryRowContext(ctx, enrollQuery+` RETURNING signs_since`, name, policy, origin, build, at, id).Scan(&signs)
-	done()
+	defer end()
+	err = tx.QueryRowContext(ctx, `SELECT signs_since FROM servers WHERE id = ?`, id).Scan(&signs)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, false, time.Time{}, nil
 	case err != nil:
+		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
+	case signs.Valid && !verified:
+		return true, false, nullTime(signs), nil
+	}
+	if _, err = tx.ExecContext(ctx, enrollQuery, name, policy, origin, build, at, id); err != nil {
+		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
 		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
 	}
 	return true, false, nullTime(signs), nil

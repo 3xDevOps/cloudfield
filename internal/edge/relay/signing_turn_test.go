@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -136,15 +137,83 @@ func TestSigningRecordWaitsForTheServersTurn(t *testing.T) {
 	}
 }
 
-// A record that cannot be written closes the connection with the error,
-// so the server sends Signing again on its next one.
+// A record that cannot be written closes the connection with the write's
+// cause first, so the server sends Signing again on its next one: the
+// store's error, which names the server, would not fit a close frame.
 func TestSigningRecordFailureClosesTheConnection(t *testing.T) {
 	e := newEnv(t)
-	e.dir.signingErr = errors.New("test: disk I/O error")
-	s := enrollSigning(t, e, newSigner(t), true)
+	signer := newSigner(t)
+	e.dir.signingErr = fmt.Errorf("edgestore: record signing of %s: %w", edgeproto.ServerID(signer.PublicKey()), errors.New("disk I/O error (10)"))
+	s := enrollSigning(t, e, signer, true)
 	s.sendSigned(edgeproto.Signing{})
-	if reason := s.closeReason(); !strings.Contains(reason, "test: disk I/O error") {
-		t.Fatalf("closed with %q, want the write's error", reason)
+	if reason, want := s.closeReason(), "disk I/O error (10) (signing not recorded)"; reason != want {
+		t.Fatalf("closed with %q, want %q", reason, want)
+	}
+}
+
+// A claim that cannot write the signing record with the owner closes the
+// connection with the write's cause, not as an internal error, through a
+// report with or without Confirm.
+func TestClaimSigningRecordFailureClosesWithTheCause(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		e := newEnv(t)
+		e.dir.recordErr = fmt.Errorf("edgestore: record claim: %w", errors.New("disk I/O error (10)"))
+		s := enrollSigning(t, e, newSigner(t), false)
+		s.sendSigned(edgeproto.Signing{})
+		s.ping()
+		acct := account("7")
+		conn := edgeproto.NewConnID()
+		e.r.mu.Lock()
+		e.r.claims[conn] = claimGrant{serverID: s.id, account: acct, expires: time.Now().Add(time.Minute)}
+		e.r.mu.Unlock()
+		s.sendSigned(edgeproto.Claimed{ConnID: conn, Owner: edgeproto.AccountPrincipal(acct), Confirm: confirm})
+		if reason, want := s.closeReason(), "edgestore: record claim: disk I/O error (10) (signing not recorded)"; reason != want {
+			t.Fatalf("confirm %v: closed with %q, want %q", confirm, reason, want)
+		}
+	}
+}
+
+// A Signing is recorded once: after the operator cleared the record, a
+// claim on the same connection writes it again only after a new Signing.
+func TestRecordedSigningIsNotCarriedIntoAClaim(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		e := newEnv(t)
+		s := enrollSigning(t, e, newSigner(t), true)
+		s.sendSigned(edgeproto.Signing{})
+		s.ping()
+		e.dir.mu.Lock()
+		delete(e.dir.signsSince, s.id)
+		e.dir.mu.Unlock()
+		acct := account("owner")
+		conn := edgeproto.NewConnID()
+		e.r.mu.Lock()
+		e.r.claims[conn] = claimGrant{serverID: s.id, account: acct, expires: time.Now().Add(time.Minute)}
+		e.r.mu.Unlock()
+		s.sendSigned(edgeproto.Claimed{ConnID: conn, Owner: edgeproto.AccountPrincipal(acct), Confirm: confirm})
+		if confirm {
+			for {
+				if res, ok := recvT(t, s.ws).(edgeproto.ClaimResult); ok {
+					if res.Error != "" {
+						t.Fatalf("claim refused: %s", res.Error)
+					}
+					break
+				}
+			}
+		}
+		s.ping()
+		recorded := func() bool {
+			e.dir.mu.Lock()
+			defer e.dir.mu.Unlock()
+			return !e.dir.signsSince[s.id].IsZero()
+		}
+		if recorded() {
+			t.Fatalf("confirm %v: the claim wrote the record again without a new Signing", confirm)
+		}
+		s.sendSigned(edgeproto.Signing{})
+		s.ping()
+		if !recorded() {
+			t.Fatalf("confirm %v: a new Signing was not recorded", confirm)
+		}
 	}
 }
 

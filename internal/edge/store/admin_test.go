@@ -646,3 +646,38 @@ func TestClaimRecordsSigning(t *testing.T) {
 		t.Fatalf("claim of an ownerless row: signs since %s, want the earlier %s", got, testNow)
 	}
 }
+
+// With the read pool failing, an enrollment of a server recorded as
+// signing still writes nothing until its connection verified.
+func TestUnverifiedEnrollmentWritesNothingWhenTheReadFails(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (name string, policy edgeproto.AccessPolicy) {
+		t.Helper()
+		if err := s.db.QueryRowContext(ctx, `SELECT name, access_policy FROM servers WHERE id = ?`, serverA).
+			Scan(&name, &policy); err != nil {
+			t.Fatal(err)
+		}
+		return name, policy
+	}
+	for _, verified := range []bool{false, true} {
+		claimed, _, since, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyApprovedDevices, testEnrollment, verified)
+		if err != nil || !claimed || !since.Equal(testNow) {
+			t.Fatalf("verified %v: claimed %v, signs since %s, %v", verified, claimed, since, err)
+		}
+		want := "alpha"
+		if verified {
+			want = "renamed"
+		}
+		if name, policy := stored(); name != want || (policy == edgeproto.PolicyApprovedDevices) != verified {
+			t.Fatalf("verified %v: stored %s, %s", verified, name, policy)
+		}
+	}
+}
