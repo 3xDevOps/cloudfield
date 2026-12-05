@@ -249,7 +249,7 @@ func (s *Staged) installWithAuthorization(ctx context.Context, admin adminInstal
 	req := macinstall.Request{Src: s.tmp, Dst: s.dst, SHA256: s.sum}
 	for _, n := range newNames {
 		if filepath.Base(s.dst) == n.bin {
-			req.Link = filepath.Join(filepath.Dir(s.dst), n.link)
+			req.Links = append(req.Links, filepath.Join(filepath.Dir(s.dst), n.link))
 		}
 	}
 	err := admin(ctx, req, prompt)

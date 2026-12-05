@@ -39,6 +39,32 @@ func pathToThisBinary(t *testing.T, cloudfield string) string {
 	return dir
 }
 
+// A saved command never names cfd, even where it is the only name on PATH
+// that runs this binary: what reads the saved value knows only aether and
+// cloudfield.
+func TestSelfPathNeverNamesCfd(t *testing.T) {
+	dir := pathToThisBinary(t, "link")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := t.TempDir()
+	for _, link := range []string{filepath.Join(dir, "cfd"), filepath.Join(only, "cfd")} {
+		if err = os.Symlink(exe, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		only + string(os.PathListSeparator) + dir: filepath.Join(dir, "cloudfield"),
+		only: exe,
+	} {
+		t.Setenv("PATH", path)
+		if got, err := SelfPath(); err != nil || got != want {
+			t.Errorf("PATH %q: SelfPath = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
 func TestSelfPathNamesCloudfieldOnlyWhenItRunsThisBinary(t *testing.T) {
 	for cloudfield, want := range map[string]string{"link": "cloudfield", "other": "aether", "": "aether"} {
 		dir := pathToThisBinary(t, cloudfield)

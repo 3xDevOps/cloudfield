@@ -40,10 +40,10 @@ type Request struct {
 	// by root against the root-owned copy, which closes the window in
 	// which the same user could swap Src while the dialog is up.
 	SHA256 string
-	// Link, when set, is a path beside Dst that root makes a relative
-	// symlink to Dst once Dst is installed, if nothing is there yet. It is
-	// never replaced, and failing to create it does not fail the install.
-	Link string
+	// Links are paths beside Dst that root makes relative symlinks to Dst
+	// once Dst is installed, each where nothing is there yet. None is ever
+	// replaced, and failing to create one does not fail the install.
+	Links []string
 }
 
 // ErrCanceled reports that the user dismissed the dialog or macOS refused
@@ -112,7 +112,7 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 //     matches SHA256;
 //  4. makes the copy 0755 and renames it over Dst - atomic within one
 //     directory, and a running binary keeps its old inode;
-//  5. with Link set, links it to Dst's name when nothing is at Link.
+//  5. links each of Links to Dst's name when nothing is at it.
 func ShellCommand(req Request) (string, error) {
 	if err := check(req); err != nil {
 		return "", err
@@ -132,8 +132,8 @@ func ShellCommand(req Request) (string, error) {
 		chmod + ` 0755 "$t"`,
 		mv + ` -f "$t" ` + shellquote.QuoteAlways(req.Dst),
 	}
-	if req.Link != "" {
-		l := shellquote.QuoteAlways(req.Link)
+	for _, link := range req.Links {
+		l := shellquote.QuoteAlways(link)
 		steps = append(steps, "{ [ -e "+l+" ] || [ -L "+l+" ] || "+ln+" -s "+
 			shellquote.QuoteAlways(filepath.Base(req.Dst))+" "+l+"; } || :")
 	}
@@ -159,11 +159,11 @@ func Script(req Request, prompt string) (string, error) {
 // directory.
 func check(req Request) error {
 	paths := []struct{ name, path string }{{"source", req.Src}, {"destination", req.Dst}}
-	if req.Link != "" {
-		if filepath.Dir(req.Link) != filepath.Dir(req.Dst) {
-			return fmt.Errorf("link %q is not beside %q", req.Link, req.Dst)
+	for _, link := range req.Links {
+		if filepath.Dir(link) != filepath.Dir(req.Dst) {
+			return fmt.Errorf("link %q is not beside %q", link, req.Dst)
 		}
-		paths = append(paths, struct{ name, path string }{"link", req.Link})
+		paths = append(paths, struct{ name, path string }{"link", link})
 	}
 	for _, p := range paths {
 		if !filepath.IsAbs(p.path) {
