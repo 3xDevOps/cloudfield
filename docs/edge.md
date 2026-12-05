@@ -479,19 +479,25 @@ ssh-dss signature hashes with SHA-1, and the edge refuses a message signed with
 one with `frame <n>: edgeproto: server messages are not signed with DSA host
 keys ...`. Once a connection's first message comes signed, a later message that
 is not signed, does not verify, or is not the next number closes the control
-connection without applying it, with status `StatusPolicyViolation` and the
-close reason `frame <n>: <reason>`. A connection whose first message is plain stays plain, as before.
+connection without applying it, with status 1008 (policy violation) and the
+close reason `frame <n>: <reason>`. A connection whose first message is plain
+stays plain, as before.
 
 The edge records the first signed `signing` message from a claimed server, by
 which the server states that the start of its release has committed, as
 `servers.signs_since` in `edge.db`; `servers list` shows `since <time>` or `no`
 in its `SIGNS` column. A server that sends it while unclaimed is recorded with
-its claim. A record the edge cannot write, alone or with the claim, closes the
-control connection with the close reason `<cause> (signing not recorded)`,
-where the cause is the store's error without the context that names the
-server; the edge logs the whole error. The server sends
-`signing` again on its next connection. A claim writes the record only for a
-`signing` not recorded yet on that connection.
+its claim, and so is one that finds the server removed at the edge while the
+connection lives, when it is claimed again on that connection. Each `signing`
+checks the record as stored, so one that arrives after `servers
+accept-unsigned` on a connection enrolled before it records again. A record
+the edge cannot write, alone or with the claim, closes the control connection
+with the close reason `<cause> (signing not recorded)`, where the cause is the
+store's error without the context that names the server; the edge logs the
+whole error. A claim the edge cannot write without a record closes it with
+`ownership report refused: <cause>`. The server sends `signing` again on its
+next connection. A claim writes the record only for a `signing` not recorded
+yet on that connection.
 
 From then on a connection from that server counts only once its first message
 verifies, within the 10 seconds the edge gives an enrollment. Until then the edge

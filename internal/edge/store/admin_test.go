@@ -558,11 +558,11 @@ func TestSigningRecord(t *testing.T) {
 	if since := signs("alpha"); !since.IsZero() {
 		t.Fatalf("signs since %s before any record", since)
 	}
-	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
-		t.Fatal(err)
+	if written, err := s.RecordSigning(ctx, serverA, testNow); err != nil || !written {
+		t.Fatalf("first record: written %v, %v", written, err)
 	}
-	if err := s.RecordSigning(ctx, serverA, testNow.Add(time.Hour)); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("second record: %v", err)
+	if written, err := s.RecordSigning(ctx, serverA, testNow.Add(time.Hour)); err != nil || written {
+		t.Fatalf("second record: written %v, %v", written, err)
 	}
 	if since := signs("alpha"); !since.Equal(testNow) {
 		t.Fatalf("read path: signs since %s, want %s", since, testNow)
@@ -575,7 +575,7 @@ func TestSigningRecord(t *testing.T) {
 		t.Fatalf("write path: signs since %s, want %s", since, testNow)
 	}
 	named("renamed", testNow)
-	if err := s.RecordSigning(ctx, serverB, testNow); !errors.Is(err, ErrNotFound) {
+	if _, err := s.RecordSigning(ctx, serverB, testNow); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("record of a server that is not claimed: %v", err)
 	}
 	if err := s.AcceptUnsigned(ctx, serverA); err != nil {
@@ -587,7 +587,7 @@ func TestSigningRecord(t *testing.T) {
 	if since := signs("renamed"); !since.IsZero() {
 		t.Fatalf("signs since %s after accept", since)
 	}
-	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+	if _, err := s.RecordSigning(ctx, serverA, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteServer(ctx, serverA); err != nil {
@@ -653,7 +653,7 @@ func TestUnverifiedEnrollmentWritesNothingWhenTheReadFails(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	claim(t, s, serverA, "alpha", owner())
-	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+	if _, err := s.RecordSigning(ctx, serverA, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.rdb.Close(); err != nil {

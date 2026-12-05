@@ -217,6 +217,66 @@ func TestRecordedSigningIsNotCarriedIntoAClaim(t *testing.T) {
 	}
 }
 
+// A connection enrolled while the record was held records a Signing that
+// arrives after the operator cleared the record.
+func TestSigningAfterAcceptUnsignedIsRecorded(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	id := edgeproto.ServerID(signer.PublicKey())
+	e.dir.mu.Lock()
+	e.dir.signsSince[id] = time.Now()
+	e.dir.mu.Unlock()
+	s := enrollSigning(t, e, signer, true)
+	s.ping()
+	e.dir.mu.Lock()
+	delete(e.dir.signsSince, id)
+	e.dir.mu.Unlock()
+	s.sendSigned(edgeproto.Signing{})
+	s.ping()
+	if n := e.signingWrites(); n != 1 {
+		t.Fatalf("a Signing after accept-unsigned recorded %d times, want once", n)
+	}
+}
+
+// A Signing that finds the server's row gone, after an operator's
+// `servers remove`, stays to be written by a claim on the connection.
+func TestSigningWithoutARowIsRecordedByTheClaim(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		e := newEnv(t)
+		s := enrollSigning(t, e, newSigner(t), true)
+		e.dir.mu.Lock()
+		delete(e.dir.owners, s.id)
+		delete(e.dir.ownerOf, s.id)
+		e.dir.mu.Unlock()
+		s.sendSigned(edgeproto.Signing{})
+		s.ping()
+		acct := account("7")
+		conn := edgeproto.NewConnID()
+		e.r.mu.Lock()
+		e.r.claims[conn] = claimGrant{serverID: s.id, account: acct, expires: time.Now().Add(time.Minute)}
+		e.r.mu.Unlock()
+		s.sendSigned(edgeproto.Claimed{ConnID: conn, Owner: edgeproto.AccountPrincipal(acct), Confirm: confirm})
+		if confirm {
+			for {
+				if res, ok := recvT(t, s.ws).(edgeproto.ClaimResult); ok {
+					if res.Error != "" {
+						t.Fatalf("claim refused: %s", res.Error)
+					}
+					break
+				}
+			}
+		} else {
+			s.ping()
+		}
+		e.dir.mu.Lock()
+		claims, since := e.dir.claimsRecorded, e.dir.signsSince[s.id]
+		e.dir.mu.Unlock()
+		if claims != 1 || since.IsZero() {
+			t.Fatalf("confirm %v: %d claims recorded, signing since %v; want the claim with its record", confirm, claims, since)
+		}
+	}
+}
+
 // A server that signed while unclaimed has the record written with its
 // owner, in one write, through a report with or without Confirm.
 func TestClaimRecordsSigningWithTheOwner(t *testing.T) {

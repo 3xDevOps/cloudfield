@@ -73,12 +73,12 @@ func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, polic
 	return state == edgeproto.StateClaimed, signsSince, err
 }
 
-func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) (bool, error) {
-	err := d.s.store.RecordSigning(ctx, serverID, d.s.now())
+func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) (claimed, written bool, err error) {
+	written, err = d.s.store.RecordSigning(ctx, serverID, d.s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	return err == nil, written, err
 }
 
 func (d relayDirectory) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {

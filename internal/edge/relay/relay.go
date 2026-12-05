@@ -28,7 +28,9 @@ import (
 
 // Directory is what the relay needs from the edge's account service.
 // Every error it returns for a refusal is an edgeproto.Refusal; any other
-// error is logged and answered as an internal error.
+// error is logged and answered as an internal error, except a claim or
+// signing record that failed to write, which closes the server's control
+// channel with its cause.
 type Directory interface {
 	// Authenticate returns the account and device a device token belongs
 	// to, or edgeproto.RefusalTokenRevoked for a token it does not hold.
@@ -58,10 +60,10 @@ type Directory interface {
 	// blocked.
 	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
 	// RecordSigning records that the claimed server serverID signs its
-	// control messages to this edge, and reports whether it wrote that:
-	// it writes nothing for a server that is not claimed or is recorded
-	// already.
-	RecordSigning(ctx context.Context, serverID string) (recorded bool, err error)
+	// control messages to this edge, and reports whether serverID is
+	// claimed and whether it wrote that: it writes nothing for a server
+	// that is not claimed or is recorded already.
+	RecordSigning(ctx context.Context, serverID string) (claimed, written bool, err error)
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran

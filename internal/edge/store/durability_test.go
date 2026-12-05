@@ -292,7 +292,10 @@ func TestAccessRemovingWritesCommitAtFull(t *testing.T) {
 		{"RecordReach", func() error { return s.RecordReach(ctx, serverA, a) }},
 		{"BlockServer", func() error { return s.BlockServer(ctx, serverB, testNow) }},
 		{"UnblockServer", func() error { return s.UnblockServer(ctx, serverB) }},
-		{"RecordSigning", func() error { return s.RecordSigning(ctx, serverA, testNow) }},
+		{"RecordSigning", func() error {
+			_, err := s.RecordSigning(ctx, serverA, testNow)
+			return err
+		}},
 		{"AcceptUnsigned", func() error { return s.AcceptUnsigned(ctx, serverA) }},
 		{"DropOwner", func() error { return s.DropOwner(ctx, serverA) }},
 		{"DeleteServer", func() error { return s.DeleteServer(ctx, serverA) }},

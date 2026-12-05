@@ -67,7 +67,7 @@ func (r *Relay) confirmClaim(reg *registration, m edgeproto.Claimed) {
 	}
 	if err != nil {
 		slog.Error("relay: ownership report not recorded", "server", reg.id, "error", err)
-		if !errors.As(err, new(signingWriteError)) {
+		if !errors.As(err, new(signingWriteError)) && !errors.As(err, new(claimWriteError)) {
 			err = reportRefused("internal error")
 		}
 		reg.cancel(err)
@@ -88,7 +88,7 @@ func (r *Relay) confirmClaim(reg *registration, m edgeproto.Claimed) {
 func (r *Relay) recordConfirmed(reg *registration, m edgeproto.Claimed) (refusal, err error) {
 	r.mu.Lock()
 	current := r.servers[reg.id] == reg && reg.ctx.Err() == nil
-	signs := signingOutstandingLocked(reg)
+	signs := reg.signing
 	g, ok := r.claims[m.ConnID]
 	if ok && g.serverID == reg.id && time.Now().After(g.expires) {
 		delete(r.claims, m.ConnID)
@@ -127,10 +127,8 @@ func (r *Relay) recordConfirmed(reg *registration, m edgeproto.Claimed) (refusal
 	case errors.As(err, &ref):
 		r.dropClaim(m.ConnID)
 		return reportRefused("%s", ref), nil
-	case err != nil && signs:
-		return nil, signingWriteError{reg.id, err}
 	case err != nil:
-		return nil, err
+		return nil, claimWriteFailed(reg.id, err, signs)
 	}
 	r.dropClaim(m.ConnID)
 	if signs {

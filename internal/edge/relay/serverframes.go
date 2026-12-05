@@ -131,21 +131,23 @@ func (r *Relay) admitVerified(ctx context.Context, reg *registration) ([]*relayC
 		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", reg.id, err)
 	}
 	defer release()
-	claimed, signsSince, err := r.dir.Enroll(ctx, reg.id, reg.name, reg.policy, reg.origin, reg.agentVersion, true)
+	claimed, _, err := r.dir.Enroll(ctx, reg.id, reg.name, reg.policy, reg.origin, reg.agentVersion, true)
 	if err != nil {
 		return nil, enrollError(reg.id, err)
 	}
 	if !claimed {
 		return nil, errUnenrolled
 	}
-	reg.signsSince = signsSince
 	return r.install(reg)
 }
 
 // recordSigning records, in the server's turn, that reg's server signs
 // its control messages, once a signed Signing arrived on reg and the
-// server is claimed. A failure is returned, to close reg with: the server
-// sends Signing again on its next connection.
+// server is claimed. It checks the stored record, not the one read at
+// enrollment, which an operator's accept-unsigned may have cleared since.
+// A Signing that finds no row, the server removed at the edge, stays for
+// a claim on reg to write. A failure is returned, to close reg with: the
+// server sends Signing again on its next connection.
 func (r *Relay) recordSigning(reg *registration) error {
 	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
 	defer cancel()
@@ -163,29 +165,23 @@ func (r *Relay) recordSigning(reg *registration) error {
 // otherwise keep serving unsigned messages after the record.
 func (r *Relay) recordSigningInTurn(ctx context.Context, reg *registration) error {
 	r.mu.Lock()
-	record := signingOutstandingLocked(reg) && reg.claimed && r.servers[reg.id] == reg
+	record := reg.signing && reg.claimed && r.servers[reg.id] == reg
 	r.mu.Unlock()
 	if !record {
 		return nil
 	}
-	recorded, err := r.dir.RecordSigning(ctx, reg.id)
+	claimed, written, err := r.dir.RecordSigning(ctx, reg.id)
 	switch {
 	case err != nil:
 		return signingWriteError{reg.id, err}
-	case recorded:
+	case written:
 		r.signingRecorded(reg)
-	default:
+	case claimed:
 		r.mu.Lock()
 		reg.signing = false
 		r.mu.Unlock()
 	}
 	return nil
-}
-
-// signingOutstandingLocked reports whether a signed Signing arrived on reg
-// that the edge has yet to record, with no record read at enrollment.
-func signingOutstandingLocked(reg *registration) bool {
-	return reg.signing && reg.signsSince.IsZero()
 }
 
 // signingRecorded notes that the edge wrote the record of reg's server,

@@ -140,14 +140,30 @@ func nullTime(n sql.NullInt64) time.Time {
 }
 
 // RecordSigning records that the claimed server id signs its control
-// messages to this edge since now. It returns ErrNotFound, writing
-// nothing, for a server that is not claimed or is recorded already.
-func (s *Store) RecordSigning(ctx context.Context, id string, now time.Time) error {
-	err := oneRow(s.exec(ctx, wRecordSigning, `UPDATE servers SET signs_since = ? WHERE id = ? AND signs_since IS NULL`, unix(now), id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("edgestore: record signing of %s: %w", id, err)
+// messages to this edge since now, and reports whether it wrote that: a
+// server recorded already keeps its time. It returns ErrNotFound for a
+// server that is not claimed.
+func (s *Store) RecordSigning(ctx context.Context, id string, now time.Time) (written bool, err error) {
+	tx, end, err := s.begin(ctx, wRecordSigning)
+	if err != nil {
+		return false, fmt.Errorf("edgestore: record signing of %s: %w", id, err)
 	}
-	return err
+	defer end()
+	var claimed bool
+	err = oneRow(tx.ExecContext(ctx, `UPDATE servers SET signs_since = ? WHERE id = ? AND signs_since IS NULL`, unix(now), id))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers WHERE id = ?)`, id).Scan(&claimed); err == nil && !claimed {
+			return false, ErrNotFound
+		}
+	case err == nil:
+		written = true
+		err = tx.Commit()
+	}
+	if err != nil {
+		return false, fmt.Errorf("edgestore: record signing of %s: %w", id, err)
+	}
+	return written, nil
 }
 
 // AcceptUnsigned forgets that server id signs its control messages, so

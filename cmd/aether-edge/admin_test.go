@@ -131,7 +131,7 @@ func TestAcceptUnsigned(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC)
-	if err = s.RecordSigning(ctx, testServer, since); err != nil {
+	if _, err = s.RecordSigning(ctx, testServer, since); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {

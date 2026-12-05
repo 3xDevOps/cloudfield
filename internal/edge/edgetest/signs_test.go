@@ -28,7 +28,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 	ctx := context.Background()
 	es := h.edgeStore()
 	since := time.Now()
-	if err := es.RecordSigning(ctx, s.id, since); err != nil {
+	if _, err := es.RecordSigning(ctx, s.id, since); err != nil {
 		t.Fatal(err)
 	}
 	h.stopEdge()

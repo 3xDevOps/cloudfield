@@ -202,7 +202,7 @@ func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto
 	return claimed, signs, nil
 }
 
-func (d *fakeDir) RecordSigning(_ context.Context, serverID string) (bool, error) {
+func (d *fakeDir) RecordSigning(_ context.Context, serverID string) (claimed, written bool, err error) {
 	d.mu.Lock()
 	hook := d.signingHook
 	d.mu.Unlock()
@@ -212,9 +212,9 @@ func (d *fakeDir) RecordSigning(_ context.Context, serverID string) (bool, error
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.signingErr != nil {
-		return false, d.signingErr
+		return false, false, d.signingErr
 	}
-	return d.recordSigningLocked(serverID), nil
+	return d.owners[serverID], d.recordSigningLocked(serverID), nil
 }
 
 func (d *fakeDir) recordSigningLocked(serverID string) bool {
