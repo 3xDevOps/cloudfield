@@ -2249,8 +2249,8 @@ again for as long as reattaching to the agent takes and pauses it again.
 Every process in the VM runs for that time. The session stays asleep
 meanwhile, since when it was, and nothing is noted in it, unless its agent
 started a turn in that time: then the server wakes the session. Its wake then only runs the CPUs again, as before the restart: on
-the bare-metal test host a take-up took 77 to 90 ms and 7 ms of the VM's
-CPU, and the wake after it 14 ms (`TestKVMARestartTakesUpHaltedSessions`).
+the bare-metal test host a take-up took 71 to 90 ms and 5 to 7 ms of the VM's
+CPU, and the wake after it 13 to 14 ms (`TestKVMARestartTakesUpHaltedSessions`).
 A wake that arrives during a take-up waits for it, at most 30 seconds. A
 take-up that fails starts no agent and leaves the VM paused, and the server
 logs `scheduler: take up a halted session VM; its wake reattaches to it`
@@ -2258,7 +2258,7 @@ with the error. The wake of a VM not taken up, that one or one woken
 before its turn, runs it again and reattaches to its
 agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
-memory, not saved to disk, and took it up again`: 82 to 85 ms on that host. A
+memory, not saved to disk, and took it up again`: 74 to 88 ms on that host. A
 VM recorded asleep that still runs when the server starts, as a stop during
 its save leaves one, or one paused in memory that the server finds frozen,
 as a crash during the memory guard's save of it leaves one, is saved then
