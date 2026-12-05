@@ -489,3 +489,57 @@ func TestASudoDecisionAfterAFailedDeleteIsAccepted(t *testing.T) {
 		t.Fatalf("Sudo after the failed delete = %+v, execs %+v", got, rt.ran())
 	}
 }
+
+// A revoke that stops a run no other account can take sets neither closing
+// nor killRequested.
+func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
+	t.Parallel()
+	var rt *sudoRuntime
+	e := newShareEnv(t, func(cfg *Config) {
+		rt = &sudoRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
+		cfg.Runtime = rt
+	})
+	e.share(t)
+	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "install jq", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	request, done := startSudo(t, e.testEnv, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	rt.stopHook = func() {
+		once.Do(func() { close(stopping) })
+		<-release
+	}
+	if _, err = e.db.RevokeAccountShare(t.Context(), e.owner.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	revoked := make(chan struct{})
+	go func() {
+		e.sched.leaveRevokedAccount(entry)
+		close(revoked)
+	}()
+	<-stopping
+	err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	close(release)
+	<-revoked
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is being stopped, so its sudo request cannot be answered" {
+		t.Fatalf("decision during the revoke = %q", got)
+	}
+	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.HasPrefix(got.Reason, "account share revoked: ") {
+		t.Fatalf("reason = %q, want the revoke's", got.Reason)
+	}
+	if len(rt.ran()) != 0 {
+		t.Fatalf("execs = %+v, want none in the revoked session", rt.ran())
+	}
+}

@@ -184,7 +184,7 @@ func (s *Scheduler) DecideSudo(ctx context.Context, run domain.RunID, request st
 		ending = "closed"
 	case entry.closing:
 		ending = "closing"
-	case entry.stopping:
+	case entry.stopping || entry.finalizing:
 		ending = "being stopped"
 	}
 	if ending != "" {
