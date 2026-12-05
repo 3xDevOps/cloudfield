@@ -1055,7 +1055,11 @@ the import did is then unknown: check **Settings → Agents**, and select
 check under **Settings → Agents** before importing again; a refusal,
 such as busy import slots, can be retried or previewed again. On a page that
 is not a secure context, plain HTTP other than localhost, the dashboard
-asks for no passphrase. The passphrase stays in the dialog's own state,
+asks for no passphrase. Through `cloudfield gui`, each dialog is bound to the server the gateway
+reached when it opened: after a relink saved in a terminal, the gateway
+sends neither the file nor the passphrase and the dialog says to open it
+again, and a gateway that cannot name the server it reaches gets no
+passphrase. The passphrase stays in the dialog's own state,
 out of the address, browser storage and logs, and is gone when the dialog
 closes.
 

@@ -389,6 +389,9 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
+	if perr := checkBinding(method, params, cfg); perr != nil {
+		return nil, perr
+	}
 	var perr *protocol.Error
 	resent := false
 	if reuse {
@@ -432,6 +435,36 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		return nil, unreachableError(endToEnd(cfg, err))
 	}
 	return nil, endToEnd(cfg, err)
+}
+
+// linkKey names the server a link reaches. A sign-ins dialog reads it from
+// link.status when it opens and sends it back as gateway_link.
+func linkKey(cfg cli.Config) string {
+	return strings.Join([]string{cfg.Addr, cfg.User, cfg.EdgeURL, cfg.ServerID}, "|")
+}
+
+// checkBinding refuses a sign-ins call carrying a passphrase unless its
+// gateway_link names the link of the connection it would go out on: a relink
+// saved in a terminal after the dialog opened would otherwise hand the file
+// and passphrase to another server.
+func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
+	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport {
+		return nil
+	}
+	var p struct {
+		Passphrase  string  `json:"passphrase"`
+		GatewayLink *string `json:"gateway_link"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.Passphrase == "" {
+		return nil
+	}
+	if p.GatewayLink == nil {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": cloudfield gui sends a passphrase only with the gateway_link the dialog opened against; nothing was sent"}
+	}
+	if *p.GatewayLink != linkKey(cfg) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": cloudfield gui now points at another server than the one this dialog opened against, so nothing was sent; close the dialog and open it again"}
+	}
+	return nil
 }
 
 // keptReads holds the methods that may ride a kept channel: reads the

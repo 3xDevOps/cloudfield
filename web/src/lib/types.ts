@@ -1621,6 +1621,8 @@ export interface LinkStatus {
   /** The edge and server id of a link through an edge; absent otherwise. */
   edge_url?: string
   server_id?: string
+  /** Names the server the link reaches; a sign-ins call sends it back as gateway_link. Absent from an older gateway. */
+  link_key?: string
 }
 
 /** An account signed in at an edge, as the edge reported it: `id` is the
@@ -3085,6 +3087,8 @@ export interface MemberSignInsExportParams {
   dry_run?: boolean
   /** The dry run's; the server refuses an export whose sign-ins changed with -32003. */
   inventory?: string
+  /** Under cloudfield gui, the link_key the dialog opened against; the gateway refuses a passphrase without it or bound to another link. */
+  gateway_link?: string
 }
 
 export interface MemberSignIn {
@@ -3118,6 +3122,8 @@ export interface MemberSignInsImportParams {
   dry_run?: boolean
   /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
   plan?: string
+  /** As MemberSignInsExportParams.gateway_link. */
+  gateway_link?: string
 }
 
 export interface MemberSignInImport {

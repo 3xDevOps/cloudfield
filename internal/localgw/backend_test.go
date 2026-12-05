@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -347,6 +348,51 @@ func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic
 	b := NewSSHBackend(cli.Config{Addr: listener.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")})
 	t.Cleanup(func() { _ = b.Close() })
 	return b, &calls, &connections
+}
+
+// A sign-ins dialog bound to one link sends nothing once a relink in a
+// terminal points the gateway at another server; bound to the new link, or
+// without a passphrase, the call goes out.
+func TestSignInsCallRefusedAfterARelink(t *testing.T) {
+	b, calls, _ := backendWithLostFirstResponse(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, perr := b.Call(ctx, protocol.MethodServerInfo, nil); perr != nil {
+		t.Fatal(perr)
+	}
+	opened := b.(*sshBackend).cfg
+	moved := opened
+	moved.User = "someone-else"
+	b.Relink(moved, nil)
+	sent := calls.Load()
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		params string
+		code   int
+	}{
+		{"import bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","plan":"p","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"import preview bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","dry_run":true,"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"seal bound to the old link", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"seal without a binding", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i"}`, protocol.CodeInvalidParams},
+	} {
+		if _, perr := b.Call(ctx, tc.method, json.RawMessage(tc.params)); perr == nil || perr.Code != tc.code {
+			t.Fatalf("%s = %v, want code %d", tc.name, perr, tc.code)
+		}
+	}
+	if got := calls.Load(); got != sent {
+		t.Fatalf("server received %d calls after the relink, want none", got-sent)
+	}
+	if _, perr := b.Call(ctx, protocol.MethodMemberSignInsExport, json.RawMessage(`{"dry_run":true}`)); perr != nil {
+		t.Fatalf("a list without a passphrase = %v", perr)
+	}
+	if _, perr := b.Call(ctx, protocol.MethodMemberSignInsExport, json.RawMessage(`{"passphrase":"made-up","inventory":"i","gateway_link":`+strconv.Quote(linkKey(moved))+`}`)); perr != nil {
+		t.Fatalf("a seal bound to the current link = %v", perr)
+	}
+	if got := calls.Load(); got != sent+2 {
+		t.Fatalf("server received %d calls, want 2", got-sent)
+	}
 }
 
 // TestEventsDialFailureFrameIsUnavailable: with a real SSH backend

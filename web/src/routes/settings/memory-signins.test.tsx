@@ -448,6 +448,60 @@ function entry(over: Partial<AuditEntry>): AuditEntry {
   return { seq: 1, at: '2026-12-03T10:00:00Z', member_id: alice.id, via: 'cli', method: 'member.signins.export', target: sealedSum, outcome: 'ok', security: true, ...over }
 }
 
+describe('under cloudfield gui', () => {
+  const pass = 'made-up-passphrase-of-this-test'
+  const link = { server_configured: true, linked: false, addr: 'a.example:2222', user: 'u', repo: '' }
+  beforeEach(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status'] } }))
+
+  it('binds each call that carries the passphrase to the link the dialog opened against, and shows the refusal after a relink', async () => {
+    const localLinkStatus = vi.fn(async () => ({ ...link, link_key: 'key-a' }))
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (p.dry_run) return signInsList()
+      throw new ApiError(409, 'member.signins.export: cloudfield gui now points at another server than the one this dialog opened against, so nothing was sent; close the dialog and open it again', -32002)
+    })
+    const memberSignInsImport = vi.fn(async (_: { gateway_link?: string }) => importPreview())
+    const dialog = await openExport(fakeApi({ localLinkStatus, memberExport, memberSignInsExport, memberSignInsImport }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('cloudfield gui now points at another server than the one this dialog opened against, so nothing was sent; close the dialog and open it again')
+    expect(memberSignInsExport).toHaveBeenLastCalledWith({ passphrase: expect.any(String), inventory: 'inventory-1', gateway_link: 'key-a' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([sealed], 'cloudfield-logins-2026-12-03.age'))
+    const importing = await screen.findByRole('dialog', { name: 'Import sign-ins' })
+    await userEvent.type(within(importing).getByLabelText('Passphrase'), pass)
+    await userEvent.click(within(importing).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(importing).findByRole('button', { name: 'Import 1 sign-in' }))
+    expect(memberSignInsImport.mock.calls.map(([p]) => p.gateway_link)).toEqual(['key-a', 'key-a'])
+  })
+
+  it.each([
+    ['cannot read link.status', async () => {
+      throw new ApiError(503, 'link.status: server unreachable: connection refused', -32004)
+    }, 'server unreachable: connection refused; without the server cloudfield gui reaches, the dashboard sends no passphrase'],
+    ['is too old to name its link', async () => link, 'link.status has no link_key'],
+  ])('sends no passphrase when the gateway %s', async (_, localLinkStatus, words) => {
+    const memberExport = vi.fn(async () => exportPlan())
+    const memberSignInsExport = vi.fn(async (_: { dry_run?: boolean }) => signInsList())
+    const memberSignInsImport = vi.fn(async (_: { gateway_link?: string }) => importPreview())
+    const dialog = await openExport(fakeApi({ localLinkStatus: vi.fn(localLinkStatus), memberExport, memberSignInsExport, memberSignInsImport }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(words)
+    expect(within(dialog).queryByRole('button', { name: 'Make one for me' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Download both files' }).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([sealed], 'cloudfield-logins-2026-12-03.age'))
+    const importing = await screen.findByRole('dialog', { name: 'Import sign-ins' })
+    expect((await within(importing).findByRole('alert')).textContent).toContain(words)
+    expect(within(importing).queryByLabelText('Passphrase')).toBeNull()
+    expect(memberSignInsImport).not.toHaveBeenCalled()
+    expect(memberSignInsExport.mock.calls.every(([p]) => p.dry_run)).toBe(true)
+  })
+})
+
 describe('through the real API client', () => {
   const pass = 'made-up-passphrase-of-this-test'
 

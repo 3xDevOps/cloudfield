@@ -18,7 +18,7 @@ import { memberName } from '@/lib/member-name'
 import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberImportResult, MemberSignInsExportResult, PortableSection, Workspace } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
-import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
+import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview, useGatewayBinding } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
@@ -227,6 +227,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const [sealing, setSealing] = useState(false)
   const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string }; requested: boolean } | null>(null)
   const open = useRef(true)
+  const bound = useGatewayBinding(client)
   // Leaving drops the dialog, and with it a sign-ins file being made or not yet saved.
   useLeaveWarning(sealing || sealed !== null)
   const name = `cloudfield-export-${today()}.json`
@@ -276,7 +277,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
     : !signInsPlan ? ''
       : signInsPlan.sign_ins.length === 0 ? 'You have no sign-in to export; untick Sign-ins to export the rest.'
         : insecurePage() ? insecureWords
-          : passphraseProblem(passphrase)
+          : bound.error ?? (bound.ready ? passphraseProblem(passphrase) : '')
   const empty = plan !== null && plan.preferences + plan.notes === 0 && !plan.recipe
   // With no section ticked, or nothing in them, there is no readable file to download.
   const wantReadable = only.length > 0 && !empty
@@ -310,7 +311,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       setSealing(true)
       let result: MemberSignInsExportResult
       try {
-        result = await client.memberSignInsExport({ passphrase: passphraseText(passphrase), inventory: signInsPlan.inventory })
+        result = await client.memberSignInsExport({ passphrase: passphraseText(passphrase), inventory: signInsPlan.inventory, ...bound.params })
       } catch (err) {
         if (err instanceof ApiError && err.code === codeConflict) setListed((n) => n + 1)
         throw new Error(outcomeUnknown(err)
@@ -416,6 +417,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         {signInsPlan && <SignInsPreview plan={signInsPlan} />}
         {hasSignIns && (insecurePage()
           ? <Callout tone="failed" role="alert">{insecureWords}</Callout>
+          : bound.error ? <Callout tone="failed" role="alert">{bound.error}</Callout>
           : <PassphraseFields value={passphrase} disabled={busy || sealed !== null} onChange={setPassphrase} />)}
         {signInsCurrent?.error !== undefined && (
           <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => setListed((n) => n + 1)}>List again</Button>}>
@@ -436,7 +438,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooter}>
-          {signInsBlocked && signInsBlocked !== insecureWords && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
               <Button variant={sealed.requested ? 'primary' : 'secondary'} onClick={done}>Done</Button>

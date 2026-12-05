@@ -44,6 +44,29 @@ export function outcomeUnknown(err: unknown): boolean {
   return err.code === undefined || (err.code === codeUnavailable && noAnswer.test(errorSentence(err)))
 }
 
+export type GatewayBinding = { ready: boolean; error?: string; params: { gateway_link?: string } }
+
+/** Under cloudfield gui, the link this dialog opened against, sent with each call that carries the passphrase: a relink in a terminal afterwards makes the gateway refuse it instead of sending it to another server. Without the link, no passphrase is sent. */
+export function useGatewayBinding(client: Api): GatewayBinding {
+  const local = useStore((s) => s.capabilities?.gateway === 'local')
+  const [read, setRead] = useState<{ link?: string; error?: string } | null>(null)
+  useEffect(() => {
+    if (!local) return
+    let live = true
+    client.localLinkStatus().then(
+      (status) => live && setRead(status.link_key
+        ? { link: status.link_key }
+        : { error: 'this cloudfield gui does not report which server it reaches (link.status has no link_key), so the dashboard sends no passphrase through it; update cloudfield, then open this dialog again' }),
+      (err: unknown) => live && setRead({ error: `${errorSentence(err)}; without the server cloudfield gui reaches, the dashboard sends no passphrase` }),
+    )
+    return () => {
+      live = false
+    }
+  }, [client, local])
+  if (!local) return { ready: true, params: {} }
+  return { ready: read?.link !== undefined, ...(read?.error && { error: read.error }), params: read?.link ? { gateway_link: read.link } : {} }
+}
+
 /** A passphrase the person types twice, or one made for them and shown once. */
 export type Passphrase = { made: string } | { typed: string; again: string }
 
@@ -231,6 +254,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const open = useRef(true)
   const fileName = visible(file.name)
   const helpId = useId()
+  const bound = useGatewayBinding(client)
 
   useEffect(() => {
     open.current = true
@@ -260,7 +284,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     setBusy('preview')
     setError(null)
     try {
-      const result = await client.memberSignInsImport({ content_base64: content, passphrase, dry_run: true }, abort.signal)
+      const result = await client.memberSignInsImport({ content_base64: content, passphrase, dry_run: true, ...bound.params }, abort.signal)
       if (open.current) setPreview(result)
     } catch (err) {
       if (open.current && !abort.signal.aborted) setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
@@ -273,7 +297,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     setBusy('write')
     setError(null)
     try {
-      const result = await client.memberSignInsImport({ content_base64: content, passphrase, plan: preview.plan })
+      const result = await client.memberSignInsImport({ content_base64: content, passphrase, plan: preview.plan, ...bound.params })
       if (!open.current) return
       setDone(result)
       setContent(null)
@@ -312,13 +336,14 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
           </DialogDescription>
         </DialogHeader>
         {!preview && !tooLarge && insecurePage() && <Callout tone="failed" role="alert">{insecureWords}</Callout>}
-        {!preview && !tooLarge && !insecurePage() && (
+        {!preview && !tooLarge && !insecurePage() && bound.error && <Callout tone="failed" role="alert">{bound.error}</Callout>}
+        {!preview && !tooLarge && !insecurePage() && !bound.error && (
           <form className="flex min-w-0 flex-col gap-1" onSubmit={(event) => { event.preventDefault(); void look() }}>
             <div className="flex min-w-0 flex-wrap items-end gap-2">
               <FormField label="Passphrase" className="min-w-0 flex-[1_1_14rem]">
                 <Input type="password" autoComplete="off" autoFocus aria-describedby={helpId} disabled={busy !== null} value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
               </FormField>
-              <Button type="submit" disabled={busy !== null || content === null || passphrase === ''}>{busy ? 'Opening…' : 'Preview'}</Button>
+              <Button type="submit" disabled={busy !== null || content === null || passphrase === '' || !bound.ready}>{busy ? 'Opening…' : 'Preview'}</Button>
             </div>
             <p id={helpId} className="text-ui-sm text-muted">The one the file was exported with. The server uses it in memory and never stores it.</p>
           </form>

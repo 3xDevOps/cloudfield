@@ -263,8 +263,9 @@ func (g *Gateway) localLinkStatus(*http.Request, []byte) (any, *protocol.Error) 
 		Links            []linkRef `json:"links,omitempty"`
 		Active           string    `json:"active,omitempty"`
 		Default          *linkRef  `json:"default,omitempty"`
+		LinkKey          string    `json:"link_key"`
 	}{Linked: cfg.Repo != "", ServerConfigured: cfg.Addr != "" || cfg.ServerID != "", Addr: cfg.Addr, User: cfg.User, Repo: cfg.Repo,
-		EdgeURL: cfg.EdgeURL, ServerID: cfg.ServerID, Links: namedLinks(cfg), Active: cfg.Active, Default: defaultLink()}, nil
+		EdgeURL: cfg.EdgeURL, ServerID: cfg.ServerID, Links: namedLinks(cfg), Active: cfg.Active, Default: defaultLink(), LinkKey: linkKey(cfg)}, nil
 }
 
 // defaultLink describes the saved top-level link, nil when none is saved.
