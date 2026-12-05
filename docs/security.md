@@ -278,8 +278,9 @@ snapshot size limit. That git runs with `no_new_privs` and no capability but
 configuration. A view that cannot be set up refuses the command with the
 step that failed, for example `git view: bind <path>: <error>`; it is
 never run again without one. The server starts git in a view of its
-checkouts folder at startup and does not start
-when that fails, so an update that cannot set it up rolls back. Each view
+checkouts folder at startup, before it opens or migrates the database,
+and does not start when that fails, so an update that cannot set it up
+rolls back. Each view
 copies the host's mounts as it starts, so on a host with more than 3,000
 mounts every start logs `serve: this host has <n> mounts`. A server that
 does not run as root, or runs in a container whose profile forbids mounts,

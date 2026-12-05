@@ -3288,6 +3288,40 @@ END;
 	`
 CREATE INDEX idx_events_run_diff_repo ON events (run_id, json_extract(payload, '$.repo'), seq) WHERE type = 'run.diff';
 `,
+	// v141: a session whose owner received it by handoff and has not
+	// adopted it, which no grant reaches. Before this, a session whose owner
+	// was not its launcher stayed outside every grant, so those, and every
+	// session a handoff ever moved, start marked.
+	`
+ALTER TABLE runs ADD COLUMN adoption_needed INTEGER NOT NULL DEFAULT 0;
+UPDATE runs SET adoption_needed = 1 WHERE home_member_id IS NOT member_id
+	OR EXISTS (SELECT 1 FROM handoff_outbox h WHERE h.run_id = runs.id);
+UPDATE runs SET adoption_needed = 1 WHERE id IN (
+	SELECT rc.run_id FROM run_children rc JOIN runs parent ON parent.id = rc.parent_run_id
+	WHERE rc.detached = 0 AND parent.adoption_needed = 1);
+`,
+	// v142: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
+	// v143: one row per need a member's delegate acted on
+	// (store/delegate_action.go), written intended before the call runs, so
+	// a second call for the need is refused and one a restart cut off is
+	// found uncertain. grant_id is '' for a call a person approved on a card.
+	`
+CREATE TABLE delegate_actions (
+	member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key      TEXT NOT NULL,
+	call          TEXT NOT NULL,
+	grant_id      TEXT NOT NULL DEFAULT '',
+	grant_version INTEGER NOT NULL DEFAULT 0,
+	state         TEXT NOT NULL CHECK (state IN ('intended', 'done', 'failed', 'uncertain')),
+	at            INTEGER NOT NULL,
+	UNIQUE (member_id, need_key)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

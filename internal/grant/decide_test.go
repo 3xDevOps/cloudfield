@@ -97,7 +97,7 @@ func decider(f *fakeStore) *Decider {
 func covered() *fakeStore {
 	return &fakeStore{
 		run: &domain.Run{ID: "run-1", MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1"},
-		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1",
+		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1", State: protocol.QuestionOpen,
 			Options: []store.QuestionOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}}},
 		authority: &store.Authority{
 			Grant:   &store.Grant{ID: "grant-1", Version: 2, Capabilities: []store.GrantCapability{store.CapAnswerQuestions, store.CapActLaunch}},
@@ -147,10 +147,11 @@ func TestDecideComposition(t *testing.T) {
 		{"grant lacks the capability", person, protocol.MethodQuestionAnswer, answer, false,
 			func(f *fakeStore) { f.authority.Grant.Capabilities = []store.GrantCapability{store.CapObserve} }, Rules},
 		{"capability of a later release", person, protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, nil, Rules},
-		{"session received by handoff", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.HomeMemberID = "m2" }, Rules},
-		{"session from before homes were recorded", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.HomeMemberID = "" }, Rules},
+		{"session received by handoff", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.AdoptionNeeded = true }, Rules},
+		{"session received and adopted", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.HomeMemberID = "m2" }, Pass},
 		{"another member owns the session", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.MemberID = "m2" }, Rules},
 		{"question for a person", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.question.InPerson = true }, Rules},
+		{"question took its default", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.question.State = protocol.QuestionDefaulted }, Rules},
 		{"answer in words", person, protocol.MethodQuestionAnswer, `{"question_id":"q-1","text":"yes"}`, false, nil, Rules},
 		{"unknown question", person, protocol.MethodQuestionAnswer, `{"question_id":"q-2","option_id":"yes"}`, false, nil, Rules},
 		{"missing workspace", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authErr = store.ErrNotFound }, Rules},
@@ -284,6 +285,7 @@ func TestDecideUnattended(t *testing.T) {
 		{"restricted", protocol.MethodEnvSave, `{"workspace_id":"ws-1"}`, false, nil, Refuse, "env.save is never granted"},
 		{"another member's session by the card", protocol.MethodQuestionAnswer, answer, true, nil, Refuse, "another member's session"},
 		{"another member's session by its owner", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.MemberID = "m2" }, Refuse, "session run-1 is another member's"},
+		{"session received and not adopted", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.AdoptionNeeded = true }, Park, "no running turn"},
 		{"paused", protocol.MethodQuestionAnswer, answer, false,
 			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "phone"} }, Refuse, "paused at 2026-12-05T03:20:00Z from phone"},
 		{"revoked", protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Refuse, "is revoked"},

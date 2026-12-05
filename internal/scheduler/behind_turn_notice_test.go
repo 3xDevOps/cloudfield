@@ -134,11 +134,8 @@ func TestNoBehindTurnNoticeWithoutARunningTurn(t *testing.T) {
 		WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
 		Body: "no turn holds this", IdempotencyKey: "no turn",
 	}
-	if err := e.db.CreateRoomMessage(t.Context(), msg); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := e.db.ClaimRoomMessage(t.Context(), msg.ID, time.Now(), true, string(e.member.ID)); err != nil || !ok {
-		t.Fatalf("claim = %v, %v", ok, err)
+	if ok, err := e.db.CreateClaimedRoomMessage(t.Context(), msg); err != nil || !ok {
+		t.Fatalf("create claimed = %v, %v", ok, err)
 	}
 	if err := e.db.TransitionRoomMessage(t.Context(), msg.ID, store.RoomMessageSent, nil, nil); err != nil {
 		t.Fatal(err)

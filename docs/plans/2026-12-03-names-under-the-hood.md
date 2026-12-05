@@ -1187,7 +1187,11 @@ jobs, fstab, `.mount` units, monitors.
    host that has only the new ones is not merged before SH-1R (aether.db,
    below) has merged: a `v0.10.0` updater's rollback would otherwise rename
    its snapshot over the `aether.db` link, and the server would start on the
-   failed migration.
+   failed migration. `cloudfield.slice` for new containers and the
+   `cloudfield-omp` lookup moved out of PR 1 to the row for the host-move
+   cases that need a real machine: no container harness case can show them
+   (a session container needs the session image and Sysbox, omp's brokers
+   `/dev/kvm`).
 2. R1, PR 2: fresh installs write `/var/lib/cloudfield` and make no
    `/var/lib/aether`; an install with `--version` older than R1 keeps
    today's layout. Not merged before SH-1R (aether.db, below) has merged:

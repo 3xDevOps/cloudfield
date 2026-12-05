@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -67,57 +68,82 @@ func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domai
 // the spare's fork point, base branch, hidden ref, snapshot store and diff
 // watch start again from commit. It fails, with the spare to be removed,
 // for one something wrote to: its hooks committed, or its checkout holds a
-// file that is not its base's.
-func (e *Engine) SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) error {
+// file that is not its base's. It returns its steps in the order each
+// ended, the VM's own under guest_ within the step guest.
+func (e *Engine) SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) (steps []guest.Step, err error) {
+	at := time.Now()
+	step := func(name string) {
+		now := time.Now()
+		steps = append(steps, guest.Step{Name: name, Took: now.Sub(at)})
+		at = now
+	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !meta.Spare || meta.Claim != "" || !meta.VM {
-		return fmt.Errorf("gitengine: session %s is not a spare in a VM", run)
+		return nil, fmt.Errorf("gitengine: session %s is not a spare in a VM", run)
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !validObjectID(commit) || e.objectType(ctx, repo, commit) != "commit" {
-		return fmt.Errorf("gitengine: %q is no commit of the repository of spare session %s", commit, run)
+		return nil, fmt.Errorf("gitengine: %q is no commit of the repository of spare session %s", commit, run)
 	}
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	e.mu.Lock()
 	info := e.registry[run]
 	_, watched := e.watches[run]
 	e.mu.Unlock()
+	step("check")
 	// Before the checkout moves: a watch would record the move as the
 	// session's change, against the old fork point.
 	e.stopDiffWatch(run, false)
+	step("stop_watch")
 	pack, writer := io.Pipe()
+	packed := make(chan time.Time, 1)
 	go func() {
-		_ = writer.CloseWithError(e.packObjects(ctx, repo, []string{commit}, []string{meta.Base}, writer))
+		packErr := e.packObjects(ctx, repo, []string{commit}, []string{meta.Base}, writer)
+		packed <- time.Now()
+		_ = writer.CloseWithError(packErr)
 	}()
-	err = g.Install(ctx, string(run), nil, "", "", pack)
+	err = g.InstallUnsynced(ctx, string(run), pack)
 	_ = pack.CloseWithError(io.ErrClosedPipe)
+	// The VM stores the pack's objects while the pack is made: install is
+	// what the VM took after the pack's end.
+	done := <-packed
+	steps = append(steps, guest.Step{Name: "pack", Took: done.Sub(at)})
+	at = done
+	step("install")
 	if err == nil {
-		err = g.Switch(ctx, guest.Checkout{Key: string(run), Branch: meta.Branch, Base: commit, BaseBranch: baseBranch}, meta.Base)
+		var inGuest []guest.Step
+		inGuest, err = g.Switch(ctx, guest.Checkout{Key: string(run), Branch: meta.Branch, Base: commit, BaseBranch: baseBranch}, meta.Base)
+		step("guest")
+		for _, s := range inGuest {
+			steps = append(steps, guest.Step{Name: "guest_" + s.Name, Took: s.Took})
+		}
 	}
 	if err != nil {
-		return fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, vmErr(err))
+		return nil, fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, vmErr(err))
 	}
-	if err = e.restartSpareHistory(ctx, run, repo, meta, commit, baseBranch); err != nil {
-		return fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, err)
+	if err = e.restartSpareHistory(ctx, run, repo, meta, commit, baseBranch, step); err != nil {
+		return nil, fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, err)
 	}
 	if watched {
-		return e.startDiffWatch(ctx, info.workspace, run, false)
+		err = e.startDiffWatch(ctx, info.workspace, run, false)
+		step("watch")
 	}
-	return nil
+	return steps, err
 }
 
 // restartSpareHistory removes what the server recorded of spare session run
-// at its old base, and records commit on baseBranch as its fork point.
-func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo string, meta runMeta, commit, baseBranch string) error {
+// at its old base, and records commit on baseBranch as its fork point. It
+// calls step with the name of each of its two parts as that part ends.
+func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo string, meta runMeta, commit, baseBranch string, step func(string)) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return err
@@ -141,12 +167,15 @@ func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo
 	e.mu.Lock()
 	delete(e.captureIDs, run)
 	e.mu.Unlock()
+	step("history")
 	// Fails for a spare whose hooks committed: it published another head.
 	if _, err = e.git(ctx, repo, "update-ref", spareRef(run), commit, meta.Base); err != nil {
 		return err
 	}
 	meta.Base, meta.BaseBranch = commit, baseBranch
-	return e.writeRunMeta(run, meta)
+	err = e.writeRunMeta(run, meta)
+	step("ref")
+	return err
 }
 
 // NameRunBranch gives spare session run the branch a launch of task

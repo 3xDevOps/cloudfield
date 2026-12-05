@@ -654,6 +654,14 @@ once, with no acceptance step. The agent account, cost attribution and the
 container's home stay the launcher's. A session whose limits are above the
 server's [session limits](environments.md#resource-limits-and-launch-admission) goes only to a super admin.
 
+A grant you give your Assistant does not reach a session handed to you, a
+session handed back to you included, until you adopt it with
+`cloudfield adopt <session-id>`. Only the session's owner can adopt
+it; the Assistant and connectors are refused, and every call is audited.
+A subsession the session starts before you adopt waits with it, and
+adopting the session adopts the subsessions it started for you; a
+subsession handed to you on its own needs its own adopt.
+
 When a session is handed off or finishes, Cloudfield saves an **evidence packet**: the
 objective, base and final git revisions, changed files and a transcript copy. It
 records what Cloudfield observed and does not prove a command succeeded or that

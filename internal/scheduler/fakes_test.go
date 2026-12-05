@@ -19,6 +19,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -40,6 +41,8 @@ type fakeRuntime struct {
 	waitCalls   int
 	startErr    error
 	waitErr     error
+	// waitHook runs at the start of every Wait.
+	waitHook    func()
 	inspectWait time.Duration
 	// inspectHook runs at the start of every Inspect.
 	inspectHook func(id runtime.ID)
@@ -482,8 +485,11 @@ func (r *fakeRuntime) execTTYCalls() []fakeExecTTYCall {
 func (r *fakeRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	r.mu.Lock()
 	r.waitCalls++
-	waitErr := r.waitErr
+	waitErr, hook := r.waitErr, r.waitHook
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if waitErr != nil {
 		return runtime.ExitStatus{}, waitErr
 	}
@@ -842,17 +848,17 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 
 // NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
-func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) error {
+func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) ([]guest.Step, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.switchErr != nil {
-		return g.switchErr
+		return nil, g.switchErr
 	}
 	if g.onSwitch != nil {
 		g.onSwitch()
 	}
 	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
-	return nil
+	return nil, nil
 }
 
 func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {

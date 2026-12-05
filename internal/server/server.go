@@ -243,6 +243,7 @@ type Server struct {
 	docker    *runtime.Docker // set only when the server constructed it
 	egress    []*egress.Proxy // set with docker: Docker's, then the VM runtime's
 	git       *gitengine.Engine
+	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
 	signing   *signing.Service
@@ -333,6 +334,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
+	if cfg.GitView {
+		if s.gitView, err = gitengine.NewView("git", filepath.Join(cfg.DataDir, "checkouts")); err != nil {
+			if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
+				err = fmt.Errorf("%w; to run git without a view, set git-view false: cloudfield-server config set git-view false", err)
+			}
+			return nil, err
+		}
+	}
 	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
@@ -401,7 +410,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		EventLog:       s.log,
 		RemoveCheckout: removeAgentFiles,
 		VM:             vmCheckouts,
-		GitView:        cfg.GitView,
+		View:           s.gitView,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return
@@ -426,9 +435,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return notifyErr
 		},
 	}); err != nil {
-		if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
-			err = fmt.Errorf("%w; to run git without a view, set git-view false: cloudfield-server config set git-view false", err)
-		}
 		return nil, err
 	}
 	if s.pty, err = ptyhost.New(ptyhost.Config{
@@ -894,6 +900,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	// Before the Assistant resumes: a call it then makes is not one a
+	// restart cut off.
+	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
+		return errors.Join(err, s.Close())
+	}
 	if err := s.assistant.Resume(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
@@ -1069,6 +1080,9 @@ func (s *Server) Close() error {
 		}
 		if s.git != nil {
 			step("git engine", "diff watchers, evidence prunes and checkout preparations to finish", s.git.Close)
+		}
+		if s.gitView != nil {
+			step("git view", "its root folder to be removed", s.gitView.Close)
 		}
 		if s.bus != nil {
 			step("event bus", "every subscription to shut down", s.bus.Close)
