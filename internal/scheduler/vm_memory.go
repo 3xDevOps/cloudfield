@@ -69,8 +69,9 @@ func (s *Scheduler) watchVMMemory(ctx context.Context) {
 // measures it, and stops once twice the floor is free and the stall has
 // eased. Until then it saves one VM a check while less than twice the floor
 // is free, and one more each time a stall lasts again. Before any of that,
-// while less than three tenths of the host's memory are free, it saves one
-// VM asleep in memory for asleepHold a check, the longest asleep first.
+// while less than three tenths of the host's memory are free, or a VM it
+// saved while it worked does not fit, it saves one VM asleep in memory for
+// asleepHold a check, the longest asleep first.
 // After it, it wakes the VMs it saved while they worked, one at a time, each once its memory
 // fits above twice the floor. The wake runs on its own, outside vmMemoryMu:
 // its admission may save idle VMs, and a wake that hangs must not keep the
@@ -96,7 +97,7 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 	// Spares go before any member's session is saved, and before one the
 	// guard saved waits longer; the next check measures what that freed.
 	// As after a save, only a stall that lasts again calls for more.
-	if (available < 2*floor || lasting || s.savedWaits()) && s.dropSpares(ctx, false, nil) {
+	if (available < 2*floor || lasting || s.savedWaits(0)) && s.dropSpares(ctx, false, nil) {
 		s.vmMemoryStallSince = time.Time{}
 		return 0, false
 	}
@@ -119,11 +120,12 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 		}
 		return 0, false
 	}
-	// On a host of 20 GiB or more that is three times the floor: above the
-	// line spares are made at, and two floors above the brake's. Three
-	// times the 2 GiB floor of a smaller one would leave it no room to
-	// hold a VM asleep in memory.
-	if available < total/10*3 {
+	// On a host of 20 GiB or more the line is three times the floor, two
+	// floors above the brake's. A smaller one's is the line spares are made
+	// at: below it sleeping VMs would take the spares' memory, then the
+	// floor's. A session the guard has yet to wake is waited on, so room
+	// is made for it above the line too.
+	if available < max(total/10*3, 2*floor+spareMemoryBytes) || s.savedWaits(available-2*floor) {
 		s.unloadAsleep(ctx)
 	}
 	if !calm {
@@ -369,7 +371,8 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 }
 
 // unloadAsleep saves the VM asleep in memory longest, as it stands, to keep
-// room free before the host is short of memory. One asleep for less than
+// room free before the host is short of memory, or to make room for a VM
+// the guard has yet to wake. One asleep for less than
 // asleepHold is left, as is one the guard has yet to wake: it holds the
 // memory of a session that was working.
 func (s *Scheduler) unloadAsleep(ctx context.Context) {

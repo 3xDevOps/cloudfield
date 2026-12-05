@@ -162,7 +162,7 @@ func (s *Scheduler) reserveCapacity(ctx context.Context) (func(), error) {
 // admits none while the memory guard works or the host stalls on memory,
 // when the guard would remove it.
 func (s *Scheduler) reserveSpare(ctx context.Context) (func(), error) {
-	if s.savedWaits() {
+	if s.savedWaits(0) {
 		return nil, fmt.Errorf("%w: a saved session waits for memory to wake", ErrMemoryPressure)
 	}
 	s.vmMemoryMu.Lock()

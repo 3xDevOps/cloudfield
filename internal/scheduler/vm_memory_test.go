@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -31,6 +32,8 @@ type memoryRuntime struct {
 	loading map[runtime.ID]bool
 	// savedErr fails SavedMemory, which then reports the 8 GiB cap.
 	savedErr error
+	// total is the host's memory, 32 GiB when unset.
+	total uint64
 }
 
 func (r *memoryRuntime) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
@@ -63,7 +66,7 @@ func (r *memoryRuntime) Capacity(context.Context) (runtime.HostCapacity, error) 
 func (r *memoryRuntime) hostMemory() (total, available uint64, err error) {
 	r.memMu.Lock()
 	defer r.memMu.Unlock()
-	return 32 << 30, r.available, nil
+	return cmp.Or(r.total, 32<<30), r.available, nil
 }
 
 func (r *memoryRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
