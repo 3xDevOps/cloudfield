@@ -1827,7 +1827,7 @@ What you leave out is recreated on start, with these effects:
   adding `--gpu` if you installed it that way.
 
 A server refuses to start, naming the paths and what to check, where the
-start would make a new database and host key while the data is elsewhere:
+start would make a new database or host key while the data is elsewhere:
 `data-dir` is `/var/lib/aether` or `/var/lib/cloudfield` and has no
 database while the other one has; `/var/lib/aether` is a link and the
 directory it leads to has no database or no `ssh/host_ed25519_key` (a data

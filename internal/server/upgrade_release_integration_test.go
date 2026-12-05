@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // upgradeFromEnv names a published aether-server binary older than this
@@ -125,6 +126,10 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	t.Logf("on %s: session %s, container %.12s started %s", before.ServerVersion, run.ID, identity.id, identity.started)
 
 	e.termCleanly(t)
+	releaseSchema, err := store.ReadSchemaVersion(StorePath(e.dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
 	copyExecutable(t, e.binB, e.installed)
 	e.start(t)
 	if after := serverInfo(); after.ServerVersion != newVersion {
@@ -205,13 +210,17 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 
 	// This build reads the release's layout and writes no new name in it;
-	// the release put back by hand refuses the database this build opened.
+	// the release put back by hand refuses the database this build took to a
+	// newer schema.
 	e.termCleanly(t)
 	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "aether.db") {
 		t.Errorf("this build serves %s, want the release's aether.db", got)
 	}
 	if _, err := os.Lstat(filepath.Join(e.dataDir, "cloudfield.db")); !os.IsNotExist(err) {
 		t.Errorf("cloudfield.db after the update: %v, want none", err)
+	}
+	if store.SchemaVersion() <= releaseSchema {
+		return
 	}
 	conf := filepath.Join(root, "server.conf")
 	downgrade := exec.CommandContext(ctx, oldBin, "serve", "--config", conf, "--data-dir", e.dataDir, "--addr", e.addr, "--standard-image", soakImage)

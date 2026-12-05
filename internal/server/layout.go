@@ -25,7 +25,13 @@ func CheckDataDir(dataDir string) error { return checkDataDir("/", dataDir) }
 // checkDataDir is CheckDataDir with the two names under root.
 func checkDataDir(root, dataDir string) error {
 	oldDir, newDir := filepath.Join(root, oldDataDir), filepath.Join(root, newDataDir)
-	dataDir = filepath.Clean(dataDir)
+	if dataDir == "" {
+		dataDir = oldDir
+	}
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return fmt.Errorf("check data-dir: %w", err)
+	}
 	var other string
 	switch dataDir {
 	case oldDir:
@@ -35,9 +41,21 @@ func checkDataDir(root, dataDir string) error {
 	default:
 		return nil
 	}
+	if _, err = os.Lstat(filepath.Join(dataDir, databaseName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check data-dir: %w", err)
+	}
 	db := StorePath(dataDir)
 	_, hasDB := databaseFile(db)
-	if _, err := os.Stat(HostKeyPath(dataDir)); errors.Is(err, os.ErrNotExist) {
+	_, err = os.Stat(HostKeyPath(dataDir))
+	noKey := errors.Is(err, os.ErrNotExist)
+	made := "a new host key"
+	if !hasDB {
+		made = "a new database"
+		if noKey {
+			made += " and host key"
+		}
+	}
+	if noKey {
 		for _, aside := range []struct{ dir, copyBack string }{
 			{newDir + ".before-restore", copyBackWhole},
 			{filepath.Join(newDir, ".before-restore"), copyBackMount},
@@ -48,24 +66,20 @@ func checkDataDir(root, dataDir string) error {
 			}
 		}
 	}
-	if info, err := os.Lstat(oldDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	if !hasDB && !sameDir(dataDir, other) {
+		if found, ok := databaseFile(StorePath(other)); ok {
+			return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
+				"a start would make %s", dataDir, other, found, modified(found), made)
+		}
+	}
+	if info, err := os.Lstat(oldDir); err == nil && info.Mode()&os.ModeSymlink != 0 && (!hasDB || noKey) {
 		target, _ := os.Readlink(oldDir)
-		if !hasDB {
-			return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
-				"Check that the data disk is mounted: findmnt %s", oldDir, target, db, newDataDir)
+		missing := db
+		if hasDB {
+			missing = HostKeyPath(dataDir)
 		}
-		if _, err := os.Stat(HostKeyPath(dataDir)); errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new host key. "+
-				"Check that the data disk is mounted: findmnt %s", oldDir, target, HostKeyPath(dataDir), newDataDir)
-		}
-		return nil
-	}
-	if hasDB || sameDir(dataDir, other) {
-		return nil
-	}
-	if found, ok := databaseFile(StorePath(other)); ok {
-		return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
-			"a start would make a new database and host key", dataDir, other, found, modified(found))
+		return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make %s. "+
+			"Check that the data disk is mounted: findmnt %s", oldDir, target, missing, made, newDataDir)
 	}
 	return nil
 }

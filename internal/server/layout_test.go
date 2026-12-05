@@ -72,6 +72,18 @@ func TestCheckDataDirRefusesAStartThatWouldMakeANewDatabase(t *testing.T) {
 			mk(t, root, "var/lib/cloudfield/cloudfield.db")
 			link(t, root, "cloudfield", "var/lib/aether")
 		}, "ROOT/var/lib/aether is a link to cloudfield, and ROOT/var/lib/cloudfield/ssh/host_ed25519_key does not exist; a start would make a new host key"},
+		{"(c) link, host key kept, no database", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/cloudfield/"+key)
+			link(t, root, "cloudfield", "var/lib/aether")
+		}, "ROOT/var/lib/aether/aether.db does not exist; a start would make a new database. Check that the data disk is mounted"},
+		{"(a) data-dir new, data behind an operator's link", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mk(t, root, "srv/disk/aether.db", "srv/disk/"+key, "var/lib/cloudfield/")
+			link(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
+		}, "data-dir ROOT/var/lib/cloudfield has no database, and ROOT/var/lib/aether holds ROOT/var/lib/aether/aether.db (modified "},
+		{"data directory that cannot be read", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/cloudfield")
+			link(t, root, "cloudfield", "var/lib/aether")
+		}, "check data-dir: lstat ROOT/var/lib/aether/cloudfield.db: not a directory"},
 		{"(c) dangling link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mk(t, root, "var/lib/")
 			link(t, root, "cloudfield", "var/lib/aether")
@@ -101,5 +113,24 @@ func TestCheckDataDirRefusesAStartThatWouldMakeANewDatabase(t *testing.T) {
 				t.Fatalf("got %v, want a refusal containing %q", err, want)
 			}
 		})
+	}
+}
+
+func TestCheckDataDirChecksARelativeOrEmptyDataDir(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"var/lib/aether", "var/lib/cloudfield"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "var/lib/cloudfield/cloudfield.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(root, "var/lib"))
+	for _, dataDir := range []string{"aether", "./aether/", ""} {
+		want := "data-dir " + filepath.Join(root, "var/lib/aether") + " has no database"
+		if err := checkDataDir(root, dataDir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("data-dir %q: got %v, want a refusal containing %q", dataDir, err, want)
+		}
 	}
 }

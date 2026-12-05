@@ -380,12 +380,12 @@ func caseGuardCLinkWithoutData(t *testing.T, h *systemdHost, bin systemdBinaries
 
 // caseDowngradeAfterMove: the server built from this tree, started once on
 // layout H, takes the database to its schema; the release, and a build of
-// the commit this tree is based on (the binary without its readers), put
-// back by hand, each refuse the database and start nothing on it (plan,
+// b87267ee7 (the last commit at schema v135, with the readers), put back by
+// hand, each refuse the database and start nothing on it (plan,
 // /var/lib/aether: Downgrade).
 func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	if bin.base == "" {
-		t.Skipf("set %s to an aether-server built from the commit this tree is based on", systemdBaseEnv)
+		t.Skipf("set %s to an aether-server built from b87267ee7", systemdBaseEnv)
 	}
 	key := h.hostKey("/var/lib/aether")
 	h.putTree(bin)
