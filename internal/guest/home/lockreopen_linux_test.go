@@ -447,3 +447,22 @@ func TestPendingReleaseAcrossALossAndANewRun(t *testing.T) {
 		t.Fatalf("a call of the owner after the new run = %v, want it begun", err)
 	}
 }
+
+// A release sent again that gets no answer ends as any LockRelease without
+// one: it is pending no more, and as the service may still hold the write
+// lock, the recovery fences the file.
+func TestPendingReleaseWithoutAnAnswerFences(t *testing.T) {
+	tab := lockTableFor(t)
+	id := lockID{node: 2, owner: 6}
+	tab.opened(1, 0, 2)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	tab.ownerReleased(testReleasingOwner(tab, id), lockAnswer{run: lockRun, gen: 1, errno: unix.ENOLCK})
+	c, _, err := tab.resending(noWait(), id)
+	if c == nil {
+		t.Fatalf("resending = %v, want the release sent", err)
+	}
+	tab.lostOwnerRelease(c)
+	if fence, _ := recoverAll(t, tab); !slices.Equal(fence, []fileKey{{0, 2}}) {
+		t.Errorf("the recovery after a release sent again without an answer fences %v, want file 2", fence)
+	}
+}
