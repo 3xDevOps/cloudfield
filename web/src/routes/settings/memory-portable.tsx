@@ -594,7 +594,7 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
     ? ''
     : choice === 'waiting'
       ? 'Choose it under Workspaces in the file.'
-      : it.reason && escapeInvisible(it.reason)
+      : it.reason && escapeInvisible(gone ? it.reason.charAt(0).toUpperCase() + it.reason.slice(1) : it.reason)
   const kind = it.kind ?? ''
   return (
     <InsetListItem className="flex-wrap items-start">
@@ -633,7 +633,7 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
 function nothingWords(items: MemberImportItem[]): string {
   const all = items.every((it) => it.outcome === 'skip')
   if (!items.some(goneSkip)) return all ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'
-  return all ? 'Nothing new: every item is already here or was removed, replaced or withdrawn here.' : 'Nothing to import: every item is already here, left out, or was removed, replaced or withdrawn here.'
+  return all ? 'Nothing new: every item is already here, or was removed, superseded or invalidated in this workspace.' : 'Nothing to import: every item is already here, left out, or was removed, superseded or invalidated in this workspace.'
 }
 
 function summary(result: MemberImportResult): string {
