@@ -1312,6 +1312,68 @@ func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
 	}
 }
 
+// run.close writes the outcome before its capture boots the stopped VM, so
+// a close whose boot failed has closed the session: once the session holds
+// that boot error, the answer says so, with the error and how a person
+// closes over it, and carries no close warnings, as a refused close does.
+// Before the error is stored, as while Cloudfield still stops the VM, or
+// when it cannot be acknowledged, as for a session whose removal is
+// pending, for a session not closed, and for a relabel, which gives nothing
+// up, run.close's error passes on as it is, as it does when the session
+// cannot be read back.
+func TestConnectorCloseHitsABootError(t *testing.T) {
+	bootError := domain.WorkNotCapturedPrefix + "scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
+	boot := "scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
+	held := "scheduler: session run-1: guest: the VM is not running; the boot failed: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded; Cloudfield is stopping the VM"
+	for _, c := range []struct {
+		name, status, outcome, err, after string
+		refused                           bool
+	}{
+		{"own boot failed", "abandoned", "abandoned", boot, "boot", true},
+		{"own boot failed as merged", "merged", "merged", boot, "boot", true},
+		{"not closed", "running", "abandoned", boot, "boot", false},
+		{"VM still stopping", "abandoned", "abandoned", held, "none", false},
+		{"removal pending", "abandoned", "abandoned", boot, "unacknowledgeable", false},
+		{"relabel", "completed", "merged", held, "boot", false},
+		{"relabel of failed", "failed", "abandoned", held, "boot", false},
+		{"relabel of merged", "merged", "abandoned", held, "boot", false},
+		{"warnings unread", "running", "abandoned", boot, "unread", false},
+		{"session unread", "running", "abandoned", boot, "boot", false},
+	} {
+		f, _ := bootErrorFake(t, c.status, bootError)
+		stored := f.answers[protocol.MethodRunCloseCheck]
+		checks := 0
+		f.answers[protocol.MethodRunCloseCheck] = func(params json.RawMessage) (any, error) {
+			if checks++; checks == 1 {
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			}
+			switch c.after {
+			case "none":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			case "unacknowledgeable":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+					{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + bootError}}}}}, nil
+			case "unread":
+				return nil, errors.New("read a subsession: disk I/O error")
+			}
+			return stored(params)
+		}
+		if c.name == "session unread" {
+			f.answers[protocol.MethodRunGet] = failsWith(errors.New("read the session: disk I/O error"))
+		}
+		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
+		want := c.err
+		if c.refused {
+			want = "session run-1 was closed as " + c.outcome + ", but booting its stopped VM to commit its work failed. " +
+				"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force. The boot error: " + bootError
+		}
+		cs := connectorSession(t, f, ScopeControl)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != want {
+			t.Errorf("%s: a close of a %s session as %s = %q, want %q", c.name, c.status, c.outcome, text, want)
+		}
+	}
+}
+
 // run.close answers a close of a sleeping session within its own bound
 // with how long Cloudfield has been waking it; the connector passes that
 // on word for word.

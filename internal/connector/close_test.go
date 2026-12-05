@@ -38,7 +38,8 @@ func (f *fakeRuns) closes() []string {
 // check: a close of a session holding a boot error to its stored outcome
 // is refused, acknowledged or not, with how a person closes it; any other
 // close answers with what run.close said, such as a sleeping session still
-// waking.
+// waking, or a failed boot of the VM to commit its work that the session
+// does not hold as its boot error yet.
 func TestConnectorCloseOverABootError(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -87,13 +88,23 @@ func TestConnectorCloseOverABootError(t *testing.T) {
 	if got := stop("abandoned", true); got != e.runs.closeErr.Error() {
 		t.Fatalf("an acknowledged close of a waking session = %q, want run.close's own error", got)
 	}
+	boot := "scheduler: session " + string(r.ID) + ": guest: the VM is not running; the boot failed: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded; Cloudfield is stopping the VM"
+	e.runs.mu.Lock()
+	e.runs.closeErr = errors.New(boot)
+	e.runs.mu.Unlock()
+	if got := stop("merged", true); got != boot {
+		t.Fatalf("an acknowledged relabel held by a failed capture boot = %q, want run.close's own error", got)
+	}
+	if got := stop("abandoned", true); got != boot {
+		t.Fatalf("an acknowledged close whose capture boot failed before the session held its error = %q, want run.close's own error", got)
+	}
 	e.runs.mu.Lock()
 	e.runs.closeErr = nil
 	e.runs.mu.Unlock()
 	if got := stop("abandoned", true); !strings.HasPrefix(got, "ok: Closed (abandoned)") {
 		t.Fatalf("an acknowledged close = %q, want it closed", got)
 	}
-	if got, want := e.runs.closes(), []string{"close " + string(r.ID) + " merged", "close " + string(r.ID) + " abandoned", "close " + string(r.ID) + " abandoned"}; !slices.Equal(got, want) {
-		t.Fatalf("closes = %v, want three plain closes", got)
+	if got, want := e.runs.closes(), []string{"close " + string(r.ID) + " merged", "close " + string(r.ID) + " abandoned", "close " + string(r.ID) + " merged", "close " + string(r.ID) + " abandoned", "close " + string(r.ID) + " abandoned"}; !slices.Equal(got, want) {
+		t.Fatalf("closes = %v, want five plain closes", got)
 	}
 }
