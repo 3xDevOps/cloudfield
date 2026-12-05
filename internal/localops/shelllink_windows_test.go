@@ -4,12 +4,19 @@ package localops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestShellLinkLaunchesNativeConsumer(t *testing.T) {
@@ -63,48 +70,26 @@ func main() {
 	}
 	t.Logf("wrote shortcut in %s", time.Since(writeStart))
 
-	powershell, err := exec.LookPath("powershell.exe")
-	if err != nil {
-		t.Fatalf("locate Windows PowerShell for shortcut consumer: %v", err)
-	}
-	script := filepath.Join(root, "launch-shortcut.ps1")
-	const scriptContents = `$ErrorActionPreference = 'Stop'
-function Step($text) { [Console]::Error.WriteLine("$text $((Get-Date).ToString('o'))") }
-Step 'powershell started'
-Import-Module Microsoft.PowerShell.Management
-Step 'module loaded'
-$info = New-Object System.Diagnostics.ProcessStartInfo
-$info.FileName = $args[0]
-$info.UseShellExecute = $true
-$process = [System.Diagnostics.Process]::Start($info)
-if ($null -eq $process) { throw 'ShellExecute returned no process' }
-Step "ShellExecute returned pid $($process.Id)"
-$process.WaitForExit()
-Step "pid $($process.Id) exited with $($process.ExitCode)"
-if ($process.ExitCode -ne 0) { exit $process.ExitCode }
-`
-	if err := os.WriteFile(script, []byte(scriptContents), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	t.Chdir(launcherDir)
+	var steps shellLaunchSteps
 	launchStart := time.Now()
-	launchCtx, cancelLaunch := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancelLaunch()
-	launch := exec.CommandContext(launchCtx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script, shortcut)
-	launch.Dir = launcherDir
-	launch.WaitDelay = 2 * time.Second
-	output, err := launch.CombinedOutput()
-	if err != nil {
+	deadline := launchStart.Add(30 * time.Second)
+	done := make(chan error, 1)
+	go func() { done <- shellExecuteAndWait(shortcut, deadline, &steps) }()
+	var launchErr error
+	select {
+	case launchErr = <-done:
+	case <-time.After(time.Until(deadline) + 5*time.Second):
+		launchErr = errors.New("ShellExecuteExW did not return within 5 s after the deadline")
+	}
+	if launchErr != nil {
 		elapsed := time.Since(launchStart)
 		var processes string
-		if ctxErr := launchCtx.Err(); ctxErr != nil {
-			err = fmt.Errorf("%w (%v)", err, ctxErr)
-			listCtx, cancelList := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancelList()
-			for _, image := range []string{"powershell.exe", "fixture*", "OpenWith.exe"} {
-				list, listErr := exec.CommandContext(listCtx, "tasklist.exe", "/fo", "csv", "/fi", "IMAGENAME eq "+image).CombinedOutput()
-				processes += fmt.Sprintf("\ntasklist for %s after the timeout (err %v):\n%s", image, listErr, list)
-			}
+		listCtx, cancelList := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelList()
+		for _, image := range []string{"fixture*", "OpenWith.exe"} {
+			list, listErr := exec.CommandContext(listCtx, "tasklist.exe", "/fo", "csv", "/fi", "IMAGENAME eq "+image).CombinedOutput()
+			processes += fmt.Sprintf("\ntasklist for %s after the failure (err %v):\n%s", image, listErr, list)
 		}
 		var marker string
 		if info, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
@@ -112,9 +97,9 @@ if ($process.ExitCode -ne 0) { exit $process.ExitCode }
 		} else {
 			marker = "written " + info.ModTime().Format(time.RFC3339Nano)
 		}
-		t.Fatalf("launch shortcut through ShellExecute at %s failed after %s: %v; fixture marker: %s\n%s%s", launchStart.Format(time.RFC3339Nano), elapsed, err, marker, output, processes)
+		t.Fatalf("launch shortcut through ShellExecute at %s failed after %s: %v; fixture marker: %s\n%s%s", launchStart.Format(time.RFC3339Nano), elapsed, launchErr, marker, steps.String(), processes)
 	}
-	t.Logf("launched shortcut in %s:\n%s", time.Since(launchStart), output)
+	t.Logf("launched shortcut in %s:\n%s", time.Since(launchStart), steps.String())
 
 	contents, err := os.ReadFile(filepath.Join(workingDir, markerName))
 	if err != nil {
@@ -123,4 +108,105 @@ if ($process.ExitCode -ne 0) { exit $process.ExitCode }
 	if string(contents) != markerContents {
 		t.Fatalf("fixture marker = %q, want %q", contents, markerContents)
 	}
+}
+
+type shellLaunchSteps struct {
+	mu    sync.Mutex
+	lines strings.Builder
+}
+
+func (s *shellLaunchSteps) step(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprintf(&s.lines, "%s %s\n", text, time.Now().Format(time.RFC3339Nano))
+}
+
+func (s *shellLaunchSteps) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lines.String()
+}
+
+// shellExecuteInfo is SHELLEXECUTEINFOW from shellapi.h.
+type shellExecuteInfo struct {
+	size          uint32
+	mask          uint32
+	hwnd          windows.Handle
+	verb          *uint16
+	file          *uint16
+	parameters    *uint16
+	directory     *uint16
+	show          int32
+	instApp       windows.Handle
+	idList        uintptr
+	class         *uint16
+	keyClass      windows.Handle
+	hotKey        uint32
+	iconOrMonitor windows.Handle
+	process       windows.Handle
+}
+
+const (
+	seeMaskNoCloseProcess = 0x40
+	seeMaskNoAsync        = 0x100
+	seeMaskFlagNoUI       = 0x400
+)
+
+var shellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+
+func shellExecuteAndWait(file string, deadline time.Time, steps *shellLaunchSteps) error {
+	path, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		return fmt.Errorf("encode shortcut path: %w", err)
+	}
+	if err := shellExecuteExW.Find(); err != nil {
+		return fmt.Errorf("resolve shell32.dll!ShellExecuteExW: %w", err)
+	}
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// ShellExecuteExW may hand the file to a shell extension, which needs an
+	// initialized single-threaded apartment on the calling thread.
+	result, _, _ := shellLinkCoInitializeEx.Call(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+	if err := shellLinkHRESULT("CoInitializeEx", result); err != nil {
+		return err
+	}
+	defer shellLinkCoUninitialize.Call()
+	steps.step("COM initialized")
+
+	info := shellExecuteInfo{
+		mask: seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
+		file: path,
+		show: windows.SW_SHOWNORMAL,
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	if ok, _, callErr := shellExecuteExW.Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
+		return fmt.Errorf("ShellExecuteExW: %w (hInstApp %d)", callErr, info.instApp)
+	}
+	if info.process == 0 {
+		return errors.New("ShellExecuteExW returned no process")
+	}
+	defer windows.CloseHandle(info.process)
+	pid, err := windows.GetProcessId(info.process)
+	if err != nil {
+		return fmt.Errorf("GetProcessId: %w", err)
+	}
+	steps.step(fmt.Sprintf("ShellExecuteExW returned pid %d", pid))
+
+	event, err := windows.WaitForSingleObject(info.process, uint32(max(time.Until(deadline), 0).Milliseconds()))
+	if err != nil {
+		return fmt.Errorf("wait for pid %d: %w", pid, err)
+	}
+	if event != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("pid %d still running at the deadline (wait result 0x%x)", pid, event)
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.process, &code); err != nil {
+		return fmt.Errorf("exit code of pid %d: %w", pid, err)
+	}
+	steps.step(fmt.Sprintf("pid %d exited with %d", pid, code))
+	if code != 0 {
+		return fmt.Errorf("pid %d exited with %d", pid, code)
+	}
+	return nil
 }
