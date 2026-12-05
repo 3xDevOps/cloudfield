@@ -473,7 +473,7 @@ and asserts what the release does there today:
 | `tree-rollback-old-record-through-link` | on layout H, a swap record planted as the release's updater writes it, naming the `aether.db` link and a snapshot taken before a workspace was added; the server built from the tree, under trial, migrates `cloudfield.db` and fails to bind its SSH port (a socket unit holds it) until it rolls back; the release, then the tree's server again, serve the snapshot's workspaces and not the later one, and `aether.db` is still a link to `cloudfield.db` |
 | `guard-c-link-without-data` | on layout H with `/var/lib/cloudfield` set aside, as with a data disk that is not mounted, the server built from the tree refuses to start (exit status 1, the refusal in the journal names `findmnt /var/lib/cloudfield`) and makes no database or host key in the `/var/lib/cloudfield` systemd makes |
 | `guard-refusal-writes-nothing` | the release's layout with the `cloudfield-server` and `cloudfield` links and the `cloudfield-server.service` alias removed, the server built from the tree as `aether-server`, and `/var/lib/aether` a link to an empty `/var/lib/cloudfield`: the start under systemd refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three names still absent |
-| `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `0bbd0e430` (schema v137, before this step), each put back by hand, refuse the database |
+| `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `56489c62f` (schema v139, before this step), each put back by hand, refuse the database |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases that need `migrate-names`, the restore steps, more of the start
@@ -482,7 +482,7 @@ guards or a machine are added by the rows that implement them.
 The last five cases run an `aether-server` built from the checkout in
 place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
 `downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
-build of `0bbd0e430`, whose newest migration is v137.
+build of `56489c62f`, whose newest migration is v139.
 Without them those cases skip.
 Build each with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
 
