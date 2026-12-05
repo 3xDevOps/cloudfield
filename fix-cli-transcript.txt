@@ -1,0 +1,42 @@
+$ cloudfield sessions run-rnrc3d7eeq
+run         run-rnrc3d7eeq
+status      Needs you
+workspace   project (ws-tb3bm6pd2g)
+branch      cloudfield/run-rnrc3d7eeq
+state       running
+agent       mock
+mode        standard
+controller  admin
+pending     permission sudo-6kyqkqbfscihuykc2ruxxginij
+run-rnrc3d7eeq permission sudo-6kyqkqbfscihuykc2ruxxginij: Run as root in /workspace: touch /workspace/sudo-ran-proof
+  since 2026-12-05T03:01:16.142540074Z
+  cloudfield answer run-rnrc3d7eeq sudo-6kyqkqbfscihuykc2ruxxginij allow-once    # Allow once
+  cloudfield answer run-rnrc3d7eeq sudo-6kyqkqbfscihuykc2ruxxginij deny-once    # Deny
+[exit 0]
+
+$ cloudfield sessions run-rnrc3d7eeq
+run        run-rnrc3d7eeq
+status     Closed
+reason     closed; retained container
+workspace  project (ws-tb3bm6pd2g)
+branch     cloudfield/run-rnrc3d7eeq
+state      abandoned
+agent      mock
+mode       standard
+[exit 0]
+
+$ cloudfield answer run-rnrc3d7eeq sudo-6kyqkqbfscihuykc2ruxxginij allow-once
+cloudfield: rpc error -32001: session run-rnrc3d7eeq is closed, so its sudo request cannot be answered
+[exit 1]
+
+$ cloudfield sessions run-rnrc3d7eeq
+run        run-rnrc3d7eeq
+status     Closed
+reason     closed; retained container
+workspace  project (ws-tb3bm6pd2g)
+branch     cloudfield/run-rnrc3d7eeq
+state      abandoned
+agent      mock
+mode       standard
+[exit 0]
+

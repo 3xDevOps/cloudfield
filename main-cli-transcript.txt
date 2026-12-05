@@ -1,0 +1,130 @@
+$ cloudfield sessions run-tr7xvd3zcv
+run        run-tr7xvd3zcv
+status     Needs you
+reason     agent resumed
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state      running
+agent      mock
+mode       enhanced
+pending    permission sudo-wcic3k5z6kbfotoahq7pccgwiu
+run-tr7xvd3zcv permission sudo-wcic3k5z6kbfotoahq7pccgwiu: Run as root in /workspace: touch /workspace/sudo-ran-proof
+  since 2026-12-05T02:20:58.448975207Z
+  cloudfield answer run-tr7xvd3zcv sudo-wcic3k5z6kbfotoahq7pccgwiu allow-once    # Allow once
+  cloudfield answer run-tr7xvd3zcv sudo-wcic3k5z6kbfotoahq7pccgwiu deny-once    # Deny
+[exit 0]
+
+$ cloudfield sessions run-tr7xvd3zcv
+run        run-tr7xvd3zcv
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield sessions run-tr7xvd3zcv
+run        run-tr7xvd3zcv
+status     Needs you
+reason     agent resumed
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state      running
+agent      mock
+mode       enhanced
+pending    permission sudo-uprjfz3ohnppqdxxajo6ij72bb
+run-tr7xvd3zcv permission sudo-uprjfz3ohnppqdxxajo6ij72bb: Run as root in /workspace: touch /workspace/sudo-ran-proof
+  since 2026-12-05T02:43:41.493174422Z
+  cloudfield answer run-tr7xvd3zcv sudo-uprjfz3ohnppqdxxajo6ij72bb allow-once    # Allow once
+  cloudfield answer run-tr7xvd3zcv sudo-uprjfz3ohnppqdxxajo6ij72bb deny-once    # Deny
+[exit 0]
+
+$ cloudfield sessions run-tr7xvd3zcv
+run        run-tr7xvd3zcv
+status     Needs you
+reason     stalled: possibly — no progress for 3m8s, awaiting first event, transport open
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state      needs-attention
+agent      mock
+mode       enhanced
+pending    permission sudo-uprjfz3ohnppqdxxajo6ij72bb
+run-tr7xvd3zcv permission sudo-uprjfz3ohnppqdxxajo6ij72bb: Run as root in /workspace: touch /workspace/sudo-ran-proof
+  since 2026-12-05T02:43:41.493174422Z
+  cloudfield answer run-tr7xvd3zcv sudo-uprjfz3ohnppqdxxajo6ij72bb allow-once    # Allow once
+  cloudfield answer run-tr7xvd3zcv sudo-uprjfz3ohnppqdxxajo6ij72bb deny-once    # Deny
+[exit 0]
+
+$ cloudfield sessions run-tr7xvd3zcv
+run         run-tr7xvd3zcv
+status      Closed
+reason      closed; retained container
+workspace   project (ws-3fhg1kk25w)
+branch      cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state       abandoned
+agent       mock
+mode        enhanced
+controller  admin
+[exit 0]
+
+$ cloudfield answer run-tr7xvd3zcv sudo-uprjfz3ohnppqdxxajo6ij72bb allow-once
+cloudfield: rpc error -32000: run.input.respond: session run-tr7xvd3zcv: no such sudo request waits: it was decided, its command's caller went away, or it timed out
+[exit 1]
+
+$ cloudfield sessions run-tr7xvd3zcv
+run         run-tr7xvd3zcv
+status      Closed
+reason      closed; retained container
+asleep      since 2026-12-05T02:50:16.632425532Z; its container is stopped until cloudfield reopen run-tr7xvd3zcv wakes it
+workspace   project (ws-3fhg1kk25w)
+branch      cloudfield/run-sudo-after-close-proof-tr7xvd3zcv
+state       abandoned
+agent       mock
+mode        enhanced
+controller  admin
+[exit 0]
+
+$ cloudfield sessions run-d3qdcthq63
+run         run-d3qdcthq63
+status      Needs you
+workspace   project (ws-3fhg1kk25w)
+branch      cloudfield/run-d3qdcthq63
+state       running
+agent       mock
+mode        standard
+controller  admin
+pending     permission sudo-nrcqy45aypzc5fh2jcp7wjqwtk
+run-d3qdcthq63 permission sudo-nrcqy45aypzc5fh2jcp7wjqwtk: Run as root in /workspace: touch /workspace/sudo-ran-proof
+  since 2026-12-05T02:54:40.14086363Z
+  cloudfield answer run-d3qdcthq63 sudo-nrcqy45aypzc5fh2jcp7wjqwtk allow-once    # Allow once
+  cloudfield answer run-d3qdcthq63 sudo-nrcqy45aypzc5fh2jcp7wjqwtk deny-once    # Deny
+[exit 0]
+
+$ cloudfield sessions run-d3qdcthq63
+run        run-d3qdcthq63
+status     Closed
+reason     closed; retained container
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-d3qdcthq63
+state      abandoned
+agent      mock
+mode       standard
+[exit 0]
+
+$ cloudfield answer run-d3qdcthq63 sudo-nrcqy45aypzc5fh2jcp7wjqwtk allow-once
+session run-d3qdcthq63 sudo request sudo-nrcqy45aypzc5fh2jcp7wjqwtk: answered allow-once
+[exit 0]
+
+$ cloudfield sessions run-d3qdcthq63
+run        run-d3qdcthq63
+status     Closed
+reason     closed; retained container
+workspace  project (ws-3fhg1kk25w)
+branch     cloudfield/run-d3qdcthq63
+state      abandoned
+agent      mock
+mode       standard
+[exit 0]
+
