@@ -1000,6 +1000,30 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	}
 }
 
+// Leave prints each local cleanup error that follows the edge's yes on
+// its own line.
+func TestLeavePrintsEachCleanupErrorOnItsOwnLine(t *testing.T) {
+	edge := newFakeEdge(t)
+	dir := t.TempDir()
+	state := OpenState(dir)
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	for _, name := range []string{keyDirFile(edge.pub, edgeStateFile), claimFile} {
+		if err := os.MkdirAll(filepath.Join(state.path(name), "kept"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := a.Leave(context.Background())
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	if err == nil {
+		t.Fatal("leave succeeded with the edge state and claim code paths unwritable")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], edgeStateFile) || !strings.Contains(lines[1], claimFile) {
+		t.Errorf("leave: %q; want the edge state error and the claim code error on two lines", err)
+	}
+}
+
 func TestFetchEdgeInfo(t *testing.T) {
 	edge := newFakeEdge(t)
 	info, err := FetchEdgeInfo(context.Background(), edge.srv.URL)

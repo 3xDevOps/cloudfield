@@ -439,7 +439,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	info, err := edgeagent.FetchEdgeInfo(context.Background(), edgeURL)
 	if err != nil {
-		return err
+		return edgeagent.CleanError(err)
 	}
 	key := info.Key
 	offered := edgeproto.EdgeKeyFingerprint(key)
@@ -630,7 +630,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 		return err
 	}
 	if err := agent.Leave(context.Background()); err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", edgeagent.CleanError(err))
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", err)
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
 	return configSet(w, configPath, "edge-url", "")

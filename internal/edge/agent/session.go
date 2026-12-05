@@ -940,14 +940,14 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 func (a *Agent) Leave(ctx context.Context) error {
 	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
-		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
+		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, CleanError(err))
 	}
 	e.pin.close()
 	defer cancel()
 	s := &session{c: c, signer: e.signer}
 	if err := s.send(edgeproto.Unenroll{}); err != nil {
 		_ = c.CloseNow()
-		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
+		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, CleanError(err))
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
 	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())

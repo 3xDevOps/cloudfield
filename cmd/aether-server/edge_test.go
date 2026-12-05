@@ -3,13 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -827,5 +833,30 @@ func TestEdgeLeaveAndMovePrintTheCloseReasonCleaned(t *testing.T) {
 	err = edgeMove(io.Discard, dir, edge.URL, edgeproto.PolicyAccount, "https://edge-new.example.test", path, values)
 	if err == nil || !strings.HasSuffix(err.Error(), printed) || strings.ContainsAny(err.Error(), "\n\x1b") {
 		t.Errorf("move: %q; want it to end %q", err, printed)
+	}
+}
+
+// edge trust prints the names of a certificate that does not match the
+// edge address without their control characters.
+func TestEdgeTrustPrintsTheCertificateNamesCleaned(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"edge\n\x1b[31m.example.test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := httptest.NewUnstartedServer(http.NotFoundHandler())
+	edge.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}}
+	edge.StartTLS()
+	defer edge.Close()
+	_, port, _ := net.SplitHostPort(edge.Listener.Addr().String())
+
+	err = edgeTrust(io.Discard, strings.NewReader(""), t.TempDir(), "https://localhost:"+port)
+	if want := "edge??[31m.example.test, not localhost"; err == nil || !strings.Contains(err.Error(), want) || strings.ContainsAny(err.Error(), "\n\x1b") {
+		t.Errorf("trust: %q; want it to hold %q", err, want)
 	}
 }
