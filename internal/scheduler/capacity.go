@@ -286,11 +286,11 @@ func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release fu
 		s.reclaimDisk(ctx, "")
 		return s.tryReserveCapacity(ctx, claim)
 	case errors.As(err, &short) && s.dropSpares(ctx, true, nil):
-		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed) {
-			return s.tryReserveCapacity(ctx, claim)
+		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) {
+			return s.reserveWithSaves(ctx, claim, err)
 		}
-	case errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed):
-		return s.tryReserveCapacity(ctx, claim)
+	case errors.As(err, &short):
+		return s.reserveWithSaves(ctx, claim, err)
 	}
 	return release, err
 }
