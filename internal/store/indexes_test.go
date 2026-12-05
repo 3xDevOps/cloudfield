@@ -36,6 +36,9 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		latestRunDiffQuery: {
 			"SEARCH events USING INDEX idx_events_run_type (run_id=? AND type=?)",
 		},
+		latestRepoDiffQuery: {
+			"SEARCH events USING INDEX idx_events_run_diff_repo (run_id=? AND <expr>=?)",
+		},
 		dueSteerRequestsQuery + ` AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?`: {
 			"SEARCH room_messages USING INDEX idx_room_messages_queued_steer (workspace_id=? AND created_at<?)",
 		},
