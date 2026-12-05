@@ -3361,6 +3361,25 @@ CREATE TABLE member_events (
 	UNIQUE (member_id, need_key)
 );
 `,
+	// v146: each member's wake batches (store/wake_batch.go), and the
+	// watches a grant keeps from expiring (store/watch_hold.go).
+	`
+CREATE TABLE wake_batches (
+	id        TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	state     TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+	blocking  INTEGER NOT NULL CHECK (blocking IN (0, 1)),
+	deadline  INTEGER,
+	opened_at INTEGER NOT NULL,
+	closes_at INTEGER NOT NULL,
+	closed_at INTEGER
+);
+CREATE UNIQUE INDEX idx_wake_batches_open ON wake_batches(member_id) WHERE state = 'open';
+ALTER TABLE member_events ADD COLUMN batch_id TEXT REFERENCES wake_batches(id) ON DELETE SET NULL;
+CREATE INDEX idx_member_events_batch ON member_events(batch_id) WHERE batch_id IS NOT NULL;
+ALTER TABLE watches ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
+CREATE INDEX idx_watches_held ON watches(created_at) WHERE held = 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

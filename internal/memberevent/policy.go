@@ -79,8 +79,8 @@ func Capability(f Facts) (store.GrantCapability, bool) {
 	return "", false
 }
 
-// Priority orders events for a wake batch: 2 for what blocks a session, 1
-// for what it wants soon, 0 for what it reports.
+// Priority orders events for a wake batch: store.BlockingPriority for what
+// blocks a session, 1 for what it wants soon, 0 for what it reports.
 func Priority(f Facts) int {
 	switch {
 	case f.Payload.Finished, f.Kind == KindCard, f.Payload.Urgency == protocol.QuestionUrgencyFYI:
@@ -88,7 +88,7 @@ func Priority(f Facts) int {
 	case f.Kind == KindQuestion && f.Payload.Urgency != protocol.QuestionUrgencyBlocking:
 		return 1
 	}
-	return 2
+	return store.BlockingPriority
 }
 
 // reasonPrefixes are the reason prefixes of a session that needs a person.

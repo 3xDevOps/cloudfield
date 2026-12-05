@@ -262,20 +262,10 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	}
 	var needs []need
 	var held bool
-	for slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
-		needs, held = s.runNeeds(run)
-		// The scheduler writes a run's open requests and its row together
-		// under the lock InputState takes, so a row read after them is
-		// at least as new; an unchanged status_seq means the first read
-		// matched them.
-		again, err := s.store.GetRun(ctx, w.RunID)
-		if err != nil {
-			return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+		if run, needs, held, err = s.matchedNeeds(ctx, run); err != nil {
+			return reading{}, err
 		}
-		if again.StatusSeq == run.StatusSeq {
-			break
-		}
-		run = again
 	}
 	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held, run: run, inputs: map[string]*domain.RunInputRequest{}}
 	link := RunLink(run.ID)
@@ -340,6 +330,26 @@ func runSummary(run *domain.Run) string {
 		return strings.ToUpper(string(run.Activity[:1])) + strings.ReplaceAll(string(run.Activity[1:]), "-", " ")
 	}
 	return strings.ToUpper(string(run.Status[:1])) + strings.ReplaceAll(string(run.Status[1:]), "-", " ")
+}
+
+// matchedNeeds is run's needs, whether they are held, and run as it
+// stood when they were read.
+func (s *Service) matchedNeeds(ctx context.Context, run *domain.Run) (*domain.Run, []need, bool, error) {
+	for {
+		needs, held := s.runNeeds(run)
+		// The scheduler writes a run's open requests and its row together
+		// under the lock InputState takes, so a row read after them is
+		// at least as new; an unchanged status_seq means the first read
+		// matched them.
+		again, err := s.store.GetRun(ctx, run.ID)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("read session %s: %w", run.ID, err)
+		}
+		if again.StatusSeq == run.StatusSeq {
+			return run, needs, held, nil
+		}
+		run = again
+	}
 }
 
 type need struct {

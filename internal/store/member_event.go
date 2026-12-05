@@ -55,23 +55,32 @@ type MemberEvent struct {
 	Attempts  int
 	CreatedAt time.Time
 	HandledAt *time.Time
+	// BatchID is the wake batch the event joined, "" for none.
+	BatchID string
 }
 
 // MemberEventStore keeps member events.
 type MemberEventStore interface {
 	// RecordMemberEvent stores e and reports true, or, when the member
 	// already has an event for e's need, sets e to it and reports false.
+	// A new open event joins the member's open wake batch, opening one if
+	// there is none; a new digest event joins an open one only.
 	RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error)
 	// MoveMemberEvent moves the member's event for needKey from state from
 	// to state to and reports whether it was in from.
 	MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error)
 	// OpenMemberEvents lists the member's open events, oldest first.
 	OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error)
+	// CloseWakeBatches closes every open wake batch whose close time is
+	// not after now and reports how many it closed.
+	CloseWakeBatches(ctx context.Context, now time.Time) (int64, error)
+	// WakeBatches lists the member's wake batches, oldest first.
+	WakeBatches(ctx context.Context, member domain.MemberID) ([]*WakeBatch, error)
 }
 
 var _ MemberEventStore = (*DB)(nil)
 
-const memberEventCols = `id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at`
+const memberEventCols = `id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, COALESCE(batch_id, '')`
 
 func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error) {
 	id, ts, err := prepareCreate("mev", e.CreatedAt)
@@ -92,7 +101,8 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (`+memberEventCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 			ON CONFLICT (member_id, need_key) DO NOTHING`,
 			id, e.MemberID, e.NeedKey, e.Kind, e.Priority, e.RunID, string(payload), e.State, createdAt, handledAt)
 		if txErr != nil {
@@ -107,6 +117,11 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 			e.MemberID, e.NeedKey))
 		if txErr != nil {
 			return txErr
+		}
+		if created {
+			if txErr = joinWakeBatch(ctx, tx, got); txErr != nil {
+				return txErr
+			}
 		}
 		*e = *got
 		return nil
@@ -153,7 +168,7 @@ func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) 
 	var createdAt int64
 	var handledAt *int64
 	if err := row.Scan(&e.ID, &e.MemberID, &e.NeedKey, &e.Kind, &e.Priority, &e.RunID, &payload, &e.State, &e.Attempts,
-		&createdAt, &handledAt); err != nil {
+		&createdAt, &handledAt, &e.BatchID); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(payload), &e.Payload); err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -108,4 +109,33 @@ func (r *Recorder) Record(ctx context.Context, e Event) error {
 		}
 	}
 	return nil
+}
+
+// QuestionEvent is question q as its owner's event: open, or settled once
+// closed.
+func QuestionEvent(q *store.Question) Event {
+	p := store.MemberEventPayload{Urgency: q.Urgency, InPerson: q.InPerson, Deadline: q.Deadline}
+	if q.State != protocol.QuestionOpen {
+		p.Settled = q.State
+	}
+	return Event{Member: q.OwnerMemberID, NeedKey: domain.QuestionNeed(q.ID), Kind: KindQuestion, RunID: q.RunID, Payload: p}
+}
+
+// Observes reports whether member's grant in workspace ws lets their
+// delegate observe now (grant.Observes).
+func (r *Recorder) Observes(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
+	a, err := r.Store.DelegateAuthority(ctx, member, ws)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the grant of %s in %s: %w", member, ws, err)
+	}
+	return grant.Observes(a, r.Now()), nil
+}
+
+// CloseBatches closes every wake batch whose close time has come.
+func (r *Recorder) CloseBatches(ctx context.Context) error {
+	_, err := r.Store.CloseWakeBatches(ctx, r.Now())
+	return err
 }
