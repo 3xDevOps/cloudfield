@@ -170,6 +170,8 @@ func TestIsolatedRunCannotWriteWhereOtherRunsRead(t *testing.T) {
 	if err = client.Call(protocol.MethodKnowledgeList, protocol.KnowledgeListParams{}, nil); err != nil {
 		t.Fatalf("knowledge.list from an isolated session: %v", err)
 	}
+	err = h.dial(t, h.run(0)).Call(protocol.MethodKnowledgeContext, protocol.KnowledgeContextParams{RunID: string(h.run(0))}, nil)
+	wantRPCError(t, err, protocol.CodeMethodNotFound, "")
 }
 
 // A session reaches no knowledge method until its workspace's switch is

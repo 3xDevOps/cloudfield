@@ -715,12 +715,13 @@ func (d *DB) RecordKnowledgeCites(ctx context.Context, id string, version int, b
 // left out unless Sessions asks for them alone. A non-nil Workspaces
 // leaves out items whose stored reach lies outside it. A set Run is the
 // session that reads: of the rules no person approved, it gets only those it
-// proposed.
+// proposed. A set Trust keeps only items at that trust.
 type KnowledgeQuery struct {
 	Workspace  domain.WorkspaceID
 	Workspaces []domain.WorkspaceID
 	Words      string
 	Type       KnowledgeType
+	Trust      KnowledgeTrust
 	States     []KnowledgeState
 	Sessions   bool
 	Run        domain.RunID
@@ -754,6 +755,10 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	if q.Type != "" {
 		where += ` AND i.type = ?`
 		args = append(args, q.Type)
+	}
+	if q.Trust != "" {
+		where += ` AND i.trust = ?`
+		args = append(args, q.Trust)
 	}
 	if q.Workspaces != nil {
 		reach, reachErr := reachArgs(q.Workspaces)
