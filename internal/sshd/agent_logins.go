@@ -64,6 +64,9 @@ type LoginSignIns interface {
 	// RemoveLoginVolume removes the volume the mounts of a login's
 	// directory come from.
 	RemoveLoginVolume(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
+	// ImportLogin adds a login named name from a sign-ins file, never over
+	// one member has; with dryRun it only checks it would.
+	ImportLogin(ctx context.Context, member domain.MemberID, agent, name string, credentials []byte, recorded memberhome.LoginIdentity, dryRun bool) (domain.AgentLogin, error)
 }
 
 var errNoAddedLogins = &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server keeps no added logins"}
