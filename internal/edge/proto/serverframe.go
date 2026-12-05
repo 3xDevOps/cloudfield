@@ -77,7 +77,7 @@ func checkServerFrame(serverID, origin string, nonce, transcript []byte, protoco
 }
 
 // SignServerFrame wraps frame, one encoded control message, in a signed
-// envelope: signed with the server's host key, of any type, as number seq
+// envelope: signed with the server's Ed25519, ECDSA or RSA host key, as number seq
 // on the control connection at protocol to the edge at origin, the origin
 // the server dialed, whose Challenge carried nonce and opened the
 // connection with transcript, from ServerFrameTranscript.
