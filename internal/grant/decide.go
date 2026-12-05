@@ -126,6 +126,13 @@ var capabilities = map[string]store.GrantCapability{
 // gives R2 observe and answering questions, and observe gates no call.
 var released = []store.GrantCapability{store.CapAnswerQuestions}
 
+// Grantable lists the capabilities a grant may hold in this release: observe
+// and the released ones. A grant holding a later capability would widen
+// when a release adds it, which only a person may do.
+func Grantable() []store.GrantCapability {
+	return append([]store.GrantCapability{store.CapObserve}, released...)
+}
+
 // Capability is the capability a grant needs for method; restricted is
 // true for a method no grant passes, and ok false for one no capability
 // names. A confirmed watch.create or watch.update relays, which is
