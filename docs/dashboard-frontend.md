@@ -8228,7 +8228,9 @@ server-fetched source with its mirror status and deploy key, the checkout
 Origin) with its Advanced part open; **Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
-sessions with **Change…** (`workspace.settings`), and, where the server offers
+sessions with **Change…** (`workspace.settings`), whose dialog also has a
+**Questions** switch, shown only when the workspace carries `questions` and
+sent only when changed, and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**
