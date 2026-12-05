@@ -1,8 +1,11 @@
 package gitengine
 
 import (
+	"bytes"
+	"compress/zlib"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,8 +232,9 @@ func TestARetryChecksTheFastForwardInTheWorkspaceRepository(t *testing.T) {
 	runCheckoutGit(t, checkout, "reset", "--quiet", "--hard", "HEAD~1")
 	next := commitRandom(t, checkout, "next.bin", 100)
 	head := commitRandom(t, checkout, "last.bin", 100)
+	runCheckoutGit(t, checkout, "push", "--quiet", repo, next+":refs/heads/kept")
 	runCheckoutGit(t, checkout, "fetch", "--quiet", repo, ref)
-	writeParents(t, checkout, member, next)
+	writeLooseParent(t, checkout, next, member)
 	if _, err = exec.Command("git", "-C", checkout, "merge-base", "--is-ancestor", member, head).Output(); err != nil {
 		t.Fatalf("the checkout's object directory does not give %s %s as an ancestor: %v", head, member, err)
 	}
@@ -273,5 +277,34 @@ func TestARetryWithNothingChangedPacksNothing(t *testing.T) {
 	}
 	if _, statErr := os.Stat(packs); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("a retry with nothing changed ran pack-objects (%v)", statErr)
+	}
+}
+
+// writeLooseParent rewrites commit id's loose object in checkout to name
+// parent as its only parent, under the same id: the workspace repository
+// keeps the commit as it was.
+func writeLooseParent(t *testing.T, checkout, id, parent string) {
+	t.Helper()
+	body := runCheckoutGit(t, checkout, "cat-file", "commit", id)
+	var kept []string
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, "parent ") {
+			kept = append(kept, line)
+		}
+	}
+	kept = append(kept[:1], append([]string{"parent " + parent}, kept[1:]...)...)
+	content := strings.Join(kept, "\n") + "\n"
+	var file bytes.Buffer
+	w := zlib.NewWriter(&file)
+	_, _ = fmt.Fprintf(w, "commit %d\x00%s", len(content), content)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("commit %s is not a loose object: %v", id, err)
+	}
+	if err := os.WriteFile(path, file.Bytes(), 0o444); err != nil {
+		t.Fatal(err)
 	}
 }
