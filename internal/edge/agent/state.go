@@ -63,6 +63,9 @@ type State struct {
 	// beforeOwnerWrite, when set, runs after attemptClaim removed the
 	// claim code and before it records the owner; tests stop there.
 	beforeOwnerWrite func()
+	// beforeRemovalSync, when set, runs after removeDurably removed a
+	// file and before it syncs the directory; tests act there.
+	beforeRemovalSync func()
 	// linkFile and renameNoReplace replace os.Link and the rename that
 	// replaces nothing when set; tests make them fail as a file system
 	// without them does.
@@ -882,6 +885,9 @@ func (s *State) removeDurably(name string) error {
 		return fmt.Errorf("edgeagent: %w", err)
 	}
 	defer d.Close() //nolint:errcheck // read-only, synced below
+	if s.beforeRemovalSync != nil {
+		s.beforeRemovalSync()
+	}
 	if err := d.Sync(); err != nil {
 		return fmt.Errorf("edgeagent: sync %s: %w", d.Name(), err)
 	}

@@ -15,7 +15,8 @@ import (
 // code, which only this server can check and the edge never sees,
 // authorizes it. claim calls admit right before it admits the account;
 // admit refuses unless a control connection, which may have replaced the
-// one that opened the claim, is live then. Once claim succeeds the agent
+// one that opened the claim, is live both before it destroys an admin
+// code and after, as its last step. Once claim succeeds the agent
 // reports the owner on that connection, and only then destroys the code
 // and records the owner: a claim the edge never heard of would leave the
 // edge unclaimed, and the server would forget the owner at its next
@@ -26,12 +27,15 @@ func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func
 		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin string, spend func() error) error {
 			var s *session
 			if err := claim(admin, func() error {
-				live, r, err := a.liveSession()
-				if err != nil {
+				if _, _, err := a.liveSession(); err != nil {
 					return err
 				}
-				s, reports = live, r
-				return spend()
+				if err := spend(); err != nil {
+					return err
+				}
+				var err error
+				s, reports, err = a.liveSession()
+				return err
 			}); err != nil {
 				return err
 			}

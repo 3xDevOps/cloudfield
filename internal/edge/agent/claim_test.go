@@ -265,6 +265,82 @@ func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
 	}
 }
 
+// The control connection is checked last, after an admin code is removed
+// durably: when it ends while that removal syncs, nothing is admitted and
+// the code stays spent.
+func TestAdminClaimRefusedWhenTheControlConnectionEndsDuringTheCodeRemoval(t *testing.T) {
+	edge, sshd, a, ec := enrolled(t)
+	code, _, err := a.state.IssueClaimCode(a.serverID, "m-1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	connID := edgeproto.NewConnID()
+	edge.openKind(ec, edgeproto.KindClaim, connID, edge.grant(t, claimGrant(t, a, connID)))
+	expect[edgeproto.OpenResult](t, ec)
+	data := edge.nextData(t)
+	t.Cleanup(func() { _ = data.CloseNow() })
+	c := nextClaim(t, sshd)
+	a.state.beforeRemovalSync = func() { a.setLive(nil) }
+	admitted := false
+	err = c.attempt(code, func(_ string, admit func() error) error {
+		if aerr := admit(); aerr != nil {
+			return aerr
+		}
+		admitted = true
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("claim whose control connection ended during the code removal = %v", err)
+	}
+	if admitted {
+		t.Error("the claim admitted its account without a control connection")
+	}
+	if _, ok, _ := a.state.ClaimCode(); ok {
+		t.Error("the admin code was kept after its removal")
+	}
+	if owner, _ := a.state.Owner(); owner != nil {
+		t.Fatalf("an unreported claim recorded owner %+v", owner)
+	}
+}
+
+// A control connection whose reader ended is not live, even while its
+// last status write is still running.
+func TestControlConnectionIsNotLiveOnceItsReaderEnded(t *testing.T) {
+	_, _, a, ec := enrolled(t)
+	a.mu.Lock()
+	s := a.live
+	a.mu.Unlock()
+	if s == nil {
+		t.Fatal("no live control connection after enrollment")
+	}
+	s.mu.Lock()
+	held := true
+	release := func() {
+		if held {
+			held = false
+			s.mu.Unlock()
+		}
+	}
+	defer release()
+	s.measured <- struct{}{}
+	for deadline := time.Now().Add(waitFor); len(s.measured) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			release()
+			t.Fatal("the status writer did not take the measurement")
+		}
+	}
+	_ = ec.c.CloseNow()
+	for deadline := time.Now().Add(waitFor); a.Connected(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			release()
+			t.Fatal("the control connection is still live while its status write runs")
+		}
+	}
+	if _, _, err := a.liveSession(); err == nil {
+		t.Fatal("liveSession returned a connection whose reader ended")
+	}
+}
+
 func claimGrant(t *testing.T, a *Agent, connID string) edgeproto.Grant {
 	g := sshGrant(t, a, connID)
 	g.Kind, g.Account = edgeproto.KindClaim, testOwner

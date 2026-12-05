@@ -240,9 +240,8 @@ func TestClaimCodeForAnAdminRecoversThatAdmin(t *testing.T) {
 	}
 }
 
-// A code for an existing admin is spent before it binds the account: when
-// the claim then fails on the device key, a second claim with the same
-// code is refused and binds nothing.
+// An admin claim code is spent once admission binds the account, before
+// device approval.
 func TestAdminClaimCodeIsSpentOnceItBoundTheAccount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
