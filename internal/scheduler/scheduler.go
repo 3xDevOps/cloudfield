@@ -175,7 +175,12 @@ type Config struct {
 	// HarnessUpdateDisabled stops pre-launch updates of shipped harnesses
 	// installed in the member home.
 	HarnessUpdateDisabled bool
+	// CaptureBootLimit is the most a boot of a stopped VM to commit its work
+	// takes: the VM runtime's wait for its guest's helper to answer. Zero
+	// sets no limit.
+	CaptureBootLimit time.Duration
 	// Test-only overrides: turnTail of defaultTurnTail,
+	// captureAnswer of captureAnswerWait,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends, and
@@ -183,6 +188,7 @@ type Config struct {
 	sleepAnyAgent        bool
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
+	captureAnswer        time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
@@ -359,10 +365,16 @@ type Scheduler struct {
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
-	// Guarded by mu. captureBootGate lets one such boot run at a time; a
-	// waiter can leave on its context.
+	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
 	captureBootGate chan struct{}
+	// holds holds each run some path holds (runHold). captureFailed holds
+	// the error of each run's capture job that failed after its starter
+	// stopped waiting for it, for the run's next capture. captureBooting
+	// is the job that holds captureBootGate. Guarded by mu.
+	holds          map[domain.RunID]*runHold
+	captureFailed  map[domain.RunID]error
+	captureBooting *captureJob
 	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
 	// is retried before its backoff is recorded. A waiter can leave on its
 	// context.
@@ -534,7 +546,10 @@ type supervised struct {
 	cleanupError string
 	done         chan struct{}
 	doneOnce     sync.Once
-	waitStarted  bool
+	// kept, made by a delete that waits for done, closes when a failed
+	// capture keeps the sandbox instead. Guarded by Scheduler.mu.
+	kept        chan struct{}
+	waitStarted bool
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
@@ -904,6 +919,9 @@ func New(cfg Config) (*Scheduler, error) {
 	frozenTTL := cfg.RunContainerTTL
 	if cfg.RunContainerTTL == 0 {
 		cfg.RunContainerTTL, frozenTTL = DefaultRunContainerTTL, defaultFrozenTTL
+	}
+	if cfg.captureAnswer <= 0 {
+		cfg.captureAnswer = captureAnswerWait
 	}
 	if cfg.ExitProbeTimeout <= 0 {
 		cfg.ExitProbeTimeout = defaultExitProbeTimeout

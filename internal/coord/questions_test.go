@@ -118,6 +118,12 @@ func TestAskOwnerRefusals(t *testing.T) {
 	if _, err := h.svc.Ask(ctx, run, p); err == nil || err.Code != protocol.CodeInvalidParams || !strings.Contains(err.Message, "report needs-input") {
 		t.Fatalf("ask without a default = %v", err)
 	}
+	// "-" is cloudfield answer's stdin, so no option may take it.
+	p = askOwnerParams("k", "Which database?")
+	p.Options[1].ID = "-"
+	if _, err := h.svc.Ask(ctx, run, p); err == nil || err.Code != protocol.CodeInvalidParams || !strings.Contains(err.Message, "option id - is reserved") {
+		t.Fatalf("ask with option id - = %v", err)
+	}
 	wakes = false
 	if _, err := h.svc.Ask(ctx, run, askOwnerParams("k", "Which database?")); err == nil || !strings.Contains(err.Message, "mail does not wake session") {
 		t.Fatalf("ask where mail does not wake = %v", err)

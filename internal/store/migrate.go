@@ -3116,6 +3116,11 @@ CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE ex
 ALTER TABLE knowledge_purges ADD COLUMN hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 `,
+	// v134: Needs you lists the questions of a member's sessions that took
+	// their default since the member last looked, live or ended.
+	`
+CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id, closed_at) WHERE state = 'defaulted';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

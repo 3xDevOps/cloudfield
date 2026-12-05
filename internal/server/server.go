@@ -348,6 +348,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
+	var captureBootLimit time.Duration
 	if s.rt == nil {
 		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
 			return nil, err
@@ -372,6 +373,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 				return nil, vmErr
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			captureBootLimit = vm.BootTimeout
 			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
 			if userErr != nil {
 				slog.Warn("server: no user for omp's auth broker; omp in session VMs cannot sign in", "error", userErr)
@@ -537,6 +539,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantIssuer:      cfg.AssistantIssuer,
 
 		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
+		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err
 	}

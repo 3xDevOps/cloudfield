@@ -88,6 +88,29 @@ func TestDeletingAGivenUpVMTriesItsCaptureOnceMore(t *testing.T) {
 	}
 }
 
+// Once the tries were spent, each close booted the VM again with no
+// backoff, holding the server's one capture boot each time. A close inside
+// the last boot's backoff boots none and says when one may; a delete still
+// makes its one more try.
+func TestARepeatedCloseOfAGivenUpVMWaitsForTheBackoff(t *testing.T) {
+	t.Parallel()
+	e, vr, run := givenUpStoppedVM(t, nil)
+	for range 2 {
+		if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "a close after ") {
+			t.Fatalf("close inside the backoff = %v, want when a close boots the VM again", err)
+		}
+	}
+	if got := vr.boots.Load(); got != 6 {
+		t.Fatalf("%d capture boots, want the closes inside the backoff to boot none", got)
+	}
+	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("delete of the session given up on: %v", err)
+	}
+	if got := vr.boots.Load(); got != 7 {
+		t.Fatalf("%d capture boots, want the delete's one more", got)
+	}
+}
+
 // A host too short of memory to boot the VM has not tried the capture, so a
 // delete does not go ahead without it, and says when it will.
 func TestDeletingAGivenUpVMWaitsForTheMemoryToBootIt(t *testing.T) {

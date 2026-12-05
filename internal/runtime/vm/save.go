@@ -314,9 +314,16 @@ func syncSnapshot(dir string) error {
 // the host held for the guest, and a restore loads all of it back. A saved
 // state that cannot be read counts as the unit's cap, as memoryUse counts
 // a cgroup it cannot read; one that is gone counts nothing, since the wake
-// then starts the VM from its disks.
-func (e *engine) savedMemory(key string) (uint64, error) {
-	unlock := e.lock(key)
+// then starts the VM from its disks. One whose lock ctx ends waiting for
+// also counts as the cap.
+func (e *engine) savedMemory(ctx context.Context, key string) (uint64, error) {
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		if rec, loadErr := e.load(key); loadErr == nil {
+			return uint64(unitMemoryMiB(rec)) << 20, err
+		}
+		return 0, err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if errors.Is(err, runtime.ErrNotFound) {
@@ -403,7 +410,10 @@ func (e *engine) awaitStopped(ctx context.Context, key string) error {
 // guest that still runs is never killed for a later error or the caller's
 // ctx ending. A VM with a virtio-fs share is never saved.
 func (e *engine) restore(ctx context.Context, key string) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
@@ -466,28 +476,47 @@ func (e *engine) restore(ctx context.Context, key string) error {
 			return err
 		}
 	}
-	live, cancel := context.WithTimeout(after, bootTimeout)
+	live, cancel := context.WithTimeout(after, BootTimeout)
 	defer cancel()
-	state := func() string {
-		s, _ := api.state(live)
+	// The resume and the wait for the resumed guest's answer are also the
+	// caller's to end, with ctx's own error: a guest left paused has not
+	// run, and one that has not answered runs on, and the record reads it
+	// running.
+	answer, stopAnswer := context.WithCancel(live)
+	defer stopAnswer()
+	if deadline, ok := ctx.Deadline(); ok {
+		var stopAtDeadline context.CancelFunc
+		answer, stopAtDeadline = context.WithDeadline(answer, deadline)
+		defer stopAtDeadline()
+	}
+	state := func(ctx context.Context) string {
+		s, _ := api.state(ctx)
 		return s
 	}
 	// A guest still paused has not run, so a refused resume is tried again.
 	var resumeErr error
-	for try := 0; try < 3 && state() != "Running"; try++ {
-		resumeErr = api.resume(live)
+	for try := 0; try < 3 && answer.Err() == nil && state(answer) != "Running"; try++ {
+		resumeErr = api.resume(answer)
 	}
-	stuck := state() == "Paused"
+	stuck := state(live) == "Paused"
+	if stuck && resumeErr == nil {
+		resumeErr = answer.Err()
+	}
 	runtime.Step(ctx, "resume")
+	defer context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			stopAnswer()
+		}
+	})()
 	var h helper
 	if stuck {
 		err = errors.Join(fmt.Errorf("vm runtime: resume restored VM %s: it stays paused%s", key, e.logTail(key)), resumeErr)
 	} else if h, err = e.helper(key); err == nil {
-		err = e.waitHelper(live, key, h)
+		err = e.waitHelper(answer, key, h)
 		runtime.Step(ctx, "helper")
 	}
 	if err == nil {
-		if err = h.SyncClock(live, time.Now()); err != nil {
+		if err = h.SyncClock(answer, time.Now()); err != nil {
 			err = fmt.Errorf("vm runtime: set the clock of restored VM %s: %w", key, err)
 		}
 	}

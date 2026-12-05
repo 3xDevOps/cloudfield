@@ -94,13 +94,57 @@ func (m *Manager) homePinned(rel string) bool {
 	return slices.Contains(pinnedLoginPaths(), rel) || slices.Contains(m.definedLogins, rel)
 }
 
+// terminalPinnedAgents maps the logins the scheduler's pinnedLogins mounts
+// over themselves in the Environment terminal, where deleting or renaming one
+// fails with EBUSY, to their agent.
+var terminalPinnedAgents = sync.OnceValue(func() map[string]string {
+	agents := map[string]string{}
+	for _, p := range harness.Profiles() {
+		for _, rel := range p.PinnedLogins {
+			agents[rel] = p.Name
+		}
+		if ac := p.AccountConfig; ac != nil {
+			agents[path.Join(ac.Dir, path.Base(ac.File))] = p.Name
+			agents[ac.Legacy] = p.Name
+		}
+	}
+	return agents
+})
+
+// terminalPinnedAgentUnder names the agent of a terminal-pinned login inside
+// the directory rel, or "".
+func terminalPinnedAgentUnder(rel string) string {
+	for p, agent := range terminalPinnedAgents() {
+		if strings.HasPrefix(p, rel+"/") {
+			return agent
+		}
+	}
+	return ""
+}
+
 // refusePinned sends the member to the terminal only once no session uses
 // the login: a shell without that mount detaches it the same way.
 func refusePinned(rel, verb string) error {
-	return refuse(ErrConfigDenied, "%s is a login that sessions use; %s", rel, pinnedNextStep(verb))
+	var agent string
+	if verb != "edit" && verb != "replace" {
+		agent = terminalPinnedAgents()[rel]
+	}
+	return refuse(ErrConfigDenied, "%s is a login that sessions use; %s", rel, pinnedNextStep(verb, agent))
 }
 
-func pinnedNextStep(verb string) string {
+// pinnedNextStep names the terminal for a login it can delete or rename
+// (agent empty). Otherwise only Claude Code's login command, claude auth
+// login, is known to sign in again over an existing login; gemini's starts
+// its chat, which offers a sign-in only without one, so its refusal names no
+// step.
+func pinnedNextStep(verb, agent string) string {
+	switch agent {
+	case "claude":
+		return fmt.Sprintf("Files cannot %s it, as that would move a running session onto another login. To change that login, run cloudfield agent login claude", verb)
+	case "":
+	default:
+		return fmt.Sprintf("Files cannot %s it, as that would move a running session onto another login", verb)
+	}
 	return fmt.Sprintf("Files cannot %[1]s it, as that would move a running session onto another login. Stop the sessions that use it, then %[1]s it in the Environment terminal", verb)
 }
 
@@ -288,7 +332,7 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 			return refuseLocked(from, "rename or move")
 		}
 		if m.homeHoldsPinned(from) {
-			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", from, pinnedNextStep("rename or move"))
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", from, pinnedNextStep("rename or move", ""))
 		}
 		if homeHoldsCredentials(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
@@ -323,7 +367,7 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 		case m.homePinned(rel):
 			return refusePinned(rel, "delete")
 		case m.homeHoldsPinned(rel):
-			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", rel, pinnedNextStep("delete"))
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", rel, pinnedNextStep("delete", terminalPinnedAgentUnder(rel)))
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {

@@ -2203,7 +2203,11 @@ failure the periodic tries stop:
   in 6 tries, ... Last error: <error>`, and the session shows `Evidence
   preservation failed; cleanup stopped retrying and keeps the sandbox until
   the session is deleted`. Such a session cannot be relaunched. **Free
-  sandbox…** tries the capture once more and returns its error. **Delete
+  sandbox…** tries the capture once more and returns its error. A close
+  tries it too, except inside the last failed boot's backoff, which a
+  server restart forgets: then it boots nothing and fails with `... a
+  close after <time> boots the VM to commit it again`; nothing boots it
+  before a person closes or deletes again. **Delete
   run** (`cloudfield delete <session-id>`) makes that try too, and removes
   the VM and what it holds whether the try works or fails. A try the host
   is too short of memory to boot the VM for is not made: the delete fails
@@ -2236,7 +2240,32 @@ without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
 hold writes its disks do not, and a VM the disk guard holds only has its
-vCPUs started. One such boot runs at a time on the server. It passes the
+vCPUs started. The boot runs on the server, not in the call that needs it,
+one on the server at a time, and holds its session from its start until
+it has recorded its outcome and stopped the VM: no other close, kill,
+release, delete, acknowledged close, periodic retry or checkout cleanup
+acts on the session meanwhile. A call that needs the session waits until
+20 seconds after the boot started, or after the call started when that
+is earlier; past that, the call fails with `Cloudfield is booting the VM
+to commit its work, and gives up by <time>` (or that it is about to boot
+it, is committing the work, or waits for another session's boot, each
+with when that gives up) and the boot goes on. A call after the boot ended
+sees its outcome: a failure the caller did not wait for is the next
+capture's error. The checkout cleanup leaves a session whose boot runs for
+its next pass. Until the boot's VM is stopped, the VM serves its checkout
+only to the boot's own commit, so a `files.write` or file sync to it fails
+as for a stopped VM, and the memory guard does not freeze it. The boot
+gives up 90 seconds after it started, the VM runtime's wait for a booting
+or restored guest: that covers its wait for another session's boot, the
+memory check, the wait for the VM's lock and the guest's helper. A boot
+that timed out waiting for its guest is a failed boot like any other; one
+that timed out before it booted, waiting for another session's boot or
+for memory, waits for the next try. The commit and publication after the
+boot get 60 seconds, as a finishing session's do, and the stop after them
+30 seconds, its wait for the VM's lock and power-off included. A boot that
+committed the work leaves no boot error: the session shows `Evidence
+preservation failed; cleanup will retry` until a capture succeeds. A
+server shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A
@@ -2373,7 +2402,12 @@ commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
 When that boot fails, the close fails with its error, such as
 `scheduler: capture evidence: scheduler: boot the stopped VM to commit its
 work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
-close after it while the boot fails. The session, and the `cleanup_pending`
+close after it while the boot fails. A guest whose helper never answers
+fails the boot after 90 seconds with `... did not answer: ... context
+deadline exceeded`; a close that waited 20 seconds for it fails first with
+`Cloudfield is booting the VM to commit its work, and gives up by <time>`,
+and the boot's error is stored when it fails, on the session's sidecar
+when no sandbox owner holds it. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
 first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.

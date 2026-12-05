@@ -104,20 +104,33 @@ func readGitFile(gitDir *os.Root, name string, limit int64) ([]byte, error) {
 
 // installObjects copies the object files under src, a server-owned object
 // directory, into the checkout's objects. A pack's index goes in last, since
-// it is what makes git use the pack.
-func installObjects(objects *os.Root, src string) error {
+// it is what makes git use the pack, and a .keep beside it first, so a git
+// repack in the checkout does not drop the pack before a ref names what it
+// holds. release removes the .keep files it created.
+func installObjects(objects *os.Root, src string) (release func(), err error) {
+	var keeps []string
+	release = func() {
+		for _, name := range keeps {
+			_ = objects.Remove(name)
+		}
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
 	dirs, err := os.ReadDir(src)
 	if err != nil {
-		return fmt.Errorf("gitengine: list new objects: %w", err)
+		return release, fmt.Errorf("gitengine: list new objects: %w", err)
 	}
 	var indexes []string
 	for _, dir := range dirs {
 		if !dir.IsDir() || dir.Name() == "info" {
 			continue
 		}
-		files, err := os.ReadDir(filepath.Join(src, dir.Name()))
-		if err != nil {
-			return fmt.Errorf("gitengine: list new objects: %w", err)
+		var files []os.DirEntry
+		if files, err = os.ReadDir(filepath.Join(src, dir.Name())); err != nil {
+			return release, fmt.Errorf("gitengine: list new objects: %w", err)
 		}
 		for _, file := range files {
 			name := dir.Name() + "/" + file.Name()
@@ -125,17 +138,26 @@ func installObjects(objects *os.Root, src string) error {
 				indexes = append(indexes, name)
 				continue
 			}
-			if err := installObject(objects, src, name); err != nil {
-				return err
+			if err = installObject(objects, src, name); err != nil {
+				return release, err
 			}
 		}
 	}
 	for _, name := range indexes {
-		if err := installObject(objects, src, name); err != nil {
-			return err
+		keep := strings.TrimSuffix(name, ".idx") + ".keep"
+		file, keepErr := objects.OpenFile(keep, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o444)
+		switch {
+		case keepErr == nil:
+			keeps = append(keeps, keep)
+			_ = file.Close()
+		case !errors.Is(keepErr, fs.ErrExist):
+			return release, fmt.Errorf("gitengine: write checkout objects/%s: %w", keep, keepErr)
+		}
+		if err = installObject(objects, src, name); err != nil {
+			return release, err
 		}
 	}
-	return nil
+	return release, nil
 }
 
 // installObject writes src/name into objects as git writes an object file:
@@ -234,46 +256,49 @@ func (e *Engine) fetchFromReader(ctx context.Context, reader, dst, lines string)
 
 // installPack writes into the checkout's objects a pack of what wants reach
 // in repo and haves do not, indexed in dir, a new server-owned directory.
-func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo string, wants, haves []string) error {
+// release, which the caller runs once a ref names the wants, lets git repack
+// the pack again.
+func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo string, wants, haves []string) (release func(), err error) {
+	release = func() {}
 	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
 	if err != nil {
-		return err
+		return release, err
 	}
 	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, dir); err != nil {
-		return err
+		return release, err
 	}
 	path := filepath.Join(dir, "incoming.pack")
 	out, err := os.Create(path)
 	if err != nil {
-		return fmt.Errorf("gitengine: stage new objects: %w", err)
+		return release, fmt.Errorf("gitengine: stage new objects: %w", err)
 	}
 	err = e.packObjects(ctx, repo, wants, haves, out)
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return err
+		return release, err
 	}
 	in, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("gitengine: stage new objects: %w", err)
+		return release, fmt.Errorf("gitengine: stage new objects: %w", err)
 	}
 	defer func() { _ = in.Close() }()
 	var header [12]byte
 	if _, err = io.ReadFull(in, header[:]); err != nil {
-		return fmt.Errorf("gitengine: read new objects: %w", err)
+		return release, fmt.Errorf("gitengine: read new objects: %w", err)
 	}
 	if binary.BigEndian.Uint32(header[8:]) == 0 {
-		return nil
+		return release, nil
 	}
 	if _, err = in.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("gitengine: read new objects: %w", err)
+		return release, fmt.Errorf("gitengine: read new objects: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", dir, "-c", "safe.directory=*", "index-pack", "--stdin")
 	cmd.Env = e.gitEnv()
 	cmd.Stdin = in
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
-		return fmt.Errorf("gitengine: index new objects: %w: %s", runErr, strings.TrimSpace(string(output)))
+		return release, fmt.Errorf("gitengine: index new objects: %w: %s", runErr, strings.TrimSpace(string(output)))
 	}
 	return installObjects(objects, filepath.Join(dir, "objects"))
 }

@@ -357,7 +357,9 @@ mounted. It is package `internal/guest/home`, API
   `~/.gemini/oauth_creds.json`, one file bound over its own path in the
   VM) is rewritten in place by sessions rather than replaced. A rename over
   it on the host still causes this, and not only while the guest trusts
-  the name, because the bind keeps one inode. In an Isolated VM's overlaid
+  the name, because the bind keeps one inode. The directory that holds a
+  pinned login, and every directory above it up to the home, is held in
+  place: a session's `mv` or `rm -r` of one answers `EBUSY`. In an Isolated VM's overlaid
   home, a file looked up before another session or the host replaced it
   keeps answering `ESTALE` once the guest no longer trusts the old name
   ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).

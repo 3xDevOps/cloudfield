@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -233,17 +234,29 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 		before[rel] = info
 	}
 
+	// The Environment terminal mounts these over themselves, so deleting or
+	// renaming one, or deleting the folder holding one, fails there too.
+	terminalPinned := map[string]string{".claude/.credentials.json": "claude", ".claude/.claude.json": "claude", ".claude/.config.json": "claude", ".gemini/oauth_creds.json": "gemini", ".claude": "claude", ".gemini": "gemini"}
+	step := func(verb, agent string) string {
+		switch agent {
+		case "claude":
+			return "Files cannot " + verb + " it, as that would move a running session onto another login. To change that login, run cloudfield agent login claude"
+		case "gemini":
+			return "Files cannot " + verb + " it, as that would move a running session onto another login"
+		}
+		return "Files cannot " + verb + " it, as that would move a running session onto another login. Stop the sessions that use it, then " + verb + " it in the Environment terminal"
+	}
 	for _, rel := range pinned {
 		wantHomeError(t, c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: rel, Content: []byte("{}"), Overwrite: true}, nil),
-			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal")
+			protocol.CodeDenied, rel+" is a login that sessions use; "+step("replace", ""))
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: rel}, nil),
-			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+			protocol.CodeDenied, rel+" is a login that sessions use; "+step("delete", terminalPinned[rel]))
 	}
 	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
-		protocol.CodeDenied, ".claude/.config.json is a login that sessions use; Files cannot edit it, as that would move a running session onto another login. Stop the sessions that use it, then edit it in the Environment terminal")
+		protocol.CodeDenied, ".claude/.config.json is a login that sessions use; "+step("edit", ""))
 	for _, rel := range []string{".claude/.config.json", ".codex/auth.json"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: rel, To: "moved.json"}, nil),
-			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
+			protocol.CodeDenied, rel+" is a login that sessions use; "+step("rename or move", terminalPinned[rel]))
 	}
 	var read protocol.ConfigFileReadResult
 	if err := c.Call(protocol.MethodHomeRead, protocol.HomePathParams{Path: ".claude/.config.json"}, &read); err != nil || read.Writable {
@@ -251,12 +264,12 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 	}
 	e.seed(t, ".config/anthropic/profile.json", "{}")
 	wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: ".config/anthropic"}, nil),
-		protocol.CodeDenied, ".config/anthropic is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+		protocol.CodeDenied, ".config/anthropic is a login that sessions use; "+step("delete", ""))
 	for _, dir := range []string{".claude", ".gemini", ".codex", ".aider"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
-			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
+			protocol.CodeDenied, dir+" holds a login that sessions use; "+step("rename or move", ""))
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: dir}, nil),
-			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+			protocol.CodeDenied, dir+" holds a login that sessions use; "+step("delete", terminalPinned[dir]))
 	}
 
 	for _, rel := range pinned {
@@ -540,6 +553,32 @@ func TestHomeLocksWaitsForRecovery(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.Homes, c.Recovered = homes, make(chan struct{}) })
 	wantHomeError(t, controlClient(t, e).Call(protocol.MethodHomeLocks, protocol.HomePathParams{Path: "x"}, nil),
 		protocol.CodeUnavailable, "the server is still taking up the sessions it ran before it restarted; ask again in a moment")
+}
+
+// A host kernel too old to name lock holders is told to the caller with
+// the kernel found; any other failure to read the host's locks stays in
+// the server log.
+func TestHomeLocksNamesAnOldHostKernel(t *testing.T) {
+	t.Parallel()
+	e := newHomeEnv(t)
+	e.seed(t, ".claude/history.db", "db")
+	for _, tc := range []struct {
+		err     error
+		code    int
+		message string
+	}{
+		{fmt.Errorf("wrapped: %w", &hostproc.OldKernelError{Release: "5.10.0-test"}), protocol.CodeDenied,
+			"home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux 5.10.0-test"},
+		{&hostproc.OldKernelError{}, protocol.CodeDenied,
+			"home.locks needs a host kernel of Linux 5.14 or newer; this host's kernel release could not be read"},
+		{errors.New("hostproc: open /proc/locks: permission denied"), protocol.CodeInternal,
+			"could not read the host's locks; the server log has the cause"},
+	} {
+		e.runs.mu.Lock()
+		e.runs.homeLocksErr = tc.err
+		e.runs.mu.Unlock()
+		wantHomeError(t, e.client.Call(protocol.MethodHomeLocks, protocol.HomePathParams{Path: ".claude/history.db"}, nil), tc.code, tc.message)
+	}
 }
 
 func TestHomeLocksRefusesOutsideHome(t *testing.T) {
