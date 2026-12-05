@@ -197,8 +197,8 @@ Many sessions share the same CI runners.
   request CI runs the Go unit tests under the race detector too, as the
   merge queue does,
   and `lint` type-checks the client and its tests for Windows and macOS
-  (`make vet-client`); before, the queue's Windows job was the first to
-  check them for Windows, and nothing checked the tests for macOS.
+  (`make vet-client`); the Windows client tests themselves run only on
+  the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Run the checks for what you changed locally first; see
   [docs/testing.md](docs/testing.md).
