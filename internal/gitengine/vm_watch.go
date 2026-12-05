@@ -352,7 +352,7 @@ func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta run
 	if p.Head != "" {
 		wants = append(wants, p.Head)
 	}
-	err := e.receiveVMCounted(ctx, run, meta, store, wants, []string{meta.Base, lastTree}, ErrSnapshotStorageLimit, func(env []string, held heldContent) error {
+	err := e.receiveVMCounted(ctx, run, meta, store, wants, []string{meta.Base, lastTree}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, func(env []string, _ *sentPack, held heldContent) error {
 		if kind := e.objectTypeIn(ctx, store, env, p.Tree); kind != "tree" {
 			return fmt.Errorf("%w: session %s reported a %s as its snapshot tree", ErrInvalidObjectID, run, kind)
 		}

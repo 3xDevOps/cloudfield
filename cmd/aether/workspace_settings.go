@@ -21,10 +21,10 @@ func workspaceSettings(args []string) error {
 	maxLive := fs.Int("child-max-live", 0, "subsessions one tree may have busy at once; more wait in a queue")
 	questions := fs.String("questions", "", "whether sessions may ask their owners questions and keep working: on or off")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"), err)
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]")
+		return errors.New(named("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"))
 	}
 	var questionsOn *bool
 	switch *questions {

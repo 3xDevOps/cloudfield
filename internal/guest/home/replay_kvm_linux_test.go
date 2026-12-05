@@ -168,7 +168,7 @@ func TestKVMRepeatedCallsRunAtMostOnce(t *testing.T) {
 		r.mu.Unlock()
 		cmd := exec.Command("sh", "-c", c.script)
 		cmd.Dir = filepath.Join(mnt, "0")
-		out, runErr := cmd.CombinedOutput()
+		out, runErr := combinedOutput(t, cmd)
 		t.Logf("%s across a restart: %v: %s", c.name, runErr, out)
 		r.mu.Lock()
 		restarts := r.restarts
@@ -197,7 +197,7 @@ func TestKVMRepeatedCallsRunAtMostOnce(t *testing.T) {
 	r.mu.Unlock()
 	cmd := exec.Command("sh", "-c", "echo third >> app")
 	cmd.Dir = filepath.Join(mnt, "0")
-	out, err := cmd.CombinedOutput()
+	out, err := combinedOutput(t, cmd)
 	t.Logf("append lost before the service read it: %v: %s", err, out)
 	if got, _ := os.ReadFile(filepath.Join(share, "app")); err != nil || string(got) != "first\nsecond\nthird\n" {
 		t.Errorf("an append the service never read = %v: %s; app = %q, want it run once", err, out, got)

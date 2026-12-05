@@ -15,7 +15,8 @@ import (
 
 // TestHelpNamesTheCommandThatRunsIt runs this binary installed as aether,
 // whose start links cfd and cloudfield beside it, under four PATHs: help,
-// a command's help, the version line, the error prefix, the flag error and
+// a command's help, the version line, the error prefix, the flag error,
+// a usage refusal, error and hint of the workspace and agent commands, and
 // help agents name cfd only where the cfd PATH finds is that link, else
 // cloudfield by the same proof, else aether.
 func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
@@ -94,6 +95,16 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if _, errOut := run(tc.path, "sessions", "--nope"); !strings.Contains(errOut, "; see "+tc.name+" sessions --help\n") {
 				t.Errorf("sessions --nope printed %q, want the help command naming %s", errOut, tc.name)
 			}
+			if _, errOut := run(tc.path, "workspace", "access"); !strings.Contains(errOut, tc.name+": usage: "+tc.name+" workspace access <workspace>\n") {
+				t.Errorf("workspace access printed %q, want its usage naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "agent", "logins", "remove", "work"); !strings.Contains(errOut,
+				"--yes is required because "+tc.name+" agent logins remove deletes the login's files from Cloudfield: "+tc.name+" agent logins remove work --yes\n") {
+				t.Errorf("agent logins remove without a terminal printed %q, want the refusal naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "workspace", "env", "set", "--secret", "A=b"); !strings.Contains(errOut, "from the command line:\n  "+tc.name+" workspace env set --secret <NAME> < <file>\n") {
+				t.Errorf("workspace env set --secret A=b printed %q, want the hint naming %s", errOut, tc.name)
+			}
 			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, `else the clone's "cloudfield" remote on`) {
 				t.Errorf("daemon install --help =\n%s\nwant the remote named cloudfield", out)
 			}
@@ -110,6 +121,17 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"run\n`" + tc.name + " workspace mirror adopt --workspace",
 				"the command fails; run\n`" + tc.name + " resume <session-id>` to wake it first.",
 				"\n" + tc.name + ": cli: terminal: terminal: at most 6 tabs\nthe sign-in runs",
+				"no longer need: " + tc.name + " terminal status lists them; in " + tc.name + " terminal --tab <name>, quit",
+				"Then run " + tc.name + " agent login claude again\n",
+				"return to it with: " + tc.name + " agent login claude --attach lgn-…\n",
+				"turn it off with: " + tc.name + " agent logins auto work off\n",
+				"turn it on with: " + tc.name + " agent logins share console on\n",
+				"run " + tc.name + " agent add\nclaude first`",
+				"update the server with cloudfield\nserver update`, which a super admin runs",
+				"`" + tc.name + " agent logins remove: nothing was removed`",
+				"because " + tc.name + " agent logins remove deletes the login's files from\nCloudfield: " + tc.name + " agent logins remove personal --yes`",
+				"with cloudfield account revoke <member-id>, moves their running sessions off it",
+				"name one with cloudfield session --agent claude --login <name>",
 				"\n" + tc.name + ": rpc error -32003: ",
 			} {
 				if !strings.Contains(guide, want) {
@@ -130,6 +152,11 @@ func TestAgentsGuideFindsEveryQuote(t *testing.T) {
 	for _, quote := range agentsQuotes {
 		if !strings.Contains(string(guide), quote) {
 			t.Errorf("docs/agents.md no longer contains %q", quote)
+		}
+	}
+	for _, quote := range agentsOutput {
+		if n := strings.Count(string(guide), quote); n != 1 {
+			t.Errorf("docs/agents.md contains %q %d times, want once", quote, n)
 		}
 	}
 	for _, section := range agentsElsewhere {

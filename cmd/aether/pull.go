@@ -65,7 +65,7 @@ func runPull(args []string) error {
 		repo, repoErr := localops.RepoFor(cfg, pull.WorkspaceID)
 		if repo == "" {
 			missing := fmt.Errorf("no clone of workspace %s is linked; in your clone of it run: %s",
-				pull.WorkspaceID, linkRepoCommand(cfg, pull.WorkspaceID, "."))
+				pull.WorkspaceID, linkRepoCommand("cloudfield", cfg, pull.WorkspaceID, "."))
 			if repoErr != nil {
 				missing = fmt.Errorf("%w; %w", repoErr, missing)
 			}

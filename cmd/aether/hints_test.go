@@ -105,7 +105,7 @@ func TestLinkRepoCommandNamesTheProfileAndItsEdge(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(dir, edgeclient.TokensFile), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		hint := linkRepoCommand(c.cfg, "wsp_1", ".")
+		hint := linkRepoCommand("cloudfield", c.cfg, "wsp_1", ".")
 		opts, err := parseLinkArgs(strings.Fields(hint)[2:])
 		if err != nil || opts.addr != cmp.Or(c.cfg.ServerID, c.cfg.Addr) || opts.name != c.cfg.Active || opts.edge != c.edge || opts.direct != c.direct || opts.repo != repo || opts.workspace != "wsp_1" {
 			t.Errorf("signed in to %q: %q parses as %+v, %v; want profile %q, edge %q and direct address %q", c.signedIn, hint, opts, err, c.cfg.Active, c.edge, c.direct)

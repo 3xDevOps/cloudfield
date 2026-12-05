@@ -110,12 +110,7 @@ func (s *Service) questionChanged(ctx context.Context, q *store.Question) {
 	if s.cfg.Events == nil {
 		return
 	}
-	p := store.MemberEventPayload{Urgency: q.Urgency, InPerson: q.InPerson, Deadline: q.Deadline}
-	if q.State != protocol.QuestionOpen {
-		p.Settled = q.State
-	}
-	if err = s.cfg.Events.Record(ctx, memberevent.Event{Member: q.OwnerMemberID, NeedKey: domain.QuestionNeed(q.ID),
-		Kind: memberevent.KindQuestion, RunID: q.RunID, Payload: p}); err != nil {
+	if err = s.cfg.Events.Record(ctx, memberevent.QuestionEvent(q)); err != nil {
 		slog.Warn("coord: record the question as its owner's event", "question", q.ID, "error", err)
 	}
 }

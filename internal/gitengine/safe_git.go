@@ -359,12 +359,7 @@ func (e *Engine) attributeSource(ctx context.Context, workTree, gitDir, objects 
 // fsmonitor, filters, external diff, textconv, pagers, and inherited Git
 // command variables cannot influence the process.
 func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	return e.gitWorktreeIn(ctx, true, workTree, gitDir, index, limit, args...)
-}
-
-// gitWorktreeIn is gitWorktree, in a view of workTree when confined.
-func (e *Engine) gitWorktreeIn(ctx context.Context, confined bool, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	call, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"), confined)
+	call, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"))
 	if err != nil {
 		return "", false, err
 	}
@@ -423,8 +418,8 @@ func (e *Engine) runGitWith(ctx context.Context, call gitCall, input []byte, lim
 }
 
 // worktreeGit prepares gitDir for a git command over workTree and returns
-// how gitWorktree runs git: in a view of workTree when confined.
-func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string, confined bool) (gitCall, error) {
+// how gitWorktree runs git, in a view of workTree.
+func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string) (gitCall, error) {
 	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
 		return gitCall{}, err
 	}
@@ -435,11 +430,9 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 	if err != nil {
 		return gitCall{}, err
 	}
-	var view *gitview.View
-	if confined {
-		if view, err = e.checkoutView(workTree, gitDir, objects, index); err != nil {
-			return gitCall{}, err
-		}
+	view, err := e.checkoutView(workTree, gitDir, objects, index)
+	if err != nil {
+		return gitCall{}, err
 	}
 	argv := []string{
 		"--git-dir", gitDir,
@@ -512,7 +505,7 @@ func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout str
 	if err != nil {
 		return gitCall{}, nil, err
 	}
-	if call, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects"), true); err != nil {
+	if call, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects")); err != nil {
 		release()
 		return gitCall{}, nil, err
 	}

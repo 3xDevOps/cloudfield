@@ -283,8 +283,8 @@ func linkClone(cfg cli.Config, workspaceID, repo string) (localops.Remote, error
 	return remote, nil
 }
 
-func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return cli.LinkCommand("cloudfield", cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
+func linkRepoCommand(name string, cfg cli.Config, workspaceID, repo string) string {
+	return cli.LinkCommand(name, cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
 }
 
 // joinRetry is how often aether link tries a join again while the server

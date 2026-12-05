@@ -33,10 +33,10 @@ func agentLogin(args []string) error {
 	attach := fs.String("attach", "", "return to the sign-in of a login --as started and did not finish, by the login id it printed")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, usage)
+		return fmt.Errorf("%w\n%s", err, named(usage))
 	}
 	if name == "" || name[0] == '-' || slices.Contains(args, "--") {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
@@ -45,13 +45,13 @@ func agentLogin(args []string) error {
 	case adding && attaching:
 		return errors.New("--as starts a sign-in and --attach returns to one; give one of them")
 	case adding && *as == "":
-		return errors.New("--as needs a name: cloudfield agent login " + shellquote.Quote(name) + " --as <name>")
+		return errors.New("--as needs a name: " + cli.SelfCommand() + " agent login " + shellquote.Quote(name) + " --as <name>")
 	case attaching && *attach == "":
-		return errors.New("--attach needs the login id cloudfield agent login " + shellquote.Quote(name) + " --as printed")
+		return errors.New("--attach needs the login id " + cli.SelfCommand() + " agent login " + shellquote.Quote(name) + " --as printed")
 	case attaching && *console:
 		return errors.New("--attach returns to a sign-in that already runs the command it started with; leave out --console")
 	case (adding || attaching) && name != addedLoginsAgent:
-		return fmt.Errorf("only Claude Code keeps added logins, so %s has none; cloudfield agent login %s signs in its one login", name, shellquote.Quote(name))
+		return fmt.Errorf(named("only Claude Code keeps added logins, so %s has none; cloudfield agent login %s signs in its one login"), name, shellquote.Quote(name))
 	}
 	added := ""
 	switch {
@@ -74,11 +74,11 @@ func agentLogin(args []string) error {
 	}
 	switch {
 	case !found:
-		return fmt.Errorf("no agent %q; cloudfield agent list shows yours", name)
+		return fmt.Errorf(named("no agent %q; cloudfield agent list shows yours"), name)
 	case agent.LoginCommand == "":
-		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal", agent.Name)
+		return fmt.Errorf(named("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal"), agent.Name)
 	case !agent.Installed:
-		return fmt.Errorf("agent %s is not installed in your environment; run cloudfield agent add %s first", agent.Name, agent.Name)
+		return fmt.Errorf(named("agent %s is not installed in your environment; run cloudfield agent add %s first"), agent.Name, agent.Name)
 	case *console && agent.ConsoleLoginCommand == "":
 		return fmt.Errorf("--console: the server lists no Anthropic Console sign-in for %s (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update", agent.Name)
 	}
@@ -90,9 +90,9 @@ func agentLogin(args []string) error {
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			if attaching {
-				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand(agent.Name, *attach))
+				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand("cloudfield", agent.Name, *attach))
 			}
-			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, signInCommand(agent.Name, "--as", *as)+flags)
+			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, signInCommand("cloudfield", agent.Name, "--as", *as)+flags)
 		}
 		if attaching {
 			return attachLogin(os.Stdout, agent, *attach)
@@ -129,7 +129,7 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	if as != "" {
 		return addLogin(out, agent, as, console)
 	}
-	again := "cloudfield agent login " + shellquote.Quote(agent.Name)
+	again := cli.SelfCommand() + " agent login " + shellquote.Quote(agent.Name)
 	if console {
 		again += " --console"
 	}
@@ -161,9 +161,9 @@ func runInOwnTab(out io.Writer, tab, step, command, typed, ends, again string) e
 	cols, rows := termSize()
 	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
 	if err != nil && ack.Error == tabLimitRefusal {
-		return fmt.Errorf("%w\nthe %s runs in a terminal tab of its own, never in one already open. "+
+		return fmt.Errorf(named("%w\nthe %s runs in a terminal tab of its own, never in one already open. "+
 			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
-			"Then run %s again", err, step, again)
+			"Then run %s again"), err, step, again)
 	}
 	if err != nil {
 		return err
@@ -267,9 +267,9 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	}
 	switch {
 	case exit < 0:
-		return fmt.Errorf("the sign-in in terminal tab %s ended before %s did; run cloudfield agent login %s again", tab, agent.LoginCommand, agent.Name)
+		return fmt.Errorf(named("the sign-in in terminal tab %s ended before %s did; run cloudfield agent login %s again"), tab, agent.LoginCommand, agent.Name)
 	case exit != 0:
-		return fmt.Errorf("%s exited %d; its output is above. Run cloudfield agent login %s to try again", agent.LoginCommand, exit, agent.Name)
+		return fmt.Errorf(named("%s exited %d; its output is above. Run cloudfield agent login %s to try again"), agent.LoginCommand, exit, agent.Name)
 	}
 
 	c, err := conn.Control()
@@ -285,11 +285,11 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	case after.LoginFound == nil:
 		_, err = fmt.Fprintf(out, "%s exited 0\n", agent.LoginCommand)
 	case !*after.LoginFound:
-		return fmt.Errorf("%s exited 0, but %s's login file is not in your home; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, agent.Name)
+		return fmt.Errorf(named("%s exited 0, but %s's login file is not in your home; run cloudfield agent login %s again"), agent.LoginCommand, agent.Name, agent.Name)
 	case after.LoginProblem != "":
-		return fmt.Errorf("%s exited 0, but %s is still signed out: %s; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
+		return fmt.Errorf(named("%s exited 0, but %s is still signed out: %s; run cloudfield agent login %s again"), agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
 	default:
-		_, err = fmt.Fprintf(out, "%s: login file found; cloudfield account usage checks that the vendor accepts it\n", agent.Name)
+		_, err = fmt.Fprintf(out, named("%s: login file found; cloudfield account usage checks that the vendor accepts it\n"), agent.Name)
 	}
 	return err
 }

@@ -626,6 +626,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Config:            sshd.NewConfigBackend(homes, s.db),
 		AuthorizationMu:   authMu,
 		DeleteWorkspace:   workspaces.Delete,
+
+		StagingGitUnconfined: !cfg.GitView,
 	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),

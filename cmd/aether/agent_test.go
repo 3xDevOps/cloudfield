@@ -131,8 +131,8 @@ func TestInstallInOwnTabAtTheTabLimit(t *testing.T) {
 	var out strings.Builder
 	err := installInOwnTab(&out, codex, true)
 	want := "cli: terminal: terminal: at most 6 tabs\nthe install runs in a terminal tab of its own, never in one already open. " +
-		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. " +
-		"Then run cloudfield agent add codex --enhanced again"
+		named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ") +
+		named("Then run cloudfield agent add codex --enhanced again")
 	if err == nil || err.Error() != want || out.Len() != 0 {
 		t.Fatalf("installInOwnTab at the tab limit = %v, printed %q; want\n%s", err, out.String(), want)
 	}
@@ -256,7 +256,7 @@ func TestParseAgentAdd(t *testing.T) {
 	if opts.name != "myagent" || opts.standard != "myagent {task}" || opts.background != "" {
 		t.Fatalf("opts = %+v", opts)
 	}
-	if _, err := parseAgentAdd(nil); err == nil || !strings.Contains(err.Error(), "usage: cloudfield agent add") {
+	if _, err := parseAgentAdd(nil); err == nil || !strings.Contains(err.Error(), named("usage: cloudfield agent add")) {
 		t.Fatalf("missing name error = %v, want usage", err)
 	}
 	if _, err := parseAgentAdd([]string{"myagent", "--workspace", "ws"}); err == nil {
@@ -266,7 +266,7 @@ func TestParseAgentAdd(t *testing.T) {
 
 func TestAgentRemoveUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"remove"}, {"remove", "a", "b"}} {
-		if err := runAgent(args); err == nil || !strings.Contains(err.Error(), "usage: cloudfield agent ") {
+		if err := runAgent(args); err == nil || !strings.Contains(err.Error(), named("usage: cloudfield agent ")) {
 			t.Fatalf("runAgent(%v) error = %v, want usage", args, err)
 		}
 	}
@@ -320,7 +320,7 @@ func TestAgentModelsPrintsTheListAndTheError(t *testing.T) {
 
 func TestAgentModelsUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"--refresh"}, {"claude", "extra"}} {
-		if err := agentModels(args); err == nil || !strings.Contains(err.Error(), "usage: cloudfield agent models") {
+		if err := agentModels(args); err == nil || !strings.Contains(err.Error(), named("usage: cloudfield agent models")) {
 			t.Fatalf("agentModels(%q) = %v, want the usage", args, err)
 		}
 	}

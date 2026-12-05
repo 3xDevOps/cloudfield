@@ -824,6 +824,8 @@ export interface ServerInfo {
   tailnet_identity_auth?: boolean
   /** Why the dashboard web-port asks for is not serving on the tailnet. */
   tailnet_dashboard_error?: string
+  /** git-view is off: the git that stages session checkouts runs outside a view. */
+  staging_git_unconfined?: boolean
   disk?: DiskUsage
   /** Client-side failure from the separate disk request. */
   diskError?: string

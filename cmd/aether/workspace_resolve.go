@@ -26,11 +26,11 @@ func pickWorkspace(list []protocol.Workspace, idOrName string) (string, error) {
 	if idOrName == "" {
 		switch len(list) {
 		case 0:
-			return "", errors.New("no workspaces; add one with cloudfield workspace import <path|url>")
+			return "", errors.New(named("no workspaces; add one with cloudfield workspace import <path|url>"))
 		case 1:
 			return list[0].ID, nil
 		default:
-			return "", errors.New("--workspace is required when more than one workspace exists; cloudfield workspace list shows them")
+			return "", errors.New(named("--workspace is required when more than one workspace exists; cloudfield workspace list shows them"))
 		}
 	}
 	return workspaceIDIn(list, idOrName)

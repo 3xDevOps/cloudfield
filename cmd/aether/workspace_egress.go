@@ -18,19 +18,19 @@ const workspaceEnvEgressUsage = "usage: cloudfield workspace env egress list [--
 
 func workspaceEnvEgress(args []string) error {
 	if len(args) < 1 {
-		return errors.New(workspaceEnvEgressUsage)
+		return errors.New(named(workspaceEnvEgressUsage))
 	}
 	verb := args[0]
 	fs, workspace := workspaceEnvFlags("workspace env egress " + verb)
 	if err := fs.Parse(args[1:]); err != nil {
-		return errors.New(workspaceEnvEgressUsage)
+		return errors.New(named(workspaceEnvEgressUsage))
 	}
 	change := protocol.WorkspaceEnvironmentSetParams{}
 	scope := "the host list applies at once to sessions started with egress control on"
 	switch verb {
 	case "list", "on", "off":
 		if fs.NArg() != 0 {
-			return errors.New(workspaceEnvEgressUsage)
+			return errors.New(named(workspaceEnvEgressUsage))
 		}
 		if verb != "list" {
 			on := verb == "on"
@@ -39,7 +39,7 @@ func workspaceEnvEgress(args []string) error {
 		}
 	case "allow", "deny":
 		if fs.NArg() == 0 || slices.ContainsFunc(fs.Args(), func(arg string) bool { return strings.HasPrefix(arg, "-") }) {
-			return errors.New(workspaceEnvEgressUsage)
+			return errors.New(named(workspaceEnvEgressUsage))
 		}
 		if verb == "allow" {
 			change.EgressAllow = fs.Args()
