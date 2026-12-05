@@ -177,8 +177,8 @@ func TestLaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("launch guard did not reach actor check")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before the guard's actor check: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
@@ -226,8 +226,8 @@ func TestLaunchAdmissionSerializesAccountRevoke(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach scheduler admission")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before scheduler admission: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
