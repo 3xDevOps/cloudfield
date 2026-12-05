@@ -23,17 +23,14 @@ func TestLegacyEnvFileStartsTheSame(t *testing.T) {
 		name, value, _ := strings.Cut(line, "=")
 		legacy[name], renamed[envname.New(name)] = value, value
 	}
-	read := func(vars map[string]string) func(string) string {
-		return func(name string) string { return envname.Get(envOf(vars), name) }
-	}
-	want, err := parseOptions(nil, read(legacy))
+	want, err := parseOptions(nil, envOf(legacy))
 	if err != nil {
 		t.Fatalf("legacy file: %v", err)
 	}
 	if want.github == nil || want.dataDir != "/var/lib/aether-edge" || want.proxyListen != "127.0.0.1:8443" {
 		t.Fatalf("legacy file read as %+v", want)
 	}
-	got, err := parseOptions(nil, read(renamed))
+	got, err := parseOptions(nil, envOf(renamed))
 	if err != nil {
 		t.Fatalf("renamed file: %v", err)
 	}

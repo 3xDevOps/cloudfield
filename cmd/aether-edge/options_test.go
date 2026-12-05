@@ -531,8 +531,7 @@ func TestRegionalRelaysOption(t *testing.T) {
 }
 
 // Every AETHER_EDGE_ variable is also read as CLOUDFIELD_EDGE_, which wins
-// when both are set and falls back when it is empty, as serve reads them
-// through envname.Getenv.
+// when both are set and falls back when it is empty.
 func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 	dir := t.TempDir()
 	secretFile := filepath.Join(dir, "secret")
@@ -605,7 +604,7 @@ func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 		err string
 	}
 	parse := func(env map[string]string) parsed {
-		o, err := parseOptions(nil, func(name string) string { return envname.Get(func(k string) string { return env[k] }, name) })
+		o, err := parseOptions(nil, envOf(env))
 		return parsed{o, fmt.Sprint(err)}
 	}
 	for i, c := range configs {
@@ -781,7 +780,7 @@ func TestOlderImageServes(t *testing.T) {
 		env := maps.Clone(newer)
 		maps.Copy(env, tt.env)
 		raw := func(k string) string { return env[k] }
-		o, err := parseOptions(tt.args, func(name string) string { return envname.Get(raw, name) })
+		o, err := parseOptions(tt.args, raw)
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}

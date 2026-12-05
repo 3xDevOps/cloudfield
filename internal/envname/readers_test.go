@@ -40,9 +40,9 @@ var unconverted = map[string]string{
 // passesOSGetenv hand os.Getenv on and read their AETHER_ names through
 // envname.Get: for names other than AETHER_ ones, such as the OPENCODE_ and
 // XDG_ names hook opencode-config reads exactly as OpenCode does, and in
-// aether-edge relay, the update messages and aether update --check to name
-// which of a setting's two names is set.
-var passesOSGetenv = []string{"cmd/aether-edge/relay.go", "cmd/aether/update.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
+// aether-edge serve and relay, the update messages and aether update --check
+// to name which of a setting's two names is set.
+var passesOSGetenv = []string{"cmd/aether-edge/main.go", "cmd/aether-edge/relay.go", "cmd/aether/update.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
 
 // skipped are scripts that are not part of this check: tests, smoke runs,
 // and edge-update.sh, whose variables a later change converts.
