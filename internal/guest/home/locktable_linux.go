@@ -485,7 +485,8 @@ func (t *lockTable) quiet(ctx context.Context, id lockID) (resend bool, err erro
 // no call of id is out, through the lowest handle linked to its record,
 // which is open, as a Release unlinks its handle. c is nil once it is not
 // pending: answered, or with no handle linked, as the last one's Release
-// ended the record.
+// ended the record, which settle then forgets: with no recovery running it
+// is not lost.
 func (t *lockTable) resending(ctx context.Context, id lockID) (c *lockCall, h uint64, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -499,7 +500,7 @@ func (t *lockTable) resending(ctx context.Context, id lockID) (c *lockCall, h ui
 	if links := r.now().links; r.pending && len(links) > 0 {
 		return t.beginRecord(id), slices.Min(links), nil
 	}
-	r.pending, r.resender = false, false
+	r.resender = false
 	t.settle(id, r)
 	t.ended(false)
 	return nil, 0, nil
