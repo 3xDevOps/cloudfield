@@ -455,7 +455,8 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	}
 	// A session that staged nothing yet has its branch where it was made,
 	// at the fork point: that is what it published.
-	if last == "" {
+	unstaged := last == ""
+	if unstaged {
 		last = meta.Base
 	}
 	published, err := e.refTip(ctx, store, publishedTipRef)
@@ -467,6 +468,12 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// published, neither is published again over a branch a member deleted
 	// or pushed past.
 	if (head == last || head == published) && head != have && (have == "" || e.isAncestor(ctx, repo, head, have)) {
+		if unstaged && head == last {
+			// Nothing of the session is on the VM's disk alone.
+			if err = os.Remove(filepath.Join(store, vmReportedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, err)
+			}
+		}
 		if head != last {
 			// The refused HEAD staged is no longer the session's: cleanup must
 			// not publish it.
