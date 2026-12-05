@@ -45,7 +45,8 @@ afterEach(() => {
 })
 
 async function attach(write = false, replay = '', terminal = process, position: object = {}) {
-  await waitFor(() => expect(StubSocket.opened.length).toBeGreaterThan(0))
+  await act(async () => {})
+  expect(StubSocket.opened.length).toBeGreaterThan(0)
   const socket = StubSocket.last()
   act(() => {
     socket.onopen?.()
@@ -110,7 +111,10 @@ it('holds a shell while the page shows saved state, then attaches once fresh sta
 it('opens a new shell already asking for control', async () => {
   const shell = ownShell(1)
   vi.mocked(api.devTerminalList).mockResolvedValue({ terminals: [] })
-  vi.mocked(api.devTerminalStart).mockResolvedValue({ terminal: shell })
+  vi.mocked(api.devTerminalStart).mockImplementation(async () => {
+    vi.mocked(api.devTerminalList).mockResolvedValue({ terminals: [shell] })
+    return { terminal: shell }
+  })
   const view = render(<Shells />)
   fireEvent.click(await screen.findByRole('button', { name: 'New shell' }))
   const socket = await attach(true, '', shell)
@@ -402,7 +406,8 @@ it('counts only shells people started against the limit, and says so in place', 
 
 it('refuses an ACK for a replacement incarnation rather than parsing its output', async () => {
   const view = render(<Shells />)
-  await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+  await act(async () => {})
+  expect(StubSocket.opened).toHaveLength(1)
   const socket = StubSocket.last()
   act(() => {
     socket.onopen?.()
