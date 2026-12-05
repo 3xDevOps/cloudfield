@@ -1,6 +1,8 @@
 //go:build integration && linux
 
-package main
+// Package upgradetest holds the client upgrade test apart from cmd/aether,
+// so the suite's root integration job runs it and not the CLI's unit tests.
+package upgradetest
 
 import (
 	"bytes"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // clientUpgradeFromEnv names a published aether-linux-amd64 from a nightly
@@ -45,7 +49,7 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 
 	newBin := filepath.Join(root, "build-aether")
 	build := exec.Command("go", "build", "-o", newBin, "-ldflags",
-		"-X github.com/3xDevOps/cloudfield/internal/version.Version=v99.0.0-cfd-upgrade-test", ".")
+		"-X github.com/3xDevOps/cloudfield/internal/version.Version=v99.0.0-cfd-upgrade-test", "..")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/aether: %v\n%s", err, out)
@@ -65,9 +69,7 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 	}
 
 	putFile(t, newBin, installed)
-	if got := versionOf(t, env, installed); got != newVersion {
-		t.Fatalf("aether prints %s after the swap, want %s", got, newVersion)
-	}
+	runBinary(t, time.Minute, env, installed, "version")
 	assertOneFile(t, bin, newVersion, env)
 
 	t.Run("read-only directory", func(t *testing.T) {
@@ -75,19 +77,30 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 			t.Skip("root writes into a read-only directory")
 		}
 		ro := filepath.Join(root, "ro")
+		roCli := filepath.Join(ro, "aether")
 		if err := os.Mkdir(ro, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		putFile(t, newBin, filepath.Join(ro, "aether"))
+		putFile(t, oldSrc, roCli)
 		if err := os.Chmod(ro, 0o555); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
-		first := onTerminal(t, env, filepath.Join(ro, "aether"), "version")
-		if n := strings.Count(first, "warning:"); n != 1 || !strings.Contains(first, "ln -s aether "+filepath.Join(ro, "cfd")) {
-			t.Fatalf("first run in a read-only directory showed:\n%s\nwant one warning with the ln -s command for cfd", first)
+		if shown := onTerminal(t, env, roCli, "version"); strings.Count(shown, "warning:") != 1 {
+			t.Fatalf("the nightly in a read-only directory showed:\n%s\nwant its one warning for cloudfield", shown)
 		}
-		if second := onTerminal(t, env, filepath.Join(ro, "aether"), "version"); strings.Contains(second, "warning:") {
+		if err := os.Chmod(ro, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		putFile(t, newBin, roCli)
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		first := onTerminal(t, env, roCli, "version")
+		if n := strings.Count(first, "warning:"); n != 1 || !strings.Contains(first, "ln -s aether "+shellquote.Quote(filepath.Join(ro, "cfd"))) {
+			t.Fatalf("first run of this build in a read-only directory showed:\n%s\nwant one warning with the ln -s command for cfd", first)
+		}
+		if second := onTerminal(t, env, roCli, "version"); strings.Contains(second, "warning:") {
 			t.Fatalf("second run showed the hint again:\n%s", second)
 		}
 		if _, err := os.Lstat(filepath.Join(ro, "cfd")); err == nil {
@@ -155,25 +168,26 @@ func putFile(t *testing.T, src, dst string) {
 }
 
 // assertOneFile checks that cloudfield and cfd are relative links to the
-// one file aether and that each name prints version.
+// one file aether, before any name runs and can make a link, and then that
+// each name prints version.
 func assertOneFile(t *testing.T, dir, version string, env []string) {
 	t.Helper()
+	names := []string{"aether", "cloudfield", "cfd"}
 	real, err := os.Stat(filepath.Join(dir, "aether"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"aether", "cloudfield", "cfd"} {
+	for _, name := range names[1:] {
 		path := filepath.Join(dir, name)
-		got, err := os.Stat(path)
-		if err != nil || !os.SameFile(real, got) {
+		if to, err := os.Readlink(path); err != nil || to != "aether" {
+			t.Fatalf("%s -> %q, %v; want aether", name, to, err)
+		}
+		if got, err := os.Stat(path); err != nil || !os.SameFile(real, got) {
 			t.Fatalf("%s is not the file aether is: %v", name, err)
 		}
-		if name != "aether" {
-			if to, err := os.Readlink(path); err != nil || to != "aether" {
-				t.Fatalf("%s -> %q, %v; want aether", name, to, err)
-			}
-		}
-		if got := versionOf(t, env, path); got != version {
+	}
+	for _, name := range names {
+		if got := versionOf(t, env, filepath.Join(dir, name)); got != version {
 			t.Fatalf("%s prints %s, want %s", name, got, version)
 		}
 	}

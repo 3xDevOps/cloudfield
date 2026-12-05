@@ -969,8 +969,10 @@ exit 1
     Assert ((Get-Hash $installed) -eq $newHash) 'aether.exe is this build, put in place by rename'
     Assert ((Get-Content -Raw -LiteralPath $cloudfieldCmd) -eq "@`"%~dp0aether.exe`" %*`r`n") 'cloudfield.cmd is kept as it was'
     $null = Invoke-Native $installed @('version')
-    foreach ($name in @($installed, $cloudfieldCmd, $cfdCmd)) {
+    foreach ($name in @($cloudfieldCmd, $cfdCmd)) {
         Assert (Test-Path -LiteralPath $name -PathType Leaf) "$(Split-Path -Leaf $name) exists after one command"
+    }
+    foreach ($name in @($installed, $cloudfieldCmd, $cfdCmd)) {
         $version = Invoke-Native $name @('version')
         Assert ($version.Code -eq 0 -and $version.Out -match [regex]::Escape($NewVersion)) "$(Split-Path -Leaf $name) prints $NewVersion"
     }

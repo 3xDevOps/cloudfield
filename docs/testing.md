@@ -443,24 +443,26 @@ rel=$(mktemp -d) &&
 
 ### Client upgrade from a nightly
 
-`TestIntegrationClientUpgradeToCfd` (`cmd/aether/cfd_upgrade_integration_test.go`,
+`TestIntegrationClientUpgradeToCfd` (`cmd/aether/upgradetest/cfd_upgrade_integration_test.go`,
 Linux) takes an installed nightly client to this build and back, in scratch
 directories, with `/usr/bin:/bin` and its own `bin` as `PATH`. It needs
 network access, Go for the build, no Docker, and skips
 unless `AETHER_CLIENT_UPGRADE_FROM` names a nightly `aether-linux-amd64`
 from `v0.11.0-nightly.7` to `v0.11.0-nightly.38`: after the start-time link,
 before `cfd`. No CI job sets it: the `make test-integration` job that runs
-every package but the server's and the harness's compiles it and sees it
-skip.
+every package but the server's and the harness's, as root, compiles it and
+sees it skip. It is a package of its own so that job does not run the
+CLI's unit tests as root.
 
 1. The nightly, copied to `bin/aether` and run once, makes `cloudfield` and
    no `cfd`.
 2. This build replaces `aether` by rename, as the updater does. One command
    later `cfd` and `cloudfield` are relative links to `aether`, all three are
    one file, and each prints this build's version.
-3. In a read-only directory, with stderr on a pseudo-terminal, this build
-   makes no `cfd` and prints one `warning:` with the `ln -s` command; a second
-   run prints none. Skipped as root.
+3. In a read-only directory, with stderr on a pseudo-terminal, the nightly
+   prints its one `warning:` for `cloudfield`. After this build replaces it,
+   this build makes no `cfd` and prints one `warning:` with the `ln -s`
+   command for `cfd`; a second run prints none. Skipped as root.
 4. `update --version <the nightly>`, run as `bin/aether`, downloads the nightly's signed
    release from GitHub and puts it back; all three names are still one file
    and print the nightly's version.
@@ -474,7 +476,7 @@ rel=$(mktemp -d) &&
   (cd "$rel" && grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -) &&
   chmod +x "$rel/aether-linux-amd64" &&
   AETHER_CLIENT_UPGRADE_FROM="$rel/aether-linux-amd64" go test -tags integration \
-    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' ./cmd/aether
+    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' ./cmd/aether/upgradetest
 ```
 
 The nightly's own `update` to a build with `cfd` cannot use a fake release,
