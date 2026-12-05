@@ -28,7 +28,10 @@ function signInsList(over: Partial<MemberSignInsExportResult> = {}): MemberSignI
       { agent: 'claude', login: 'default', kind: 'subscription', account: 'max, ada@example.com', moves: true, dropped: 2 },
       { agent: 'codex', login: 'default', kind: 'API key' },
     ],
-    left_out: [{ item: 'copilot', reason: 'no list of its fields exists yet; sign in again on the other server' }],
+    left_out: [
+      { item: 'copilot', reason: 'no list of its fields exists yet; sign in again on the other server' },
+      { item: 'your commit signing key', reason: 'cloudfield github connect makes a new one there' },
+    ],
     never_included: ['accounts teammates share with you', 'workspace secrets', "the server's keys"],
     ...over,
   }
@@ -99,7 +102,12 @@ describe('sign-ins export', () => {
       'claude · defaultsubscription, max, ada@example.com2 other fields of its file left out, never copiedMoves',
       'codex · defaultAPI keyCopy',
     ])
-    expect(within(dialog).getByText('copilot: no list of its fields exists yet; sign in again on the other server').tagName).toBe('LI')
+    const leftOut = within(dialog).getByRole('list', { name: 'Left out' })
+    expect(within(leftOut).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+      'Copilot: no list of its fields exists yet; sign in again on the other server',
+      'Your commit signing key: cloudfield github connect makes a new one there',
+    ])
+    expect([...leftOut.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield github connect'])
     expect(dialog.textContent).toContain("Never included: accounts teammates share with you, workspace secrets, the server's keys.")
     expect(dialog.textContent).toContain('Cloudfield cannot check whose account a subscription login is.')
     expect(within(dialog).getByText('Type a passphrase twice, or select Make one for me.')).toBeDefined()
@@ -335,7 +343,8 @@ describe('sign-ins import', () => {
     ])
     expect([...rows.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield terminal', 'codex login --with-api-key'])
     expect(dialog.textContent).toContain('From cloudfield-logins-2026-12-03.age, exported 2026-12-03, format 1.')
-    expect(dialog.textContent).toContain(`SHA-256 ${sealedSum}`)
+    expect(within(dialog).getByText(sealedSum).tagName).toBe('CODE')
+    expect(within(dialog).getByRole('button', { name: "Copy the sign-ins file's SHA-256" })).toBeDefined()
     expect(dialog.textContent).toContain('Sign in again here: codex.')
     expect(within(dialog).getByRole('status').textContent).toBe('Import only a file you made: a sign-in from someone else runs your sessions on their account.')
 
@@ -601,6 +610,18 @@ describe('last sign-ins export and import', () => {
     expect(screen.getByText('Last sign-ins import: none')).toBeDefined()
     expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.export', security: true, mine: true, limit: 1 })
     expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.import', security: true, mine: true, limit: 1 })
+  })
+
+  it('reads both lines again on Refresh', async () => {
+    const at = '2026-12-03T10:00:00Z'
+    const auditList = vi.fn(async () => ({ entries: [] as AuditEntry[] }))
+    render(<PortableSection client={fakeApi({ auditList })} onImported={() => {}} />)
+    expect(await screen.findByText('Last sign-ins export: none')).toBeDefined()
+    auditList.mockImplementation(async (p?: { method?: string }) => ({ entries: p?.method === 'member.signins.export' ? [entry({ at, via: 'dashboard' })] : [] }))
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    const when = new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    expect(await screen.findByText(`Last sign-ins export: ${when}, from the dashboard this server hosts`)).toBeDefined()
+    expect(auditList).toHaveBeenCalledTimes(4)
   })
 
   it('says unavailable when the server ignored the filters', async () => {

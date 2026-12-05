@@ -14,7 +14,7 @@ import { errorSentence } from '@/lib/format'
 import { makePassphrase } from '@/lib/passphrase'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
-import { counted, escapeInvisible, quoted, stickyFooter, visible } from '@/routes/settings/memory-portable'
+import { counted, escapeInvisible, quoted, Sha256Row, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
 
 /** signinfile.MinPassphrase, counted in code points as the server counts runes. */
@@ -85,8 +85,8 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
       {plan.left_out.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
-          <ul className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
-            {plan.left_out.map((l, n) => <li key={n} className="break-words">{escapeInvisible(l.item)}: {escapeInvisible(l.reason)}</li>)}
+          <ul aria-label="Left out" className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
+            {plan.left_out.map((l, n) => <li key={n} className="break-words">{capitalised(escapeInvisible(l.item))}: <Reason text={l.reason} /></li>)}
           </ul>
         </div>
       )}
@@ -176,12 +176,16 @@ const outcomeWords: Record<MemberSignInImport['outcome'], [string, string]> = {
   failed: ['Failed', 'Failed'],
 }
 
-/** The server's reason as it sent it, with each command it names (after "run ", or "in cloudfield <command>,") set as code. */
+function capitalised(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The server's reason as it sent it, with each command it names set as code: after "run ", "in cloudfield <command>," or a leading "cloudfield <command> <subcommand>". */
 function Reason({ text }: { text: string }) {
   const parts: React.ReactNode[] = []
   let at = 0
-  for (const m of text.matchAll(/\b(?:run ([^,]+)|in (cloudfield [a-z]+)(?=,))/g)) {
-    const command = m[1] ?? m[2]
+  for (const m of text.matchAll(/\b(?:run ([^,]+)|in (cloudfield [a-z]+)(?=,))|^(cloudfield [a-z]+ [a-z]+)(?= )/g)) {
+    const command = m[1] ?? m[2] ?? m[3]
     const start = m.index + m[0].length - command.length
     parts.push(escapeInvisible(text.slice(at, start)), <Code key={start}>{escapeInvisible(command)}</Code>)
     at = start + command.length
@@ -319,7 +323,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
             <p id={helpId} className="text-ui-sm text-muted">The one the file was exported with. The server uses it in memory and never stores it.</p>
           </form>
         )}
-        {shown && <p className="text-ui-sm break-all text-muted">SHA-256 {shown.sha256}</p>}
+        {shown && <div className="text-ui-sm text-muted"><Sha256Row sum={shown.sha256} label="Copy the sign-ins file's SHA-256" /></div>}
         {shown && (shown.sign_ins.length === 0
           ? <p className="text-ui text-muted">The file holds no sign-ins.</p>
           : <InsetList aria-label="Sign-ins in the file">{shown.sign_ins.map((s, n) => <SignInRow key={n} s={s} done={done !== null} />)}</InsetList>)}
@@ -369,6 +373,7 @@ type Last = { entry: AuditEntry | null } | { error: string } | { unavailable: tr
 export function LastSignIns({ client, refresh }: { client: Api; refresh: number }) {
   const self = useStore((s) => s.info?.member.id)
   const [last, setLast] = useState<{ export: Last; import: Last } | null>(null)
+  const [again, setAgain] = useState(0)
   useEffect(() => {
     if (!self) return
     let live = true
@@ -384,7 +389,7 @@ export function LastSignIns({ client, refresh }: { client: Api; refresh: number 
     return () => {
       live = false
     }
-  }, [client, self, refresh])
+  }, [client, self, refresh, again])
   if (!last) return null
   const line = (label: string, l: Last) => {
     if ('error' in l) return `${label}: could not be read: ${l.error}`
@@ -393,9 +398,12 @@ export function LastSignIns({ client, refresh }: { client: Api; refresh: number 
     return `${label}: ${new Date(l.entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${caller(l.entry)}`
   }
   return (
-    <div className="flex min-w-0 flex-col text-ui-sm text-muted">
-      <p>{line('Last sign-ins export', last.export)}</p>
-      <p>{line('Last sign-ins import', last.import)}</p>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
+      <div className="flex min-w-0 flex-[1_1_16rem] flex-col">
+        <p>{line('Last sign-ins export', last.export)}</p>
+        <p>{line('Last sign-ins import', last.import)}</p>
+      </div>
+      <Button size="sm" variant="secondary" onClick={() => setAgain((n) => n + 1)}>Refresh</Button>
     </div>
   )
 }

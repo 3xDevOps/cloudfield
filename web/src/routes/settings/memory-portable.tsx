@@ -38,6 +38,18 @@ type SavedFile = { name: string; size: number; sha256: string }
 /** signIns.requested: its download was asked for; a sign-ins file made and never saved is still in the audit history. */
 type Saved = { readable?: SavedFile; signIns?: SavedFile & { slackError?: string; requested: boolean } }
 
+/** A file's SHA-256 as code, with a button that copies it. */
+export function Sha256Row({ sum, label }: { sum: string; label: string }) {
+  const source = useRef<HTMLElement>(null)
+  return (
+    <p className="flex min-w-0 items-center gap-1">
+      <span className="shrink-0">SHA-256</span>
+      <Code ref={source} className="min-w-0 truncate">{sum}</Code>
+      <CopyButton text={sum} label={label} source={source} />
+    </p>
+  )
+}
+
 export function counted(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
@@ -96,8 +108,6 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   const [file, setFile] = useState<File | null>(null)
   const [audited, setAudited] = useState(0)
   const picker = useRef<HTMLInputElement>(null)
-  const hash = useRef<HTMLElement>(null)
-  const sealedHash = useRef<HTMLElement>(null)
   const sealed = file !== null && signInsIn && file.name.toLowerCase().endsWith('.age')
   return (
     <>
@@ -120,11 +130,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
               {saved.readable && (
                 <>
                   <p>Saved {saved.readable.name} ({formatBytes(saved.readable.size)}). Forgetting a preference here later does not change the file.</p>
-                  <p className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0">SHA-256</span>
-                    <Code ref={hash} className="min-w-0 truncate">{saved.readable.sha256}</Code>
-                    <CopyButton text={saved.readable.sha256} label="Copy the SHA-256" source={hash} />
-                  </p>
+                  <Sha256Row sum={saved.readable.sha256} label="Copy the SHA-256" />
                 </>
               )}
               {saved.signIns && (
@@ -134,11 +140,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
                       ? <>Download started for {saved.signIns.name} ({formatBytes(saved.signIns.size)}), encrypted; <Code>age -d</Code> opens it too. Check your downloads for it.</>
                       : `${saved.signIns.name} was made but not saved: the dialog closed first. Its export is in your audit history; export again for a new one.`}
                   </p>
-                  <p className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0">SHA-256</span>
-                    <Code ref={sealedHash} className="min-w-0 truncate">{saved.signIns.sha256}</Code>
-                    <CopyButton text={saved.signIns.sha256} label="Copy the sign-ins file's SHA-256" source={sealedHash} />
-                  </p>
+                  <Sha256Row sum={saved.signIns.sha256} label="Copy the sign-ins file's SHA-256" />
                 </>
               )}
             </div>
