@@ -160,6 +160,14 @@ type HaltRuntime interface {
 	Halted(context.Context, ID) bool
 }
 
+// EndRuntime optionally ends a container at once, asking nothing of what
+// runs in it, so it waits for no guest and keeps nothing the guest had not
+// written out: for a container removed with everything it holds. Stop and
+// Destroy then find it ended.
+type EndRuntime interface {
+	End(context.Context, ID) error
+}
+
 // CacheRuntime optionally starts a container whose cache disk is never
 // published to its member's pool of caches (Spec.CacheUnpublished), which
 // PublishCache lifts for a container some member now owns. SetCacheMount sets a
