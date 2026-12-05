@@ -293,9 +293,42 @@ func TestContextBudgetsTheIndexToo(t *testing.T) {
 		}
 		shown[l.Shown]++
 	}
-	want := fmt.Sprintf("\n- %d more items not listed: run `cloudfield-internal knowledge list` for every active item.\n", shown["omitted"])
+	want := fmt.Sprintf("\n- %d more matching items did not fit\n", shown["omitted"])
 	if shown["full"] == 0 || shown["indexed"] == 0 || shown["omitted"] == 0 || !strings.Contains(p.Text, want) {
 		t.Errorf("shown = %v, block:\n%s\nwant some full, some indexed, the rest counted by %q", shown, p.Text, want)
+	}
+}
+
+// Behind more than a page of newer unrelated items, the rules the block
+// counts are each still named in its lines, and the block points to no
+// listing that would miss them.
+func TestContextNamesEveryCountedRuleBehindNewerItems(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	var ids []string
+	for i := range 100 {
+		title := fmt.Sprintf("Migration rule %03d %s", i, strings.Repeat("x", 120))[:store.MemoryMaxTitleBytes]
+		ids = append(ids, f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "migrations/**",
+			Text: title + "\n" + strings.Repeat("Never edit an applied migration. ", 10)}).ID)
+	}
+	for i := range protocol.MemorySearchMaxLimit + 1 {
+		f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "web/**", Text: fmt.Sprintf("Web rule %d.", i)})
+	}
+	r := f.run(f.dana, "claude", "task")
+	f.diff(r, "", "migrations/002_users.sql")
+	p := f.pack(f.svc, f.dana, r)
+	counted := 0
+	for _, id := range ids {
+		l, ok := packLine(p, id)
+		if !ok {
+			t.Fatalf("rule %s has no line; want every counted id in Lines", id)
+		}
+		if l.Shown == "omitted" {
+			counted++
+		}
+	}
+	if counted == 0 || !strings.Contains(p.Text, fmt.Sprintf("\n- %d more matching items did not fit\n", counted)) || strings.Contains(p.Text, "knowledge list") {
+		t.Errorf("%d rules counted, block:\n%s\nwant them counted with no listing command", counted, authorityOf(p))
 	}
 }
 
