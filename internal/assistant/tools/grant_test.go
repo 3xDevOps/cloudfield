@@ -4,21 +4,15 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // TestEveryActionHasAGrantCapability: each method the assistant may call
 // that changes state names the capability a grant needs for it, is never
-// granted, or is listed here as one no capability names.
+// granted, or is ungranted, so the dispatch backstop sees it; no read is.
 func TestEveryActionHasAGrantCapability(t *testing.T) {
-	ungranted := map[string]bool{protocol.MethodMemoryAdd: true}
 	for method, tier := range tiers {
-		if tier == tierRead {
-			continue
-		}
-		_, restricted, ok := grant.Capability(method, tier == tierConfirmed)
-		if !restricted && !ok && !ungranted[method] {
-			t.Errorf("%s (%s) names no grant capability: map it in internal/grant or list it as ungranted", method, tier)
+		if acts := grant.Acts(method); acts != (tier != tierRead) {
+			t.Errorf("%s (%s): grant.Acts = %v; map it, list it as restricted or ungranted in internal/grant, or remove it there", method, tier, acts)
 		}
 	}
 }

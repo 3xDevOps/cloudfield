@@ -158,6 +158,7 @@ internal/signinfile: reached only through the scheduler
 internal/stoplog: reached only through the scheduler; it times and logs the steps of a server stop, with no VM
 internal/store/storetest: reached only through the scheduler
 internal/watch: reached only through the scheduler
+internal/grant: reached only through the scheduler, by way of watch relays
 '
 cd "$script_dir/.."
 kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)
