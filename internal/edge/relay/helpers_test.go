@@ -517,12 +517,21 @@ func account(subject string) edgeproto.Account {
 	return edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: subject, Login: "user" + subject}
 }
 
-// agent is a fake Aether server holding a control channel.
+// agent is a fake server holding a control channel. It signs its messages
+// with its host key, as a server that signs them does, unless plain is set
+// before it sends any.
 type agent struct {
 	e     *env
 	id    string
 	ws    *websocket.Conn
 	ready edgeproto.Ready
+	// hello and transcript are what its messages are signed for; writing
+	// holds the write of message seq, so seq order is wire order.
+	hello      helloSent
+	transcript []byte
+	plain      bool
+	writing    sync.Mutex
+	seq        uint64
 	// carried is what followed ready, for a server at
 	// edgeproto.VersionRegionalRelay or later.
 	carried edgeproto.Carried
@@ -594,18 +603,54 @@ func enroll(t *testing.T, e *env, signer ssh.Signer) *agent {
 // Carried: the edge sends it before anything else.
 func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	t.Helper()
-	ws := dialControl(t, e)
-	c := challenge(t, ws)
-	hello := helloFor(t, signer, e.origin, c.Nonce)
-	hello.Version = version
-	send(t, ws, hello)
-	return readyAgent(t, e, ws, version)
+	return readyAgent(t, e, sendHello(t, e, signer, version, nil), false)
 }
 
-// readyAgent waits for ready on ws, which sent its hello at version.
-func readyAgent(t *testing.T, e *env, ws *websocket.Conn, version int) *agent {
+// enrollPlain is enroll by a server that signs no message.
+func enrollPlain(t *testing.T, e *env, signer ssh.Signer) *agent {
 	t.Helper()
-	m, err := recv(t.Context(), ws)
+	return readyAgent(t, e, sendHello(t, e, signer, edgeproto.Version, nil), true)
+}
+
+// helloSent is a hello a server with signer sent at version on ws, with
+// the challenge before it as both were on the connection.
+type helloSent struct {
+	ws                       *websocket.Conn
+	signer                   ssh.Signer
+	version                  int
+	challenge                edgeproto.Challenge
+	challengeData, helloData []byte
+}
+
+// sendHello dials the edge and sends the hello of a server with signer at
+// version, changed by edit when set.
+func sendHello(t *testing.T, e *env, signer ssh.Signer, version int, edit func(*edgeproto.Hello)) helloSent {
+	t.Helper()
+	h := helloSent{ws: dialControl(t, e), signer: signer, version: version}
+	m, data, err := readControl(t.Context(), h.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.challenge, h.challengeData = m.(edgeproto.Challenge), data
+	hello := helloFor(t, signer, h.challenge.Origin, h.challenge.Nonce)
+	hello.Version = version
+	if edit != nil {
+		edit(&hello)
+	}
+	if h.helloData, err = writeControl(t.Context(), h.ws, hello); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// readyAgent waits for ready on h's connection, signing its messages
+// unless plain. As a server does, it sends a message at once, a pong the
+// edge answers with nothing, and waits until the edge read it.
+func readyAgent(t *testing.T, e *env, h helloSent, plain bool) *agent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m, readyData, err := readControl(ctx, h.ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,17 +658,52 @@ func readyAgent(t *testing.T, e *env, ws *websocket.Conn, version int) *agent {
 	if !ok {
 		t.Fatalf("got %T, want ready", m)
 	}
-	a := &agent{e: e, id: ready.ServerID, ws: ws, ready: ready,
-		msgs: make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
-	if version >= edgeproto.VersionRegionalRelay {
-		if m, err = recv(t.Context(), ws); err != nil {
+	a := &agent{e: e, id: ready.ServerID, ws: h.ws, ready: ready, hello: h, plain: plain,
+		transcript: edgeproto.ServerFrameTranscript(h.challengeData, h.helloData, readyData),
+		msgs:       make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
+	_ = a.write(edgeproto.Pong{})
+	if h.version >= edgeproto.VersionRegionalRelay {
+		if m, err = recv(t.Context(), h.ws); err != nil {
 			t.Fatal(err)
 		}
 		if a.carried, ok = m.(edgeproto.Carried); !ok {
 			t.Fatalf("got %T after ready, want carried", m)
 		}
 	}
+	if reg := e.registration(a.id); reg != nil {
+		select {
+		case <-reg.first:
+		case <-reg.ctx.Done():
+		case <-ctx.Done():
+			t.Fatal("the edge did not read the server's first message within 5s")
+		}
+	}
 	return a
+}
+
+// write sends m as the agent's next message.
+func (a *agent) write(m edgeproto.Message) error {
+	data, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		return err
+	}
+	a.writing.Lock()
+	defer a.writing.Unlock()
+	if !a.plain {
+		h := a.hello
+		if data, err = edgeproto.SignServerFrame(h.signer, h.challenge.Origin, h.challenge.Nonce, a.transcript, h.version, a.seq, data); err != nil {
+			return err
+		}
+		a.seq++
+	}
+	return a.ws.Write(context.Background(), websocket.MessageText, data)
+}
+
+func (a *agent) send(t *testing.T, m edgeproto.Message) {
+	t.Helper()
+	if err := a.write(m); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // claimedAgent enrolls a claimed server, owned by account "owner", that
@@ -660,11 +740,11 @@ func (a *agent) run() {
 		}
 		switch m := m.(type) {
 		case edgeproto.Ping:
-			_, _ = writeControl(context.Background(), a.ws, edgeproto.Pong{})
+			_ = a.write(edgeproto.Pong{})
 			continue
 		case edgeproto.Open:
 			if a.attach {
-				_, _ = writeControl(context.Background(), a.ws, edgeproto.OpenResult{ConnID: m.ConnID})
+				_ = a.write(edgeproto.OpenResult{ConnID: m.ConnID})
 				if m.RegionalRelay != "" {
 					break
 				}

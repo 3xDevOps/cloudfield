@@ -324,7 +324,7 @@ func TestUnclaimedServerIsNotRelayed(t *testing.T) {
 	}
 	// A server asserting its own owner, with no claim connection behind
 	// it, is refused and stays unclaimed.
-	send(t, a.ws, edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(acct)})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "ownership report refused: connection") {
 		t.Fatalf("self-asserted owner: %v", err)
 	}
@@ -358,10 +358,10 @@ func TestClaimConnection(t *testing.T) {
 
 	// The server accepts the code: it pushes its directory, then reports
 	// the claim. The directory waits for the claim to be recorded.
-	send(t, a.ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 		{Kind: edgeproto.EntryMember, Provider: acct.Provider, Subject: acct.Subject, Role: "admin"},
 	}})
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	eventually(t, "claim recorded", func() bool { return e.r.Online(a.id) })
 	if owner, ok := e.dir.owner(a.id); !ok || owner != edgeproto.AccountPrincipal(acct) {
 		t.Fatalf("owner %+v", owner)
@@ -381,7 +381,7 @@ func TestClaimConnection(t *testing.T) {
 	e.connect(t, a, token)
 
 	// A report is good once.
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "ownership report refused") {
 		t.Fatalf("repeated report: %v", err)
 	}
@@ -397,11 +397,11 @@ func TestClaimConnectionOutlivesAnOlderDirectory(t *testing.T) {
 	go a.run()
 	acct := account("8")
 	_, token := e.addDevice(t, acct, "dev-8")
-	send(t, a.ws, edgeproto.Directory{})
+	a.send(t, edgeproto.Directory{})
 
 	client, server := e.connectPath(t, a, edgeproto.ClaimConnectPath(a.id), token)
 	open := next[edgeproto.Open](t, a)
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	eventually(t, "claim recorded", func() bool { return e.r.Online(a.id) })
 	eventually(t, "the older directory stored", func() bool {
 		e.dir.mu.Lock()
@@ -469,12 +469,12 @@ func TestClaimReportNeedsTheServersOwnClaimConnection(t *testing.T) {
 	open := claimOpen(t, e, a, claimant)
 
 	// b reports a's claim connection.
-	send(t, b.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(claimant)})
+	b.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(claimant)})
 	if err := b.closedWith(t); !strings.Contains(err.Error(), "is not to this server") {
 		t.Fatalf("report of another server's claim: %v", err)
 	}
 	// a names an owner other than the connection's account.
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(account("8"))})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(account("8"))})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "is not the account connection") {
 		t.Fatalf("report naming another owner: %v", err)
 	}
@@ -505,7 +505,7 @@ func TestClaimReportNotRecorded(t *testing.T) {
 			e.dir.mu.Lock()
 			e.dir.recordErr = tt.err
 			e.dir.mu.Unlock()
-			send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+			a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 			if err := a.closedWith(t); !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("closed with %v, want %q", err, tt.want)
 			}
@@ -528,7 +528,7 @@ func TestOwnershipReports(t *testing.T) {
 	e.dir.recordErr = edgeproto.Refusal("github:9 has no account at this edge")
 	e.dir.mu.Unlock()
 	refused := edgeproto.NewConnID()
-	send(t, a.ws, edgeproto.OwnerTransferred{ID: refused, Owner: heir})
+	a.send(t, edgeproto.OwnerTransferred{ID: refused, Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, a); got.ID != refused || got.Owner != heir ||
 		!strings.Contains(got.Error, "ownership report refused: github:9 has no account") {
 		t.Fatalf("refused transfer answered %+v", got)
@@ -541,14 +541,14 @@ func TestOwnershipReports(t *testing.T) {
 	e.dir.recordErr = nil
 	e.dir.mu.Unlock()
 	recorded := edgeproto.NewConnID()
-	send(t, a.ws, edgeproto.OwnerTransferred{ID: recorded, Owner: heir})
+	a.send(t, edgeproto.OwnerTransferred{ID: recorded, Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, a); got != (edgeproto.OwnerTransferResult{ID: recorded, Owner: heir}) {
 		t.Fatalf("transfer answered %+v, want it recorded", got)
 	}
 	if p, ok := e.dir.owner(a.id); !ok || p != heir {
 		t.Fatalf("owner after the transfer: %+v", p)
 	}
-	send(t, a.ws, edgeproto.Ownerless{})
+	a.send(t, edgeproto.Ownerless{})
 	eventually(t, "owner dropped", func() bool { _, ok := e.dir.owner(a.id); return !ok })
 	if !e.r.Online(a.id) {
 		t.Fatal("an ownerless server stopped relaying for its members")
@@ -556,8 +556,8 @@ func TestOwnershipReports(t *testing.T) {
 
 	u := enroll(t, e, newSigner(t))
 	go u.run()
-	send(t, u.ws, edgeproto.Ownerless{})
-	send(t, u.ws, edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: heir})
+	u.send(t, edgeproto.Ownerless{})
+	u.send(t, edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, u); !strings.Contains(got.Error, "never claimed at this edge") {
 		t.Fatalf("transfer by an unclaimed server answered %+v", got)
 	}
@@ -590,7 +590,7 @@ func TestAccountDeletionsAreDelivered(t *testing.T) {
 	if got := next[edgeproto.AccountDeleted](t, a); got != deleted {
 		t.Fatalf("sent again %+v", got)
 	}
-	send(t, a.ws, edgeproto.AccountDeletionApplied(deleted))
+	a.send(t, edgeproto.AccountDeletionApplied(deleted))
 	eventually(t, "applied deletion forgotten", func() bool {
 		owed, _ := e.dir.PendingDeletions(t.Context(), id)
 		return len(owed) == 0
@@ -682,8 +682,8 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 	e.dir.owners[id] = true
 	e.dir.mu.Unlock()
 	a := enroll(t, e, signer)
-	push := func(ws *websocket.Conn, login string) {
-		send(t, ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	push := func(a *agent, login string) {
+		a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 			{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: login, Role: "viewer",
 				ExpiresAt: time.Now().Add(time.Hour)},
 		}})
@@ -701,10 +701,10 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 		return func() bool { got, _ := stored(); return got == login }
 	}
 
-	push(a.ws, "first")
+	push(a, "first")
 	eventually(t, "the first push stored at once", storedAs("first"))
 	for i := range 20 {
-		push(a.ws, fmt.Sprintf("burst-%d", i))
+		push(a, fmt.Sprintf("burst-%d", i))
 	}
 	eventually(t, "the last push of a burst stored", storedAs("burst-19"))
 	if _, writes := stored(); writes != 2 {
@@ -713,7 +713,7 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 
 	// Reconnecting does not skip the wait.
 	again := enroll(t, e, signer)
-	push(again.ws, "reconnected")
+	push(again, "reconnected")
 	time.Sleep(e.r.directoryInterval / 4)
 	if got, _ := stored(); got != "burst-19" {
 		t.Fatalf("a push right after reconnecting was stored at once: %q", got)
@@ -764,7 +764,7 @@ func TestBlockedServerCannotEnroll(t *testing.T) {
 func TestServerLeaves(t *testing.T) {
 	e := newEnv(t)
 	a := claimedAgent(t, e)
-	send(t, a.ws, edgeproto.Unenroll{})
+	a.send(t, edgeproto.Unenroll{})
 	eventually(t, "server forgotten", func() bool {
 		e.dir.mu.Lock()
 		defer e.dir.mu.Unlock()

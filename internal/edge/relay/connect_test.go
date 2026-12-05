@@ -75,7 +75,7 @@ func TestConnectServerRefusal(t *testing.T) {
 	_, token := e.addDevice(t, acct, "dev-1")
 	go func() {
 		o := next[edgeproto.Open](t, a)
-		if _, err := writeControl(t.Context(), a.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "device dev-1 is pending approval"}); err != nil {
+		if err := a.write(edgeproto.OpenResult{ConnID: o.ConnID, Error: "device dev-1 is pending approval"}); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -270,7 +270,7 @@ func TestRevocationClosesLiveSplices(t *testing.T) {
 	roundTrip(t, phone, phoneServer, "other devices stay open")
 
 	// A directory push that drops bob closes his splice.
-	send(t, a.ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 		{Kind: edgeproto.EntryMember, Provider: alice.Provider, Subject: alice.Subject, Role: "admin"},
 	}})
 	expectClosed(t, bobConn)

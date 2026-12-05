@@ -11,5 +11,13 @@
     "packaging/systemd/aether-edge.service": "14e5ec0236caaf1a9db630b9253a68b453175d44aa3610ab433dfae345b25374"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",
-  "manual_steps": []
+  "manual_steps": [
+    {
+      "id": "signed-claims",
+      "since": "v0.11.0-beta.3",
+      "summary": "every server that must stay claimable or re-claimable through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed or re-claimed through this edge until it is updated or given a host key of another type, and claimed servers keep working",
+      "doc_url": "https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#update-servers-that-must-stay-claimable-first",
+      "blocking": true
+    }
+  ]
 }

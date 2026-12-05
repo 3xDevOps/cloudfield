@@ -75,7 +75,7 @@ func carriedEnvAt(t *testing.T, g *regionalStub, budget int64, egress *fakeEgres
 // the edge holds the choice.
 func (a *agent) choose(t *testing.T, home string) {
 	t.Helper()
-	send(t, a.ws, edgeproto.Home{RegionalRelay: home})
+	a.send(t, edgeproto.Home{RegionalRelay: home})
 	eventually(t, "the edge holding the server's choice", func() bool {
 		a.e.r.mu.Lock()
 		defer a.e.r.mu.Unlock()
@@ -174,8 +174,8 @@ func TestHandOff(t *testing.T) {
 			case tt.version >= edgeproto.VersionRegionalRelay:
 				a.choose(t, g.url)
 			default:
-				send(t, a.ws, edgeproto.Home{RegionalRelay: g.url})
-				send(t, a.ws, edgeproto.Ping{})
+				a.send(t, edgeproto.Home{RegionalRelay: g.url})
+				a.send(t, edgeproto.Ping{})
 				next[edgeproto.Pong](t, a)
 				if n := e.r.Metrics().Regionals[0].Servers; n != 0 {
 					t.Fatalf("%d servers counted at the relay, want none below the version", n)
@@ -351,9 +351,9 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 	own := next[edgeproto.Open](t, b)
 	eventually(t, "the splice", func() bool { return e.r.Metrics().Splices == 1 })
 
-	send(t, b.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
-	send(t, b.ws, edgeproto.ConnClosed{ConnID: own.ConnID})
-	send(t, b.ws, edgeproto.Ping{})
+	b.send(t, edgeproto.ConnClosed{ConnID: first.ConnID})
+	b.send(t, edgeproto.ConnClosed{ConnID: own.ConnID})
+	b.send(t, edgeproto.Ping{})
 	next[edgeproto.Pong](t, b)
 	if e.carried() != 2 || e.r.Metrics().Splices != 1 {
 		t.Fatalf("after reports the edge ignores: %d carried, %d splices", e.carried(), e.r.Metrics().Splices)
@@ -370,13 +370,13 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 		}
 	}
 
-	send(t, a.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
-	send(t, a.ws, edgeproto.ConnClosed{ConnID: second.ConnID, Error: "dial failed"})
+	a.send(t, edgeproto.ConnClosed{ConnID: first.ConnID})
+	a.send(t, edgeproto.ConnClosed{ConnID: second.ConnID, Error: "dial failed"})
 	eventually(t, "the edge forgetting both", func() bool { return e.carried() == 0 })
 	if n := e.r.Metrics().Refusals["server did not attach at the regional relay"]; n != 1 {
 		t.Fatalf("%d attach failures counted, want 1", n)
 	}
-	send(t, a.ws, edgeproto.Ping{})
+	a.send(t, edgeproto.Ping{})
 	for {
 		m := next[edgeproto.Message](t, a)
 		if _, ok := m.(edgeproto.CloseConn); ok {
@@ -534,7 +534,7 @@ func TestFailedAttachBeforeTheRouteIsCarriedByTheEdge(t *testing.T) {
 	if first.RegionalRelay != g.url {
 		t.Fatalf("first open %+v, want one naming the relay", first)
 	}
-	send(t, a.ws, edgeproto.ConnClosed{ConnID: first.ConnID, Error: "dial failed"})
+	a.send(t, edgeproto.ConnClosed{ConnID: first.ConnID, Error: "dial failed"})
 	second := next[edgeproto.Open](t, a)
 	if second.RegionalRelay != "" || second.ConnID == first.ConnID {
 		t.Fatalf("second open %+v, want another without a relay", second)
@@ -568,7 +568,7 @@ func TestCarriedFollowsReady(t *testing.T) {
 	e.dir.addMember(b.id, account("1"))
 	held, ended := a.handOff(t, token), a.handOff(t, token)
 	foreign := b.handOff(t, token)
-	send(t, a.ws, edgeproto.ConnClosed{ConnID: ended.ConnID})
+	a.send(t, edgeproto.ConnClosed{ConnID: ended.ConnID})
 	eventually(t, "the edge forgetting the ended connection", func() bool { return e.carried() == 2 })
 
 	// round enrolls the server again, which fails unless Carried follows
@@ -590,7 +590,7 @@ func TestCarriedFollowsReady(t *testing.T) {
 					return
 				}
 				if o, ok := m.(edgeproto.Open); ok {
-					_, _ = writeControl(context.Background(), cur.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "busy"})
+					_ = cur.write(edgeproto.OpenResult{ConnID: o.ConnID, Error: "busy"})
 				}
 			}
 		}()
@@ -685,7 +685,7 @@ func TestServerBelowTheVersionHoldsNoCarriedConnection(t *testing.T) {
 	old := enrollAt(t, e, signer, edgeproto.VersionRegionalRelay-1)
 	go old.run()
 	eventually(t, "the edge forgetting the connection", func() bool { return e.carried() == 0 })
-	send(t, old.ws, edgeproto.Ping{})
+	old.send(t, edgeproto.Ping{})
 	for {
 		m := next[edgeproto.Message](t, old)
 		switch m.(type) {
@@ -716,7 +716,7 @@ func TestShutdownLeavesCarriedConnections(t *testing.T) {
 	e.r.mu.Unlock()
 	e.r.RevokeDevice(dev.ID)
 	eventually(t, "the edge forgetting the revoked connection", func() bool { return e.carried() == 1 })
-	send(t, a.ws, edgeproto.Ping{})
+	a.send(t, edgeproto.Ping{})
 	for pong := false; !pong; {
 		switch m := next[edgeproto.Message](t, a).(type) {
 		case edgeproto.CloseConn:
