@@ -86,9 +86,14 @@ You do this once per agent, per person.
    cloudfield agent add <name>
    ```
 
-   On a terminal, this opens your environment's terminal, the same shell
-   `cloudfield terminal` opens, types the vendor's install command and leaves you in
-   that shell. Without a terminal (an agent's shell, CI), it runs the install
+   On a terminal, this opens a new tab of your environment's terminal, named
+   `install-<name>-<six letters or digits>`, types `exec sh -c '<install command>'`
+   into it, so the tab closes when the install ends, Ctrl-C included, and
+   attaches your terminal until then. It never types into a tab already open,
+   such as `main`, where an editor or an agent would take the command as
+   input. At six tabs the server refuses the new one and the CLI stops with
+   `cloudfield: cli: terminal: terminal: at most 6 tabs` and how to close a
+   tab. Without a terminal (an agent's shell, CI), it runs the install
    on the server, waits up to 10 minutes, prints the end of the install log and
    `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with

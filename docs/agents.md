@@ -323,6 +323,12 @@ cloudfield agent login codex
 cloudfield agent list --json
 ```
 
+On a terminal, `cloudfield agent add` runs the install command in a new tab
+of the human's Environment terminal, `install-<agent>-<six letters or digits>`,
+never in a tab already open, and the tab closes when the install ends
+([harnesses.md](harnesses.md#set-up-an-agent)). At six tabs it stops with the server's error,
+`terminal: at most 6 tabs`, and how to close a tab.
+
 Sign-in works as in step 5, from **Agents** in the dashboard or the CLI; the
 dashboard's **Sign in** needs an agent with a login command, so sign a custom
 agent in from your Environment terminal. Agent names: `claude`, `codex`, `opencode`, `pi`,
