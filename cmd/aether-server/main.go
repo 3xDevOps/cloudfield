@@ -726,8 +726,8 @@ func linkSecondNames(host serverupdate.Host) {
 	if created {
 		go func() {
 			if !serverunit.AliasResolves() {
-				slog.Warn("systemd does not resolve " + serverunit.Alias + " to " + serversetup.ServiceName +
-					" yet; it does after: sudo systemctl daemon-reload")
+				slog.Warn("systemd does not load " + serverunit.Name + ".service and " + serverunit.Alias +
+					" as one unit yet; it does after: sudo systemctl daemon-reload")
 			}
 		}()
 	}

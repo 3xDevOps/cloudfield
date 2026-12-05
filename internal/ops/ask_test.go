@@ -10,7 +10,8 @@ import (
 // A session's question to its owner is listed with its question id as
 // answer_id and answered by aether_answer with an option or in words
 // through question.answer; the server's refusal comes back as it is; the
-// assistant answers none.
+// assistant's answer reaches question.answer too, where its tool socket and
+// grant decide it.
 func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
 		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
@@ -54,16 +55,14 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 		t.Fatalf("refused answer = %q, want the server's words", text)
 	}
 
+	delete(f.errs, protocol.MethodQuestionAnswer)
 	as := assistantSession(t, f.call)
 	f.calls = nil
-	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); !failed ||
-		!strings.Contains(text, "the assistant does not answer a session's question") {
+	if text, _ := run(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); text != "Session run-1's question q-1: answered." {
 		t.Fatalf("assistant's answer = %q", text)
 	}
-	for _, call := range f.calls {
-		if call.method == protocol.MethodQuestionAnswer {
-			t.Fatalf("the assistant called %s", call.method)
-		}
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge"}` {
+		t.Fatalf("the assistant's aether_answer called %s %s, want question.answer, which its tool socket and grant decide", got.method, got.params)
 	}
 }
 

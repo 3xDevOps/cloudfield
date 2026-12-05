@@ -44,7 +44,7 @@ expect go false web/src/components/ui/button.tsx
 expect go true docs/harnesses.md
 expect go true docs/agents.md
 expect go true docs/embed.go
-expect go false docs/install.md
+expect go true docs/install.md
 
 # Every Go file under web, docs or android, and every file there Go code
 # names by a relative path, is a Go input. The node_modules comparison skips

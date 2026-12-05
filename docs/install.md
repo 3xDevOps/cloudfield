@@ -1263,17 +1263,36 @@ systemd unit that runs as root, and `cloudfield server update` refuses when the
 server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
-After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand:
+After a rollback, `sudo journalctl -u aether-server -u cloudfield-server -n 50`
+shows why: the journal files it under the real unit's name. If the new binary
+cannot start far enough to roll back, restore the old one by hand. Stop the
+server and read the swap record:
 
 ```sh
 sudo systemctl stop aether-server
+sudo cat /var/lib/aether/server-update/swap.json
+```
+
+The record is `server-update/swap.json` in the data directory: replace
+`/var/lib/aether` if you set another `data-dir`. Its `binaries` are the real files the update replaced; each previous one is
+beside it as `<path>.prev`. Where they are `/usr/local/bin/aether-server`
+and `/usr/local/bin/aether`, as a release installs them:
+
+```sh
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
 ```
 
-Put the database back too only if
-`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+Where they are `/usr/local/bin/cloudfield-server` and
+`/usr/local/bin/cloudfield`, on a host whose real files carry the
+Cloudfield names:
+
+```sh
+sudo mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/cloudfield-server
+sudo mv /usr/local/bin/cloudfield.prev /usr/local/bin/cloudfield
+```
+
+Put the database back too only if the swap record shows a `snapshot` and
 that file exists. `<database>` and `<snapshot>` are the `database` and
 `snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
 pointing at `cloudfield.db`; the snapshot goes onto the file it reaches,
@@ -1311,6 +1330,10 @@ sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv "$tmp" "$db" && sudo chmod 600 "$db"
 ```
 
+If that `mv` fails, the snapshot is still intact at `<snapshot>`: run
+`sudo rm -f "$tmp"`, fix what the error names, and run these steps again
+from `mktemp`.
+
 If the numbers match, rename the snapshot itself:
 
 ```sh
@@ -1318,9 +1341,10 @@ sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv <snapshot> "$db" && sudo chmod 600 "$db"
 ```
 
-If `mv` fails, the snapshot is still at `<snapshot>`. `chmod 600` gives the
-database the mode the server creates it with; a snapshot an earlier release
-took can be `0644`.
+If `mv` fails, the snapshot is still at `<snapshot>`: leave the server
+stopped, fix what the error names, and run these two lines again.
+`chmod 600` gives the database the mode the server creates it with; a
+snapshot an earlier release took can be `0644`.
 
 Then start the old binary:
 
