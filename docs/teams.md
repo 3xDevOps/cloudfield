@@ -488,7 +488,25 @@ When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
 live again with **Relaunch** or `cloudfield reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
-while it runs, it publishes as above. Both commands name the repository as one shell
+while it runs, it publishes as above.
+
+Every publish of a session's branch, while the session runs and at
+cleanup, moves the branch only from the tip the server made it at or the
+session last published, or forward to a HEAD that contains the branch's
+tip. A session older than the record of its published tip counts the tip
+the workspace repository's reflog shows a publish of it moved the branch
+to. When the branch is at any other tip, the publish writes nothing and
+the session's inbox gets, once per tip and HEAD:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server:
+sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
+```
+
+A running session's diff watch then leaves the branch where it is and
+publishes from it once the session's HEAD moves again.
+
+These commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
 because the default install runs the server as root and keeps the data
 directory private to it; on an install that runs the server as another

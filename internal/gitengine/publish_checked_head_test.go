@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // A diff watch publishes the HEAD it checked: when the branch and the
@@ -211,5 +213,54 @@ func TestAPublishLogsTheMessageTheRecordIsSeededFrom(t *testing.T) {
 	}
 	if subject := runCheckoutGit(t, repo, "reflog", "show", "-n", "1", "--format=%gs", "refs/heads/"+branch); subject != "cloudfield: publish session run1" {
 		t.Fatalf("the publish's reflog entry reads %q", subject)
+	}
+}
+
+// A publish refused because the branch is at a tip the session did not
+// publish, and its HEAD does not contain, tells the session once per tip
+// and HEAD, with a command that replaces the branch with the HEAD.
+func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "team's data")
+	told := &toldRuns{bodies: map[string]string{}}
+	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), TellRun: told.tell})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "told", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	commitRandom(t, checkout, "small.bin", 100)
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	moved := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "moved", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, moved)
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "--amend", "-m", "amended")...)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	for range 2 {
+		if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errNotForward) {
+			t.Fatalf("PublishRunBranch = %v, want it refused", err)
+		}
+	}
+	command := "sudo git -C " + shellquote.Quote(repo) + " update-ref " + ref + " " + head + " " + moved
+	want := "Cloudfield did not publish branch " + branch + ": it is at " + moved + ", which this session did not publish, and the session's HEAD " + head +
+		" does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server:\n" + command
+	if got := told.messages(); len(got) != 1 || got[0] != want {
+		t.Fatalf("the session was told %q, want once:\n%s", got, want)
+	}
+	if out, runErr := exec.Command("sh", "-c", strings.TrimPrefix(command, "sudo ")).CombinedOutput(); runErr != nil {
+		t.Fatalf("%s: %v: %s", command, runErr, out)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != head {
+		t.Fatalf("%s = %s after the command, want %s", branch, tip, head)
 	}
 }

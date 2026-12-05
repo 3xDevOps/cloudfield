@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // defaultPublishBound bounds the pack one session branch publish adds to a
@@ -279,6 +280,9 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 // branch is at (before) and the bound: a later HEAD refused while both stay
 // is not told again. Any other error passes through.
 func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMeta, repo, head, before string, bound int64, err error) error {
+	if errors.Is(err, errNotForward) {
+		return e.tellNotForward(ctx, key, meta, repo, head, before, err)
+	}
 	var pack *packOverBound
 	if !errors.As(err, &pack) {
 		return err
@@ -310,6 +314,27 @@ func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMet
 		episode: "commit:" + head,
 		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true, pack: pack},
 	})
+}
+
+// tellNotForward tells the session, once per tip and head, that its branch
+// stays at tip, which the session did not publish and head does not
+// contain, and how an operator replaces it with head, whose objects the
+// refused publish already brought into repo.
+func (e *Engine) tellNotForward(ctx context.Context, key domain.RunID, meta runMeta, repo, head, tip string, err error) error {
+	_, ref, refErr := publishRefs(key, meta)
+	if e.cfg.TellRun == nil || refErr != nil {
+		return err
+	}
+	if abs, absErr := filepath.Abs(repo); absErr == nil {
+		repo = abs
+	}
+	run, _ := domain.ParentRun(key)
+	body := fmt.Sprintf("Cloudfield did not publish branch %s: it is at %s, which this session did not publish, and the session's HEAD %s does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server:\nsudo git -C %s update-ref %s %s %s",
+		meta.Branch, tip, head, shellquote.Quote(repo), ref, head, tip)
+	if tellErr := e.cfg.TellRun(ctx, run, body, "not-forward:"+string(key)+":"+tip+":"+head); tellErr != nil {
+		return errors.Join(err, fmt.Errorf("gitengine: tell session %s: %w", run, tellErr))
+	}
+	return err
 }
 
 // tellRefusal tells the session about r unless it was told, remembers a
