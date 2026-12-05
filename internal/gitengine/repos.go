@@ -129,12 +129,12 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 // the main one stops it, as before the bound. It handles a missing main
 // checkout as CommitAll does.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
-	commit, err := e.publishRunBranch(ctx, run)
+	commit, err := e.publishRunBranch(ctx, run, "")
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
 		return "", err
 	}
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
-		_, keyErr := e.publishRunBranch(ctx, key)
+		_, keyErr := e.publishRunBranch(ctx, key, "")
 		return keyErr
 	})
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
@@ -156,7 +156,7 @@ func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string
 func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
 	one := func(key domain.RunID) error {
 		if e.IsVMCheckout(key) {
-			if _, err := e.publishRunBranch(ctx, key); err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, guest.ErrVMNotRunning) {
+			if _, err := e.publishRunBranch(ctx, key, ""); err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, guest.ErrVMNotRunning) {
 				return err
 			}
 		}

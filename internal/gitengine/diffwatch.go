@@ -958,8 +958,10 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 		err = relay.BranchMoved(ctx, w.run, head)
 	} else {
 		// A large pack that keeps arriving may take longer than a snapshot;
-		// the publish ends itself once its pack stops arriving.
-		_, err = w.e.publishRunBranch(context.WithoutCancel(ctx), w.run)
+		// the publish ends itself once its pack stops arriving. It publishes
+		// the HEAD read here, or nothing: a HEAD that moved since is the next
+		// check's.
+		_, err = w.e.publishRunBranch(context.WithoutCancel(ctx), w.run, head)
 	}
 	if err != nil {
 		w.warnPublish(err)
