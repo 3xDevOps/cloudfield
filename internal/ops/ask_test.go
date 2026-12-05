@@ -1,0 +1,108 @@
+package ops
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// A session's question to its owner is listed with its question id as
+// answer_id and answered by aether_answer with an option or in words
+// through question.answer; the server's refusal comes back as it is; the
+// assistant answers none.
+func TestConnectorAnswersASessionsQuestion(t *testing.T) {
+	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
+			Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
+			Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered})
+	cs := connectorSession(t, f, ScopeWrite)
+
+	_, out := run(t, cs, "aether_needs_attention", map[string]any{})
+	row := out["items"].([]any)[0].(map[string]any)
+	untrusted := row["untrusted"].(map[string]any)
+	if row["kind"] != "ask" || row["answer_id"] != "q-1" || row["answer_with"] != "aether_answer with option_id or answer" ||
+		untrusted["text"] != "Merge #12 now?" || untrusted["pick"] != "merge" || untrusted["default"] != "wait" || untrusted["deadline"] != "2026-12-04T15:00:00Z" {
+		t.Fatalf("ask row = %v", row)
+	}
+
+	for _, c := range []struct {
+		field, value, params string
+	}{
+		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge"}`},
+		{"answer", "use staging", `{"question_id":"q-1","text":"use staging"}`},
+	} {
+		f.calls = nil
+		if text, _ := run(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", c.field: c.value}); text != "Session run-1's question q-1: answered." {
+			t.Fatalf("aether_answer with %s = %q", c.field, text)
+		}
+		if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != c.params {
+			t.Fatalf("aether_answer with %s called %s %s, want %s", c.field, got.method, got.params, c.params)
+		}
+	}
+	if text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "answer": "x"}); !failed ||
+		!strings.Contains(text, "takes option_id, one of the item's options, or answer") {
+		t.Fatalf("both option and words = %q", text)
+	}
+
+	refusal := "question.answer: ChatGPT connector con-1 needs the control scope for this"
+	f.errs[protocol.MethodQuestionAnswer] = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+	if text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); !failed || !strings.Contains(text, refusal) {
+		t.Fatalf("refused answer = %q, want the server's words", text)
+	}
+
+	as := assistantSession(t, f.call)
+	f.calls = nil
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); !failed ||
+		!strings.Contains(text, "the assistant does not answer a session's question") {
+		t.Fatalf("assistant's answer = %q", text)
+	}
+	for _, call := range f.calls {
+		if call.method == protocol.MethodQuestionAnswer {
+			t.Fatalf("the assistant called %s", call.method)
+		}
+	}
+}
+
+// A session with a permission request and a newer question keeps the
+// permission as what it needs, in aether_get_session and
+// aether_list_sessions alike; its questions come apart, by question id.
+func TestSessionKeepsItsPriorityNeedBesideItsQuestions(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindPermission, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Permission requested", Since: "2026-12-04T10:00:00Z",
+			Request: &protocol.AttentionRequest{ID: "req-1", Kind: "permission", Title: "Run npm test", Options: []protocol.AttentionOption{{ID: "allow", Label: "Allow"}}}},
+		{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you", Since: "2026-12-04T11:00:00Z",
+			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen, InPerson: true}},
+	}})
+	cs := connectorSession(t, f)
+	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	// Each question says how it is answered: an in-person one is not the
+	// connector's to answer with aether_answer.
+	if !strings.Contains(text, "answer each as its answer_with says") || strings.Contains(text, "answer each with aether_answer") {
+		t.Fatalf("aether_get_session summary %q, want it to point at each question's answer_with", text)
+	}
+	needs, _ := out["needs_you"].(map[string]any)
+	questions, _ := out["questions"].([]any)
+	if needs == nil || needs["answer_id"] != "req-1" || len(questions) != 1 || questions[0].(map[string]any)["answer_id"] != "q-1" {
+		t.Fatalf("aether_get_session needs_you %v, questions %v; want the permission and the question apart", needs, questions)
+	}
+	_, out = run(t, cs, "aether_list_sessions", map[string]any{})
+	if row := out["runs"].([]any)[0].(map[string]any); row["needs_you"] != attentionLabel(protocol.AttentionKindPermission) {
+		t.Fatalf("aether_list_sessions needs_you = %v, want the permission's label", row["needs_you"])
+	}
+}
+
+// An in-person question of a session that ended with nothing to read an
+// answer is not one the CLI can answer either: it points at Follow up or
+// Dismiss.
+func TestEndedInPersonQuestionPointsAtNeedsYou(t *testing.T) {
+	q := &protocol.AttentionQuestion{ID: "q-1", Text: "Tag v1.2?", Source: "ask", InPerson: true, Ended: true, State: protocol.QuestionOpen}
+	got := answerWith(protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", Question: q})
+	if !strings.HasPrefix(got, "Follow up or Dismiss in Needs you") {
+		t.Fatalf("answer_with = %q, want Follow up or Dismiss in Needs you", got)
+	}
+}

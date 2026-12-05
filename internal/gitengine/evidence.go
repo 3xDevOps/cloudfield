@@ -424,6 +424,9 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 		return err
 	}
 	defer release()
+	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
 	keep := filepath.Join(repo, evidencePruneKeep)
 	if err = holdLinkedLoose(repo, keep); err != nil {
 		return errors.Join(err, e.restoreLinkedLoose(ctx, repo, keep))

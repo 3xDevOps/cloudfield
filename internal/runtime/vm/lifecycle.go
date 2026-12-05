@@ -72,9 +72,12 @@ func (e *engine) requireRunning(ctx context.Context, key, action string) (*recor
 // saved VM's saved state with it, as the memory file a woken guest was
 // mapped from goes once its monitor has ended. Every helper call is
 // bounded, so a guest that stopped answering is killed instead of holding
-// the VM's lock.
+// the VM's lock; a wait for that lock ends with ctx.
 func (e *engine) stop(ctx context.Context, key string, grace time.Duration) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
@@ -265,9 +268,17 @@ func (e *engine) settleVM(ctx context.Context, key string) {
 }
 
 // powerOff reports a VM that powered itself off, which flushes its disks,
-// as clean; one the unit's stop had to kill is not.
+// as clean; one the unit's stop had to kill is not. The caller's ctx
+// cancelling it does not cut it short; its deadline does, unitStopTimeout
+// bounding the unit's stop when it has none.
 func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), powerOffTimeout)
+	caller := ctx
+	stop := func() error {
+		stopCtx, cancel := withCallerDeadline(caller, unitStopTimeout)
+		defer cancel()
+		return e.units.Stop(stopCtx, unitName(rec.Key))
+	}
+	ctx, cancel := withCallerDeadline(caller, powerOffTimeout)
 	defer cancel()
 	_ = e.thaw(rec.Key)
 	h, err := e.helper(rec.Key)
@@ -281,7 +292,7 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 	}
 	e.forgetHelper(rec.Key)
 	if err != nil {
-		return false, e.units.Stop(context.WithoutCancel(ctx), unitName(rec.Key))
+		return false, stop()
 	}
 	for {
 		up, err := e.running(ctx, rec.Key)
@@ -290,10 +301,20 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return false, e.units.Stop(context.WithoutCancel(ctx), unitName(rec.Key))
+			return false, stop()
 		case <-time.After(powerOffPoll):
 		}
 	}
+}
+
+// withCallerDeadline is a context that ctx cancelling does not end, which
+// ends after d or at ctx's deadline, whichever is first.
+func withCallerDeadline(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(d)
+	if at, ok := ctx.Deadline(); ok && at.Before(deadline) {
+		deadline = at
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
 }
 
 // kill thaws first, as stop, powerOff and destroy do: a frozen unit handles
@@ -577,7 +598,10 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 // paused session. Any other VM's vCPUs stop. The guest keeps its memory
 // either way.
 func (e *engine) pause(ctx context.Context, key string) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.requireRunning(ctx, key, "pause")
 	if err != nil {

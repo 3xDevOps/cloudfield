@@ -86,13 +86,18 @@ func resolveRunTarget(ctx context.Context, st store.Store, id domain.RunID) (per
 	if err != nil {
 		return permissions.Target{}, err
 	}
+	return runTargetOf(run, ws), nil
+}
+
+// runTargetOf is run as a permissions target; ws is its workspace.
+func runTargetOf(run *domain.Run, ws *domain.Workspace) permissions.Target {
 	return permissions.Target{
 		Workspace:   run.WorkspaceID,
 		Extra:       runWorkspaces(run)[1:],
 		Owner:       run.MemberID,
 		Protected:   run.Protected,
 		SteerOthers: ws.SteerOthers,
-	}, nil
+	}
 }
 
 // checkIn is Check of cap in workspace ws for member. A workspace member

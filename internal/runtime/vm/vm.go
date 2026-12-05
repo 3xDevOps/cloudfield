@@ -96,6 +96,9 @@ func New(cfg Config) (*Runtime, error) {
 		}
 	}
 	rt.vms = newEngine(cfg, SystemdUnits{}, dialHelper)
+	if rt.remote != nil {
+		rt.vms.remoteGuest = rt.remote.guest
+	}
 	go rt.vms.settle(context.Background())
 	rt.vms.warmBrowser()
 	return rt, nil
@@ -330,7 +333,7 @@ func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
 
 func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
 	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("attach to")
+		return r.remote.attach(ctx, v)
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.attach(ctx, key)
@@ -349,9 +352,6 @@ func (r *Runtime) ContainerIP(ctx context.Context, id runtime.ID) (string, error
 }
 
 func (r *Runtime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, workDir string, cols, rows uint) (runtime.Attachment, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.execTTY(ctx, key, argv, workDir, cols, rows)
 	}
@@ -359,9 +359,6 @@ func (r *Runtime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, wor
 }
 
 func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDir string) (int, string, string, error) {
-	if v, ok := r.onHost(id); ok {
-		return 0, "", "", v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.exec(ctx, key, argv, workDir)
 	}
@@ -518,9 +515,6 @@ func (r *Runtime) SettingUp(id runtime.ID) bool {
 }
 
 func (r *Runtime) ExecAttached(ctx context.Context, id runtime.ID, spec runtime.AttachedExec) (int, error) {
-	if v, ok := r.onHost(id); ok {
-		return 0, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.execAttached(ctx, key, spec)
 	}
@@ -611,7 +605,7 @@ func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
 	return ok && r.vms.halted(ctx, key)
 }
 
-func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *Runtime) SavedMemory(ctx context.Context, id runtime.ID) (uint64, error) {
 	if v, ok := r.onHost(id); ok {
 		return 0, v.notHere("read the saved memory of")
 	}
@@ -619,7 +613,7 @@ func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
 	if !ok {
 		return 0, nil
 	}
-	return r.vms.savedMemory(key)
+	return r.vms.savedMemory(ctx, key)
 }
 
 func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
