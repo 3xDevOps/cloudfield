@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -229,6 +231,16 @@ func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
 				t.Fatalf("claim cut off: %q, want the connection error ending in %q, then %q", err, tc.cause, advice)
 			}
 		})
+	}
+}
+
+// A claim whose handshake ran past the client's deadline, as one the
+// server holds while it waits for the edge can, gets the same line.
+func TestClaimPastTheDeadlineSaysItWasNotConfirmed(t *testing.T) {
+	cause := fmt.Errorf("ssh handshake with %s: ssh: handshake failed: read tcp 127.0.0.1:1->127.0.0.1:2: %w", EdgeHost("server"), os.ErrDeadlineExceeded)
+	const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+	if err := unconfirmedClaim(cause); err.Error() != cause.Error()+"\n"+advice || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("claim past the deadline: %q, want %q, then %q", err, cause, advice)
 	}
 }
 

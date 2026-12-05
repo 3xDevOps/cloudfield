@@ -191,13 +191,15 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 }
 
 // unconfirmedClaim is err, a failed claim handshake, with what to do when
-// the connection ended without the server's answer: dropped, or closed by
-// an edge that stopped, which ends the connections it relays with
-// RefusalNotConnected. An edge that restarted before it stored the claim
-// refuses it, and the same code claims again.
+// the connection ended without the server's answer: dropped, closed by an
+// edge that stopped, which ends the connections it relays with
+// RefusalNotConnected, or past the handshake's deadline. An edge that
+// restarted before it stored the claim refuses it, and the same code
+// claims again.
 func unconfirmedClaim(err error) error {
 	var closed websocket.CloseError
 	cutOff := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, os.ErrDeadlineExceeded) ||
 		errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation && closed.Reason == string(edgeproto.RefusalNotConnected)
 	if handshakeLayer(err) == LayerAuthorization || !cutOff {
 		return err
