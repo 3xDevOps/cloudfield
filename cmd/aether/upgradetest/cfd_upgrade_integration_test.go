@@ -7,6 +7,7 @@ package upgradetest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,23 +20,28 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// clientUpgradeFromEnv names a published aether-linux-amd64 from a nightly
-// before the cfd link and after the start-time link of the second name
-// (v0.11.0-nightly.7 to v0.11.0-nightly.38).
+// clientUpgradeFromEnv names a Linux client binary from after the start-time
+// link of the second name and before the cfd link (v0.11.0-nightly.7 to
+// v0.11.0-nightly.38, or built from a commit in that range).
 const clientUpgradeFromEnv = "AETHER_CLIENT_UPGRADE_FROM"
 
-// TestIntegrationClientUpgradeToCfd takes an installed nightly client to
-// this build and back, in a scratch directory: the nightly makes
-// cloudfield and no cfd, this build's first run adds cfd, and the nightly's
-// own signed release comes back through `update --version` with all three
-// names on it. A read-only directory gets no cfd and one hint.
+// clientUpgradeBackToEnv names the published signed release that
+// `update --version` takes the client back to.
+const clientUpgradeBackToEnv = "AETHER_CLIENT_UPGRADE_BACK_TO"
+
+// TestIntegrationClientUpgradeToCfd takes an installed client from before
+// cfd to this build and back, in a scratch directory: the old client makes
+// cloudfield and no cfd, this build's first run adds cfd, and a signed
+// release comes back through `update --version` with all three names on
+// it. A read-only directory gets no cfd and one hint.
 func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 	oldSrc := os.Getenv(clientUpgradeFromEnv)
 	if oldSrc == "" {
-		t.Skipf("set %s to the path of a downloaded nightly aether-linux-amd64", clientUpgradeFromEnv)
+		t.Skipf("set %s to the path of a client binary from before cfd; docs/testing.md says how to get one", clientUpgradeFromEnv)
 	}
 	root := t.TempDir()
 	bin, home := filepath.Join(root, "bin"), filepath.Join(root, "home")
@@ -62,10 +68,10 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 		t.Fatalf("%s is this build's version, %s", oldSrc, newVersion)
 	}
 	if got, err := os.Readlink(filepath.Join(bin, "cloudfield")); err != nil || got != "aether" {
-		t.Fatalf("the nightly made cloudfield -> %q, %v; want aether", got, err)
+		t.Fatalf("the old client made cloudfield -> %q, %v; want aether", got, err)
 	}
 	if _, err := os.Lstat(filepath.Join(bin, "cfd")); err == nil {
-		t.Fatalf("the nightly %s made cfd; it predates the name", oldVersion)
+		t.Fatalf("the old client %s made cfd; it predates the name", oldVersion)
 	}
 
 	putFile(t, newBin, installed)
@@ -87,7 +93,7 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
 		if shown := onTerminal(t, env, roCli, "version"); strings.Count(shown, "warning:") != 1 {
-			t.Fatalf("the nightly in a read-only directory showed:\n%s\nwant its one warning for cloudfield", shown)
+			t.Fatalf("the old client in a read-only directory showed:\n%s\nwant its one warning for cloudfield", shown)
 		}
 		if err := os.Chmod(ro, 0o755); err != nil {
 			t.Fatal(err)
@@ -108,11 +114,26 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 		}
 	})
 
-	out := runBinary(t, 10*time.Minute, env, installed, "update", "--version", oldVersion, "--no-app")
-	if !strings.Contains(out.stdout, "updated "+installed) {
-		t.Fatalf("update --version %s printed:\n%s%s", oldVersion, out.stdout, out.stderr)
-	}
-	assertOneFile(t, bin, oldVersion, env)
+	t.Run("update back to a release", func(t *testing.T) {
+		back := os.Getenv(clientUpgradeBackToEnv)
+		if back == "" {
+			t.Skipf("set %s to a published signed release from before cfd, such as v0.11.0-nightly.7", clientUpgradeBackToEnv)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, err := selfupdate.FetchManifestFrom(ctx, "https://github.com/"+selfupdate.Repo, back)
+		if errors.Is(err, selfupdate.ErrUnsigned) {
+			t.Skipf("%s=%s is not a published signed release, as after the nightly prune deletes it: %v", clientUpgradeBackToEnv, back, err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := runBinary(t, 10*time.Minute, env, installed, "update", "--version", back, "--no-app")
+		if !strings.Contains(out.stdout, "updated "+installed) {
+			t.Fatalf("update --version %s printed:\n%s%s", back, out.stdout, out.stderr)
+		}
+		assertOneFile(t, bin, back, env)
+	})
 }
 
 type binaryRun struct{ stdout, stderr string }
