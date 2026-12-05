@@ -390,7 +390,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"unset, an idle session VM falls asleep after "+scheduler.DefaultVMSleepAfter.String()+" instead")
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep, negative = no time limit); "+
-			"whatever the value, the server saves the VMs asleep longest while less than three tenths of the host's memory are available")
+			"whatever the value, the server saves the VMs asleep an hour or more, the longest asleep first, while less than three tenths of the host's memory are available")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)

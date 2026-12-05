@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // With the default --vm-unload-after a session asleep in memory stays there
 // whatever the time. Once less than three tenths of the host's memory are
-// available the memory guard saves it as it stands, without a note, and
-// takes neither the spare nor the idle session that is awake.
+// available the memory guard saves one asleep for asleepHold as it stands,
+// with neither a note nor a count, and takes neither the spare nor the idle
+// session that is awake.
 func TestASessionAsleepInMemoryIsSavedOnlyOnceTheHostNeedsTheRoom(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, DefaultVMUnloadAfter })
@@ -27,25 +28,24 @@ func TestASessionAsleepInMemoryIsSavedOnlyOnceTheHostNeedsTheRoom(t *testing.T) 
 		t.Fatalf("with 24 GiB available the sweep and the guard did %q to a session asleep in memory, which is halted %v", got, rt.Halted(t.Context(), session))
 	}
 	awake := e.launchVM(t, rt.memoryRuntime, "say pong", 2<<30)
-	sub := e.subscribe(t)
 
 	rt.setAvailable(3*testFloor - 1<<20)
 	e.guard(t)
+	if got := rt.did(); len(got) != 0 {
+		t.Fatalf("with under three tenths of the host's memory available the guard did %q to a session that had just fallen asleep", got)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run].asleepSince = time.Now().UTC().Add(-asleepHold)
+	e.sched.mu.Unlock()
+	e.guard(t)
 	if got, want := rt.did(), []string{"freeze " + string(session), "save " + string(session)}; !slices.Equal(got, want) {
-		t.Fatalf("with under three tenths of the host's memory available the guard did %q, want %q", got, want)
+		t.Fatalf("with under three tenths of the host's memory available the guard did %q to a session asleep for an hour, want %q", got, want)
 	}
 	if state := e.sched.Sleep(run); !state.Saved || state.InMemory || e.spare() != spareRun || rt.Halted(t.Context(), spare) == false || rt.isSaved(awake) {
 		t.Fatalf("the session reads %+v, the spare is %q and the awake VM saved %v; want the session on disk and the others untouched", state, e.spare(), rt.isSaved(awake))
 	}
-	for pending := true; pending; {
-		select {
-		case ev := <-sub.Events():
-			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineNote {
-				t.Fatalf("a save that kept room free was noted: %q", p.Message)
-			}
-		default:
-			pending = false
-		}
+	if at := e.sched.Held(run).MemorySavedAt; !at.IsZero() {
+		t.Fatalf("a save that kept room free reads as one for want of memory at %v", at)
 	}
 	// The save gave 2 GiB back: room again, so nothing else goes.
 	e.guard(t)
@@ -57,6 +57,15 @@ func TestASessionAsleepInMemoryIsSavedOnlyOnceTheHostNeedsTheRoom(t *testing.T) 
 		t.Fatalf("the saved session woke by %d restores", rt.restores)
 	}
 	waitItems(t, e.sched, run, "a turn after the save", turnEnded("end_turn", 2))
+	counts, err := e.db.CapacityCounts(t.Context(), time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range counts {
+		if c.Kind == domain.CapacitySave {
+			t.Fatalf("a save that kept room free was counted as one for want of memory: %+v", c)
+		}
+	}
 }
 
 // Before a host reboot an operator sets --vm-unload-after 0 and restarts the
@@ -78,8 +87,9 @@ func TestARestartWithNoUnloadDelaySavesTheSessionsAsleepInMemory(t *testing.T) {
 }
 
 // A burst of launches on a host whose memory is held by sessions asleep in
-// memory is admitted whole, and saves only those asleep longest: never an
-// idle session that is awake, nor a working one.
+// memory is admitted whole, the later ones on more saves than the first
+// made, and saves only those asleep longest: never an idle session that is
+// awake, nor a working one.
 func TestABurstOfLaunchesSavesOnlyTheSessionsAsleepInMemoryLongest(t *testing.T) {
 	t.Parallel()
 	e, hr := newHaltEnv(t, DefaultVMUnloadAfter)
@@ -94,7 +104,7 @@ func TestABurstOfLaunchesSavesOnlyTheSessionsAsleepInMemoryLongest(t *testing.T)
 
 	// 100 MiB above the floor: no launch fits.
 	hr.setAvailable(testFloor + 100<<20)
-	const launches = 8
+	const launches = 12
 	var wg sync.WaitGroup
 	errs := make([]error, launches)
 	releases := make([]func(), launches)
@@ -115,9 +125,10 @@ func TestABurstOfLaunchesSavesOnlyTheSessionsAsleepInMemoryLongest(t *testing.T)
 			saved = append(saved, i)
 		}
 	}
-	// Two saves reach twice the floor plus a start, where 8 starts fit.
-	if !slices.Equal(saved, []int{0, 1}) || hr.isSaved(idle) || hr.isSaved(working) {
-		t.Fatalf("the burst saved the sessions asleep %v, the idle one %v and the working one %v; want the two asleep longest only",
+	// Two saves reach twice the floor plus a start, where 8 starts fit, and
+	// two more that plus what those 8 have yet to take.
+	if !slices.Equal(saved, []int{0, 1, 2, 3}) || hr.isSaved(idle) || hr.isSaved(working) {
+		t.Fatalf("the burst saved the sessions asleep %v, the idle one %v and the working one %v; want the four asleep longest only",
 			saved, hr.isSaved(idle), hr.isSaved(working))
 	}
 }

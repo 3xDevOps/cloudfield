@@ -23,7 +23,7 @@ shown beside the status says why it is there.
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
 | Host memory is low, or the server stalls on memory | Launch refused with `scheduler: insufficient host memory headroom: ...`. | For low available memory, saves idle session VMs to disk and checks once more before it refuses. Below the floor it freezes every session VM at once, so none takes more memory, then saves awake session VMs to disk and thaws the rest; it never kills one. | [Recover from memory pressure](#recover-from-memory-pressure). |
 | An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cloudfield sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
-| A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. It stays there until less than three tenths of the host's memory are available; then the server saves the VMs asleep longest to disk, freeing their memory. `--vm-unload-after` adds a time limit. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
+| A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. It stays there until less than three tenths of the host's memory are available; then the server saves the VMs asleep an hour or more to disk, the longest asleep first, freeing their memory. `--vm-unload-after` adds a time limit. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cloudfield attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
 | A Standard agent exits | The session stays live and its terminal shows a login shell. | Opens a shell in place of the agent. It never restarts the agent. | Start the agent again in that shell, or close the session. |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
@@ -846,9 +846,10 @@ other probes.
 A launch or wake that memory refuses first saves idle session VMs to disk,
 those asleep in memory before any that is awake, the longest asleep or
 idle first, until twice the floor plus what the start and the
-starts in flight take is free, then checks once more. One that finds the
-room free already, as after the saves of another launch or wake in the
-same burst, checks once more without saving. It waits at most 30
+starts in flight take is free, then checks once more. The launches and
+wakes of a burst take this step one at a time, each counting the room the
+saves before it freed and what the starts admitted before it have yet to
+take, so each saves only what is still missing. It waits at most 30
 seconds for any one save: a save still running then goes on alone, and the
 check runs at once, so the launch or wake is likely refused until that save
 lands. It never saves a VM
@@ -863,7 +864,10 @@ guard that then frees memory by saving them to disk.
 While less than three tenths of the host's memory are available, the guard
 saves one VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) each
 check, the longest asleep first, as it stands: nobody waits on it, and its
-memory is back before the host is short. On a host of 20 GiB or more that
+memory is back before the host is short. It takes only a VM asleep for an
+hour or more. Most wakes come within the hour, and a host that runs below
+the line all day would otherwise save every VM as it fell asleep; a
+younger one is saved only as the rest of this section describes. On a host of 20 GiB or more that
 line is three times the floor: above the one spare sessions are made at,
 and two floors above the brake's, so a host whose memory fills with
 sleeping sessions keeps its spares and freezes nothing. On a smaller host
@@ -871,8 +875,8 @@ the floor is 2 GiB, more than a tenth of its memory, and three times it
 would leave no room for a VM asleep in memory. There the line is below the
 one spares are made at, and on a host of under 6.7 GiB below the floor
 itself, where a VM asleep in memory is saved only as the rest of this
-section describes. The session's timeline has no note for such a save, and
-its next use wakes it from disk. A VM asleep in memory that the guard has
+section describes. The session's timeline has no note for such a save, the
+`save` counters below do not count it, and its next use wakes it from disk. A VM asleep in memory that the guard has
 yet to wake on its own, as below, is left.
 
 [Spare sessions](enhanced-sessions.md#spare-sessions) go before the brake
@@ -1420,7 +1424,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
 | `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
-| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `save` | The memory guard, or an admission short of memory, saved a session VM to disk. Not counted: the guard's save of a VM asleep in memory while less than three tenths of the host's memory are available, which is no shortage | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
 | `save` | A session VM was saved to disk while its agent had a live background task it does not wait for, which only an Enhanced Claude Code session reports: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
 
@@ -2090,9 +2094,10 @@ more sessions sleep, sooner. A sleep has two steps:
 2. **Asleep on disk.** The server saves the VM's memory to disk and ends
    its processes on the host, which frees the memory. A wake restores it.
    By default it takes this step only when the host needs the memory: while
-   less than three tenths of the host's memory are available, or when a
-   launch or wake does not fit, it saves the VM asleep longest first, as
-   it stands, without running it again
+   less than three tenths of the host's memory are available it saves the
+   VMs asleep an hour or more, and when a launch or wake does not fit, or
+   the host is short of memory, any of them, the longest asleep first and
+   as it stands, without running it again
    ([Recover from memory pressure](#recover-from-memory-pressure)).
    `--vm-unload-after <duration>` also takes it for every VM asleep that
    long: the server runs the VM again for the length of a save, so the
@@ -2101,12 +2106,16 @@ more sessions sleep, sooner. A sleep has two steps:
    disk.
 
 The default has no time limit because memory, not time, is what a VM
-asleep in memory costs. On the 252 GiB host it was measured on, a wake from
-memory took 0.14 s at the median and one from disk 2.2 s. A VM asleep in
-memory held 1.35 to 1.74 GiB, and every sleeping session's VM together
-would have held 61 to 84 GiB of the 210 GiB available. Of the sessions
-asleep over an hour that were then woken, 64% woke within 8 hours and 97%
-within 24.
+asleep in memory costs. One 252 GiB host was measured for it on 2026-12-04
+and 05, from the `wake steps` lines its server logs, `/proc/meminfo` and
+the resident memory of its Cloud Hypervisor processes. Over 17.5 hours,
+141 wakes from memory by the server that had put the VM to sleep took
+0.14 s at the median, and 20 wakes from disk on the current guest helper
+2.2 s. The two VMs asleep in memory when it was read held 1.35 and
+1.74 GiB, and the VMs of the 38 sessions asleep on disk would together
+have held 61 to 84 GiB of the 210 GiB available. Over the two weekdays
+before, 77% of 1021 sleeps that ended in a wake woke within the hour; of
+the 235 that slept longer, 64% woke within 8 hours and 97% within 24.
 
 A VM asleep in memory is lost with the host, as a running one is: after a
 host reboot or a crash of its Cloud Hypervisor process, the next wake starts
