@@ -287,9 +287,14 @@ on through its open, which its connect timeout of 1 minute bounds, once
 more when a claimed spare's agent has to be started again. No timer
 bounds the create and start, with the switch on or off: a stuck start
 holds the hold until the runtime's call returns or the server stops.
-A launch that fails lets
-go of the hold before it removes its container. A handoff while the
-launch holds it is refused, and nothing changes:
+Before its own create, a launch that holds the hold also waits, with no
+time limit, for the member's other session starts to finish: each holds
+the member's cache lock until its container has started and its record
+is written. So a session launched right after another one by the same
+member cannot be handed off until that earlier start and its own have
+both finished. A launch that fails lets go of the hold before it
+removes its container. A handoff while the launch holds it is refused,
+and nothing changes:
 `the session is still giving its first context; hand it off again in a moment`.
 
 Everything else only tries the hold. An open other than the launch's
