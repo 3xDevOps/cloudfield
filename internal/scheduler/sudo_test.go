@@ -470,3 +470,22 @@ func TestACloseWhoseCallerLeavesStillClearsRunInput(t *testing.T) {
 		t.Fatal("the close published no run.input")
 	}
 }
+
+// A Delete whose stop fails leaves the session live with killRequested set,
+// and its sudo requests can still be answered.
+func TestASudoDecisionAfterAFailedDeleteIsAccepted(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoEnv(t)
+	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	rt.stopErr = errors.New("docker: stop failed")
+	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("DeleteRun succeeded with a failing stop")
+	}
+	rt.stopErr = nil
+	if err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
+		t.Fatalf("Sudo after the failed delete = %+v, execs %+v", got, rt.ran())
+	}
+}

@@ -83,6 +83,12 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.dismissFinished(ctx, run, actor)
 	}
 	entry.killRequested = true
+	entry.stopping = true
+	defer func() {
+		s.mu.Lock()
+		entry.stopping = false
+		s.mu.Unlock()
+	}()
 	entry.killActor = actor
 	entry.killBy = by
 	workspace, cid := entry.workspaceID, entry.containerID
