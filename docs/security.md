@@ -295,8 +295,23 @@ and reads no system or user git configuration. A git outside any view
 reads objects a view's git wrote only as a pack it indexes itself. The session-end commit object is
 written outside a view, from the tree and parents git wrote in one, because
 `ssh-keygen` signs it; the pack, branch and index it adds to the checkout's
-`.git` are written by the server through handles that follow no link. A
-view that cannot be set up refuses the command with the step that failed,
+`.git` are written by the server through handles that follow no link.
+For a checkout on the server, before the session-end commit, a publish
+of the session's branch or an evidence capture moves a ref, the server
+lists every object the new commit reaches (for a capture, its tree),
+leaving none out. Each must be among the objects the workspace repository
+itself lists from what the session was given (the fork point, the tips of
+its refs the session holds with content that hashes to their ids and, for
+a publish, the branch's tip), have come from the session as bytes the
+server indexed, be in the session's own objects with content that hashes
+to its id, or, for the commit, be what the file or link the index names
+it for hashes to. Otherwise the server refuses with `session <id> names
+object <id>, which it does not hold under that id`, and no ref moves.
+When a checkout is removed, its history borrows the workspace
+repository's objects for the fork point only if its own pack, indexed by
+content, holds every object its snapshots reach that the workspace
+repository does not list from the fork-point tree; otherwise it keeps all
+of its own and borrows nothing. A view that cannot be set up refuses the command with the step that failed,
 for example `git view: bind <path>: <error>`; it is never run again without
 one. The server starts git in a view of its checkouts folder at startup, before it
 opens or migrates the database, and does not start when that fails, so an update that cannot set it up rolls

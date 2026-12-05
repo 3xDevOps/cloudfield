@@ -1,9 +1,12 @@
 package gitengine
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -218,6 +221,122 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 	return true, nil
 }
 
+// packOwn writes into store one pack of the objects ids names that store
+// reads, and returns its name, "" when ids is empty, and which of ids it
+// holds. index-pack names each object by its content, so the pack holds no
+// object under an id a borrowed file claims. One thread each: this runs in
+// the background, on hosts short of memory too.
+func (e *Engine) packOwn(ctx context.Context, store string, ids []string) (name string, held map[string]bool, err error) {
+	held = make(map[string]bool)
+	if len(ids) == 0 {
+		return "", held, nil
+	}
+	pack, err := e.repoCommand(ctx, store, "-C", store, "-c", "safe.directory=*", "pack-objects", "--stdout", "--threads=1", "-q")
+	if err != nil {
+		return "", nil, err
+	}
+	index, err := e.repoCommand(ctx, store, "-C", store, "-c", "safe.directory=*", "index-pack", "--stdin", "--threads=1")
+	if err != nil {
+		return "", nil, err
+	}
+	reader, writer := io.Pipe()
+	var packErr, indexErr bytes.Buffer
+	pack.Env, pack.Stdin, pack.Stdout, pack.Stderr = e.gitEnv(), strings.NewReader(strings.Join(ids, "\n")+"\n"), writer, &packErr
+	if err = pack.Start(); err != nil {
+		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w", err)
+	}
+	packed := make(chan error, 1)
+	go func() {
+		waitErr := pack.Wait()
+		_ = writer.CloseWithError(waitErr)
+		packed <- waitErr
+	}()
+	index.Env, index.Stdin, index.Stderr = e.gitEnv(), reader, &indexErr
+	out, err := index.Output()
+	_ = reader.Close()
+	if waitErr := <-packed; err == nil && waitErr != nil {
+		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w: %s", waitErr, strings.TrimSpace(packErr.String()))
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w: %s %s", err, strings.TrimSpace(indexErr.String()), strings.TrimSpace(packErr.String()))
+	}
+	_, name, _ = strings.Cut(strings.TrimSpace(string(out)), "\t")
+	if !validObjectID(name) {
+		return "", nil, fmt.Errorf("gitengine: repack snapshot store: index-pack said %q", out)
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	format := "sha1"
+	if len(ids[0]) == 64 {
+		format = "sha256"
+	}
+	err = packHolds(ctx, e.cfg.GitPath, filepath.Join(store, "objects", "pack", "pack-"+name+".idx"), format, wanted, held)
+	return name, held, err
+}
+
+// repackHistory writes into store one pack of what roots reach in it and
+// returns its name and the repository the store may borrow from: repo, or
+// "" for none. Every object roots reach is listed, none left out; shared
+// are those of base, the fork-point tree, that lister, the workspace
+// repository the store borrows or would, lists itself. The store borrows
+// repo only when it lacks no listed object and the pack holds every one
+// that is not shared under its id. Otherwise the pack also holds the
+// listed shared objects, and the store borrows nothing; replaced names the
+// first pack, which the caller removes.
+func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store string, roots []string, base, lister, repo string) (name, lend, replaced string, err error) {
+	shared := make(map[string]bool)
+	var own, missing []string
+	err = e.eachObject(ctx, store, e.gitEnv(), roots, func(id string) {
+		if lacked, ok := strings.CutPrefix(id, "?"); ok {
+			missing = append(missing, lacked)
+			return
+		}
+		shared[id] = false
+		own = append(own, id)
+	}, "--missing=print")
+	if err == nil {
+		err = e.sharedObjects(ctx, lister, []string{base}, func(id string) {
+			if _, listed := shared[id]; listed {
+				shared[id] = true
+			}
+		})
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	var fork []string
+	own = slices.DeleteFunc(own, func(id string) bool {
+		if shared[id] {
+			fork = append(fork, id)
+		}
+		return shared[id]
+	})
+	name, held, err := e.packOwn(ctx, store, own)
+	if err != nil {
+		return "", "", "", err
+	}
+	lacking := slices.IndexFunc(own, func(id string) bool { return !held[id] })
+	if repo != "" && lacking < 0 && len(missing) == 0 {
+		return name, repo, "", nil
+	}
+	if lacking >= 0 {
+		slog.Warn("gitengine: a session's history keeps its own copy of the fork point", "run", string(key), "object", own[lacking])
+	} else if len(missing) > 0 {
+		slog.Warn("gitengine: a session's history keeps its own copy of the fork point", "run", string(key), "object", missing[0])
+	}
+	if len(fork) == 0 {
+		return name, "", "", nil
+	}
+	first := name
+	own = slices.DeleteFunc(own, func(id string) bool { return !held[id] })
+	if name, _, err = e.packOwn(ctx, store, append(own, fork...)); err != nil || first == name {
+		return name, "", "", err
+	}
+	return name, "", first, nil
+}
+
 // historyPinRoot holds, in a workspace repository, one ref per snapshot store
 // that borrows its objects, naming the fork-point tree the store relies on.
 // git gc keeps what refs reach, so the tree outlives every branch that held it.
@@ -225,8 +344,9 @@ const historyPinRoot = "refs/aether/sessions/"
 
 // shareHistory repacks the store of key to exactly what keep and its
 // refs/aether refs reach beyond the fork-point tree, which it then borrows
-// from repo under a pin. With repo empty, or a repo that lacks part of the
-// tree, the store keeps all of it and borrows nothing. Older packs, and loose
+// from repo under a pin (repackHistory). With repo empty, a repo that lacks
+// part of the tree, or a pack that lacks another object those refs reach,
+// the store keeps all of it and borrows nothing. Older packs, and loose
 // objects a pack holds, go, so a caller that can gives every tree the event
 // log recorded a ref first. The caller holds repoMaintenanceMu, so no
 // evidence prune that started before the pin can drop the tree, and then the
@@ -258,23 +378,24 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 				err = errors.Join(err, unpinErr)
 			}
 		}()
-		roots += "^" + base + "\n"
 	}
 	packs := filepath.Join(store, "objects", "pack")
 	old, err := os.ReadDir(packs)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	// One thread: this runs in the background, on hosts short of memory too.
-	name, err := e.gitInput(ctx, store, e.gitEnv(), []byte(roots), "pack-objects", "--revs", "--non-empty", "--threads=1", filepath.Join(packs, "pack"))
-	if err != nil {
-		return err
-	}
 	lender, err := e.borrowedRepo(store)
 	if err != nil {
 		return err
 	}
-	if err = e.switchAlternates(ctx, store, repo, key); err != nil {
+	name, lend, replaced, err := e.repackHistory(ctx, key, store, strings.Fields(roots), base, cmp.Or(lender, repo), repo)
+	if err == nil && repo != "" && lend == "" {
+		_, err = e.git(ctx, repo, "update-ref", "-d", historyPinRoot+string(key))
+	}
+	if err != nil {
+		return err
+	}
+	if err = e.switchAlternates(ctx, store, lend, key); err != nil {
 		return err
 	}
 	if lender != "" {
@@ -297,6 +418,14 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 			if err = os.Remove(filepath.Join(packs, entry.Name())); err != nil {
 				return err
 			}
+		}
+	}
+	for _, ext := range []string{".pack", ".idx", ".rev"} {
+		if replaced == "" {
+			break
+		}
+		if err = os.Remove(filepath.Join(packs, "pack-"+replaced+ext)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 	_, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed")

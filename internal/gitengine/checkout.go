@@ -504,6 +504,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			return "", err
 		}
 	}
+	if repo != "" {
+		if err = e.refuseCommitUnheld(ctx, run, checkout, repo, reader, work, source, index, commit); err != nil {
+			return "", err
+		}
+	}
 	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
 	if err != nil {
 		return "", err

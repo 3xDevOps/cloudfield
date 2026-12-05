@@ -154,6 +154,15 @@ func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base
 		return Patch{}, err
 	}
 	if snapshotObjects != "" {
+		// The index names what the checkout holds, which a store that borrows
+		// a workspace repository could answer with that repository's objects.
+		// The snapshot lock keeps the store from switching until the diff ran.
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		defer lock.Unlock()
+		if lender, lenderErr := e.borrowedRepo(filepath.Dir(snapshotObjects)); lenderErr != nil || lender != "" {
+			return Patch{}, errors.Join(lenderErr, fmt.Errorf("gitengine: session %s's history no longer reads its checkout", run))
+		}
 		if err = addAlternate(dir, snapshotObjects); err != nil {
 			return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, err)
 		}

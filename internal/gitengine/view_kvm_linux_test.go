@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -275,65 +273,6 @@ func TestKVMGitViewRefusesACommitWhoseIndexNamesAnObjectTheCheckoutLacks(t *test
 				}
 			}
 		})
-	}
-}
-
-// putUnder makes the checkout hold a made-up blob under id: as a loose
-// object file, or in a pack whose index lists it under id.
-func putUnder(t *testing.T, checkout, id string, packed bool) {
-	t.Helper()
-	other := t.TempDir()
-	gitOutput(t, other, "init", "-q")
-	putFile(t, filepath.Join(other, "other.txt"), "made-up other content\n")
-	blob := gitOutput(t, other, "hash-object", "-w", "other.txt")
-	objects := filepath.Join(checkout, ".git", "objects")
-	if !packed {
-		data, err := os.ReadFile(filepath.Join(other, ".git", "objects", blob[:2], blob[2:]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.MkdirAll(filepath.Join(objects, id[:2]), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(filepath.Join(objects, id[:2], id[2:]), data, 0o444); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	pack := exec.Command("git", "-C", other, "pack-objects", "-q", filepath.Join(other, "one"))
-	pack.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-	pack.Stdin = strings.NewReader(blob + "\n")
-	out, err := pack.Output()
-	if err != nil {
-		t.Fatalf("git pack-objects: %v", err)
-	}
-	name := strings.TrimSpace(string(out))
-	data, err := os.ReadFile(filepath.Join(other, "one-"+name+".pack"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	index, err := os.ReadFile(filepath.Join(other, "one-"+name+".idx"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A version 2 index of one object: a header, a fan-out table counting
-	// it from its id's first byte on, then its id.
-	raw, err := hex.DecodeString(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 256 {
-		var count uint32
-		if i >= int(raw[0]) {
-			count = 1
-		}
-		binary.BigEndian.PutUint32(index[8+4*i:], count)
-	}
-	copy(index[8+4*256:], raw)
-	for ext, content := range map[string][]byte{".pack": data, ".idx": index} {
-		if err = os.WriteFile(filepath.Join(objects, "pack", "pack-"+name+ext), content, 0o444); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
