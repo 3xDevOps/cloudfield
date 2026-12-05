@@ -905,9 +905,14 @@ ways a person who may close the session, such as its owner or an admin,
 closes it: **Close session…** in the dashboard, or `cloudfield close <id>
 --outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-A close whose own boot of the VM fails returns the server's error as it is.
-`aether_stop_session` reads `run.close_check` before an
-acknowledged close too, and `run.get` when a `boot_error` is there; when the
+A close whose own boot of the VM fails, or that finds Cloudfield's boot
+failed, answers `closing session <id> could not boot its stopped VM to
+commit its work; ...`, names the same two ways, and ends with the server's
+error in full. A relabel that finds the boot failed only waited for it and
+returns the server's error as it is; it relabels when tried again once
+Cloudfield has stopped the VM. `aether_stop_session` reads
+`run.close_check` before an acknowledged close too, and `run.get` when a
+`boot_error` is there or `run.close` names a failed boot; when the
 warnings cannot be read, the close goes ahead as a plain one, which never
 gives a capture up. When the warnings cannot be read, a call
 without `acknowledge` fails with that error and ends nothing; a stop without

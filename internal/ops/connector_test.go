@@ -1312,6 +1312,44 @@ func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
 	}
 }
 
+// A close whose own boot of the stopped VM failed says, with the error, how
+// a person closes over it. A relabel that waited for the scheduler's own
+// capture job, whose boot failed, gives nothing up, and its error passes on
+// as it is, as does one whose session could not be read back.
+func TestConnectorCloseHitsABootError(t *testing.T) {
+	boot := "scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
+	held := "scheduler: session run-1: guest: the VM is not running; the boot failed: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded; Cloudfield is stopping the VM"
+	refusal := func(outcome, err string) string {
+		return "closing session run-1 could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. " +
+			"Show the user the error in full; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + outcome + " --force. The error: " + err
+	}
+	for _, c := range []struct {
+		status, outcome, err, want string
+		unread                     bool
+	}{
+		{"running", "abandoned", boot, refusal("abandoned", boot), false},
+		{"abandoned", "abandoned", held, refusal("abandoned", held), false},
+		{"merged", "merged", boot, refusal("merged", boot), false},
+		{"completed", "merged", held, held, false},
+		{"failed", "abandoned", held, held, false},
+		{"merged", "abandoned", held, held, false},
+		{"running", "abandoned", boot, boot, true},
+	} {
+		f := newFake(t)
+		stored := testRun
+		stored.Status = c.status
+		f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: stored})
+		if c.unread {
+			f.answers[protocol.MethodRunGet] = failsWith(errors.New("read the session: disk I/O error"))
+		}
+		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
+		cs := connectorSession(t, f, ScopeControl)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != c.want {
+			t.Fatalf("a close of a %s session as %s failing with %q (session unread %v) = %q, want %q", c.status, c.outcome, c.err, c.unread, text, c.want)
+		}
+	}
+}
+
 // run.close answers a close of a sleeping session within its own bound
 // with how long Cloudfield has been waking it; the connector passes that
 // on word for word.

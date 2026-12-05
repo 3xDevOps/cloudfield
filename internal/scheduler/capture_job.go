@@ -197,7 +197,7 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	bootErr := booter.BootForCapture(bootCtx, cid)
 	cancel()
 	if bootErr != nil {
-		bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
+		bootErr = fmt.Errorf("scheduler: "+domain.CaptureBootFailed+"%w", bootErr)
 	}
 	// A guest can stop answering after its boot; the commit and publication
 	// get what a finishing session's do.
