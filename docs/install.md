@@ -1257,27 +1257,38 @@ server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand,
-running the two database lines only if
-`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
-that file exists. `<database>` and `<snapshot>` are the `database` and
-`snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
-pointing at `cloudfield.db`; the snapshot goes onto the file it points at,
-and the link stays. First resolve it:
-
-```sh
-db=$(sudo readlink -e <database>) && echo "$db"
-```
-
-If that prints nothing, stop: `<database>` is missing, or a link
-to nothing or to itself; `ls -l <database>` shows which. Otherwise:
+new binary cannot start far enough to roll back, restore the old one by hand:
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
+```
+
+Put the database back too only if
+`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+that file exists. `<database>` and `<snapshot>` are the `database` and
+`snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
+pointing at `cloudfield.db`; the snapshot goes onto the file it reaches,
+and the link stays. First resolve it:
+
+```sh
+sudo ls -l <database>
+db=$(sudo readlink -e <database>) && echo "$db"
+```
+
+If `ls` finds no such file, set `db=<database>`. If it shows a link and
+`readlink` prints nothing, stop: the link reaches nothing or itself.
+Otherwise:
+
+```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv <snapshot> "$db"
+```
+
+Then start the old binary:
+
+```sh
 sudo systemctl start aether-server
 ```
 

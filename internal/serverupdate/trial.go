@@ -142,6 +142,10 @@ func copyFile(src, dst string) error {
 		_ = out.Close()
 		return err
 	}
+	if err = out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
 	return out.Close()
 }
 
@@ -206,14 +210,26 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 // before cloudfield.db records the aether.db link itself; renaming over it
 // would leave cloudfield.db, which the server prefers, on the failed
 // migration. The WAL and shared-memory files belong to the migrated
-// database, so they go with it, under either name.
+// database, so they go with it, under either name. The file a link reaches
+// may be on another filesystem than the snapshot, so the snapshot is first
+// staged beside it, and kept until the staged copy is in place.
 func restoreDatabase(db, snapshot string) error {
 	file, err := databaseFile(db)
 	if err != nil {
 		return err
 	}
+	src := snapshot
 	sides := []string{file + "-wal", file + "-shm"}
 	if file != db {
+		src = file + ".restore"
+		if err := os.Remove(src); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", src, err)
+		}
+		if err := os.Link(snapshot, src); err != nil {
+			if cerr := copyFile(snapshot, src); cerr != nil {
+				return fmt.Errorf("stage %s at %s: %w", snapshot, src, errors.Join(err, cerr))
+			}
+		}
 		sides = append(sides, db+"-wal", db+"-shm")
 	}
 	for _, side := range sides {
@@ -221,8 +237,13 @@ func restoreDatabase(db, snapshot string) error {
 			return fmt.Errorf("remove %s: %w", side, err)
 		}
 	}
-	if err := os.Rename(snapshot, file); err != nil {
-		return fmt.Errorf("restore %s from %s: %w", file, snapshot, err)
+	if err := os.Rename(src, file); err != nil {
+		return fmt.Errorf("restore %s from %s: %w", file, src, err)
+	}
+	if src != snapshot {
+		if err := os.Remove(snapshot); err != nil {
+			return fmt.Errorf("remove %s after restoring %s: %w", snapshot, file, err)
+		}
 	}
 	return nil
 }

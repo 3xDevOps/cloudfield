@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -841,7 +842,7 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 					t.Fatalf("%s links to %q, %v; want %q", name, got, lerr, target)
 				}
 			}
-			sides := []string{db + "-wal", db + "-shm"}
+			sides := []string{snap, filepath.Join(dir, tc.file+".restore"), db + "-wal", db + "-shm"}
 			if tc.file != "aether.db" {
 				sides = append(sides, filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm"))
 			}
@@ -851,5 +852,40 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The file the link reaches may be on another filesystem than the snapshot,
+// where a rename fails.
+func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
+	dir, other := t.TempDir(), "/dev/shm"
+	var a, b syscall.Stat_t
+	if syscall.Stat(dir, &a) != nil || syscall.Stat(other, &b) != nil || a.Dev == b.Dev {
+		t.Skipf("%s is not on another filesystem than %s", other, dir)
+	}
+	other, err := os.MkdirTemp(other, "restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(other) })
+	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(other, "cloudfield.db")
+	if err := os.Symlink(file, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{snap, file, file + "-wal"} {
+		if err := os.WriteFile(f, []byte(filepath.Base(f)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := restoreDatabase(db, snap); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "aether.db.pre-update" {
+		t.Fatalf("%s holds %q, %v; want the snapshot", file, got, err)
+	}
+	for _, gone := range []string{snap, file + ".restore", file + "-wal"} {
+		if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s is still there: %v", gone, err)
+		}
 	}
 }
