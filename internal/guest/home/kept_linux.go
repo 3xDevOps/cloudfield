@@ -66,7 +66,7 @@ func sameTwice(req any) bool {
 // service before the first attempt and has not reported it finished: the
 // service keeps every call it admits before running it, so that attempt
 // has run nowhere; if it arrives late, it is answered from the repeat's run,
-// or refused as the repeat was. No attempt numbered below the highest
+// or refused as the repeat was. No attempt but a Release numbered below
 // done-below runs: the guest gave up on it. Otherwise it may
 // have run on a service before this one, as for a VM restored after a
 // save, and runs again only when sameTwice. A repeat whose result it did
@@ -227,7 +227,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	}
 	lock, _ := req.(*guestpb.HomeLockRequest)
 	wait := method == "Lock" && lock.GetWait()
-	r, run := k.admit(op, k.sum(method, req), sameTwice(req), unkeptRefusal[method])
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req), method == "Release", unkeptRefusal[method])
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
@@ -298,8 +298,9 @@ func superseded(ctx context.Context) bool {
 // it; no result and no run refuses op. A call of the lock boot with a
 // refusal never runs unkept: past maxKept it is answered the refusal,
 // lock_seq 0, and changes nothing, so its number stays free for a repeat,
-// also inside the span of other calls that ran unkept.
-func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*result, bool) {
+// also inside the span of other calls that ran unkept. release is whether op
+// is a Release.
+func (k *kept) admit(op operation, sum uint64, same, release bool, refusal unix.Errno) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	t := k.follow(op)
@@ -318,7 +319,11 @@ func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*
 		return nil, false
 	// While an operation is in flight, every done-below the guest sends is
 	// at most its number, so any attempt below is one the guest gave up on.
-	case op.n < t.below:
+	// A Release still runs: the kernel sends it once nothing uses the file
+	// and handle ids are never reused, so it closes only a handle the guest
+	// let go, or finds it closed; refused, it would leave the handle open,
+	// since a guest without locks does not send it again.
+	case op.n < t.below && !release:
 		return nil, false
 	case op.attempt > 1 && (held || !again || within(op.n, t.claimLow, t.claimHigh) || !lock && within(op.n, t.unkeptLow, t.unkeptHigh)):
 		if !held && len(t.results) < maxKept {

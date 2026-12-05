@@ -246,7 +246,7 @@ func (st *stress) admit(c *stressCall, attempt int, heard string) (*result, bool
 		refusal = unix.EBUSY
 	}
 	op := operation{boot: lockBoot, heard: heard, n: c.n, below: c.below, conn: 1, attempt: attempt}
-	return st.k.admit(op, c.n, c.kind == callRelease, refusal)
+	return st.k.admit(op, c.n, c.kind == callRelease, c.kind == callRelease, refusal)
 }
 
 // late delivers a ghost as a first attempt; it must change nothing at the
@@ -490,7 +490,9 @@ func (st *stress) deliver() error {
 	}
 	c := st.take(ran[st.r.IntN(len(ran))])
 	// The answer came to a repeat; the first attempt may still be on its way.
-	if c.program && st.g.IntN(2) == 0 {
+	// A late Release runs, so one refused for room leaves none: it would close
+	// the handle ahead of the guest's next Release, as on main.
+	if c.program && (c.kind != callRelease || c.a.errno == 0) && st.g.IntN(2) == 0 {
 		st.ghosts = append(st.ghosts, *c)
 	}
 	if c.kind == callFlockRetake && st.tab.files[c.h] == nil {

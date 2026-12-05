@@ -390,14 +390,21 @@ mounted. It is package `internal/guest/home`, API
     finished, runs: its first attempt has run nowhere, as when a dropped
     link loses a call just sent. A first attempt that arrives late is
     answered from the repeat's run, or refused as the repeat was.
-  - The service runs no attempt numbered below the highest done-below its
-    boot has sent, since while an operation is in flight every done-below
-    the guest sends is at most its number: such an attempt is one the
-    guest gave up on, as after the 2-minute limit. Such a late attempt
-    gets gRPC `DataLoss`, which nobody reads, and changes nothing, a lock
-    and the lease included. Nor does it run a call read from a connection older than the
-    newest one the guest has called on, since the guest dials again only
-    after its connection failed.
+  - Each attempt also carries done-below (`cloudfield-op-done-below`):
+    the lowest operation number the helper still has in flight. While an
+    operation is in flight, every done-below the helper sends is at most
+    its number, so an attempt numbered below a done-below its boot sent
+    earlier is one the helper gave up on, as after the 2-minute limit.
+    The service refuses such an attempt with gRPC `DataLoss`, which nobody
+    reads, and it changes nothing, a lock and the lease included. It
+    compares with the highest done-below of the lock boot, and of any
+    other boot since a call of another boot last came in between. A
+    `Release` is the exception and still runs: the kernel sends it once
+    nothing uses the file and handle ids are never reused, so it closes a
+    handle the helper let go or finds it closed, where a refusal would
+    leave it open. Nor does the service run a call read from a connection
+    older than the newest one the guest has called on, since the guest
+    dials again only after its connection failed.
   - Any other repeat may have run on an earlier run of the service, since
     a restore starts a new monitor, so it runs only if a second run leaves
     what one run leaves:

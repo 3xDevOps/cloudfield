@@ -226,3 +226,37 @@ func TestRefusalOnAnOlderConnectionIsNotKept(t *testing.T) {
 		t.Error("another VM took byte 0: the repeat on the newer connection did not run")
 	}
 }
+
+// A Release the guest gave up on still runs when it arrives late: the kernel
+// sent it once nothing used the file, and a guest without locks does not
+// send it again, so a refusal would leave the host's handle open.
+func TestLateReleaseClosesItsHandle(t *testing.T) {
+	t.Run("without locks", func(t *testing.T) {
+		_, s := fixture(t)
+		c := &lateCase{keptCall: &keptCall{t: t, s: s, k: newKept()}}
+		c.heard = c.k.service
+		c.must(1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(1, unix.O_RDONLY)})
+		c.must(3, 3, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(2, unix.O_RDONLY)})
+		c.must(2, 2, 1, &guestpb.HomeHandleRequest{Handle: handle(1, unix.O_RDONLY)})
+		if _, open := s.handles[1]; open {
+			t.Error("handle 1 is still open on the host after its late Release")
+		}
+	})
+	t.Run("with locks", func(t *testing.T) {
+		c := newLateCase(t)
+		c.must(2, 2, 1, c.f.span(1, unix.F_WRLCK, 0, 0))
+		c.must(3, 3, 1, c.f.flock(unix.F_WRLCK))
+		// The Release, operation 4, ended without an answer, as after its
+		// repeat was refused as lost, and the guest's next call passed it.
+		c.must(5, 5, 1, &guestpb.HomeLockRenewRequest{})
+		c.must(4, 4, 1, &guestpb.HomeHandleRequest{Handle: c.f.h})
+		if _, open := c.s.handles[1]; open || len(c.s.locks.records) != 0 || len(c.s.locks.flocks) != 0 || !c.othersTake() {
+			t.Errorf("after the late Release: handle open %v, %d records, %d flocks, another VM takes byte 0 %v; want none held",
+				open, len(c.s.locks.records), len(c.s.locks.flocks), c.othersTake())
+		}
+		_ = c.errno(lockBoot, 6, 6, 1, &guestpb.HomeHandleRequest{Handle: c.f.h})
+		if _, open := c.s.handles[1]; open || len(c.s.locks.records) != 0 || !c.othersTake() {
+			t.Errorf("after the guest's Release sent again: handle open %v, %d records; want nothing changed", open, len(c.s.locks.records))
+		}
+	})
+}
