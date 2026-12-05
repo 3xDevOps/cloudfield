@@ -767,7 +767,7 @@ func (d *DB) AdoptRun(ctx context.Context, id domain.RunID, member domain.Member
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE runs SET adoption_needed = 0 WHERE member_id = ?
-			AND id IN (SELECT run_id FROM run_children WHERE parent_run_id = ?)`, member, id); err != nil {
+			AND id IN (SELECT run_id FROM run_children WHERE parent_run_id = ? AND detached = 0)`, member, id); err != nil {
 			return fmt.Errorf("store: adopt session: its subsessions: %w", err)
 		}
 		return nil
