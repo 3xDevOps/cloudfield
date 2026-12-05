@@ -238,8 +238,8 @@ func TestEdgeKeyFingerprint(t *testing.T) {
 // TestSignedObjectsAreDomainSeparated signs a grant, a regional pass, a
 // connector assertion, a notice list, a root certificate, a root
 // introduction, a root-ready signature and a signed frame with one edge
-// key, and an
-// enrollment with the same private key as a host key, and presents each
+// key, and an enrollment and a server frame with the same private key as a
+// host key, and presents each
 // signature to every verifier: only its own accepts it. A verifier of the
 // signed-token form refuses another object's bytes, its own context
 // stripped, at the signature. Each message starts with its own context,
@@ -248,7 +248,7 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 	key, host, now, nonce := edgeKey(1), seedSigner(t, 1), time.Now(), testNonce(2)
 	pub, server := key.Public().(ed25519.PublicKey), ServerID(seedSigner(t, 1).PublicKey())
 	contexts := []string{grantContext, regionalPassContext, assertionContext, noticesContext, enrollContext,
-		rootCertContext, rootIntroContext, rootReadyContext, frameContext}
+		rootCertContext, rootIntroContext, rootReadyContext, frameContext, serverFrameContext}
 	for i, a := range contexts {
 		for j, b := range contexts {
 			if i != j && strings.HasPrefix(a, b) || !strings.HasSuffix(a, "\x00") {
@@ -319,6 +319,11 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 				base64.StdEncoding.EncodeToString(testFrame), base64.StdEncoding.EncodeToString(s)))
 			return err
 		}},
+		{name: "server frame", ctx: serverFrameContext, verify: func(_, s []byte) error {
+			_, err := VerifyServerFrame(host.PublicKey(), testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, serverEnvelopeOf(frameSeq,
+				base64.StdEncoding.EncodeToString(testFrame), base64.StdEncoding.EncodeToString(ssh.Marshal(ssh.Signature{Format: ssh.KeyAlgoED25519, Blob: s}))))
+			return err
+		}},
 	}
 	objects[0].msg, objects[0].sig = fromToken(grantContext, must(SignGrant(key, g)))
 	objects[1].msg, objects[1].sig = fromToken(regionalPassContext, must(SignRegionalPass(key, p)))
@@ -354,6 +359,18 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects[8].sig = frame.Sig
+	objects[9].msg = serverFrameMessage(hostKeyKind, server, testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, testFrame)
+	if env, err = SignServerFrame(host, testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, testFrame); err != nil {
+		t.Fatal(err)
+	}
+	if frame, err = decodeSignedFrame(env); err != nil {
+		t.Fatal(err)
+	}
+	serverSig, err := parseHostKeySignature("frame", frame.Sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects[9].sig = serverSig.Blob
 
 	for _, o := range objects {
 		if !strings.HasPrefix(string(o.msg), o.ctx) || !ed25519.Verify(pub, o.msg, o.sig) {

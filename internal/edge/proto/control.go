@@ -89,7 +89,10 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // the members ignores them. RegionalRelays lists the regional relays of
 // the edge, each written as CanonicalOrigin writes it, for the server to
 // choose from with Home; a server that does not know the member ignores
-// it.
+// it. SignFrames asks the server to send every later message in a
+// SignServerFrame envelope, numbered from 0, signed for the Challenge's
+// nonce, the transcript of this connection and the hello's Version; a
+// server that does not know it sends them plain.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`
@@ -99,6 +102,7 @@ type Ready struct {
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 	ConfirmsClaims   bool              `json:"confirms_claims,omitempty"`
+	SignFrames       bool              `json:"sign_frames,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
