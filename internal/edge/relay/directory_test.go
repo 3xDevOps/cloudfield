@@ -9,7 +9,6 @@ import (
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -20,9 +19,9 @@ func directoryOf(login string) edgeproto.Directory {
 	}}
 }
 
-func pushDirectory(t *testing.T, ws *websocket.Conn, login string) {
+func pushDirectory(t *testing.T, a *agent, login string) {
 	t.Helper()
-	send(t, ws, directoryOf(login))
+	a.send(t, directoryOf(login))
 }
 
 func storedDirectory(e *env, id, login string) func() bool {
@@ -250,9 +249,9 @@ func TestDirectoryStoreFailureKeepsTheControlChannel(t *testing.T) {
 		return n <= 3
 	})
 
-	pushDirectory(t, a.ws, "older")
+	pushDirectory(t, a, "older")
 	<-failing
-	pushDirectory(t, a.ws, "newer")
+	pushDirectory(t, a, "newer")
 	eventually(t, "the newer push waiting", func() bool {
 		e.r.mu.Lock()
 		defer e.r.mu.Unlock()
@@ -264,13 +263,13 @@ func TestDirectoryStoreFailureKeepsTheControlChannel(t *testing.T) {
 	if n := attempts(); n != 4 {
 		t.Fatalf("stored after %d attempts, want 4", n)
 	}
-	pushDirectory(t, a.ws, "after")
+	pushDirectory(t, a, "after")
 	eventually(t, "a push on the same control channel stored", storedDirectory(e, id, "after"))
 
 	e.dir.mu.Lock()
 	e.dir.replaceHook = func([]edgeproto.DirectoryEntry) error { return edgeproto.Refusal("directory refused for this test") }
 	e.dir.mu.Unlock()
-	pushDirectory(t, a.ws, "refused")
+	pushDirectory(t, a, "refused")
 	if err := waitClosed(t, a.ws); !strings.Contains(err.Error(), "directory refused for this test") {
 		t.Fatalf("a refused directory closed the control channel with %v", err)
 	}
@@ -293,7 +292,7 @@ func TestFailedStoreOutlivesAPushFromAReplacedChannel(t *testing.T) {
 		}
 		return n == 1
 	})
-	pushDirectory(t, b.ws, "current")
+	pushDirectory(t, b, "current")
 	<-failing
 	e.r.replaceDirectory(old, directoryOf("replaced"))
 	close(resume)
@@ -307,12 +306,12 @@ func TestReconnectDoesNotWaitOutADeadChannelsRetry(t *testing.T) {
 	a, signer, id := claimedServer(t, e)
 	c := newDirectoryClock(t, e, func(login string, _ int) bool { return login == "before" })
 
-	pushDirectory(t, a.ws, "before")
+	pushDirectory(t, a, "before")
 	held := c.backoff(4)
 	held.release(false)
 	_ = a.ws.CloseNow()
 	b := enroll(t, e, signer)
-	pushDirectory(t, b.ws, "back")
+	pushDirectory(t, b, "back")
 	c.fireUntil("the reconnected server's push stored, with the closed channel's wait never over",
 		storedDirectory(e, id, "back"))
 
@@ -332,14 +331,14 @@ func TestRetryOfAClosedChannelEndsWithoutAStore(t *testing.T) {
 	a, signer, id := claimedServer(t, e)
 	c := newDirectoryClock(t, e, func(login string, _ int) bool { return login == "before" })
 
-	pushDirectory(t, a.ws, "before")
+	pushDirectory(t, a, "before")
 	held := c.backoff(2)
 	old := currentRegistration(e, id)
 	_ = a.ws.CloseNow()
 	within(t, time.Minute, "the closed control channel ended", func() bool { return old.ctx.Err() != nil })
 	held.release(true)
 	b := enroll(t, e, signer)
-	pushDirectory(t, b.ws, "back")
+	pushDirectory(t, b, "back")
 	c.fireUntil("the reconnected server's push stored", storedDirectory(e, id, "back"))
 
 	log := c.events()
@@ -358,11 +357,11 @@ func TestReconnectedServerStartsAtTheUsualRetry(t *testing.T) {
 	a, signer, id := claimedServer(t, e)
 	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "before" || n == 1 })
 
-	pushDirectory(t, a.ws, "before")
+	pushDirectory(t, a, "before")
 	held := c.backoff(3)
 	held.release(true)
 	b := enroll(t, e, signer)
-	pushDirectory(t, b.ws, "back")
+	pushDirectory(t, b, "back")
 	c.fireUntil("the reconnected server's push stored", storedDirectory(e, id, "back"))
 
 	log := c.events()
@@ -378,13 +377,13 @@ func TestReconnectedServerStartsAtTheUsualRetry(t *testing.T) {
 }
 
 // pushMembers pushes a directory labelled login that names members.
-func pushMembers(t *testing.T, ws *websocket.Conn, login string, members ...edgeproto.Account) {
+func pushMembers(t *testing.T, a *agent, login string, members ...edgeproto.Account) {
 	t.Helper()
 	d := directoryOf(login)
 	for _, m := range members {
 		d.Entries = append(d.Entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: m.Provider, Subject: m.Subject, Role: "collaborator"})
 	}
-	send(t, ws, d)
+	a.send(t, d)
 }
 
 func noDirectoryWorker(e *env, id string) func() bool {
@@ -405,7 +404,7 @@ func TestRetryAfterAnAccountDeletionStoresNothing(t *testing.T) {
 	e.dir.addMember(id, gone)
 	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
 
-	pushMembers(t, a.ws, "change", gone, stays)
+	pushMembers(t, a, "change", gone, stays)
 	held := c.backoff(1)
 	e.dir.deleteAccount(id, gone, time.Now())
 	held.release(true)
@@ -428,7 +427,7 @@ func TestRetryAfterAnEarlierAccountDeletionStores(t *testing.T) {
 	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
 
 	e.dir.deleteAccount(id, gone, time.Now())
-	pushMembers(t, a.ws, "change", stays)
+	pushMembers(t, a, "change", stays)
 	c.backoff(1).release(true)
 	c.fireUntil("the retry stored", func() bool {
 		e.dir.mu.Lock()
@@ -452,7 +451,7 @@ func TestDroppedRetryClosesTheControlChannel(t *testing.T) {
 	e.dir.addMember(id, removed)
 	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
 
-	pushMembers(t, a.ws, "change", gone, stays)
+	pushMembers(t, a, "change", gone, stays)
 	held := c.backoff(1)
 	reg := currentRegistration(e, id)
 	e.dir.deleteAccount(id, gone, time.Now())
@@ -470,7 +469,7 @@ func TestDroppedRetryClosesTheControlChannel(t *testing.T) {
 	if got := next[edgeproto.AccountDeleted](t, b); got != (edgeproto.AccountDeleted{Provider: gone.Provider, Subject: gone.Subject}) {
 		t.Fatalf("the reconnected server was sent %+v, want the deletion of %s", got, gone.Subject)
 	}
-	pushMembers(t, b.ws, "whole", stays)
+	pushMembers(t, b, "whole", stays)
 	c.fireUntil("the reconnected server's push stored", storedMembers(e, id, "whole", stays))
 	_, token := e.addDevice(t, removed, "removed-laptop")
 	if status, text := e.get(t, id, bearerHeader(token)); text != string(edgeproto.RefusalNotMember) {

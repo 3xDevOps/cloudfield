@@ -303,8 +303,8 @@ func TestUpdateCheckNamesCloudfieldOnlyWhereItRunsThisBinary(t *testing.T) {
 	if err := selfupdate.Link(dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := command(); got != "cloudfield update" {
-		t.Fatalf("with the link: update_command = %q", got)
+	if got := command(); got != "cfd update" {
+		t.Fatalf("with the links: update_command = %q", got)
 	}
 }
 

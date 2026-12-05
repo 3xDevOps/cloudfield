@@ -164,9 +164,11 @@ cloudfield workspace import https://github.com/acme/app
 
 A path imports the clone and pushes its checked-out branch to the server. A
 GitHub URL needs GitHub connected first ([Publish](#bring-results-back-and-publish)
-shows `cloudfield github connect`). It prints `fetched <branch> at <commit>` and an
-`cloudfield workspace mirror adopt ... --yes` command: show the human the commit and
-run the command once they confirm it.
+shows `cloudfield github connect`). It prints `fetched <branch> at <commit>` and
+the adopt command's workspace, generation and commit: show the human the commit
+and, once they confirm it, run
+`cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <commit> --yes`
+with those values.
 
 ### 5. Install and sign in the agent
 
@@ -311,8 +313,9 @@ It prints an invite link once. The teammate runs `cloudfield login`, then
 `cloudfield link '<invite link>'` (`aether link` on Windows). Under `approved-devices`, **Human:** approve
 their device as above.
 
-With Tailscale, the teammate runs `cloudfield link <host>:2222`; **Human:** run the
-`cloudfield member approve <member-id>` it prints. Roles and invite codes are in
+With Tailscale, the teammate runs `cloudfield link <host>:2222`, which prints
+their member ID; **Human:** run `cloudfield member approve <member-id>` with it.
+Roles and invite codes are in
 [teams.md](teams.md).
 
 ## Add a coding agent
@@ -1007,10 +1010,10 @@ session and on a Standard Codex session that is not paused. It prints
 `sent an interrupt to session <session-id>` and exits 0 whether or not a turn
 was running; `cloudfield timeline <session-id>` then shows the note
 `sent an interrupt` with the member who ran it. A session the server saved to
-disk for memory while it worked keeps its turn: the command fails and names
-`cloudfield resume <session-id>`, which wakes it. Any other Standard agent
-stops only on its own key, so the command fails and names
-`cloudfield attach <session-id>`: **Human:** press the key there. While
+disk for memory while it worked keeps its turn: the command fails; run
+`cloudfield resume <session-id>` to wake it first. Any other Standard agent
+stops only on its own key, so the command fails; **Human:** run
+`cloudfield attach <session-id>` and press the key there. While
 another member controls the session it fails with their name.
 
 `cloudfield session set` changes the model, the effort or both of a running
@@ -1021,10 +1024,10 @@ values the agent reports afterwards, which can differ from the ones passed;
 `cloudfield timeline <session-id>` then shows the note
 `set model <model>, effort <level>` with the member who ran it. The model is
 set first and stays changed if the effort then fails: the error then ends with
-`; the session is now set to model <model>`. A paused session fails and names
-`cloudfield resume <session-id>`. A Standard session changes them only inside
-the agent's own terminal, so the command fails and names
-`cloudfield attach <session-id>`, and
+`; the session is now set to model <model>`. A paused session fails; run
+`cloudfield resume <session-id>` first. A Standard session changes them only
+inside the agent's own terminal, so the command fails; run
+`cloudfield attach <session-id>` and change them there, or first
 `cloudfield session switch <session-id> --mode enhanced` when its agent can
 switch a running session
 ([enhanced-sessions.md](enhanced-sessions.md#switching-a-running-agent)). While

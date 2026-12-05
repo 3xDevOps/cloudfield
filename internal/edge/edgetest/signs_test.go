@@ -3,6 +3,7 @@ package edgetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 		return nil
 	})
 	for _, want := range []string{"unsigned; signed since " + since.UTC().Format(time.DateOnly),
-		"update the server again", "edge operator: accept-unsigned", "remove and claim again"} {
+		"update the server again", "edge operator: accept-unsigned"} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("status error %q does not hold %q", st.Error, want)
 		}
@@ -83,4 +84,71 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 	}
 	s.waitStatus("connected after accept-unsigned", live)
 	h.mustDial(al, s)
+}
+
+// TestClaimNeedsSignedMessages has the proxy take sign_frames out of the
+// ready, so this build's server sends its control messages plain, as a
+// release below the one that signs does. The edge refuses a claim of it
+// before the code reaches the server, with the refusal that names what is
+// missing, and records no owner; a server claimed before keeps its owner
+// and its members. With the ready passed as sent, the same code claims it.
+func TestClaimNeedsSignedMessages(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	s, owned := h.newServer(edgeproto.PolicyAccount), h.newServer(edgeproto.PolicyAccount)
+	al := h.login(alice)[0]
+	h.claimServer(al, owned)
+	// The claim recorded owned as signing; cleared, it is a claimed server
+	// whose messages are plain, as one of a release below that is.
+	es := h.edgeStore()
+	eventually(t, "the edge records the claimed server signing", func() error {
+		if signsSince(t, es, owned.id).IsZero() {
+			return errors.New("no record")
+		}
+		return nil
+	})
+	if err := es.AcceptUnsigned(context.Background(), owned.id); err != nil {
+		t.Fatal(err)
+	}
+	from := h.proxy.mark()
+	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
+		if r, ok := e.msg.(edgeproto.Ready); ok && e.fromEdge {
+			r.SignFrames = false
+			return r, true
+		}
+		return e.msg, true
+	})
+	h.proxy.closeLinks()
+	h.reenrolled(t, s, from)
+	h.reenrolled(t, owned, from)
+
+	code := s.claimCode(t, time.Now())
+	_, err := h.claim(al, code)
+	wantClaimRefused(t, "claim of a server whose messages are not signed", err, edgeproto.RefusalClaimUnsigned)
+	t.Logf("claim refused: %v", err)
+	if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
+		t.Fatalf("%d claim attempts left, want %d: the code reached the server", left, edgeproto.ClaimCodeAttempts)
+	}
+	servers, err := al.edge.Servers(context.Background())
+	if err != nil || len(servers) != 1 || servers[0].ID != owned.id {
+		t.Fatalf("alice's servers = %+v %v, want only the one claimed before", servers, err)
+	}
+	if owner := h.edgeOwner(owned.id); owner == nil || owner.Login != alice.Login {
+		t.Fatalf("owner of the server claimed before: %+v", owner)
+	}
+	h.mustDial(al, owned)
+
+	h.proxy.setTamper(t, nil)
+	from = h.proxy.mark()
+	h.proxy.closeLinks()
+	h.reenrolled(t, s, from)
+	if _, err = h.claim(al, code); err != nil {
+		t.Fatalf("claim with the ready passed as sent: %v", err)
+	}
+	eventually(t, "the edge records the claim", func() error {
+		if owner := h.edgeOwner(s.id); owner == nil || owner.Login != alice.Login {
+			return fmt.Errorf("owner %+v", owner)
+		}
+		return nil
+	})
 }

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	goruntime "runtime"
 	"slices"
@@ -17,7 +18,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -388,10 +388,10 @@ func calledFrom(function string) bool {
 
 // newRecheckEnv is newFallbackEnv past recovery, with Grace's account shared
 // when shared is set, whose store holds every revoke recheck.
-func newRecheckEnv(t *testing.T, shared bool, mutate func(*Config)) (*shareEnv, *heldRecheckStore) {
+func newRecheckEnv(t *testing.T, shared bool, mutate func(*Config)) (*shareEnv, *heldRecheckStore, *roomNotes) {
 	t.Helper()
 	st := &heldRecheckStore{held: make(chan struct{}), release: make(chan struct{}), free: make(chan struct{})}
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
 		mutate(cfg)
 		st.Store = cfg.Store
 		cfg.Store = st
@@ -401,7 +401,7 @@ func newRecheckEnv(t *testing.T, shared bool, mutate func(*Config)) (*shareEnv, 
 		e.share(t)
 	}
 	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
-	return e, st
+	return e, st, notes
 }
 
 // hitLimit ends the turn of the Enhanced or Background session's agent on
@@ -415,27 +415,31 @@ func (e *shareEnv) hitLimit(entry *supervised) {
 		acphost.TurnState{Reason: "error", Failed: errors.New(sessionLimit)}, sessionLimit)
 }
 
-// waitRunningOnGrace waits until run's session runs on Grace's account in a
-// replacement of old that has started, with the move done.
-func (e *shareEnv) waitRunningOnGrace(t *testing.T, run *domain.Run, old runtime.ID) {
+// waitContinuedOnGrace waits until run's session continues on Grace's
+// account. The move posts its room note only once the replacement has
+// started and, for an Enhanced or Background session, its agent session
+// opened. The continuation turn may have ended by then: an Enhanced session
+// parks after it and a Background session completes, so the run is only
+// briefly running.
+func (e *shareEnv) waitContinuedOnGrace(t *testing.T, run *domain.Run, notes *roomNotes) {
 	t.Helper()
-	waitFor(t, "the session running on Grace's account", func() bool {
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("last seen: %s", last)
+		}
+	})
+	waitFor(t, "the session continued on Grace's account", func() bool {
 		row, err := e.db.GetRun(t.Context(), run.ID)
-		if err != nil || row.AccountMemberID != e.owner.ID || row.Status != domain.RunRunning {
+		if err != nil {
+			last = err.Error()
 			return false
 		}
-		c := e.rt.byName(string(run.ID))
-		if c == nil || c.id == old || c.spec.Env["AETHER_ACCOUNT_MEMBER_ID"] != string(e.owner.ID) {
-			return false
-		}
-		c.mu.Lock()
-		started := c.state == "running"
-		c.mu.Unlock()
-		e.sched.mu.Lock()
-		entry := e.sched.runs[run.ID]
-		live := entry != nil && entry.containerID == c.id && !entry.moving
-		e.sched.mu.Unlock()
-		return started && live && (!run.ACP || e.sched.acp.session(run.ID) != nil)
+		last = fmt.Sprintf("run %s on %s, reason %q, room notes %q", row.Status, row.AccountMemberID, row.Reason, notes.all())
+		ended := row.Status == domain.RunNeedsAttention && run.Mode == domain.LaunchACP ||
+			row.Status == domain.RunCompleted && run.Mode == domain.LaunchHeadless
+		return row.AccountMemberID == e.owner.ID && (row.Status == domain.RunRunning || ended) &&
+			slices.Equal(notes.all(), []string{"Continued on Grace's account because Ada's usage ran out."})
 	})
 }
 
@@ -447,7 +451,7 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 	for _, mode := range []domain.LaunchMode{domain.LaunchACP, domain.LaunchHeadless, domain.LaunchTUI} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			e, st := newRecheckEnv(t, true, func(cfg *Config) {
+			e, st, notes := newRecheckEnv(t, true, func(cfg *Config) {
 				switch mode {
 				case domain.LaunchACP:
 					enhancedClaude(cfg)
@@ -463,7 +467,7 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 				task = ""
 			case domain.LaunchHeadless:
 				writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-				e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: (&roomNotes{}).post})
+				e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 				harness, task = "codex", acpmock.PromptWait
 			}
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, harness, mode)
@@ -490,7 +494,6 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 			}
 			e.sched.mu.Lock()
 			entry := e.sched.runs[run.ID]
-			old := entry.containerID
 			e.sched.mu.Unlock()
 
 			done := st.recheck(t, e.sched, entry)
@@ -505,7 +508,7 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 				e.hitLimit(entry)
 			}
 			done()
-			e.waitRunningOnGrace(t, run, old)
+			e.waitContinuedOnGrace(t, run, notes)
 		})
 	}
 }
@@ -519,7 +522,7 @@ func TestAHeldStandardLimitEndsAsOneReportedAfterTheRecheck(t *testing.T) {
 	for _, tc := range []string{"new conversation", "closed question"} {
 		t.Run(tc, func(t *testing.T) {
 			t.Parallel()
-			e, st := newRecheckEnv(t, tc == "new conversation", func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+			e, st, notes := newRecheckEnv(t, tc == "new conversation", func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 			if err != nil {
 				t.Fatal(err)
@@ -532,7 +535,6 @@ func TestAHeldStandardLimitEndsAsOneReportedAfterTheRecheck(t *testing.T) {
 			}
 			e.sched.mu.Lock()
 			entry := e.sched.runs[run.ID]
-			old := entry.containerID
 			e.sched.mu.Unlock()
 			limit := standardLimit(t)
 			limit.SessionID = "sess-2"
@@ -548,7 +550,7 @@ func TestAHeldStandardLimitEndsAsOneReportedAfterTheRecheck(t *testing.T) {
 			done()
 
 			if tc == "new conversation" {
-				e.waitRunningOnGrace(t, run, old)
+				e.waitContinuedOnGrace(t, run, notes)
 				cmd := e.rt.byName(string(run.ID)).spec.Command
 				agent := cmd[slices.Index(cmd, "aether-run-supervisor")+1:]
 				if i := slices.Index(agent, "--resume"); i < 0 || i+1 >= len(agent) || agent[i+1] != "sess-2" {
@@ -573,7 +575,7 @@ func TestAHeldStandardLimitEndsAsOneReportedAfterTheRecheck(t *testing.T) {
 // not lose the limit: the session moves to Grace's account.
 func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 	t.Parallel()
-	e, st := newRecheckEnv(t, true, enhancedClaude)
+	e, st, notes := newRecheckEnv(t, true, enhancedClaude)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -581,7 +583,6 @@ func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
-	old := entry.containerID
 	e.sched.mu.Unlock()
 
 	first := st.recheck(t, e.sched, entry)
@@ -603,7 +604,7 @@ func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 		t.Fatal("no second recheck claimed the session")
 	}
 	second()
-	e.waitRunningOnGrace(t, run, old)
+	e.waitContinuedOnGrace(t, run, notes)
 }
 
 // Reports a Standard session's agent sends while a released revoke recheck
@@ -612,7 +613,7 @@ func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 // question, and is not moved for the earlier turn's limit.
 func TestAReportDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
 	t.Parallel()
-	e, st := newRecheckEnv(t, false, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e, st, _ := newRecheckEnv(t, false, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -663,7 +664,7 @@ func TestAReportDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
 // follows the limit once it lets go: the session stops on its limit.
 func TestANoFallbackStopDuringARecheckIsFollowed(t *testing.T) {
 	t.Parallel()
-	e, st := newRecheckEnv(t, false, enhancedClaude)
+	e, st, _ := newRecheckEnv(t, false, enhancedClaude)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -715,7 +716,7 @@ func TestANoFallbackStopDuringARecheckIsFollowed(t *testing.T) {
 // dropped: the new turn is not moved to Grace's account.
 func TestATurnDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
 	t.Parallel()
-	e, st := newRecheckEnv(t, true, enhancedClaude)
+	e, st, _ := newRecheckEnv(t, true, enhancedClaude)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -778,7 +779,7 @@ func TestATurnDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
 // account.
 func TestARecheckWithNothingHeldKeepsAnotherReleasesLimit(t *testing.T) {
 	t.Parallel()
-	e, st := newRecheckEnv(t, true, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e, st, notes := newRecheckEnv(t, true, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -788,7 +789,6 @@ func TestARecheckWithNothingHeldKeepsAnotherReleasesLimit(t *testing.T) {
 	}
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
-	old := entry.containerID
 	e.sched.mu.Unlock()
 
 	first := st.recheck(t, e.sched, entry)
@@ -811,5 +811,5 @@ func TestARecheckWithNothingHeldKeepsAnotherReleasesLimit(t *testing.T) {
 	}
 	e.rt.mu.Unlock()
 	first()
-	e.waitRunningOnGrace(t, run, old)
+	e.waitContinuedOnGrace(t, run, notes)
 }

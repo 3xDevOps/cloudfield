@@ -19,7 +19,7 @@ Linear under **Settings**, **Integrations**, **GitHub**.
 ## Link a session to an issue
 
 ```sh
-cloudfield session "fix the flaky retry" --agent claude --linear-issue https://linear.app/acme/issue/ENG-123
+cfd session "fix the flaky retry" --agent claude --linear-issue https://linear.app/acme/issue/ENG-123
 ```
 
 Without `--linear-issue`, the first Linear issue link in the task is used. The
@@ -111,7 +111,7 @@ Linear methods below. The server administrator can read the files. No call
 returns the key but a sign-ins export you make, encrypted
 ([privacy.md](privacy.md#sign-ins)).
 
-`cloudfield member remove` and a member merge delete the key of the removed or
+`cfd member remove` and a member merge delete the key of the removed or
 absorbed member from the server. That does not revoke it in Linear: revoke it
 there too if the file may have been copied or backed up.
 

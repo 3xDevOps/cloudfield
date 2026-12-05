@@ -856,10 +856,22 @@ for name in $order; do
 done
 replacing=no staged=no
 
-# The same relative links internal/selfupdate's Link makes on update.
-for pair in aether:cloudfield aether-server:cloudfield-server; do
+# The same relative links internal/selfupdate's Link makes on update. On
+# macOS a release before cfd, started through it, saves the path .../cfd
+# into a launchd unit and git's core.sshCommand, so there only a release
+# that knows cfd makes it, when it starts or updates.
+pairs="aether:cloudfield aether-server:cloudfield-server"
+[ "$os" = darwin ] || pairs="${pairs} aether:cfd"
+cfd_taken=no
+for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
-	if [ ! -e "${BIN_DIR}/${target}" ] || [ -e "$link" ] || [ -L "$link" ]; then
+	if [ ! -e "${BIN_DIR}/${target}" ]; then
+		continue
+	fi
+	if [ -e "$link" ] || [ -L "$link" ]; then
+		if [ "${pair#*:}" = cfd ] && ! { [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ]; }; then
+			cfd_taken=yes
+		fi
 		continue
 	fi
 	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
@@ -877,7 +889,10 @@ command_name() {
 	fi
 	echo "$1"
 }
-cli_name="$(command_name aether cloudfield)"
+cli_name=aether
+[ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
+[ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
+[ "$cfd_taken" = no ] || say "${BIN_DIR}/cfd is not Cloudfield's, so it was left as it is; type ${cli_name}"
 server_name="$(command_name aether-server cloudfield-server)"
 
 # --- finish that role's setup ------------------------------------------
@@ -1061,9 +1076,11 @@ check_path() {
 		[ -e "${SYSTEM_BIN_DIR}/aether" ]; then
 		[ "$warned" = yes ] || echo
 		stale="${SYSTEM_BIN_DIR}/aether"
-		if [ -L "${SYSTEM_BIN_DIR}/cloudfield" ] && [ "${SYSTEM_BIN_DIR}/cloudfield" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
-			stale="${stale} ${SYSTEM_BIN_DIR}/cloudfield"
-		fi
+		for name in cloudfield cfd; do
+			if [ -L "${SYSTEM_BIN_DIR}/${name}" ] && [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
+				stale="${stale} ${SYSTEM_BIN_DIR}/${name}"
+			fi
+		done
 		say "warning: an older ${SYSTEM_BIN_DIR}/aether would shadow ${BIN_DIR}/aether. Remove it:"
 		echo "  sudo rm -f ${stale}"
 	fi

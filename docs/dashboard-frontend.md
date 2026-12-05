@@ -6,7 +6,7 @@ in its own sandbox, a container or virtual machine on the server. The dashboard 
 watch, message and review them, and holds the pages for agents, files,
 templates, members and settings.
 
-It is one static bundle served through either dashboard gateway: `cloudfield gui`
+It is one static bundle served through either dashboard gateway: `cfd gui`
 on the user's machine, or `cloudfield-server --web-port` over HTTPS on the
 server's tailnet addresses. Next.js 16.3.4 produces the static export, React
 19 + TypeScript render the client runtime, Tailwind v4 and the Radix-based
@@ -54,7 +54,7 @@ cd web && bun run typecheck  # tsc --noEmit
 `bun run dev` starts `dev-server.mjs`, the development-only Node loopback
 server. It defaults to `127.0.0.1:3000`, accepts `--port`/`-p` and
 `--hostname`/`-H`, and uses `CLOUDFIELD_DASHBOARD` as its gateway target. The
-target may be a local `cloudfield gui` URL or a server-hosted HTTPS dashboard;
+target may be a local `cfd gui` URL or a server-hosted HTTPS dashboard;
 local targets also proxy `/local`, while both targets proxy `/api` and `/ws`
 with WebSocket support. The proxy preserves the browser `Host` and `Origin`
 headers so the shared gateway remains the WebSocket origin boundary. Other
@@ -67,7 +67,7 @@ dev URL:
 
 ```sh
 # terminal 1
-cloudfield gui --port 8080 --url
+cfd gui --port 8080 --url
 
 # terminal 2
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
@@ -78,7 +78,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 The client moves `?token=` into `sessionStorage` under `aether.token`, removes
 only that query parameter from the address bar, and sends the value as a
 Bearer token on HTTP or a `token` query parameter on WebSockets. The token is
-minted per `cloudfield gui` process and stops working when that process exits.
+minted per `cfd gui` process and stops working when that process exits.
 When `CLOUDFIELD_DASHBOARD` points at the server gateway instead, the browser
 sends no token: Tailscale WhoIs identifies the phone or development browser
 on every request.
@@ -97,11 +97,11 @@ The shipped phone path is the server-hosted gateway, checked by hand as
 
 For a contributor's loop against a dashboard build that is not embedded in a
 server yet, use the development server as a LAN-facing proxy to a local
-`cloudfield gui`:
+`cfd gui`:
 
 ```sh
 # terminal 1, on the computer the phone will reach
-cloudfield gui --port 8080 --url
+cfd gui --port 8080 --url
 
 # terminal 2, with <lan-ip> that computer's address on the phone's network
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
@@ -120,7 +120,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 - `--hostname` has to be the address typed on the phone. Next's development
   server permits only localhost and the hostname it was started on; any other
   origin needs `allowedDevOrigins` in `web/next.config.ts`.
-- The token is minted per `cloudfield gui` process, and the phone needs that one.
+- The token is minted per `cfd gui` process, and the phone needs that one.
   Nothing else authenticates the local development proxy.
 - A tunnel or proxy in front of this must preserve `Host` and `Origin`. One
   that rewrites `Host` breaks every WebSocket - the terminal, the event feed
@@ -1248,7 +1248,7 @@ Repository step applies the first such pick, unless the field was edited,
 link is in flight or a clone is connected. A window the shell cannot resolve
 rejects with `no window asked for the folder dialog`.
 Both properties are optional on the type for the same reason `shellVersion`
-exists: a shell built by an older `cloudfield gui build` lacks them.
+exists: a shell built by an older `cfd gui build` lacks them.
 
 ### Launch splash
 
@@ -1582,7 +1582,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   failure, is named as the servers the edge does see online beside the
   server id the dashboard is linked to. Each failure is stored with the
   server id it was measured on. A failure measured on another server than
-  the linked one means the gateway followed a re-link (`cloudfield link
+  the linked one means the gateway followed a re-link (`cfd link
   --from-edge`): the dashboard re-reads the link status, resets the
   connection as for any server switch, and shows the failure under the new
   server's id. An offline computer is the client-to-edge layer on a link
@@ -1592,7 +1592,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   instead of an empty sidebar and an empty board behind a toast. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
-  the selected transport, `gateway` says the local `cloudfield gui` process
+  the selected transport, `gateway` says the local `cfd gui` process
   stopped answering, `tailnet` says the phone got no answer from the server
   that serves it the page, and an access refusal preserves the gateway's own
   reason. A fetch that got no answer at all is `gateway` only on the desktop
@@ -1627,9 +1627,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   server.** `connect` reads `GET /api/v1/capabilities` before it opens the
   stream, and a `401` there means the local gateway refused its token. The
   store records that refusal verbatim, stops retrying and tells the member to
-  open a fresh URL from `cloudfield gui`. The token is minted per process and held
+  open a fresh URL from `cfd gui`. The token is minted per process and held
   in the tab's session storage, so a bookmarked URL, a second tab or a
-  restarted `cloudfield gui` needs a newly printed URL. On the server gateway
+  restarted `cfd gui` needs a newly printed URL. On the server gateway
   there is no token check: WhoIs identifies the source address on every
   request, while a tagged node is denied and an unavailable identity service
   reports its own `403` or `503` refusal.
@@ -1793,7 +1793,7 @@ may do. `useSelfRole()` and `useIsAdmin()` in the same hooks file read the
 role off `server.info`'s member record, and every admin affordance needs both
 predicates: the gateway can carry the method *and* the caller holds the admin
 role. Reads are gated on capability only, so the roster is reachable on the
-server-hosted dashboard as well as through `cloudfield gui`; the server remains
+server-hosted dashboard as well as through `cfd gui`; the server remains
 the authority and checks every call again. A non-admin cannot edit membership
 or roles but can grant or revoke access to their own agent account.
 
@@ -1806,7 +1806,7 @@ patch, disk gauge and capabilities descriptor are read through `GET`;
 development and retained capture bytes also use an authenticated binary `GET`,
 not base64 in control JSON. The shared browser's observation-only WebSocket is
 `/ws/dev/browser/{run_id}`; actions stay on the typed HTTP control API.
-`cloudfield gui` sends its per-process token as `Authorization: Bearer` on HTTP
+`cfd gui` sends its per-process token as `Authorization: Bearer` on HTTP
 and as `?token=` on WebSockets. The server-hosted gateway sends no token;
 WhoIs authenticates each request.
 
@@ -2533,7 +2533,7 @@ return `{"run": Run}` and need the same
 permission as `run.close`.
 
 The Needs you group, its counts and badges follow the session-state attention
-rule push notifications, watches and `cloudfield sessions --needs-you`
+rule push notifications, watches and `cfd sessions --needs-you`
 share ([failure-handling.md](failure-handling.md)): a live session (`running` or
 `needs-attention`) that is not paused, with `state` `needs-you`,
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
@@ -2559,7 +2559,7 @@ Needs you means the viewer can resolve it.
 
 The queued message and teammate question rows are the dashboard's own:
 they come from the room, which the session's `state` does not cover, so push and
-`cloudfield sessions --needs-you` do not announce them.
+`cfd sessions --needs-you` do not announce them.
 `src/lib/needs-you.ts` holds the conditions as one table, checked in order;
 `needsYou(run, ctx)` returns the first that applies:
 
@@ -3002,7 +3002,7 @@ the server's events with an RPC response.
   (`isRetainedRun`). A freed or expired session no longer offers it, and the
   server checks the lifecycle again if the session changed after the menu opened.
 - **Relaunch** resumes a retained Standard or Enhanced session after explicit
-  Close (`cloudfield reopen` on the command line). It is offered in **More** and
+  Close (`cfd reopen` on the command line). It is offered in **More** and
   as the primary button in the composer slot of a finished session, which calls
   `run.relaunch` and swaps the finished record for the live one the server
   returns. A session is eligible while the server reports `container_retained_until`
@@ -3908,7 +3908,7 @@ ask, and never on a phone (`phoneScreen`), which has no editor to hand the
 session to. A paused session shows it disabled with **Resume the session first**. Its
 dialog has a **VS Code**, a **Cursor** and a **Zed** button, each navigating
 to that editor's deep link for the ssh host `<run-id>.aether` and the
-checkout `/workspace`, then `ssh <session-id>.aether` and `cloudfield ssh-config` as
+checkout `/workspace`, then `ssh <session-id>.aether` and `cfd ssh-config` as
 copyable commands for whoever has not set the host up. The item is
 not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
@@ -3997,7 +3997,7 @@ over polled controller metadata; the controller's name remains visible
 beside **You control** or **You control in another tab since <time>**.
 That text appears when `run.room.status` names your member with a
 `control_session_id` other than this tab's: another tab, device or
-`cloudfield attach`, held since the lease's `acquired_at`.
+`cfd attach`, held since the lease's `acquired_at`.
 **Multiplayer** still opens Details for shared notes and run facts.
 The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
@@ -6905,7 +6905,7 @@ Top to bottom:
   Dana", or "Pinned for you" or "Pinned for Dana" on a pin for one member's
   briefs) and **Superseded**; cited files are in the detail. Under a mouse,
   hover or focus shows **Pin for every new session** or **Pin for your new sessions**
-  (no `scope`, so the note keeps its own, as `cloudfield memory pin`), **Unpin**,
+  (no `scope`, so the note keeps its own, as `cfd memory pin`), **Unpin**,
   **Replace** and **Remove**; a replaced note offers only **Remove**. On a
   touch screen a tap opens the detail instead. A pin or unpin glides the row
   into its group. While a new search or filter is read, the previous list
@@ -6945,11 +6945,11 @@ A row opens `memory.show`: the note's text, its provenance (author, session and
 its ID, commit, pull request, files, the report or question it came from,
 when it was written and pinned, what replaced it) and the supersede chain in
 replacement order, each other note a link. A member who may push gets **Pin
-for me only** (`scope: member`, as `cloudfield memory pin --me`), **Pin** on a
+for me only** (`scope: member`, as `cfd memory pin --me`), **Pin** on a
 workspace-scope note, **Unpin**, **Replace…** and **Remove**, which closes the
 detail and offers **Undo** in the footer; a replaced note offers no pin and
 no **Replace…**. **Replace**, from a row or the detail, opens the composer as
-`cloudfield memory add --supersedes`: the note's text, its kind (an outcome
+`cfd memory add --supersedes`: the note's text, its kind (an outcome
 note's becomes decision), its files and **Only me** for a member-scope note.
 It sends `supersedes` with the note's ID; from the detail it then opens the
 replacement. For a pinned note the server moves the pin to the replacement in
@@ -7368,7 +7368,7 @@ login sees nothing else new, unless a switch of that login is off: the server
 keeps its row then, and the list below shows it with its switches, so they can
 be turned back on. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
-`cloudfield agent logins auto default on`, since the launch dialog's
+`cfd agent logins auto default on`, since the launch dialog's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
 it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
 logins" ("Installed · 3 logins · default login signed out" while
@@ -7613,7 +7613,7 @@ title "Added logins cannot run on this server", the reason verbatim and
 **Sign in** stays. **Start again** of a **Sign in again** shows only while
 that read still lists the login.
 
-A default login signs in as `cloudfield agent login` does: the agent's
+A default login signs in as `cfd agent login` does: the agent's
 `login_command`, or `console_login_command` when "Anthropic Console" is
 chosen, runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
@@ -8259,7 +8259,7 @@ has loaded.
   inside sessions) shows that note under its row until the name is changed.
 - **Import .env…** (`components/workspace-environment-import.tsx`) takes
   pasted `NAME=VALUE` lines or a chosen file, parsed by `lib/dotenv.ts`, the
-  format `cloudfield workspace env import` reads. It lists each name as **New** or
+  format `cfd workspace env import` reads. It lists each name as **New** or
   **Replaces the current value**, counts the lines it skips, and has **Store
   as secrets** ticked. An empty value has nothing to hide and is added
   plain; over a saved secret it stays a secret with no value, which **Save**
@@ -8862,7 +8862,7 @@ first two:
 | off | no subscription, or one the server has dropped | unchecked |
 | blocked | `Notification.permission` is `denied` | how to allow notifications in the browser |
 | unsupported, `desktop` | the Electron shell | that the desktop app notifies by itself |
-| unsupported, `gateway` | any gateway but the server's own | that `cloudfield gui` cannot be opened by a notification later |
+| unsupported, `gateway` | any gateway but the server's own | that `cfd gui` cannot be opened by a notification later |
 | unsupported, `home-screen` | no Web Push, on an iPhone or iPad outside a home-screen app | install steps in a dismissible callout (kept in `localStorage`) in place of the switch, and a link to [Add it to your home screen](networking.md#add-it-to-your-home-screen) |
 | unsupported, `browser` | no Web Push anywhere else, the Android app's WebView included | the same link |
 
@@ -9011,7 +9011,7 @@ fills the field unless it was edited or the step moved on since (see the
 bridge paragraph above). On a shell built before that, leaving the step and
 coming back is the way out of a chooser that died without answering. Typing
 stays the fallback, because a browser tab has no dialog and a shell built by
-an older `cloudfield gui build` has no method.
+an older `cfd gui build` has no method.
 
 The step adds the `aether` remote (`link.repo`) and then seeds the workspace:
 where the local gateway serves `repo.push` it shows a **Push now** button.
@@ -9028,7 +9028,7 @@ status is unresolved or identifies a mirror. Configuring or fetching a source
 never silently authorizes its candidate.
 
 When `link.repo` answers an `origin`, the connected line adds `Sessions push to
-<origin>`: the upstream a session pushes to, the same one `cloudfield link --repo`
+<origin>`: the upstream a session pushes to, the same one `cfd link --repo`
 prints. That push destination is separate from the Source control read source.
 A link that recorded none says nothing about one.
 
@@ -9217,7 +9217,7 @@ not on the step.
 ## Update prompts
 
 The dashboard tracks three update targets: the **server**, **this client**
-(the `aether` binary running `cloudfield gui`) and the **desktop shell**.
+(the `aether` binary running `cfd gui`) and the **desktop shell**.
 `src/store/updates.ts` derives each target's state from the store:
 `up_to_date`, `checking`, `check_failed`, `available`, `required`,
 `scheduled`, `channel_wait`, `applying`, `restarting`, `ready_to_restart`,
@@ -9282,7 +9282,7 @@ from a nightly is not older than that nightly.
   downloaded, and puts the update back when one is starting then;
   attached terminals disconnect and the dashboard reconnects its own; SSH
   connections into sessions are cut, and what ran in them is gone;
-  `cloudfield sync` stops; from that look until the server is back, a
+  `cfd sync` stops; from that look until the server is back, a
   launch, wake or reopen that arrives is refused, and a launch that may
   wait for room is kept once its base is captured and starts on the
   updated server, while a caller whose connection the restart closes first
@@ -9345,7 +9345,7 @@ that runs a newer release than a client refuses that client
   background too.
 
   The CLI and shell rows come from `update.check`, because the dashboard can
-  update only the machine running `cloudfield gui`. The server row comes from
+  update only the machine running `cfd gui`. The server row comes from
   the server's own background release check. Any member may read the
   server's status.
 
@@ -9634,7 +9634,7 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cloudfield link
+  - **Switch to <name>** for every other server saved with `cfd link
     --name`, through `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
@@ -9660,7 +9660,7 @@ that runs a newer release than a client refuses that client
   own storage would start empty each time. Clicking the notification opens
   the dialog and runs a check.
 - **The desktop shell has a prompt of its own.** The SPA ships inside the
-  CLI, but the Electron shell around it is whatever `cloudfield gui build`
+  CLI, but the Electron shell around it is whatever `cfd gui build`
   last installed. The shell's `package.json` carries the complete CLI
   version beside its npm-valid version, and the install records the CLI's
   executable path in `resources/aether-cli.json`.
@@ -9669,7 +9669,7 @@ that runs a newer release than a client refuses that client
   `desktop/preload.js` exposes it as `window.aetherDesktop.shellVersion`.
   On a local gateway, a shell whose version differs from the capabilities
   version by release precedence raises *The desktop app is out of date.*
-  with `cloudfield gui build`. Two builds of one tag do not count as
+  with `cfd gui build`. Two builds of one tag do not count as
   different. A browser tab and a server-hosted dashboard have no local
   shell to compare. The prompt is independent of `update_available`: the
   CLI is usually current *after* an update that left the shell old.
@@ -9677,7 +9677,7 @@ that runs a newer release than a client refuses that client
   The bridge also carries `onCheckForUpdates` (the menu item) and
   `notifyUpdate`. On Windows and Linux, `controls.showMenu` opens the
   title-bar menu. All three are optional, because a shell built by an older
-  `cloudfield gui build` lacks them.
+  `cfd gui build` lacks them.
 
 ## Keyboard and focus
 
@@ -10127,7 +10127,7 @@ relevant confirmation. Preserve verbatim gateway errors in assertions when
 they are part of the contract.
 
 `web/e2e/` is the layout and browser-behavior layer. Playwright drives a real
-browser against the local `cloudfield gui` gateway and the server it proxies,
+browser against the local `cfd gui` gateway and the server it proxies,
 while the same static bundle is also usable through the server-hosted
 gateway. `keyboard-focus` checks Escape ordering across an open dialog, the
 footer menu and a session view, confirms that a focused control paints the app

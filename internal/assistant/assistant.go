@@ -29,6 +29,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -81,6 +82,14 @@ type Config struct {
 	// QuestionScopes names the connector scopes, any one of which lets a
 	// connector answer a question.
 	QuestionScopes func(q *store.Question) []string
+	// Events records each failed card as its member's event; nil records
+	// none.
+	Events Events
+}
+
+// Events records a member's events. Satisfied by *memberevent.Recorder.
+type Events interface {
+	Record(ctx context.Context, e memberevent.Event) error
 }
 
 // Store keeps the assistant's state and is where grants are read.

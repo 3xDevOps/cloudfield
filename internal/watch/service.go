@@ -65,6 +65,7 @@ type Runs interface {
 	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Paused(run domain.RunID) bool
 	ACPPending(run domain.RunID) []acphost.Request
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 }
 
 // Pusher delivers to a member's Web Push devices. Satisfied by
@@ -97,6 +98,9 @@ type Config struct {
 	// Grants decides the relays of the Assistant's watches; nil keeps no
 	// grants.
 	Grants *grant.Decider
+	// Events records the needs the watches Follow makes find; nil records
+	// none.
+	Events Events
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
 	// left. Until then a run's open requests are not known yet, and its
@@ -118,6 +122,7 @@ type Service struct {
 	pr       PRSource
 	notifier RunNotifier
 	grants   *grant.Decider
+	events   Events
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -162,7 +167,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants,
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events,
 	}, nil
 }
 

@@ -210,7 +210,8 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 // migration. The WAL and shared-memory files belong to the migrated
 // database, so they go with it, under either name. The file a link reaches
 // may be on another filesystem than the snapshot, where no rename can put
-// it back, so that is refused before anything is removed.
+// it back, so that is refused before anything is removed. The restored
+// file keeps the mode of the file it replaces.
 func restoreDatabase(db, snapshot string) error {
 	file, err := databaseFile(db)
 	if err != nil {
@@ -218,6 +219,13 @@ func restoreDatabase(db, snapshot string) error {
 	}
 	if err := canRename(snapshot, file); err != nil {
 		return fmt.Errorf("restore %s: nothing was changed: %w", db, err)
+	}
+	if info, serr := os.Stat(file); serr == nil {
+		if err := os.Chmod(snapshot, info.Mode().Perm()); err != nil {
+			return fmt.Errorf("restore %s: nothing was changed: %w", db, err)
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		return fmt.Errorf("restore %s: nothing was changed: %w", db, serr)
 	}
 	sides := []string{file + "-wal", file + "-shm"}
 	if file != db {

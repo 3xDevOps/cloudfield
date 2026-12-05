@@ -964,6 +964,19 @@ func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
 	return nil
 }
 
+func (g *fakeGit) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, _ domain.WorkspaceID) error {
+	_, err := g.PublishRunBranch(ctx, r.Key)
+	return err
+}
+
+func (g *fakeGit) PublishRefusalNote(r domain.PublishRefusal) string {
+	return "branch " + r.Branch + " not published: " + string(r.Outcome)
+}
+
+func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
+	return "raise the bound of " + string(r.Workspace)
+}
+
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 	g.mu.Lock()
 	removeErr := g.removeErr

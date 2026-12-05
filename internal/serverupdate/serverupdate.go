@@ -86,7 +86,8 @@ func ManualCommands() []string {
 }
 
 // cliUpdateName is the name of the update command on this host: the aether
-// beside this binary, or cloudfield where that name runs it.
+// beside this binary, or cloudfield where that name runs it. It is never
+// cfd: the server's text, read on other machines, keeps cloudfield.
 func cliUpdateName() string {
 	self, err := os.Executable()
 	if err == nil {
@@ -95,11 +96,15 @@ func cliUpdateName() string {
 	if err != nil {
 		return "aether"
 	}
+	return cliUpdateNameFor(self)
+}
+
+func cliUpdateNameFor(self string) string {
 	cli, ok := selfupdate.Beside(self, "aether")
-	if !ok {
+	if !ok || !selfupdate.RunsAs(cli, "cloudfield") {
 		return "aether"
 	}
-	return selfupdate.CommandName(cli)
+	return "cloudfield"
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;

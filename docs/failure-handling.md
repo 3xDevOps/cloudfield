@@ -16,23 +16,23 @@ shown beside the status says why it is there.
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
 | The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it in its member's pool for launches of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again to take it up, then removes it, and a waiting one that fails a check or that its pool has no room for, with its VM and checkout, and with the branch of a claim the stop cut short. A removal kills the processes of the spare's VM and asks nothing of its guest, so a guest that does not answer cannot hold it. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cfd pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
-| A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
-| The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
+| A server update is interrupted, or the new version cannot boot | `cfd server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
+| The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cfd gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
 | Host memory is low, or the server stalls on memory | Launch refused with `scheduler: insufficient host memory headroom: ...`. | For low available memory, saves idle session VMs to disk and checks once more before it refuses. Below the floor it freezes every session VM at once, so none takes more memory, then saves awake session VMs to disk and thaws the rest; it never kills one. | [Recover from memory pressure](#recover-from-memory-pressure). |
-| An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cloudfield sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
+| An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
-| An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cloudfield attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
+| An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
 | A Standard agent exits | The session stays live and its terminal shows a login shell. | Opens a shell in place of the agent. It never restarts the agent. | Start the agent again in that shell, or close the session. |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
 | An agent update fails, or the vendor is unreachable | Timeline note `could not update <agent> from <version>: the updater exited <code>: <output>`. | Launches whatever is installed without waiting for the update. Tries again from that home after 15 minutes. | Usually nothing. `sudo cloudfield-server config set agent-update false` turns updates off. |
 | An agent update an older Cloudfield interrupted left the agent's npm package missing | The launch that starts the repair may not find the agent. | Restores the copy in `~/.local/lib/.<agent>-update.*/previous` in the background, before contacting npm. | Launch again. The next launch finds the agent. |
-| An SSH connection drops during an attach | The dashboard's terminal reconnects. `cloudfield attach` and `cloudfield terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
-| A `cloudfield forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cloudfield forward <run-id|terminal> <port>` again. |
+| An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
+| A `cfd forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cfd forward <run-id|terminal> <port>` again. |
 | A pause of a session in a VM fails because its guest cannot freeze the session, such as one whose cgroup tree is gone | The pause fails with the guest's error, which ends `: the session runs on`, for example `vm runtime: pause VM <id>: guest: freeze the session: rpc error: code = Internal desc = freeze the session: open /sys/fs/cgroup/session/cgroup.freeze: no such file or directory: the session runs on`. The session reads as running. | Records the session as running, since a guest that answers a freeze with a failure has thawed back whatever it froze. Its agent and terminals go on, and a server restart reconnects to them. A freeze the guest did not answer in time is thawed back by the server; only when that thaw fails too does the VM stay recorded as paused. | Retry the pause. A guest that refuses every pause cannot be paused for as long as the session lives. |
 | An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume, close, kill, release, mode switch or **Relaunch** of that session waits for it. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps, including the one a close or kill of a sleeping VM runs first, waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. A waiting **Relaunch** holds up every launch until its caller gives up. These waits for a stuck session have no limit: deleting the workspace of a closed one, which holds up every launch; the disk reclaim of a closed one's container ([Recover from disk pressure](#recover-from-disk-pressure)), which holds up each launch, wake, **Relaunch** and environment terminal start that needs disk freed, and every launch behind such a **Relaunch** or terminal start; the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting; and the periodic check (`--poll-interval`) that finds a closed one's retention over, which stops the stall, retention and disk checks of every session. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a **Relaunch**, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
@@ -40,7 +40,7 @@ shown beside the status says why it is there.
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
-| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and relaunching (`cloudfield reopen <session-id>`) also clears the zombies when the session's VM, or the container of a session launched and closed as Enhanced, starts again ([Relaunching a closed session](#relaunching-a-closed-session)), but a relaunched container keeps the server binary it was created with, so on such a kernel its zombies come back. Any other interactive session's container on a Docker host keeps its processes through a relaunch, and a Background session cannot be relaunched. |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and relaunching (`cfd reopen <session-id>`) also clears the zombies when the session's VM, or the container of a session launched and closed as Enhanced, starts again ([Relaunching a closed session](#relaunching-a-closed-session)), but a relaunched container keeps the server binary it was created with, so on such a kernel its zombies come back. Any other interactive session's container on a Docker host keeps its processes through a relaunch, and a Background session cannot be relaunched. |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
@@ -56,7 +56,7 @@ continue its turn, so an action can run twice.
 ## Session activity
 
 A live session carries a state that says what it is doing. The dashboard and
-`cloudfield sessions` show its label.
+`cfd sessions` show its label.
 
 | State | Label | Meaning |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-ci` | Waiting for CI | The agent reported `waiting --for ci`. |
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
-| `waiting` | Turn ended, or Stale wait for a stale wait (`cloudfield sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
+| `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
 | `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
@@ -87,7 +87,7 @@ background tasks lasts exactly as long as they do.
 
 A waiting report can name conditions Cloudfield checks for the agent, such as
 a pull request's checks finishing, so it wakes the agent when one resolves.
-While the session shows such a wait, `cloudfield sessions <session-id>` prints a `wait` line, the session record carries
+While the session shows such a wait, `cfd sessions <session-id>` prints a `wait` line, the session record carries
 `wait {kind, detail, verified_at, error}`, and the state is judged by the
 evidence:
 
@@ -112,7 +112,7 @@ condition under **Waiting until** with what the server last read, when it
 checks next, its failures and whether the wake reached the agent, and
 **Cancel** ends a pending one
 ([dashboard-frontend.md](dashboard-frontend.md#details)).
-`cloudfield sessions <session-id>` prints each condition as an `until` line
+`cfd sessions <session-id>` prints each condition as an `until` line
 with its id, its spec and `pending` or how it ended, and `--json` carries them
 whole as `wait_conditions`.
 
@@ -131,11 +131,11 @@ its state: `turn`, `report` (the agent's own report), `turn-end`, `stall`,
 `human`, or `disconnect`. While the session shows a reported wait the event
 carries `wait` too. A wait whose source was read again at least a minute
 later is published as a same-status event with `reread: true`;
-`cloudfield timeline` and the dashboard's activity feed leave it out unless
+`cfd timeline` and the dashboard's activity feed leave it out unless
 filtered to `run.status`, `changes.list` leaves it out, and the
 dashboard's lanes ask `workspace.timeline` to leave it out (`no_rereads`); its
 lanes and trace bars never draw it as a state change. A live
-session's record carries its latest `cause` too. `cloudfield timeline <session-id>`
+session's record carries its latest `cause` too. `cfd timeline <session-id>`
 prints it after the state, for example
 `running -> needs-attention (waiting for 2 subsessions) · waiting-agents by
 workers`. The dashboard ends each state's tooltip with it, for example
@@ -158,7 +158,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 | `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
-| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cloudfield interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
+| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cfd interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
 
 For `ready-not-queued` the 30 minutes run from the first read that found the
 pull request so, and start over when a read finds otherwise. The stall
@@ -222,7 +222,7 @@ shown in Needs you and sends no push and no desktop or watch notification:
 it can end and form again with nothing new to say. It ends when the turn
 ends, works or makes progress, or the queue empties. After a server restart
 the 30 minutes of silence start again for a turn not yet flagged; a stall
-already shown is kept. Its cause stays `stall`, so `cloudfield wait` exits 3
+already shown is kept. Its cause stays `stall`, so `cfd wait` exits 3
 for it, as for any other need, and names `cloudfield interrupt <session-id>`.
 
 It does not cover:
@@ -304,7 +304,7 @@ Still invisible:
 
 The reason keeps the `wait broken: ` prefix and the cause `wait-fault` so a
 dashboard, CLI or push from a release that does not know `stalled` treats it
-as a broken wait: reply to continue, `cloudfield wait` exits 5. Such a
+as a broken wait: reply to continue, `cfd wait` exits 5. Such a
 dashboard's tooltip says a condition resolved or broke and the agent was not
 woken, which is inexact for unread mail from another session.
 
@@ -344,7 +344,7 @@ Any new turn clears the review, and a later success report asks again.
 ### Before a close
 
 Closing a session that others still depend on asks first. **Close session…**,
-**Mark complete**, **Open in Standard** and `cloudfield close` read
+**Mark complete**, **Open in Standard** and `cfd close` read
 `run.close_check` ([local-gateway.md](local-gateway.md#independent-execution-and-input-state))
 and list what the close affects: protection, an open pull request, commits that
 may not be merged, mail from other sessions, sessions waiting for this one to
@@ -356,7 +356,7 @@ the same warnings itself. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
-`cloudfield close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
+`cfd close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
 a terminal; `--force` skips the question. When the warnings include the
 session's own `cleanup_pending` with a boot error, a `y` or `--force` also
 sends that error back as `acknowledged`, which lets a session whose VM
@@ -377,7 +377,7 @@ Close anyway? [y/N]:
 ### Needs you
 
 One rule decides whether a live session needs a person. The **Needs you** list,
-`cloudfield sessions --needs-you`, `cloudfield wait` (exit 3, except that a finished
+`cfd sessions --needs-you`, `cfd wait` (exit 3, except that a finished
 success exits 0, a failure exits 1 and a broken wait exits 5), the Insights count of sessions that need
 you, `attention.list`
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), push
@@ -393,8 +393,8 @@ and to its owner only. Its owner may believe it is still working.
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant) has
 its reasons), so the dashboard's Needs you page and sidebar, the phone's
 count and the connector's `aether_needs_attention` list it.
-`cloudfield sessions --needs-you` and `cloudfield wait` do not: `wait` exits
-1 for an interrupted or failed session, and `cloudfield sessions <id>`
+`cfd sessions --needs-you` and `cfd wait` do not: `wait` exits
+1 for an interrupted or failed session, and `cfd sessions <id>`
 prints the item with `open the session in the Cloudfield dashboard`. Push,
 Slack and the desktop app's badge do not announce it. Nothing relaunches
 the session; opening it clears the item, whoever opens it.
@@ -402,7 +402,7 @@ the session; opening it clears the item, whoever opens it.
 A reported success is never a need. While its `review` is `ready` or `later`
 the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
-`cloudfield sessions`. `attention.list` still returns it, as kind `ready` with the
+`cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
 
 Only a top-level session can be Needs you or Finished: review, but for an
@@ -419,7 +419,7 @@ above. A subsession has no **Mark complete** of its own; it finishes by
 reporting to its parent. A watch someone asked for on a subsession still
 hears of its finish; the assistant's own follow of a session it launched or
 messaged does not. The dashboard reads a subsession's success as "Finished:
-reported to its parent" in a muted check, and `cloudfield sessions` as
+reported to its parent" in a muted check, and `cfd sessions` as
 `Finished: reported to its parent`.
 
 | Session | Needs you | Notifies |
@@ -533,7 +533,7 @@ above, and after them every cache, image and scratch directory nobody uses:
 2. Checkouts of every finished session, whatever their age. Skipped when
    `--checkout-ttl` is negative.
 3. Other members' stopped environments. Anything they installed and
-   did not save with `cloudfield env save` is lost; their homes are kept.
+   did not save with `cfd env save` is lost; their homes are kept.
 4. With `session-runtime vm`, the environment containers the server stopped
    in Docker when it started with `vm` ([Sessions in virtual
    machines](environments.md#sessions-in-virtual-machines)), one member's at
@@ -696,7 +696,7 @@ described above, and a woken Docker session, like a running one, is not. To
 free space yourself:
 
 1. Open **Insights → System** to see what uses the space.
-2. Delete sessions you no longer need with **Delete run** or `cloudfield delete
+2. Delete sessions you no longer need with **Delete run** or `cfd delete
    <session-id>`. That removes the checkout, transcript and records; the
    published branch, the timeline and the cost totals stay.
 3. Free retained sandboxes with **Free retained sandboxes…** (admins).
@@ -709,7 +709,7 @@ free space yourself:
 | `aether.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
 | `repos/` | Nothing. Every push and session branch is kept. |
 
-Archiving a session (**Archive finished sessions…** or `cloudfield archive <session-id>`) only
+Archiving a session (**Archive finished sessions…** or `cfd archive <session-id>`) only
 hides it and frees nothing. **Archive finished sessions…** also offers live
 sessions idle and done for over a day; it closes each one you leave checked
 before archiving it.
@@ -916,7 +916,7 @@ A server that stops with less than twice the floor free leaves the VMs
 frozen: thawed at once, they would run with nothing watching them. The stop
 waits for a frozen guest only within fixed bounds. It lets go of what runs
 in the VMs in steps, one after another, each step for every session at
-once: kept terminals, 5 seconds to close their input; `cloudfield ssh`
+once: kept terminals, 5 seconds to close their input; `cfd ssh`
 commands, up to 22 seconds to stop them; Enhanced agents, 9 seconds, as
 measured in a real frozen VM: 3 for the keeper to confirm a detach, 1 for
 the ack of the last output the server recorded, and 5 to close the input;
@@ -1158,7 +1158,7 @@ dump; it stops the server.
 
 ## Recover from a failed server update
 
-`cloudfield server update` downloads and verifies both binaries before it replaces
+`cfd server update` downloads and verifies both binaries before it replaces
 either, so a bad tag or a failed download changes nothing. A scheduled update
 that fails on the network or the release host is retried at the next idle
 moment, up to three times, then recorded as `failed`.
@@ -1173,7 +1173,7 @@ that copy is lost.
 1. Read the result:
 
    ```sh
-   cloudfield server update --status
+   cfd server update --status
    ```
 
    ```text
@@ -1218,7 +1218,7 @@ Read them with `journalctl -u aether-server -g 'stop:'`.
 | `serve loops` | The SSH listener, the scheduler's loop and its VM watchers, the edge link and the dashboard listener to return | The stop's 75 seconds |
 | `terminals` | Every kept terminal's attachment to close, and its transcript to be written | 5 seconds for a guest that does not answer |
 | `dashboard listener` | Open dashboard requests | 5 seconds |
-| `ssh` | The handler of every client connection to return | 22 seconds for a `cloudfield ssh` command in a guest that does not answer |
+| `ssh` | The handler of every client connection to return | 22 seconds for a `cfd ssh` command in a guest that does not answer |
 | `assistant` | Each member's assistant to stop | 10 seconds |
 | `scheduler: github sign-ins` | GitHub sign-ins under way to end | The stop's 75 seconds |
 | `scheduler: background work` | What the scheduler started on its own: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, the start of an Enhanced session's agent | 1 minute for an agent that is starting |
@@ -1282,19 +1282,19 @@ moved since. To repair the mirror itself (admins):
 1. Read the diagnostic:
 
    ```sh
-   cloudfield workspace mirror status --workspace <workspace>
+   cfd workspace mirror status --workspace <workspace>
    ```
 
 2. Fix the cause from the server, not from your laptop. Check DNS and outbound
    access from the server host. For TLS errors, fix the server's git
    certificate trust; never turn verification off. For a deploy key, check
    that the key is still installed upstream.
-3. Refresh with `cloudfield workspace mirror refresh --workspace <workspace>`.
+3. Refresh with `cfd workspace mirror refresh --workspace <workspace>`.
 
 A new or reconfigured mirror stays `pending` until an admin adopts a revision
 of its current generation, and every launch is refused until then. The
-refusal ends with the adopt command, and `cloudfield workspace mirror status` and
-`cloudfield workspace mirror refresh` print it with the workspace's values filled
+refusal ends with the adopt command, and `cfd workspace mirror status` and
+`cfd workspace mirror refresh` print it with the workspace's values filled
 in:
 
 ```text
@@ -1310,7 +1310,7 @@ candidate**.
 
 An upstream that was rewritten or diverged stays held (`rewritten` or
 `diverged`) until an admin reviews it and adopts the new revision with
-`cloudfield workspace mirror adopt --workspace <workspace> --generation <n>
+`cfd workspace mirror adopt --workspace <workspace> --generation <n>
 --commit <reviewed-sha> --yes`. Published session branches stay fetchable while a
 mirror is failing.
 
@@ -1535,7 +1535,7 @@ the assistant's turn, could not be checked again when it started.
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
-  and does not keep one that would take more: `cloudfield session` can
+  and does not keep one that would take more: `cfd session` can
   send a request of more than 1 MiB over the control channel, and such a
   launch starts when there is room and is refused when it would have to
   wait. A launch past a limit is still a
@@ -1841,7 +1841,7 @@ login shell stay up.
 | The agent's process exits | The turn in flight shows **Turn interrupted**; **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>`, with `; stderr: <tail>` when it printed any. | **Retry Enhanced**. |
 | A signal kills the agent's process while the session runs: the kernel at the session's memory limit, or a command such as `pkill node` | The turn in flight shows **Turn interrupted**, then **Agent killed** with the signal and, when the session ran out of memory at its own limit, that limit, while Cloudfield starts the agent again and restores the conversation. Killed within 5 minutes of that restart: **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>; ...; it was killed within 5 minutes of its last restart, so Cloudfield did not restart it again`. Host memory under the launch floor: **Disconnected**, `...; the host has <n> GiB of memory available, under the <n> GiB every launch keeps free, so Cloudfield did not restart it`. Claude Code cannot restore the conversation: **Disconnected**, `enhanced session failed: open the agent conversation: restore conversation <id>: ...`. | Send the interrupted message again; its commands and background tasks are gone. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory or the restore failed, free memory first, then **Retry Enhanced**, which restores the conversation the session still records. |
 | The agent drops its conversation but keeps running, as Claude's adapter does when Claude Code dies | **Prompt failed** with `Session not found`, then **Agent conversation lost** while Cloudfield restores the conversation. Lost again within 5 minutes: **Disconnected**, `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`. | Send the failed message again. After a second loss, **Retry Enhanced**. |
-| The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send it again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cloudfield agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
+| The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send it again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cfd agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
 | `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or cloudfield agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
 | Root in one of your sessions took your shared home, for example a package install that ran `systemd-tmpfiles` | **Home restored** with the owner and mode Cloudfield found, before the agent starts again. If restoring fails: **Disconnected**, `enhanced session failed: the agent cannot read its home: ...`. | Send the refused message again. Run `sudo chown "$(id -u):$(id -g)" "$HOME" && sudo chmod u+rwx "$HOME"` in the session's **Terminal** tab, which runs as the session's user, when restoring failed, or when the agent stays connected while its tools fail with `permission denied` or exit status 127, which no restore covers. After a failed restore, press **Retry Enhanced**. |
 | The server restarts mid-turn | The turn keeps running in the adopted conversation; a message queued behind it is sent again unless the agent already had it. In a session VM, a name lookup made while the server is down fails: the server answers the VM's DNS. | Nothing. Run again a command that failed to resolve a name. |
@@ -1909,16 +1909,16 @@ prompt not sent**.
 
 An agent that waits on a `flock` or `fcntl` lock on a file in your home, such
 as a SQLite database, waits for whoever holds it. Run
-`cloudfield home locks <path>` with the path relative to your home
+`cfd home locks <path>` with the path relative to your home
 ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)):
 
 - A session holds the lock until the process that took it lets go or exits.
   Ask its agent to end that process with
-  `cloudfield message <session-id> "stop the process that locks <path>"`;
+  `cfd message <session-id> "stop the process that locks <path>"`;
   in an Enhanced session the message waits for a running turn to end, or
   joins it with `--steer`. A `paused` session's processes do not run: resume
-  it with `cloudfield resume <session-id>` so they can let go. Or end the
-  session with `cloudfield kill <session-id>`, which stops its processes and
+  it with `cfd resume <session-id>` so they can let go. Or end the
+  session with `cfd kill <session-id>`, which stops its processes and
   removes its sandbox; it cannot be reopened, and its checkout is kept for
   `--checkout-ttl` (72 hours by default). For another member's session these
   commands can be refused with
@@ -1929,7 +1929,7 @@ as a SQLite database, waits for whoever holds it. Run
   paused: closing a Standard session on a Docker host keeps its container
   paused with its memory, 7 days by default
   ([What stays after a session ends](#what-stays-after-a-session-ends)).
-  **Free sandbox…** in the dashboard, or `cloudfield kill <session-id>`,
+  **Free sandbox…** in the dashboard, or `cfd kill <session-id>`,
   removes that sandbox; the session's history stays.
 - `unknown holder` is a lock the server cannot name: another member's
   Environment terminal, a session not related to you, a process outside every
@@ -1994,7 +1994,7 @@ conversation survives a restart. Sessions in VMs sleep differently: see
 Activity is any of these within the window: a turn, queued prompt, open
 permission request or question; agent output or a file change in the
 checkout; output or typing in the session's terminal or a shell tab; a
-`cloudfield ssh` process or port forward still open; a Browser tab action such as
+`cfd ssh` process or port forward still open; a Browser tab action such as
 navigating or clicking (an open Browser tab's own polling does not count); a
 member typing in the composer while another member watches the session, the
 only time the dashboard reports typing. A session that waits for you after
@@ -2017,7 +2017,7 @@ saved. While the session wakes, the row reads **Waking…**.
 The session wakes when you start typing a message in the Chat view's
 composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser tab,
-start `cloudfield ssh` or a port forward to it, run `cloudfield resume <session-id>`,
+start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
 or choose **Wake** in the Chat view. Opening the session or its Browser tab
 without acting does not wake it. A port forward wakes the session, but a server
 that ran detached, such as one started with `nohup`, stopped with the sleep:
@@ -2044,9 +2044,9 @@ failure, twice as long after each further one, up to 10 minutes. Those are
 the wake for unread mail or a met wait condition, which the server asks for
 every 30 seconds, the memory guard's wake of a VM it saved and the wake
 that closes a session idle for days. A wake you ask for is always tried at
-once: a message, **Wake**, `cloudfield resume`, `cloudfield ssh`, a terminal
+once: a message, **Wake**, `cfd resume`, `cfd ssh`, a terminal
 or a model change. The error under **Asleep since**, and `wake failed` in
-`cloudfield sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
+`cfd sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
 not wake the session on its own again before <time>; a message, or a wake
 you ask for, tries at once.` Mail and wait notices stay unread in the
 session's inbox until a wake succeeds, and are delivered then, once. A wake
@@ -2201,7 +2201,7 @@ A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with a **Wake** button while it sleeps.
 Selecting the row says whether the session is kept in memory or saved to
 disk; the session's details read **Kept in memory while asleep** or **Saved to
-disk while asleep**, and `cloudfield sessions <session-id>` says the same on
+disk while asleep**, and `cfd sessions <session-id>` says the same on
 its `asleep` line.
 
 A wake maps the saved memory and reads none of it before the VM runs: the
@@ -2317,7 +2317,7 @@ by the memory guard's rule
 One that does not fit stays as it is and logs `scheduler: save a sleeping
 session's VM; it stays running run=<id>`: a wake resumes it, and the memory
 guard saves it once the host is short of memory and the disk has room.
-Until then the dashboard and `cloudfield sessions <session-id>` word it as
+Until then the dashboard and `cfd sessions <session-id>` word it as
 kept in memory with every process, and
 `cloudfield-server status` counts it under `asleep in memory`. A
 stop cuts short a wake still running and leaves its session asleep: with
@@ -2332,13 +2332,13 @@ next wake starts the agent and restores its conversation.
 
 | Action | Container | Checkout | Reopen |
 | --- | --- | --- | --- |
-| **Close** (`cloudfield close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), until the server's disk is 85% full ([Recover from disk pressure](#recover-from-disk-pressure)) and at most for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults, or sooner when the container goes early. | Yes, until the deadline or the container goes: **Relaunch** or `cloudfield reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
+| **Close** (`cfd close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), until the server's disk is 85% full ([Recover from disk pressure](#recover-from-disk-pressure)) and at most for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults, or sooner when the container goes early. | Yes, until the deadline or the container goes: **Relaunch** or `cfd reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
 | No activity for 7 days in a live session, `needs-attention` included | As **Close**, with the outcome `completed`. Its timeline notes `Closed after 7 days without activity`. Only activity counts: a question waiting for an answer, a pause or a turn that made no progress does not keep it open, while an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked do. A sleeping session's 7 days run from its sleep; an awake one's restart with the server. A sleeping session VM is woken first to commit; while admission refuses the wake, it stays open until the next hourly check. | As **Close**. | As **Close**. Once its container is gone, launch a new session on its branch. |
 | No activity for 24 hours in a subsession that shows its reported success (`agent reported success`), still attached to its parent | As **Close**, with the outcome `completed`. Its timeline notes `Closed 24 hours after it reported success, with no activity since`. Its result already reached its parent, and its sandbox holds disk until it closes. Anything a close would cut short keeps it open: a request waiting for an answer, a turn, a queued message, an open tool call, a background task, a wakeup the agent set, an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked. A later turn, question or `waiting` report replaces the success it shows, so the 7 days above apply instead. A sleeping session's 24 hours run from its sleep: a session VM saved to disk runs nothing, so a background shell it was saved with, such as a dev server, does not keep it open. It is woken first to commit, as above. | As **Close**. | As **Close**. Its parent's mail to it is refused with `-32004` ([coordination.md](coordination.md#subsessions)). |
 | A Background session finishes | Removed at once. | Kept for `--checkout-ttl` (72 hours) after the session ends. | No. |
-| **Kill run** (`cloudfield kill <session-id>`) | Stopped and removed. | Kept for `--checkout-ttl` after the session ends. | No. |
+| **Kill run** (`cfd kill <session-id>`) | Stopped and removed. | Kept for `--checkout-ttl` after the session ends. | No. |
 | **Free sandbox…** | Removed. History stays. | Kept until `--checkout-ttl` after the session ended. | No. |
-| **Delete run** (`cloudfield delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
+| **Delete run** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
 
 Every row removes the session's browser companion, the Chromium container
 behind its Browser tab. A relaunched session creates a new companion when its
@@ -2389,7 +2389,7 @@ failure the periodic tries stop:
   server restart forgets: then it boots nothing and fails with `... a
   close after <time> boots the VM to commit it again`; nothing boots it
   before a person closes or deletes again. **Delete
-  run** (`cloudfield delete <session-id>`) makes that try too, and removes
+  run** (`cfd delete <session-id>`) makes that try too, and removes
   the VM and what it holds whether the try works or fails. A try the host
   is too short of memory to boot the VM for is not made: the delete fails
   with `... delete the session again once the host has the memory to boot
@@ -2473,9 +2473,10 @@ The count stops once it passes the limit, so `<n>` can be lower than the
 total; a refusal that counted the whole staged tree says `holds <n> bytes`
 instead.
 
-A session in a VM is still bounded by the total size of its files, held or
+When a session VM's guest and the server differ in version, as described
+below, a count the guest makes covers every file of the checkout, held or
 not: 64 MiB for evidence and 128 MiB for a snapshot, refused with
-`retained Git input exceeds 67108864 bytes`.
+`retained Git input exceeds 67108864 bytes` (`134217728` for a snapshot).
 
 A newer base branch merged into the checkout counts only what the workspace
 repository has not seen. A workspace with a mirror sees upstream at each
@@ -2493,9 +2494,15 @@ repository lacks. The server counts again what arrives, in a quarantine
 directory it deletes on a refusal, so a refused capture or snapshot leaves
 nothing on the server's disk. A session VM that booted before the server was
 updated, as one that slept through the update, runs an older guest that cannot
-ask. It works as before the update: it counts every file of the checkout,
-and only a report, live patch or Files diff past a limit is refused, with
-the old text followed by `this session's VM runs a guest older than the
+ask. For a report, the server has it stage the checkout as for a commit,
+which the guest does not count, and send every object the server's last
+snapshot and the fork point do not reach; the server then counts, in the
+quarantine, only what the workspace repository lacks, so a report is
+refused only past the limit of new content, with the text above, or when
+those objects make a pack over 128 MiB, as over the evidence limit. A live
+patch or Files diff works as before the update: the guest counts every file
+of the checkout, and one past a limit is refused with the old text followed
+by `this session's VM runs a guest older than the
 Cloudfield server, which counts every file of the checkout, not only the
 content the workspace repository lacks. The work is not lost: close the
 session and relaunch it, so its VM boots the current guest`. A guest newer
@@ -2508,7 +2515,7 @@ the Cloudfield server, then try again`.
 A checkout over the evidence storage limit cannot be captured, so the session
 gets no evidence packet. Cloudfield commits the checkout's files as a `wip:`
 commit, publishes the session branch, adds `evidence unavailable: evidence
-storage limit exceeded` to the session's reason (shown by `cloudfield sessions
+storage limit exceeded` to the session's reason (shown by `cfd sessions
 <session-id>` and the dashboard), and only then removes the checkout. If the
 commit, the publish or that reason write fails, the checkout stays.
 
@@ -2595,7 +2602,7 @@ first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.
 
 To close it without that work, close it again over that warning: answer `y`
-to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
+to `Close anyway? [y/N]`, pass `cfd close <session-id> --outcome
 abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
 **Close session…** while it shows the error. A connector or the dashboard
 assistant cannot do this for you: `aether_stop_session` refuses such a close,
@@ -2610,7 +2617,7 @@ error is no `boot_error`, it answers with the server's error as it is.
 The close sends the boot error
 it showed; when that is still the session's stored error, Cloudfield gives
 the capture up without booting the VM, as the sixth failed try does above,
-and the close succeeds: `cloudfield close` prints `work in the VM was not
+and the close succeeds: `cfd close` prints `work in the VM was not
 captured: <error>`, and the timeline notes `Kept this session's sandbox: its
 VM did not boot to commit its work, and the session was closed without it.
 ... Boot error: <error>`. The VM and its disk stay as a kept VM does: no
@@ -2669,7 +2676,7 @@ server restart changes nothing:
   After a wake that started the VM and failed, a close or kill inside the
   wake's backoff (30 seconds, doubling up to 10 minutes) does not wake it
   again. The next close's `cleanup_pending` warning shows the boot error
-  as `detail` and `boot_error`, so `cloudfield close` (a `y` answer or
+  as `detail` and `boot_error`, so `cfd close` (a `y` answer or
   `--force`) and **Close session…** send it back as the acknowledgement.
   Such a close discards the saved state and boots the VM from its disks to
   commit its work, as below. Each wake replaces the boot error with its
@@ -2698,7 +2705,7 @@ at <time> and is putting the VM back to sleep`.
 
 ### Relaunching a closed session
 
-**Relaunch**, or `cloudfield reopen <session-id>`, brings a closed session
+**Relaunch**, or `cfd reopen <session-id>`, brings a closed session
 back until its deadline, 30 days after the close by default
 (`--run-container-ttl`). The closed session shows the deadline under its
 header and beside the **Relaunch** button. After it, or sooner once the

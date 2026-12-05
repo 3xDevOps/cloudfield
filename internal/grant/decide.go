@@ -248,22 +248,35 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if err != nil {
 		return rules(""), fmt.Errorf("grant: read the grant in %s: %w", run.WorkspaceID, err)
 	}
+	dec := Holds(a, run.WorkspaceID, capability, d.Now())
+	if dec.Kind == Pass {
+		dec.NeedKey = domain.QuestionNeed(q.ID)
+	}
+	return dec, nil
+}
+
+// Holds is whether a, a member's authority in workspace ws, lets their
+// delegate use capability at now: a Pass naming the grant version, or why
+// not. It reads no turn, connector or call.
+func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapability, now time.Time) Decision {
 	g := a.Grant
 	switch {
+	case !slices.Contains(released, capability):
+		return rules(string(capability) + " is not granted in this release")
 	case g == nil:
-		return rules("no grant in workspace " + string(run.WorkspaceID)), nil
+		return rules("no grant in workspace " + string(ws))
 	case a.Pause != nil:
-		return paused(a.Pause), nil
+		return paused(a.Pause)
 	case g.Revoked:
-		return revoked(run.WorkspaceID), nil
-	case g.ExpiresAt != nil && !d.Now().Before(*g.ExpiresAt):
-		return rules("the grant expired at " + g.ExpiresAt.UTC().Format(time.RFC3339)), nil
+		return revoked(ws)
+	case g.ExpiresAt != nil && !now.Before(*g.ExpiresAt):
+		return rules("the grant expired at " + g.ExpiresAt.UTC().Format(time.RFC3339))
 	case !slices.Contains(g.Capabilities, capability):
-		return rules("the grant does not hold " + string(capability)), nil
+		return rules("the grant does not hold " + string(capability))
 	case !slices.Contains(a.Ceiling.Capabilities, capability):
-		return rules("the workspace's ceiling does not allow " + string(capability)), nil
+		return rules("the workspace's ceiling does not allow " + string(capability))
 	}
-	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version, NeedKey: "question:" + q.ID}, nil
+	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version}
 }
 
 // stopped decides a call a rule or auto-approval could pass: CardOnly

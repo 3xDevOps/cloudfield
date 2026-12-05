@@ -849,21 +849,32 @@ function Install-AetherCli {
     return $destination
 }
 
-# Byte for byte the cloudfield.cmd internal/selfupdate's writeShim writes.
+# Byte for byte the shim internal/selfupdate's writeShim writes. Returns
+# 'ours' when Name holds that shim afterwards, 'taken' when it holds
+# anything else, which is left as it is, and 'failed' after a warning.
 function Add-AetherShim {
-    param([Parameter(Mandatory = $true)][string] $Directory)
-    $shim = Join-Path $Directory 'cloudfield.cmd'
-    $stage = Join-Path $Directory ('.cloudfield.cmd.{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
+    param(
+        [Parameter(Mandatory = $true)][string] $Directory,
+        [Parameter(Mandatory = $true)][string] $Name
+    )
+    $shim = Join-Path $Directory $Name
+    $stage = Join-Path $Directory ('.{0}.{1}.tmp' -f $Name, ([Guid]::NewGuid().ToString('N')))
+    $text = '@"%~dp0aether.exe" %*' + "`r`n"
     try {
         # Test-Path follows a link, so it misses one that dangles.
-        if ([System.IO.Directory]::GetFileSystemEntries($Directory, 'cloudfield.cmd').Length -gt 0) { return }
-        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes('@"%~dp0aether.exe" %*' + "`r`n"))
+        if ([System.IO.Directory]::GetFileSystemEntries($Directory, $Name).Length -gt 0) {
+            if ((Test-Path -LiteralPath $shim -PathType Leaf) -and [System.IO.File]::ReadAllText($shim) -ceq $text) { return 'ours' }
+            return 'taken'
+        }
+        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes($text))
         # File.Move refuses an existing destination, so a file that appeared
         # since the check is not replaced.
         [System.IO.File]::Move($stage, $shim)
+        return 'ours'
     }
     catch {
         Write-Warning ("could not write {0}: {1}; aether works as before" -f $shim, $_.Exception.GetBaseException().Message.TrimEnd('.'))
+        return 'failed'
     }
     finally {
         if (Test-Path -LiteralPath $stage) {
@@ -1271,7 +1282,10 @@ function Invoke-AetherInstall {
             $destination = Install-AetherCli $release.Path $binDir $release.Expected (@($destination) + $desktopPaths)
         }
         Write-AetherDetail $destination
-        Add-AetherShim $binDir
+        $cliName = if ((Add-AetherShim $binDir 'cloudfield.cmd') -eq 'ours') { 'cloudfield' } else { 'aether' }
+        if ((Add-AetherShim $binDir 'cfd.cmd') -eq 'taken') {
+            Write-AetherDetail ("{0} is not Cloudfield's, so it was left as it is; type {1}" -f (Join-Path $binDir 'cfd.cmd'), $cliName)
+        }
         try {
             $pathChanged = Update-AetherPath $binDir
         } catch {

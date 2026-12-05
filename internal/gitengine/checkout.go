@@ -728,8 +728,10 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 // publishRunBranch brings the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
-// is known from the watch registry.
-func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error) {
+// is known from the watch registry. A want other than "" is the HEAD the
+// caller read, and a checkout on the server's disk whose HEAD has moved
+// from it since is not published.
+func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want string) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
 		return "", err
@@ -753,7 +755,12 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "", false)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return "", err
+	}
+	// The branch moves only from the tip the session published, or forward.
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, run, meta, store, before))
 }
 
 // publishCheckout publishes the HEAD of run's checkout on the server's disk
