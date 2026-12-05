@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
 import type { ChildLimits } from '@/lib/types'
@@ -47,6 +48,7 @@ export function WorkspaceSettingsDialog({
   const workspace = useStore((s) => s.workspaces[workspaceID])
   const upsertWorkspace = useStore((s) => s.upsertWorkspace)
   const [steerOthers, setSteerOthers] = useState(workspace?.steer_others ?? '')
+  const [questions, setQuestions] = useState(workspace?.questions)
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -78,6 +80,7 @@ export function WorkspaceSettingsDialog({
       const updated = await client.workspaceSettings({
         workspace_id: workspaceID,
         steer_others: steerOthers,
+        ...(questions !== workspace?.questions && { questions }),
       })
       upsertWorkspace(updated)
       onClose()
@@ -132,6 +135,23 @@ export function WorkspaceSettingsDialog({
               Applies to runs started by another member.
             </p>
           </div>
+          {questions !== undefined && (
+            <div className="min-w-0 space-y-1 text-ui">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="workspace-questions"
+                  checked={questions}
+                  onCheckedChange={setQuestions}
+                  aria-describedby="workspace-questions-help"
+                />
+                <Label htmlFor="workspace-questions">Questions</Label>
+              </div>
+              <p id="workspace-questions-help" className="text-ui-sm text-muted">
+                Questions is {questions ? 'on' : 'off'}. Turn it {questions ? 'off' : 'on'} here or with{' '}
+                <code className="font-code">cloudfield workspace settings --questions {questions ? 'off' : 'on'}</code>.
+              </p>
+            </div>
+          )}
           {limitsOffered && (
             <fieldset className="min-w-0 space-y-2 border-t pt-3 text-ui">
               <legend className="float-left mb-1 font-medium">Subsessions</legend>

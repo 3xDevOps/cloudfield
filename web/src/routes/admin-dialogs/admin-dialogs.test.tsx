@@ -61,6 +61,52 @@ describe('workspace settings dialog', () => {
   })
 })
 
+describe('workspace settings questions switch', () => {
+  const withQuestions = { ...workspace, questions: true }
+
+  function open(client = fakeApi(), record: typeof workspace = withQuestions) {
+    useStore.setState({ workspaces: { [record.id]: record }, activeWorkspace: record.id })
+    render(<WorkspaceSettingsDialog workspaceID={record.id} client={client} onClose={() => {}} />)
+    return screen.findByRole('dialog').then(within)
+  }
+
+  it('shows the on line beside the switch', async () => {
+    const dialog = await open()
+    expect(dialog.getByRole('switch', { name: 'Questions' }).getAttribute('aria-checked')).toBe('true')
+    expect(
+      dialog.getByText((_, el) => el?.id === 'workspace-questions-help' && el.textContent === 'Questions is on. Turn it off here or with cloudfield workspace settings --questions off.'),
+    ).toBeDefined()
+  })
+
+  it('sends questions false after the switch is turned off', async () => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withQuestions, questions: false })) })
+    const dialog = await open(client)
+    fireEvent.click(dialog.getByRole('switch', { name: 'Questions' }))
+    expect(dialog.getByText(/Questions is off\./)).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
+    expect(client.workspaceSettings).toHaveBeenCalledWith({
+      workspace_id: workspace.id,
+      steer_others: workspace.steer_others ?? '',
+      questions: false,
+    })
+  })
+
+  it('sends no questions key when the switch is untouched', async () => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => withQuestions) })
+    const dialog = await open(client)
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
+    const sent = vi.mocked(client.workspaceSettings).mock.calls[0][0]
+    expect('questions' in sent).toBe(false)
+  })
+
+  it('has no switch when the workspace lacks questions', async () => {
+    const dialog = await open(fakeApi(), workspace)
+    expect(dialog.queryByRole('switch')).toBeNull()
+  })
+})
+
 describe('budget dialog', () => {
   it('sets a cap on the workspace', async () => {
     const client = fakeApi({
