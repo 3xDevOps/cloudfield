@@ -141,13 +141,13 @@ func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st ac
 }
 
 // startOneShot sends prompt, the task with the run instructions it needs.
-func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpRun, sess *acphost.Session, fresh bool, prompt string) {
+func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpRun, sess *acphost.Session, fresh bool, prompt []acp.ContentBlock) {
 	if !fresh {
 		last := acphost.LastItem(sess.Log(), acphost.KindTurnEnd)
 		reset := acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq
 		switch {
 		case acphost.Interrupted(sess.Log()):
-			prompt = oneShotResume
+			prompt = []acp.ContentBlock{acp.TextBlock(oneShotResume)}
 		case last.StopReason == "", last.StopReason == "interrupted" && reset:
 		default:
 			d.endOneShot(entry, r, last.StopReason == "end_turn", turnEndReport(last.StopReason))
@@ -155,7 +155,7 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpR
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
-	if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
+	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }

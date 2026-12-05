@@ -474,6 +474,11 @@ type supervised struct {
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
 	task        string
+	// packed is the launch's reading of its workspace's knowledge switch,
+	// and launchPack the context pack its provision resolved, which its
+	// task or its Enhanced agent's first conversation carries.
+	packed     bool
+	launchPack *contextPack
 	// memberID identifies the persistent home the container mounts
 	// (domain.Run.HomeMember), shared by every live container of that member.
 	memberID domain.MemberID

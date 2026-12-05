@@ -185,6 +185,10 @@ func (failingMemory) Brief(context.Context, domain.WorkspaceID, domain.MemberID,
 	return "", errors.New("memory.brief: database is locked")
 }
 
+func (failingMemory) KnowledgePack(context.Context, domain.MemberID, protocol.KnowledgeContextParams, bool, func(string) int) (protocol.KnowledgeContextResult, error) {
+	return protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
+}
+
 func TestBriefErrorFailsTheLaunch(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) {
 		withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)

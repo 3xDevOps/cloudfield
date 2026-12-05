@@ -50,11 +50,13 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 }
 
 // briefedInstructions are the run instructions followed by the team memory
-// brief of the run's workspace and owner. Only a launch that carries
-// instructions carries the brief.
-func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, repos []domain.RunRepo, workspace domain.WorkspaceID, owner domain.MemberID) (string, error) {
-	listed := make([]string, len(repos))
-	for i, repo := range repos {
+// brief of the run's workspace and owner or, where packed, the reading
+// of the workspace's knowledge switch taken for this launch or open, by
+// pack, the context pack it gives. Only a launch that carries
+// instructions carries the brief or the pack.
+func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, run *domain.Run, packed bool, pack *contextPack) (string, error) {
+	listed := make([]string, len(run.Extras))
+	for i, repo := range run.Extras {
 		listed[i] = repo.Name + " at " + repo.Path
 	}
 	g.Repos = strings.Join(listed, ", ")
@@ -62,7 +64,13 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 	if text == "" || s.cfg.Memory == nil {
 		return text, nil
 	}
-	brief, err := s.cfg.Memory.Brief(ctx, workspace, owner, owner, domain.RunID(g.RunID))
+	if packed {
+		if pack == nil {
+			return text, nil
+		}
+		return text + "\n\n" + pack.text, nil
+	}
+	brief, err := s.cfg.Memory.Brief(ctx, run.WorkspaceID, run.MemberID, run.MemberID, domain.RunID(g.RunID))
 	if err != nil {
 		return "", fmt.Errorf("build the team memory brief: %w", err)
 	}
@@ -98,14 +106,15 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 }
 
 // launchInstructions are the instructions a non-ACP launch of run carries in
-// its system prompt, or none for a profile that has no place for them. A
-// member's own developer_instructions, which the launch's setting would
-// replace, come first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string) (string, error) {
+// its system prompt, or none for a profile that has no place for them,
+// with the brief or, where packed, pack. A member's own
+// developer_instructions, which the launch's setting would replace, come
+// first.
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run.Extras, run.WorkspaceID, run.MemberID)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run, packed, pack)
 	if err != nil {
 		return "", err
 	}

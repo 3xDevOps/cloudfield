@@ -596,7 +596,35 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			mode = recorded
 		}
 	}
-	instructions, err := d.s.briefedInstructions(ctx, d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid)), run.Extras, run.WorkspaceID, run.MemberID)
+	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid))
+	// The launch's open carries the pack its provision resolved, under
+	// the knowledge switch the launch read. A restart or move before the
+	// first conversation was recorded still owes the launch, so it gives
+	// the launch's pack under the switch as it is now, and never sends the
+	// task without one. Any other open gives what it gives with the
+	// switch off.
+	d.s.mu.Lock()
+	packed, pack := entry.packed, entry.launchPack
+	d.s.mu.Unlock()
+	if pack != nil && pack.owner != run.MemberID {
+		// The session was handed to another member since its pack was
+		// resolved: the first conversation gets the new owner's.
+		pack = nil
+	}
+	if how != openNew {
+		packed, pack = false, nil
+		if fresh && !run.Spare {
+			if packed, err = d.s.carriesPack(ctx, run.WorkspaceID); err != nil {
+				return err
+			}
+		}
+	}
+	if packed && pack == nil {
+		if pack, err = d.s.resolvePack(ctx, run, acpChannel(profile), nil); err != nil {
+			return err
+		}
+	}
+	instructions, err := d.s.briefedInstructions(ctx, guide, run, packed, pack)
 	if err != nil {
 		return err
 	}
@@ -703,9 +731,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		titleLookup = acpTitleLookupDelay
 	}
 	runID := entry.runID
-	prompt, systemPrompt := task, instructions
+	prompt, systemPrompt := []acp.ContentBlock{acp.TextBlock(task)}, instructions
 	if !profile.ACPSystemPrompt {
-		prompt, systemPrompt = withInstructions(task, instructions), ""
+		prompt, systemPrompt = taskBlocks(task, instructions, packed), ""
 	}
 	var mcp []acp.McpServer
 	if coordDir != "" {
@@ -939,9 +967,21 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case oneShot:
 		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
-		receipt, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil)
+		late := make(chan error, 1)
+		receipt, err := sess.Prompt(ctx, prompt, false, func(_ bool, derr error) { late <- derr })
+		if err != nil && packed && refusalFailsLaunch(err) {
+			// No agent holds the launch's pack, so the launch fails as one
+			// whose pack never reached its route does.
+			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
+				slog.Warn("scheduler: stop the refused ACP server", "run", runID, "error", stopErr)
+			}
+			return fmt.Errorf("send the task to the agent: %w", err)
+		}
 		if err != nil {
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
+		}
+		if err == nil && receipt.Grace && packed {
+			d.s.goMove(func() { d.lateRefusal(entry, r, sess, late) })
 		}
 		accepted := "agent"
 		switch {
@@ -969,6 +1009,53 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	return nil
+}
+
+// refusalFailsLaunch reports whether the refusal of a packed launch's
+// first prompt fails it: a usage limit moves the session and a refused
+// sign-in restarts the agent, and those flows go on.
+func refusalFailsLaunch(err error) bool {
+	return !usageLimited(err) && !acphost.AuthRequired(err)
+}
+
+// lateRefusal fails the packed launch whose agent refused its first
+// prompt after the prompt was taken as sent, while r is still the
+// session that refused it.
+func (d *acpDriver) lateRefusal(entry *supervised, r *acpRun, sess *acphost.Session, late <-chan error) {
+	var err error
+	select {
+	case err = <-late:
+	case <-sess.Done():
+		return
+	}
+	if err == nil || !refusalFailsLaunch(err) || errors.Is(err, acphost.ErrClosed) || errors.Is(err, acphost.ErrPromptUnsent) {
+		return
+	}
+	defer d.lockOp(entry.runID)()
+	d.mu.Lock()
+	current := d.runs[entry.runID] == r && !r.stopping
+	d.mu.Unlock()
+	if !current {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
+	defer cancel()
+	if stopErr := d.stopAdapterLocked(ctx, entry.runID); stopErr != nil {
+		slog.Warn("scheduler: stop the refused ACP server", "run", entry.runID, "error", stopErr)
+	}
+	d.fail(entry, fmt.Errorf("send the task to the agent: %w", err))
+}
+
+// taskBlocks is the first prompt of an agent with no system prompt: the
+// task with the instructions it needs in one text block or, with the
+// context pack, the task and the instructions each in a block of its
+// own, so the recorded message shows where each came from. The transcript
+// joins blocks as they are, so the second opens with a blank line.
+func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
+	if !packed || task == "" || instructions == "" {
+		return []acp.ContentBlock{acp.TextBlock(withInstructions(task, instructions))}
+	}
+	return []acp.ContentBlock{acp.TextBlock(task), acp.TextBlock("\n\n" + instructions)}
 }
 
 func (d *acpDriver) current(run domain.RunID) *acpRun {

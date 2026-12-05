@@ -521,7 +521,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		how.unproven = !s.resumes(run.Harness)
 		return saver.SetCommand(ctx, cid, wrapTUICommand(nil))
 	}
-	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, "", run.Model, run.Effort)
+	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
 		return err
 	}
