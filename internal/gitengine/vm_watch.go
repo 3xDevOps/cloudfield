@@ -508,11 +508,19 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		return "", err
 	}
 	// The VM also leaves out the HEAD the store last staged, such as one the
-	// bound refused, which the store holds already.
+	// bound refused, which the store holds already, and what it shares with
+	// any branch or tag of the workspace, such as a base branch or a tagged
+	// release it merged. An annotated tag is listed with the commit it names,
+	// which is what the store borrows and what a pin of the haves keeps.
 	haves := []string{meta.Base, have}
 	if validObjectID(last) {
 		haves = append(haves, last)
 	}
+	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname) %(*objectname)", "refs/heads/", "refs/tags/")
+	if err != nil {
+		return "", err
+	}
+	haves = append(haves, strings.Fields(shared)...)
 	// The copy into the session's store is bounded by what one copy may
 	// bring, not by the workspace's bound, so a HEAD that bound refuses is
 	// staged in the store, which a stopped VM's later publish reads.
@@ -529,7 +537,20 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return "", fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
 	}
-	return e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
+	after, err := e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
+	if err == nil {
+		return after, nil
+	}
+	// A HEAD left staged but not imported, such as one refused at the bound,
+	// is published later from the store, which reads from the workspace
+	// repository what the VM left out for these haves: they are kept until
+	// then, as the fork point is.
+	if stagedNow, tipErr := e.refTip(ctx, store, staged); tipErr == nil && stagedNow == head {
+		if pinErr := e.pinBorrowed(ctx, repo, run, nil, haves); pinErr != nil {
+			return "", errors.Join(err, pinErr)
+		}
+	}
+	return "", err
 }
 
 // importVMHead stages head, already in the session's store, and imports it

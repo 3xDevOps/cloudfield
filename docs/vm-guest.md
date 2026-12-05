@@ -1517,8 +1517,13 @@ fork point reaches, its ancestors' files too, so before each receive, of a
 snapshot, evidence, a commit or a published HEAD, the server makes the
 fork-point commit a further parent of a commit on that pin;
 a tree entry naming a commit would keep nothing through `git gc`. The fork
-point is the same for the whole session, so it is added once, and the pin
-gains no parent on later receives. A blob held only under
+point is the same for the whole session, so it is added once. A published
+HEAD's copy also leaves out what every branch and tag of the workspace
+reaches, a tag's commit included, and the HEAD the store last staged. When
+that HEAD stays staged without reaching the workspace repository, as when
+the bound refused it, those commits become further parents too, so a branch
+or tag that goes later cannot take what the staged HEAD needs; otherwise the
+pin gains no parent on later receives. A blob held only under
 a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
