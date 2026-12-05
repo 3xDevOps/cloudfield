@@ -25,7 +25,10 @@ import (
 // that no program lock call begins through a fenced handle and one through
 // a handle not fenced is not refused as fenced, that recovered never ends
 // one with its calls out, and that no answer
-// finds its handle's entry gone. LOCKTABLE_STRESS_SEEDS raises the number
+// finds its handle's entry gone. Every call carries an operation number and
+// done-below, and the service's kept table decides whether it runs: a live
+// call always does, and an earlier attempt the guest gave up on, delivered
+// late, never changes the service. LOCKTABLE_STRESS_SEEDS raises the number
 // of seeds; LOCKTABLE_STRESS_SEED replays one, or with
 // LOCKTABLE_STRESS_SEEDS starts the run there.
 func TestLockTableStress(t *testing.T) {
@@ -62,7 +65,7 @@ func TestLockTableStress(t *testing.T) {
 
 // stressStats counts what the seeds exercised.
 type stressStats struct {
-	Lapses, Recoveries, Retakes, Closes, Refused, NoAnswers, Compared, OutsideFences, OverHeld int
+	Lapses, Recoveries, Retakes, Closes, Refused, NoAnswers, Compared, OutsideFences, OverHeld, Late int
 }
 
 const (
@@ -89,6 +92,9 @@ type stressCall struct {
 	a       lockAnswer
 	program bool
 	rt      lockRetake
+	// n is the call's operation number and below the done-below it was
+	// sent with.
+	n, below uint64
 }
 
 type stressHandle struct {
@@ -211,6 +217,59 @@ type stress struct {
 	recovering bool
 	recovery   int
 	n          *stressStats
+	// k decides whether a call runs at the service. ops numbers the calls,
+	// and ghosts are earlier attempts of calls the guest no longer waits
+	// on, which g, a source of its own, delivers late, so the schedule of
+	// the other steps is that of a seed before ghosts.
+	k      *kept
+	ops    uint64
+	ghosts []stressCall
+	g      *rand.Rand
+}
+
+// send numbers c and puts it out, with done-below as the guest computes it:
+// the lowest number still out.
+func (st *stress) send(c *stressCall) {
+	st.ops++
+	c.n, c.below = st.ops, st.ops
+	for _, o := range st.calls {
+		c.below = min(c.below, o.n)
+	}
+	st.calls = append(st.calls, c)
+}
+
+// admit asks the kept table whether attempt of c runs, as the service's
+// interceptor does for the lock boot's Lock and Release calls.
+func (st *stress) admit(c *stressCall, attempt int, heard string) (*result, bool) {
+	refusal := unix.ENOLCK
+	if c.kind == callRelease {
+		refusal = unix.EBUSY
+	}
+	op := operation{boot: lockBoot, heard: heard, n: c.n, below: c.below, conn: 1, attempt: attempt}
+	return st.k.admit(op, c.n, c.kind == callRelease, refusal)
+}
+
+// late delivers a ghost as a first attempt; it must change nothing at the
+// service.
+func (st *stress) late() error {
+	if len(st.ghosts) == 0 {
+		return nil
+	}
+	i := st.g.IntN(len(st.ghosts))
+	c := st.ghosts[i]
+	st.ghosts = slices.Delete(st.ghosts, i, i+1)
+	st.n.Late++
+	posix, flock := maps.Clone(st.s.posix), maps.Clone(st.s.flock)
+	if r, run := st.admit(&c, 1, st.k.service); run {
+		st.s.run(&c, st.g)
+		close(r.done)
+	}
+	same := func(a, b stressRecord) bool { return a.typ == b.typ && slices.Equal(a.links, b.links) }
+	if !maps.EqualFunc(posix, st.s.posix, same) || !maps.Equal(flock, st.s.flock) {
+		return fmt.Errorf("a late first attempt of operation %d (call %d on handle %d, type %d) changed the service: ranges %v to %v, flocks %v to %v",
+			c.n, c.kind, c.h, c.typ, posix, st.s.posix, flock, st.s.flock)
+	}
+	return nil
 }
 
 func stressRun(seed uint64, steps int, n *stressStats) (err error) {
@@ -224,7 +283,10 @@ func stressRun(seed uint64, steps int, n *stressStats) (err error) {
 			gen: 1, posix: map[lockID]stressRecord{}, flock: map[uint64]int16{}, open: map[uint64]fileKey{},
 			otherPosix: map[fileKey]bool{}, otherFlock: map[fileKey]bool{},
 		},
+		k: newKept(),
+		g: rand.New(rand.NewPCG(seed, ^seed)),
 	}
+	st.k.claim(lockBoot)
 	st.tab.newRun(lockRun)
 	step := 0
 	defer func() {
@@ -235,6 +297,11 @@ func stressRun(seed uint64, steps int, n *stressStats) (err error) {
 	for ; step < steps; step++ {
 		if err := st.step(); err != nil {
 			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
+		}
+		if st.g.IntN(100) < 5 {
+			if err := st.late(); err != nil {
+				return fmt.Errorf("seed %d step %d (late): %w", seed, step, err)
+			}
 		}
 		if err := st.check(); err != nil {
 			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
@@ -262,7 +329,7 @@ func (st *stress) step() error {
 	case n < 38:
 		return st.program()
 	case n < 58:
-		st.serve()
+		return st.serve()
 	case n < 78:
 		return st.deliver()
 	case n < 81:
@@ -376,11 +443,11 @@ func (st *stress) program() error {
 		return fmt.Errorf("a program call began during a recovery: %+v", *c)
 	}
 	sh.busy, sh.closing = true, c.kind == callRelease
-	st.calls = append(st.calls, c)
+	st.send(c)
 	return nil
 }
 
-func (st *stress) serve() {
+func (st *stress) serve() error {
 	var ready []*stressCall
 	for _, c := range st.calls {
 		if !c.ran {
@@ -388,10 +455,16 @@ func (st *stress) serve() {
 		}
 	}
 	if len(ready) == 0 {
-		return
+		return nil
 	}
 	c := ready[st.r.IntN(len(ready))]
+	r, run := st.admit(c, 1, st.k.service)
+	if !run {
+		return fmt.Errorf("the service refused operation %d, sent with done-below %d and still out", c.n, c.below)
+	}
 	c.ran, c.a = true, st.s.run(c, st.r)
+	close(r.done)
+	return nil
 }
 
 func (st *stress) take(i int) *stressCall {
@@ -416,6 +489,10 @@ func (st *stress) deliver() error {
 		return nil
 	}
 	c := st.take(ran[st.r.IntN(len(ran))])
+	// The answer came to a repeat; the first attempt may still be on its way.
+	if c.program && st.g.IntN(2) == 0 {
+		st.ghosts = append(st.ghosts, *c)
+	}
 	if c.kind == callFlockRetake && st.tab.files[c.h] == nil {
 		return fmt.Errorf("the entry of handle %d was gone when its recovery call %d answered", c.h, c.kind)
 	}
@@ -459,6 +536,14 @@ func (st *stress) noAnswer() error {
 	}
 	c := st.take(some[st.r.IntN(len(some))])
 	st.n.NoAnswers++
+	// A repeat the service refused as lost ends the operation, as when the
+	// guest heard another run before its first attempt.
+	if !c.ran {
+		if r, run := st.admit(c, 2, "an-earlier-run"); r != nil || run {
+			return fmt.Errorf("the service did not refuse the repeat of operation %d, which it never ran", c.n)
+		}
+	}
+	st.ghosts = append(st.ghosts, *c)
 	switch {
 	case c.kind == callFlock && c.typ == unix.F_UNLCK:
 		st.recovering = st.tab.lostFlockUnlock(c.c) || st.recovering
@@ -503,7 +588,9 @@ func (st *stress) recover() error {
 	slices.SortFunc(add, func(a, b *stressCall) int {
 		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.h, b.h), cmp.Compare(a.id.node, b.id.node), cmp.Compare(a.id.owner, b.id.owner))
 	})
-	st.calls = append(st.calls, add...)
+	for _, c := range add {
+		st.send(c)
+	}
 	st.recovery += len(add)
 	st.n.Retakes += len(add)
 	return nil
@@ -617,8 +704,7 @@ func (st *stress) overHeld() error {
 func (st *stress) drain() (bool, error) {
 	if len(st.calls) > 0 {
 		if st.r.IntN(2) == 0 {
-			st.serve()
-			return false, nil
+			return false, st.serve()
 		}
 		return false, st.deliver()
 	}
@@ -629,7 +715,7 @@ func (st *stress) drain() (bool, error) {
 		return false, st.recovered()
 	}
 	if len(st.handles) == 0 {
-		return true, nil
+		return len(st.ghosts) == 0, st.late()
 	}
 	h := slices.Min(slices.Collect(maps.Keys(st.handles)))
 	sh := st.handles[h]
@@ -640,7 +726,7 @@ func (st *stress) drain() (bool, error) {
 		return false, fmt.Errorf("a Release waited with no recovery running: %w", err)
 	}
 	sh.busy = true
-	st.calls = append(st.calls, c)
+	st.send(c)
 	return false, nil
 }
 
