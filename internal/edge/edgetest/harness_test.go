@@ -812,6 +812,9 @@ type (
 )
 
 func (noRuns) StopTerminal(context.Context, domain.MemberID) error { return nil }
+func (noRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
+	return nil
+}
 
 func (noRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
 

@@ -433,12 +433,49 @@ repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
 session's repositories does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
-or on the server's disk; nothing publishes them until the checkout is due
-for cleanup, `--checkout-ttl` (72 hours) after the session ended, except
-for an ended subsession: its parent's `aether-internal subsession fetch`
-publishes the checkout of the branch it fetches as cleanup does, so after
-the bound is raised the parent can fetch again at once. While that publish
-fails, the fetch fails with its error. Cleanup
+or on the server's disk. When the publish a session makes as it ends is
+refused, its page shows a **Branch not published** box under its header
+for each repository not published, with a copy button on the command; the
+session's status and reason stay what its end set, and its timeline gets
+the same words:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 612368384
+The commits are kept; the server publishes them within the hour after that, or when it next starts.
+```
+
+When the size was cut short, it reads `at least <size>`, the box asks for a
+bound above it, and the command ends in `<bytes>` for you to fill in.
+
+The server tries each such publish again when it starts and then every
+hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
+HEAD from the tip the refused publish was to move it from, even to a HEAD
+that does not descend from that tip, such as an amended commit, or from a
+tip a member pushed that the HEAD descends from. Tries run one at a time.
+A try with the HEAD, the bound and the branch tip unchanged since the
+refusal packs nothing, after a server restart too; each change of the
+bound packs once, even to a bound still below the size. A
+try has no deadline of its own: like any publish, it fails once its pack
+stops arriving for 2 minutes, or once indexing the arrived pack takes 10
+minutes. Once the branch holds the HEAD, the box goes and
+the session's timeline notes the publish. When the session's checkout or
+its workspace repository is gone, the box goes and the timeline says
+`Cloudfield no longer tries to publish branch <branch>: the session's
+checkout or its workspace repository is gone.` When a member deleted the
+branch, or moved it to a commit that does not hold the HEAD, the try writes
+nothing and the box says so instead:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
+```
+
+A parent's `aether-internal subsession fetch` of an ended subsession
+publishes the checkout of the branch it fetches as cleanup does, without
+waiting for the next try, and fails with that publish's error while it
+cannot.
+
+Checkout cleanup, `--checkout-ttl` (72 hours) after a session ended,
 removes a checkout only once the session's branch holds its HEAD. When the
 branch is behind the HEAD, or still at the last tip the session's own
 publish moved it to, as after the session amended a published commit,
@@ -451,9 +488,7 @@ When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
 live again with **Relaunch** or `cfd reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
-while it runs, it publishes as above.
-A follow-up change retries an ended session's refused publish without
-waiting for cleanup. Both commands name the repository as one shell
+while it runs, it publishes as above. Both commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
 because the default install runs the server as root and keeps the data
 directory private to it; on an install that runs the server as another

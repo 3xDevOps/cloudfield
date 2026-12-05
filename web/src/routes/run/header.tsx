@@ -4,6 +4,7 @@ import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, Scro
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunRetention } from '@/components/run-retention'
+import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -455,6 +456,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
+        <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
         {dialogs}
       </>
     )
@@ -510,6 +512,7 @@ export function RunHeader({
       </div>
       <RunLineage run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
+      <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>

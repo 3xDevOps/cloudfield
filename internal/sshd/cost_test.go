@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -259,5 +260,27 @@ func waitForPayload(t *testing.T, sub events.Subscription, what string, match fu
 		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
 		}
+	}
+}
+
+// The server always wraps its run controller in the budget gate; a
+// session's refused publish must still reach its page through run.get.
+func TestRunGetShowsPublishRefusalsThroughTheBudgetGate(t *testing.T) {
+	t.Parallel()
+	e := costEnv(t)
+	want := protocol.PublishRefusal{Branch: "cloudfield/feature", Outcome: "too_large", Head: "0123456789abcdef0123456789abcdef01234567", Note: "over the bound"}
+	e.runs.mu.Lock()
+	e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{e.run.ID: {want}}
+	e.runs.mu.Unlock()
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(e.run.ID)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var got protocol.RunResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Run.PublishRefusals) != 1 || got.Run.PublishRefusals[0] != want {
+		t.Fatalf("run.get publish_refusals = %+v, want [%+v]", got.Run.PublishRefusals, want)
 	}
 }

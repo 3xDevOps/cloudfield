@@ -1345,7 +1345,7 @@ copy onto the database:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
-sudo mv "$tmp" "$db"
+sudo mv "$tmp" "$db" && sudo chmod 600 "$db"
 ```
 
 If that `mv` fails, the snapshot is still intact at `<snapshot>`: run
@@ -1356,11 +1356,13 @@ If the numbers match, rename the snapshot itself:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
-sudo mv <snapshot> "$db"
+sudo mv <snapshot> "$db" && sudo chmod 600 "$db"
 ```
 
 If `mv` fails, the snapshot is still at `<snapshot>`: leave the server
 stopped, fix what the error names, and run these two lines again.
+`chmod 600` gives the database the mode the server creates it with; a
+snapshot an earlier release took can be `0644`.
 
 Then start the old binary:
 
