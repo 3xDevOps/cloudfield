@@ -605,7 +605,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
-		Grants:          s.db,
+		QuestionScopes:  sshd.QuestionAnswerScopes,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

@@ -18,9 +18,21 @@ var now = time.Date(2026, 12, 5, 3, 20, 0, 0, time.UTC)
 type fakeStore struct {
 	authority *store.Authority
 	authErr   error
+	engaged   bool
+	pause     *store.Pause
 	run       *domain.Run
 	question  *store.Question
 	reads     int
+}
+
+func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
+	f.reads++
+	return f.engaged || f.pause != nil, nil
+}
+
+func (f *fakeStore) GetPause(context.Context, domain.MemberID) (*store.Pause, error) {
+	f.reads++
+	return f.pause, nil
 }
 
 func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, _ domain.WorkspaceID) (*store.Authority, error) {
@@ -55,10 +67,24 @@ func scopes(method string) []string {
 	}[method]
 }
 
+// questionScopes stands in for sshd.QuestionAnswerScopes: control for a
+// blocking question.
+func questionScopes(q *store.Question) []string {
+	if q.Urgency == protocol.QuestionUrgencyBlocking {
+		return []string{"control"}
+	}
+	return []string{"write"}
+}
+
+func decider(f *fakeStore) *Decider {
+	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }}
+}
+
 func covered() *fakeStore {
 	return &fakeStore{
-		run:      &domain.Run{ID: "run-1", MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1"},
-		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1"},
+		run: &domain.Run{ID: "run-1", MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1"},
+		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1",
+			Options: []store.QuestionOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}}},
 		authority: &store.Authority{
 			Grant:   &store.Grant{ID: "grant-1", Version: 2, Capabilities: []store.GrantCapability{store.CapAnswerQuestions, store.CapActLaunch}},
 			Ceiling: &store.Ceiling{Capabilities: store.DefaultCeiling()},
@@ -96,10 +122,10 @@ func TestDecideComposition(t *testing.T) {
 		{"connector rule may cover, scopes do not", connector, protocol.MethodRunKill, `{"run_id":"run-1"}`, false, nil, CardOnly},
 		{"person nothing covers", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Rules},
 		{"connector nothing covers", connector, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Rules},
-		{"person paused", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, Rules},
-		{"connector paused", connector, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, Rules},
-		{"person revoked", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Rules},
-		{"connector revoked", connector, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Rules},
+		{"person paused", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
+		{"connector paused", connector, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
+		{"person revoked", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, CardOnly},
+		{"connector revoked", connector, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, CardOnly},
 		{"expired now", person, protocol.MethodQuestionAnswer, answer, false, expires(now), Rules},
 		{"expires a second from now", person, protocol.MethodQuestionAnswer, answer, false, expires(now.Add(time.Second)), Pass},
 		{"ceiling lacks the capability", person, protocol.MethodQuestionAnswer, answer, false,
@@ -115,6 +141,28 @@ func TestDecideComposition(t *testing.T) {
 		{"unknown question", person, protocol.MethodQuestionAnswer, `{"question_id":"q-2","option_id":"yes"}`, false, nil, Rules},
 		{"missing workspace", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authErr = store.ErrNotFound }, Rules},
 		{"no running turn", Origin{Name: "dashboard"}, protocol.MethodQuestionAnswer, answer, false, nil, Rules},
+		{"unknown option", person, protocol.MethodQuestionAnswer, `{"question_id":"q-1","option_id":"maybe"}`, false, nil, Rules},
+		{"connector write answers a blocking question", connector, protocol.MethodQuestionAnswer, answer, false,
+			func(f *fakeStore) { f.question.Urgency = protocol.QuestionUrgencyBlocking }, CardOnly},
+		{"connector control answers a blocking question", Origin{Name: "connector:con-1", Connector: true, Scopes: []string{"control"}, Running: true},
+			protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.question.Urgency = protocol.QuestionUrgencyBlocking }, Pass},
+		{"person paused, auto-approval could pass", person, protocol.MethodRunKill, `{"run_id":"run-1"}`, false,
+			func(f *fakeStore) {
+				f.authority = &store.Authority{}
+				f.pause = &store.Pause{PausedAt: now, Via: "dashboard"}
+			}, CardOnly},
+		{"connector paused, auto-approval could pass", Origin{Connector: true, Scopes: []string{"control"}, Running: true}, protocol.MethodRunKill,
+			`{"run_id":"run-1"}`, false, func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
+		{"paused with no turn, env.save", Origin{}, protocol.MethodEnvSave, `{}`, false,
+			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "dashboard"} }, CardOnly},
+		{"revoked in the launch's workspace", person, protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false,
+			func(f *fakeStore) { f.engaged = true; f.authority.Grant.Revoked = true }, CardOnly},
+		{"revoked in the session's workspace", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false,
+			func(f *fakeStore) { f.engaged = true; f.authority.Grant.Revoked = true }, CardOnly},
+		{"engaged, grant not revoked, rule may cover", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false,
+			func(f *fakeStore) { f.engaged = true }, Rules},
+		{"engaged, no grant in the session's workspace", person, protocol.MethodRunKill, `{"run_id":"run-1"}`, false,
+			func(f *fakeStore) { f.engaged = true; f.authority = &store.Authority{} }, Rules},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -122,7 +170,7 @@ func TestDecideComposition(t *testing.T) {
 			if tc.change != nil {
 				tc.change(f)
 			}
-			d := &Decider{Store: f, Scopes: scopes, Now: func() time.Time { return now }}
+			d := decider(f)
 			got, err := d.Decide(t.Context(), Call{Origin: tc.origin, Member: "m1", Method: tc.method, Params: json.RawMessage(tc.params),
 				Confirmed: true, OtherMember: tc.other})
 			if err != nil || got.Kind != tc.want {
@@ -136,9 +184,10 @@ func TestDecideComposition(t *testing.T) {
 	}
 }
 
-// TestDecideWithoutGrantsIsTodaysCheck: with no grant every call gets what
-// the connector scope check gave it before grants, and only the one
-// released capability reads the store.
+// TestDecideWithoutGrantsIsTodaysCheck: with no grant and no Pause every
+// call gets what the connector scope check gave it before grants. A call a
+// rule or auto-approval could pass reads one thing, whether grants apply;
+// other calls but question.answer read nothing.
 func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 	t.Parallel()
 	methods := append(slices.Concat(restricted, []string{protocol.MethodMemoryAdd, "run.unknown"}), protocol.MethodQuestionAnswer)
@@ -152,21 +201,22 @@ func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 		{Connector: true, Running: true},
 	} {
 		for _, method := range methods {
-			f := covered()
-			f.authority = &store.Authority{}
-			d := &Decider{Store: f, Scopes: scopes, Now: func() time.Time { return now }}
 			for _, confirmed := range []bool{true, false} {
-				got, err := d.Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: method, Params: json.RawMessage(answer), Confirmed: confirmed})
-				want := Rules
+				f := covered()
+				f.authority = &store.Authority{}
+				got, err := decider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: method, Params: json.RawMessage(answer), Confirmed: confirmed})
+				want, reads := Rules, 0
 				if origin.Connector && !slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(origin.Scopes, s) }) {
 					want = CardOnly
+				} else if confirmed && slices.Contains(RuleMethods, method) {
+					reads = 1
 				}
 				if err != nil || got.Kind != want {
 					t.Fatalf("%s from %+v = %+v, %v; want kind %d", method, origin, got, err, want)
 				}
-			}
-			if method != protocol.MethodQuestionAnswer && f.reads != 0 {
-				t.Fatalf("%s read the store %d times", method, f.reads)
+				if method != protocol.MethodQuestionAnswer && f.reads != reads {
+					t.Fatalf("%s (confirmed %v) from %+v read the store %d times, want %d", method, confirmed, origin, f.reads, reads)
+				}
 			}
 		}
 	}
@@ -176,7 +226,7 @@ func TestDecideStoreFaultPassesNothing(t *testing.T) {
 	t.Parallel()
 	f := covered()
 	f.authErr = errors.New("disk I/O error")
-	d := &Decider{Store: f, Scopes: scopes, Now: func() time.Time { return now }}
+	d := decider(f)
 	got, err := d.Decide(t.Context(), Call{Origin: Origin{Running: true}, Member: "m1", Method: protocol.MethodQuestionAnswer,
 		Params: json.RawMessage(answer), Confirmed: true})
 	if err == nil || got.Kind != Rules {

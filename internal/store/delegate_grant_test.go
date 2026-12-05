@@ -284,3 +284,33 @@ func TestDelegateAuthorityReadsGrantCeilingAndPauseTogether(t *testing.T) {
 		t.Fatalf("authority = grant %+v ceiling %+v pause %+v", a.Grant, a.Ceiling, a.Pause)
 	}
 }
+
+func TestDelegateEngagedByAnyGrantOrPause(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	by := GrantWriter{By: m.ID, Via: "cli"}
+	engaged := func(want bool, when string) {
+		t.Helper()
+		if got, err := db.DelegateEngaged(ctx, m.ID); err != nil || got != want {
+			t.Fatalf("engaged %s = %v, %v; want %v", when, got, err, want)
+		}
+	}
+	engaged(false, "with nothing")
+	if _, err := db.PauseDelegates(ctx, m.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(true, "while paused")
+	if _, err := db.ResumeDelegates(ctx, m.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(false, "after resume")
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapObserve}, Writer: by}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RevokeGrant(ctx, m.ID, w.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	engaged(true, "with a revoked grant")
+}

@@ -20,10 +20,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// autoApproved are the methods auto-approval may pass. A confirmed method
-// not listed here shows a card whatever the setting.
-var autoApproved = []string{protocol.MethodRunLaunch, protocol.MethodRunInject, protocol.MethodRunKill, protocol.MethodEnvSave}
-
 const (
 	// suggestAfter is how many cards approved by hand in a row make the
 	// dashboard suggest auto-approval.
@@ -35,7 +31,7 @@ const (
 // autoApprovable reports whether auto-approval may pass c: a listed method
 // that does not act on another member's run.
 func autoApprovable(c protocol.AssistantConfirmation) bool {
-	return !c.OtherMember && slices.Contains(autoApproved, c.Method)
+	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method)
 }
 
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
@@ -67,14 +63,15 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			slog.Warn("assistant: no pass for a call of a connector turn", "member", m.id, "method", c.Method, "error", err)
 			origin.Scopes, err = nil, nil
 		}
-		d, derr := s.grants.Decide(ctx, grant.Call{Origin: origin.ForGrant(entry != ""), Member: m.id, Method: c.Method,
+		turn := origin.ForGrant(entry != "")
+		d, derr := s.grants.Decide(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
 		switch d.Kind {
 		case grant.Pass:
-			passed, err = s.approveByGrant(ctx, conv, m, c, origin, d)
+			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d)
 		case grant.Rules:
 			passed, err = s.approveByRule(ctx, conv, m, &c)
 			if !passed && err == nil {
@@ -249,7 +246,7 @@ func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.A
 
 // approveByGrant passes c, which the member's grant covers as d says,
 // noted in conv; the call's audit entry names the grant version.
-func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, origin Origin, d grant.Decision) (bool, error) {
+func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, turn grant.Origin, d grant.Decision) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -259,7 +256,7 @@ func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protoco
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your grant covers %s.", c.Method, d.Capability)); err != nil {
 		return false, fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: origin.String(), NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion})
+	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion})
 	return true, nil
 }
 

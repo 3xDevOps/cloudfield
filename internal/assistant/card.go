@@ -87,9 +87,13 @@ func (o Origin) String() string {
 func (o Origin) parks() bool { return o.Door == protocol.AssistantDoorConnector }
 
 // ForGrant is o as grant.Decide reads it; running is whether a queued turn
-// runs.
+// runs. Its name is what the server knows: person for a member's own turn,
+// whatever door the client named, or connector:<id>.
 func (o Origin) ForGrant(running bool) grant.Origin {
-	return grant.Origin{Name: o.String(), Connector: o.Door == protocol.AssistantDoorConnector, Scopes: o.Scopes, Running: running}
+	if o.Door == protocol.AssistantDoorConnector {
+		return grant.Origin{Name: "connector:" + o.ConnectorID, Connector: true, Scopes: o.Scopes, Running: running}
+	}
+	return grant.Origin{Name: "person", Running: running}
 }
 
 // Card is one of a member's approval cards and the origin of the turn that

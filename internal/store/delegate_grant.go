@@ -161,6 +161,9 @@ type DelegateGrantStore interface {
 	// DelegateAuthority reads what member's delegate may do in workspace,
 	// ErrNotFound for a workspace that does not exist.
 	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error)
+	// DelegateEngaged reports whether member has a grant in any workspace,
+	// revoked or not, or a Pause: whether grants decide anything for them.
+	DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error)
 }
 
 var _ DelegateGrantStore = (*DB)(nil)
@@ -528,4 +531,13 @@ func (d *DB) delegateAuthority(ctx context.Context, member domain.MemberID, work
 		return nil, err
 	}
 	return a, tx.Commit()
+}
+
+func (d *DB) DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error) {
+	var engaged bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delegate_grants WHERE member_id = ?)
+		OR EXISTS (SELECT 1 FROM delegate_pauses WHERE member_id = ?)`, member, member).Scan(&engaged); err != nil {
+		return false, fmt.Errorf("store: delegate engaged: %w", err)
+	}
+	return engaged, nil
 }

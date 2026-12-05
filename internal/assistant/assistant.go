@@ -62,7 +62,7 @@ type Config struct {
 	// assistant container's <member>/home, <member>/instructions and
 	// <member>/sock.
 	Dir   string
-	Store store.AssistantStore
+	Store Store
 	Runs  *scheduler.Scheduler
 	// Host runs the assistant's container and adapter.
 	Host   Host
@@ -78,8 +78,15 @@ type Config struct {
 	// now, or why it no longer acts for them, such as a revocation. Nil keeps
 	// the scopes a connector turn's prompt was sent with.
 	ConnectorGrant func(ctx context.Context, member domain.MemberID, connectorID string) ([]string, error)
-	// Grants is what the members' grants to their Assistant are read from.
-	Grants grant.Store
+	// QuestionScopes names the connector scopes, any one of which lets a
+	// connector answer a question.
+	QuestionScopes func(q *store.Question) []string
+}
+
+// Store keeps the assistant's state and is where grants are read.
+type Store interface {
+	store.AssistantStore
+	grant.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -117,7 +124,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
-		grants: &grant.Decider{Store: cfg.Grants, Scopes: cfg.ConnectorScopes, Now: time.Now}}
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
 }
 
 type member struct {

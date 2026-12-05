@@ -65,17 +65,24 @@ type Decision struct {
 // Store is what Decide reads.
 type Store interface {
 	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*store.Authority, error)
+	DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error)
+	GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
 }
 
 // Decider decides calls. Scopes names the connector scopes, any one of
-// which lets a connector call a method.
+// which lets a connector call a method, and QuestionScopes those that let
+// it answer a question.
 type Decider struct {
-	Store  Store
-	Scopes func(method string) []string
-	Now    func() time.Time
+	Store          Store
+	Scopes         func(method string) []string
+	QuestionScopes func(q *store.Question) []string
+	Now            func() time.Time
 }
+
+// RuleMethods are the methods an approval rule or auto-approval may pass.
+var RuleMethods = []string{protocol.MethodRunLaunch, protocol.MethodRunInject, protocol.MethodRunKill, protocol.MethodEnvSave}
 
 // restricted is never granted (the plan's restricted list, as the
 // Assistant's methods reach it).
@@ -132,16 +139,26 @@ func Covers(o Origin, method string, scopes func(method string) []string) bool {
 	if !o.Connector {
 		return true
 	}
-	return scopes != nil && slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(o.Scopes, s) })
+	return scopes != nil && holdsAny(o, scopes(method))
+}
+
+func holdsAny(o Origin, need []string) bool {
+	return slices.ContainsFunc(need, func(s string) bool { return slices.Contains(o.Scopes, s) })
 }
 
 // Decide is the effective authority for c: not paused, the grant's current
 // version (not revoked, not expired), the ceiling, the released
 // capabilities and, in a connector turn, the connector's live scopes. The
-// member's role stays the handler's. An error leaves the call to Rules.
+// member's role stays the handler's. A Pause, or a revoked grant in the
+// call's workspace, leaves a call a rule or auto-approval could pass to a
+// card. A member with neither a grant nor a Pause gets Rules, as before
+// grants.
 func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
+	}
+	if c.Confirmed && !c.OtherMember && slices.Contains(RuleMethods, c.Method) {
+		return d.stopped(ctx, c)
 	}
 	capability, isRestricted, ok := Capability(c.Method, c.Confirmed)
 	switch {
@@ -170,8 +187,13 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if err != nil {
 		return rules(""), fmt.Errorf("grant: read question %s: %w", p.QuestionID, err)
 	}
-	if q.InPerson {
+	switch {
+	case c.Origin.Connector && !holdsAny(c.Origin, d.QuestionScopes(q)):
+		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover answering question " + q.ID}, nil
+	case q.InPerson:
 		return rules("question " + q.ID + " is for a person"), nil
+	case !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return o.ID == p.OptionID }):
+		return rules("question " + q.ID + " has no option " + p.OptionID), nil
 	}
 	run, err := d.Store.GetRun(ctx, q.RunID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -197,9 +219,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	case g == nil:
 		return rules("no grant in workspace " + string(run.WorkspaceID)), nil
 	case a.Pause != nil:
-		return rules("paused at " + a.Pause.PausedAt.UTC().Format(time.RFC3339) + " from " + a.Pause.Via), nil
+		return paused(a.Pause), nil
 	case g.Revoked:
-		return rules("the grant is revoked"), nil
+		return revoked(run.WorkspaceID), nil
 	case g.ExpiresAt != nil && !d.Now().Before(*g.ExpiresAt):
 		return rules("the grant expired at " + g.ExpiresAt.UTC().Format(time.RFC3339)), nil
 	case !slices.Contains(g.Capabilities, capability):
@@ -208,6 +230,64 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		return rules("the workspace's ceiling does not allow " + string(capability)), nil
 	}
 	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version, NeedKey: "question:" + q.ID}, nil
+}
+
+// stopped decides a call a rule or auto-approval could pass: CardOnly
+// while the member is paused or their grant in the call's workspace is
+// revoked, else Rules. A store fault leaves it to a card.
+func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
+	engaged, err := d.Store.DelegateEngaged(ctx, c.Member)
+	if err != nil {
+		return Decision{Kind: CardOnly}, fmt.Errorf("grant: read whether grants apply: %w", err)
+	}
+	if !engaged {
+		return rules("no grant or Pause"), nil
+	}
+	pause, err := d.Store.GetPause(ctx, c.Member)
+	if err != nil {
+		return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the Pause: %w", err)
+	}
+	if pause != nil {
+		return paused(pause), nil
+	}
+	var p struct {
+		RunID       domain.RunID       `json:"run_id"`
+		WorkspaceID domain.WorkspaceID `json:"workspace_id"`
+	}
+	_ = json.Unmarshal(c.Params, &p)
+	ws := p.WorkspaceID
+	if p.RunID != "" {
+		run, err := d.Store.GetRun(ctx, p.RunID)
+		if errors.Is(err, store.ErrNotFound) {
+			return rules("session " + string(p.RunID) + " not found"), nil
+		}
+		if err != nil {
+			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read session %s: %w", p.RunID, err)
+		}
+		ws = run.WorkspaceID
+	}
+	if ws == "" {
+		return rules("the call names no workspace"), nil
+	}
+	a, err := d.Store.DelegateAuthority(ctx, c.Member, ws)
+	if errors.Is(err, store.ErrNotFound) {
+		return rules("workspace " + string(ws) + " not found"), nil
+	}
+	if err != nil {
+		return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the grant in %s: %w", ws, err)
+	}
+	if a.Grant != nil && a.Grant.Revoked {
+		return revoked(ws), nil
+	}
+	return rules("the grant is not paused or revoked"), nil
+}
+
+func paused(p *store.Pause) Decision {
+	return Decision{Kind: CardOnly, Reason: "paused at " + p.PausedAt.UTC().Format(time.RFC3339) + " from " + p.Via}
+}
+
+func revoked(ws domain.WorkspaceID) Decision {
+	return Decision{Kind: CardOnly, Reason: "the grant in workspace " + string(ws) + " is revoked"}
 }
 
 func rules(reason string) Decision { return Decision{Kind: Rules, Reason: reason} }
