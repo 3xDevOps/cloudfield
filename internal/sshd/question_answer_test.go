@@ -59,7 +59,7 @@ func newQuestionEnv(t *testing.T) (*testEnv, *coord.Service) {
 // a coordination service on e's store.
 func questionService(t *testing.T, e *testEnv) *coord.Service {
 	t.Helper()
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	dir, err := os.MkdirTemp("", "aq-")
@@ -119,14 +119,14 @@ func TestQuestionAnswerMailsTheSession(t *testing.T) {
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "rebase"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("answer with an unknown option = %v, want CodeInvalidParams", perr)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr == nil ||
 		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "has the questions setting off") {
 		t.Fatalf("answer with questions off = %v, want a refusal naming the setting", perr)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if state, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {

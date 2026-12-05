@@ -3198,6 +3198,21 @@ ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
 `,
+	// v138: when and by whom a person last set a workspace's questions,
+	// read back from the timeline note the setting writes. A workspace
+	// nobody set it in gets questions on, as a new workspace does.
+	`
+ALTER TABLE workspaces ADD COLUMN questions_set_at INTEGER;
+ALTER TABLE workspaces ADD COLUMN questions_set_by TEXT;
+WITH notes AS (
+	SELECT workspace_id, ts, actor_id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY seq DESC) AS latest
+	FROM events WHERE type = 'workspace.timeline' AND json_extract(payload, '$.kind') = 'note'
+		AND json_extract(payload, '$.message') IN ('workspace settings: questions set to on', 'workspace settings: questions set to off')
+)
+UPDATE workspaces SET (questions_set_at, questions_set_by) =
+	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
+UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
