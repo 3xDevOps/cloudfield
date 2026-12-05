@@ -534,7 +534,8 @@ deleted only with its workspace.
 In a workspace whose knowledge switch is on, the server keeps every
 [context pack](knowledge.md#the-context-pack) it gives a session
 (`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
-the pack's full text, which quotes rules in full and pinned notes,
+the pack's full text in both forms, the one on the agent's route and the
+one in `context.md`, which quote rules in full and pinned notes,
 proposals, decision notes and recent sessions by title; each item version
 and session it names and why; whether it came with a launch or a reopen;
 the route; and whether its `/run/aether/context.md` was written, with
@@ -550,8 +551,10 @@ notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
 extra repository in a workspace the member does not reach is left out, and
 the notes of a deleted session reach only super admins
-([team memory](memory.md)). No command or page reads the knowledge copies
-yet. The store answers for a copy only to a reader who reaches every
+([team memory](memory.md)). The team memory brief reads its pinned notes
+and note counts from the knowledge copies, with the same session-reach
+rule as before, and so does the context pack in a workspace whose
+knowledge switch is on. The store answers for a copy only to a reader who reaches every
 workspace the note's session reached when it was written, so the copy of
 a deleted session's pinned note stays readable to those members; the copy of a
 note whose session was already gone when the copy was made reaches only

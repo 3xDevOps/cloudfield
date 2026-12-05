@@ -196,6 +196,9 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			}
 		}
 		if err == nil {
+			err = s.claimPack(ctx, entry, run, ws, profile)
+		}
+		if err == nil {
 			readied := time.Since(switching) - switched
 			// The agent, which waits initialized, opens its conversation
 			// now, as a new session's does, without holding the launch.
@@ -219,6 +222,24 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	run.Status = domain.RunRunning
 	s.leaveIfRevoked(ctx, entry, run)
 	return s.freshen(ctx, run), nil
+}
+
+// claimPack gives the session a launch claimed its context pack before
+// the launch returns, as a cold launch's session directory gets it, under
+// the knowledge switch the launch read in ws.
+func (s *Scheduler) claimPack(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, profile harness.Profile) error {
+	packed := s.packsIn(ws)
+	var pack *contextPack
+	if packed {
+		var err error
+		if pack, err = s.givePack(ctx, run, true, launchRoute(acpChannel(profile)), s.writePackFile(run.ID, s.createdCLI())); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	entry.packed, entry.launchPack = packed, pack
+	s.mu.Unlock()
+	return nil
 }
 
 // spareFor compares sp with the session a cold launch would make of launch

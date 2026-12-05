@@ -466,6 +466,38 @@ func TestHookWarnsOfOverlapsTheRunMayNotMessage(t *testing.T) {
 	}
 }
 
+// In a workspace whose knowledge switch gives sessions the context pack,
+// sessionStart gives the role card with its context line and never the
+// team memory brief: the pack, in context.md, takes its place.
+func TestSessionStartLeavesTheBriefToThePack(t *testing.T) {
+	outsideEnhancedRun(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(coordtransport.RoleCardEnv, "")
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		if req.Method == protocol.MethodCoordHookStatus {
+			return memoryResult(t, protocol.CoordStatusResult{RunID: "run-1", Capabilities: []string{protocol.MethodCoordStatus,
+				protocol.MethodCoordReport, protocol.MethodMemoryBrief, protocol.CapabilityContextPack}})
+		}
+		t.Errorf("hook called %s", req.Method)
+		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeMethodNotFound}}
+	})
+	var out bytes.Buffer
+	code, err := Run(t.Context(), []string{"hook", "cursor", "sessionStart"}, Config{Socket: s.path, In: strings.NewReader(`{"hook_event_name":"sessionStart"}`), Out: &out})
+	if err != nil || code != ExitOK {
+		t.Fatalf("hook = %d, %v", code, err)
+	}
+	var response struct {
+		Context string `json:"additional_context"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatalf("decode %q: %v", out.String(), err)
+	}
+	if got := response.Context; !strings.HasPrefix(got, "You are Cloudfield session run-1") ||
+		!strings.Contains(got, "Cloudfield may update your context while you work.") || strings.Contains(got, "team-memory") {
+		t.Fatalf("sessionStart = %q; want the role card with its context line and no brief", got)
+	}
+}
+
 // A launch that does not carry the role card gets it at sessionStart with
 // the team memory brief; a failed brief keeps the card and shows the error.
 func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {

@@ -31,6 +31,10 @@ type fakeCoordinator struct {
 	// hold a writer in.
 	beforeWrite func()
 
+	// failWrite, when set, refuses a WriteFiles call whose files it
+	// returns an error for.
+	failWrite func(files map[string][]byte) error
+
 	// remind answers RemindReport; nil refuses every report reminder.
 	remind func(context.Context, domain.RunID, string) error
 
@@ -45,7 +49,7 @@ type fakeCoordinator struct {
 	coAuthorWrites map[domain.RunID]int
 }
 
-func (f *fakeCoordinator) Provision(_ context.Context, run domain.RunID, _ map[string][]byte) (string, error) {
+func (f *fakeCoordinator) Provision(_ context.Context, run domain.RunID, files map[string][]byte) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
@@ -53,7 +57,7 @@ func (f *fakeCoordinator) Provision(_ context.Context, run domain.RunID, _ map[s
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	return dir, nil
+	return dir, f.WriteFiles(run, files)
 }
 
 func (f *fakeCoordinator) WriteCoAuthors(run domain.RunID, trailers []string) error {
@@ -77,6 +81,11 @@ func (f *fakeCoordinator) WriteCoAuthors(run domain.RunID, trailers []string) er
 func (f *fakeCoordinator) WriteFiles(run domain.RunID, files map[string][]byte) error {
 	if f.err != nil {
 		return f.err
+	}
+	if f.failWrite != nil {
+		if err := f.failWrite(files); err != nil {
+			return err
+		}
 	}
 	dir := filepath.Join(f.root, string(run))
 	for name, body := range files {
@@ -414,7 +423,7 @@ func TestArgvOverrideRespectsHarnessCommand(t *testing.T) {
 			s := &Scheduler{harnesses: map[string]HarnessSpec{
 				name: {TUIArgs: []string{shim, harness.TaskPlaceholder}},
 			}}
-			argv, profile, _, err := s.command(t.Context(), "", "", "", name, domain.LaunchTUI, "add OAuth login", "", "")
+			argv, profile, _, err := s.command(t.Context(), "", "", "", name, domain.LaunchTUI, false, "add OAuth login", "", "")
 			if err != nil {
 				t.Fatalf("command: %v", err)
 			}

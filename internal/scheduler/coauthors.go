@@ -18,7 +18,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // coAuthorsPath is where the run's co-author list appears inside its
@@ -51,45 +50,35 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 }
 
 // briefedInstructions are the run instructions followed by the team memory
-// brief of the run's workspace and owner or, where the workspace's
-// knowledge switch selects it, by run's context pack, resolved and
-// recorded as route gives it. Only a launch that carries instructions
-// carries the brief or the pack. A caller with no route gives no pack,
-// and a spare gets the brief: its own open carries no conversation.
-func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, run *domain.Run, route *packRoute) (string, *contextPack, error) {
+// brief of the run's workspace and owner or, where packed, the reading
+// of the workspace's knowledge switch taken for this launch or open, by
+// pack, the context pack it gives. Only a launch that carries
+// instructions carries the brief or the pack.
+func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, run *domain.Run, packed bool, pack *contextPack) (string, error) {
 	listed := make([]string, len(run.Extras))
 	for i, repo := range run.Extras {
 		listed[i] = repo.Name + " at " + repo.Path
 	}
 	g.Repos = strings.Join(listed, ", ")
-	if run.ID != "" && !run.Spare {
-		var err error
-		if g.Knowledge, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
-			return "", nil, err
-		}
-	}
+	g.Knowledge = packed
 	text := s.runInstructions(g)
 	if text == "" || s.cfg.Memory == nil {
-		return text, nil, nil
+		return text, nil
 	}
-	if g.Knowledge {
-		if route == nil {
-			return text, nil, nil
+	if packed {
+		if pack == nil {
+			return text, nil
 		}
-		pack, err := s.resolvePack(ctx, run, route)
-		if err != nil {
-			return "", nil, err
-		}
-		return text + "\n\n" + pack.render(g.CLI), pack, nil
+		return text + "\n\n" + pack.render(g.CLI), nil
 	}
 	brief, err := s.cfg.Memory.Brief(ctx, run.WorkspaceID, run.MemberID, run.MemberID, domain.RunID(g.RunID))
 	if err != nil {
-		return "", nil, fmt.Errorf("build the team memory brief: %w", err)
+		return "", fmt.Errorf("build the team memory brief: %w", err)
 	}
 	if brief == "" {
-		return text, nil, nil
+		return text, nil
 	}
-	return text + "\n\n" + brief, nil, nil
+	return text + "\n\n" + brief, nil
 }
 
 // runGuide is what a run's role card depends on: background marks a
@@ -119,53 +108,37 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 
 // launchInstructions are the instructions a non-ACP launch of run carries in
 // its system prompt, or none for a profile that has no place for them,
-// with the context pack route gives them, if any. A member's own
+// with the brief or, where packed, pack. A member's own
 // developer_instructions, which the launch's setting would replace, come
-// first. Where the workspace selects the pack, a profile with no place
-// for instructions still gets one, on no route: it is only written to
-// the session's context.md, and an open leaves the running agent
-// without it.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string, route *packRoute) (string, *contextPack, error) {
+// first.
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
-		if route == nil || run.Spare {
-			return "", nil, nil
-		}
-		packed, err := s.carriesPack(ctx, run.WorkspaceID)
-		if err != nil || !packed {
-			return "", nil, err
-		}
-		none := *route
-		none.channel, none.unreached = channelNone, route.event == store.KnowledgeOpen
-		pack, err := s.resolvePack(ctx, run, &none)
-		return "", pack, err
+		return "", nil
 	}
-	if route != nil {
-		route.channel = instructionChannel(profile)
-	}
-	text, pack, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run, route)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run, packed, pack)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if text == "" || profile.InstructionsConfig == "" || s.cfg.Homes == nil {
-		return text, pack, nil
+		return text, nil
 	}
 	config, err := s.cfg.Homes.HomeRead(ctx, run.HomeMember(), profile.InstructionsConfig)
 	// Aether refuses to follow a linked config; Codex still reads it, and
 	// the launch's setting replaces its value.
 	if errors.Is(err, memberhome.ErrConfigNotFound) || errors.Is(err, memberhome.ErrConfigDenied) {
-		return text, pack, nil
+		return text, nil
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("read %s: %w", profile.InstructionsConfig, err)
+		return "", fmt.Errorf("read %s: %w", profile.InstructionsConfig, err)
 	}
 	kept, err := harness.ConfiguredInstructions(config.Content)
 	if err != nil {
-		return "", nil, fmt.Errorf("read developer_instructions from %s: %w", profile.InstructionsConfig, err)
+		return "", fmt.Errorf("read developer_instructions from %s: %w", profile.InstructionsConfig, err)
 	}
 	if kept == "" {
-		return text, pack, nil
+		return text, nil
 	}
-	return kept + "\n\n" + text, pack, nil
+	return kept + "\n\n" + text, nil
 }
 
 // withInstructions appends the run instructions to a task prompt, for a

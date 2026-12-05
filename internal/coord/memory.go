@@ -14,7 +14,7 @@ import (
 // unpinning and removal are for members only and never reach a run.
 func isMemoryMethod(method string) bool {
 	switch method {
-	case protocol.MethodMemoryAdd, protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief:
+	case protocol.MethodMemoryAdd, protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief, protocol.CapabilityContextPack:
 		return true
 	default:
 		return false

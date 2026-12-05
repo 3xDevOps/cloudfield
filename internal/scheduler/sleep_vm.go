@@ -339,6 +339,13 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 		_ = att.Close()
 		return fmt.Errorf("restore the agent's conversation (if this keeps failing, launch a new session on this session's branch, which is kept with its checkout): %w", err)
 	}
+	// A Standard agent restored from memory runs on the pack it had; the
+	// open gives context.md the pack it gets now, and a notice tells it.
+	if restored && s.entryDriver(entry) != AgentDriver(s.acp) {
+		if err = s.refreshPack(ctx, entry.runID, cid); err != nil {
+			return fmt.Errorf("give the agent its context pack: %w", err)
+		}
+	}
 	err = s.cfg.Git.StartDiffWatch(ctx, workspace, entry.runID)
 	runtime.Part(ctx, "diff_watch")
 	if err != nil {
@@ -521,48 +528,66 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		how.unproven = !s.resumes(run.Harness)
 		return saver.SetCommand(ctx, cid, wrapTUICommand(nil))
 	}
-	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, "", run.Model, run.Effort)
+	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
+	if err != nil {
+		return err
+	}
+	packed, err := s.carriesPack(ctx, run.WorkspaceID)
 	if err != nil {
 		return err
 	}
 	c := s.coordinationSeam()
-	files := map[string][]byte{}
 	var idleWake bool
-	// Both commands give the one open from disk its context pack.
-	route := openRoute("", false)
-	script := func(nonce string, argv []string) (out []byte, scriptErr error) {
+	script := func(nonce string, argv []string, files map[string][]byte, pack *contextPack) (out []byte, scriptErr error) {
 		// As a launch without coordination, which adds nothing to the command.
 		if c == nil {
 			return nextCommand(nonce, argv, nil), nil
 		}
-		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid, pack: route}
+		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
 		var launch map[string][]byte
-		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, nonce, argv, run.Model)
+		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, nonce, argv, run.Model, packed, pack)
 		maps.Copy(files, launch)
 		return out, scriptErr
 	}
 	wrap := wrapTUICommand
 	session = cmp.Or(session, run.HarnessSessionID)
 	how.newConversation = len(profile.ResumeArgs) == 0 || !domain.ValidAgentSessionID(session)
+	resume := argv
 	if !how.newConversation {
 		how.unproven = true
+		resume = profile.ResumeCommand(session, run.Model, run.Effort)
 		if c != nil {
+			wrap = wrapResumeCommand
+		}
+	}
+	// One open from disk: both commands and context.md carry the one
+	// pack it resolves.
+	var boot []byte
+	publish := func(p *contextPack) error {
+		files := map[string][]byte{}
+		var perr error
+		if !how.newConversation {
 			var fresh []byte
-			if fresh, err = script(rand.Text(), argv); err != nil {
-				return err
+			if fresh, perr = script(rand.Text(), argv, files, p); perr != nil {
+				return perr
 			}
-			files[coordtransport.NextCommandName], wrap = fresh, wrapResumeCommand
+			files[coordtransport.NextCommandName] = fresh
 		}
-		argv = profile.ResumeCommand(session, run.Model, run.Effort)
+		if boot, perr = script("", resume, files, p); perr != nil {
+			return perr
+		}
+		maps.Copy(files, p.packFiles(s.containerCLI(ctx, cid)))
+		if perr = c.svc.WriteFiles(entry.runID, files); perr != nil {
+			return fmt.Errorf("write the agent's launch files: %w", perr)
+		}
+		return nil
 	}
-	boot, err := script("", argv)
-	if err != nil {
+	if c == nil {
+		if boot, err = script("", resume, map[string][]byte{}, nil); err != nil {
+			return err
+		}
+	} else if _, err = s.givePack(ctx, run, packed, openRoute(standardChannel(profile, false), !profile.CarriesInstructions()), publish); err != nil {
 		return err
-	}
-	if c != nil {
-		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
-			return fmt.Errorf("write the agent's launch files: %w", err)
-		}
 	}
 	if err = saver.SetCommand(ctx, cid, wrap([]string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return err

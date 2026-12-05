@@ -236,6 +236,41 @@ func TestKnowledgeDeliveryOnceInOrder(t *testing.T) {
 	}
 }
 
+// An open whose route failed while the agent went on owes a notice when
+// its pack differs from the one before it, owes none when it is the same,
+// and is refused once a newer delivery replaced it.
+func TestReopenKnowledgeNotice(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
+
+	recordPack(t, db, run, KnowledgeLaunch, "h1", "pack v1")
+	same := recordPack(t, db, run, KnowledgeOpen, "h1", "pack v1, on open")
+	if err := db.ReopenKnowledgeNotice(ctx, run, same.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDelivery(t, db, same.ID); got.Notice != KnowledgeNoticeNone {
+		t.Errorf("failed open of the pack the agent holds = notice %s; want none", got.Notice)
+	}
+
+	changed := recordPack(t, db, run, KnowledgeOpen, "h2", "pack v2")
+	if err := db.ReopenKnowledgeNotice(ctx, run, changed.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := mustDelivery(t, db, changed.ID)
+	if got.Notice != KnowledgeNoticeOwed || got.NoticeKey == "" {
+		t.Errorf("failed open of a changed pack = notice %s, key %q; want owed under a key", got.Notice, got.NoticeKey)
+	}
+
+	recordPack(t, db, run, KnowledgeUpdate, "h3", "pack v3")
+	if err := db.ReopenKnowledgeNotice(ctx, run, changed.ID); !errors.Is(err, ErrKnowledgeAttemptSuperseded) {
+		t.Errorf("failed open a newer delivery replaced = %v; want superseded", err)
+	}
+}
+
 // What a stored pack names: its items in order with how each was shown,
 // the whole overflow index included, and the session lines.
 func TestKnowledgePackKeepsItsLines(t *testing.T) {
@@ -254,18 +289,18 @@ func TestKnowledgePackKeepsItsLines(t *testing.T) {
 		if i > 0 {
 			shown = "indexed"
 		}
-		lines = append(lines, KnowledgePackLine{ItemID: item.ID, Version: 1, Block: "authority", Shown: shown, Why: "always on for this workspace"})
+		lines = append(lines, KnowledgePackLine{ItemID: item.ID, Version: 1, Form: "file", Block: "authority", Shown: shown, Why: "always on for this workspace"})
 	}
-	lines = append(lines, KnowledgePackLine{RunID: other, Block: "reference", Shown: "title", Why: "finished in the last 24h"})
+	lines = append(lines, KnowledgePackLine{RunID: other, Form: "file", Block: "reference", Shown: "title", Why: "finished in the last 24h"})
 	d := recordPack(t, db, run, KnowledgeLaunch, "h1", "pack", lines...)
 	got := mustDelivery(t, db, d.ID)
 	if got.Body != "pack" || got.Purged || !slices.Equal(got.Lines, lines) {
 		t.Errorf("stored pack = %q purged %v, lines %+v; want the body and %+v", got.Body, got.Purged, got.Lines, lines)
 	}
 	for _, bad := range []KnowledgePackLine{
-		{ItemID: "kn-missing", Version: 1, Block: "authority", Shown: "full"},
-		{ItemID: lines[0].ItemID, Version: 2, Block: "authority", Shown: "full"},
-		{RunID: "run-missing", Block: "reference", Shown: "title"},
+		{ItemID: "kn-missing", Version: 1, Form: "file", Block: "authority", Shown: "full"},
+		{ItemID: lines[0].ItemID, Version: 2, Form: "file", Block: "authority", Shown: "full"},
+		{RunID: "run-missing", Form: "file", Block: "reference", Shown: "title"},
 	} {
 		p := &KnowledgePack{RunID: run, After: d.ID, Resolve: mark(t, db, run), Seq: 1, Hash: "h1", Event: KnowledgeUpdate, Channel: "file", Body: "other pack", Lines: []KnowledgePackLine{bad}}
 		if _, err := db.RecordKnowledgePack(ctx, p); !errors.Is(err, ErrConflict) {
@@ -305,12 +340,14 @@ func TestStoredPacksFollowPurges(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := func(id string, version int, block, shown string) KnowledgePackLine {
-		return KnowledgePackLine{ItemID: id, Version: version, Block: block, Shown: shown}
+		return KnowledgePackLine{ItemID: id, Version: version, Form: "file", Block: block, Shown: shown}
 	}
 	own := recordPack(t, db, "r1", KnowledgeLaunch, "h-own", "pack-own: gnuwhistle", item(rule.ID, 1, "authority", "full"))
 	loose := recordPack(t, db, "r4", KnowledgeLaunch, "h-a", "pack-loose: Loose zebracorn", item(rule.ID, 1, "authority", "full"), item("note-loose", 1, "reference", "title"))
+	inline := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-inline: gnuwhistle", item(rule.ID, 1, "authority", "full"),
+		KnowledgePackLine{ItemID: "note-loose", Version: 1, Form: "inline", Block: "reference", Shown: "title"})
 	named := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-named: session r1, task a",
-		item(rule.ID, 1, "authority", "full"), KnowledgePackLine{RunID: "r1", Block: "reference", Shown: "title"})
+		item(rule.ID, 1, "authority", "full"), KnowledgePackLine{RunID: "r1", Form: "file", Block: "reference", Shown: "title"})
 	oldReport := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-report: walrusgrief", item("note-report", 1, "reference", "title"))
 	removed := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-removed: Removed platypusfern", item("note-gone", 1, "reference", "title"))
 	kept := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack with gnuwhistle, Still pinned yakshaver and puffinledger",
@@ -328,7 +365,7 @@ func TestStoredPacksFollowPurges(t *testing.T) {
 	if _, err := db.GetKnowledgeDelivery(ctx, own.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the deleted session's own delivery = %v; want not found", err)
 	}
-	for name, d := range map[string]*KnowledgeDelivery{"purged note": loose, "deleted session line": named, "erased report": oldReport, "removed note": removed} {
+	for name, d := range map[string]*KnowledgeDelivery{"purged note": loose, "note shown inline only": inline, "deleted session line": named, "erased report": oldReport, "removed note": removed} {
 		got := mustDelivery(t, db, d.ID)
 		if !got.Purged || got.Body != "" || len(got.Lines) == 0 {
 			t.Errorf("pack holding a %s = purged %v, body %q, %d lines; want purged, no body, its lines kept", name, got.Purged, got.Body, len(got.Lines))

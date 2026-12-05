@@ -69,6 +69,7 @@ type Store interface {
 	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*KnowledgeDelivery, error)
 	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
 	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
+	ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error
 
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.

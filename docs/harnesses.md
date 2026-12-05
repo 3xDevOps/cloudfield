@@ -1085,7 +1085,9 @@ to run `cloudfield-internal skill` and `cloudfield-internal memory brief` itself
 
 In a workspace whose knowledge switch is on, the
 [context pack](knowledge.md#the-context-pack) takes the brief's place on the
-same routes, and is also written to `/run/aether/context.md`.
+same routes, and is also written to `/run/aether/context.md`. A launch whose
+route carries nothing, such as one with no task, has the pack only in that
+file ([how a session gets it](knowledge.md#how-a-session-gets-it)).
 
 ### Custom and unlisted agents
 

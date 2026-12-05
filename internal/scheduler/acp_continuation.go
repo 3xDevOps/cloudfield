@@ -155,9 +155,9 @@ func (d *acpDriver) endSent(ctx context.Context, entry *supervised, r *acpRun, s
 		reason := "the session moved to " + d.s.accountLabel(ctx, swap.to(), run.Harness) + "; the continuation prompt may not have been delivered"
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: reason})
 	case acphost.LastItem(sess.Log(), acphost.KindTurnEnd).Seq < sent:
-		d.startOneShot(ctx, entry, r, sess, true, oneShotResume)
+		d.startOneShot(ctx, entry, r, sess, true, []acp.ContentBlock{acp.TextBlock(oneShotResume)})
 	default:
-		d.startOneShot(ctx, entry, r, sess, false, oneShotResume)
+		d.startOneShot(ctx, entry, r, sess, false, []acp.ContentBlock{acp.TextBlock(oneShotResume)})
 	}
 }
 

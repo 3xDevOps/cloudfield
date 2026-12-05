@@ -12,13 +12,21 @@ import (
 )
 
 // Capabilities lists the memory methods run's socket serves: reading
-// while the run's owner reaches its workspace, adding while they may push.
+// while the run's owner reaches its workspace, adding while they may push,
+// and whether its workspace gives sessions the context pack.
 func (s *Service) Capabilities(ctx context.Context, id domain.RunID) ([]string, error) {
 	run, err := s.cfg.Self(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	capabilities := []string{protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if ws.Knowledge {
+		capabilities = append(capabilities, protocol.CapabilityContextPack)
+	}
 	_, err = s.authorize(ctx, run.MemberID, run.WorkspaceID)
 	switch {
 	case err == nil:

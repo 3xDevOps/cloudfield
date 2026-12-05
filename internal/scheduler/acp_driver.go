@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"path"
@@ -597,15 +598,31 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid))
-	var packed bool
-	if !run.Spare {
-		if packed, err = d.s.carriesPack(ctx, run.WorkspaceID); err != nil {
+	// The launch's open carries the pack its session directory got, under
+	// the knowledge switch the launch read; any other open reads the
+	// switch once for itself. A restart before the first conversation was
+	// recorded owes the launch's pack, and never sends the task without
+	// one.
+	d.s.mu.Lock()
+	packed, pack := entry.packed, entry.launchPack
+	d.s.mu.Unlock()
+	if how != openNew {
+		packed, pack = false, nil
+		if !run.Spare {
+			if packed, err = d.s.carriesPack(ctx, run.WorkspaceID); err != nil {
+				return err
+			}
+		}
+	}
+	channel, publish := acpChannel(profile), d.s.writePackFile(entry.runID, guide.CLI)
+	if packed && pack == nil && fresh {
+		if pack, err = d.s.givePack(ctx, run, true, launchRoute(channel), publish); err != nil {
 			return err
 		}
 	}
 	var instructions string
 	if !packed {
-		if instructions, _, err = d.s.briefedInstructions(ctx, guide, run, nil); err != nil {
+		if instructions, err = d.s.briefedInstructions(ctx, guide, run, false, nil); err != nil {
 			return err
 		}
 	}
@@ -654,22 +671,31 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it restarted the agent and restored its session: "+err.Error())
 		}
 	}
+	// Only once the keeper is reattached or not is it known whether the
+	// running agent gets the pack: an adopted session is sent no system
+	// prompt. An agent with no system prompt gets it with its next prompt
+	// when its session has answered none, and the instructions are armed
+	// for that prompt exactly when the open is recorded as reaching it.
+	var reached bool
+	switch {
+	case packed && pack == nil && profile.ACPSystemPrompt:
+		pack, err = d.s.givePack(ctx, run, true, openRoute(channel, adopt != nil), publish)
+	case packed && pack == nil:
+		var answered bool
+		if answered, err = d.answered(entry.runID); err == nil {
+			reached = task == "" && !answered
+			pack, err = d.s.givePack(ctx, run, true, openRoute(channel, !reached), publish)
+		}
+	case !packed && how != openNew && !run.Spare:
+		_, err = d.s.givePack(ctx, run, false, openRoute(channel, true), publish)
+	}
+	if err != nil {
+		return err
+	}
 	if packed {
-		// Only once the keeper is reattached or not is it known whether the
-		// running agent gets the pack: an adopted session is sent no system
-		// prompt, and a restored one that has answered no first prompt.
-		route := openRoute(channelSystemPrompt, adopt != nil)
-		if !profile.ACPSystemPrompt {
-			route = openRoute(channelFirstMessage, adopt != nil || !fresh)
-		}
-		if how == openNew {
-			route = launchRoute(route.channel)
-		}
-		var pack *contextPack
-		if instructions, pack, err = d.s.briefedInstructions(ctx, guide, run, route); err != nil {
+		if instructions, err = d.s.briefedInstructions(ctx, guide, run, true, pack); err != nil {
 			return err
 		}
-		d.s.writePack(ctx, entry.runID, pack)
 	}
 	stderr := &tailBuffer{max: acpStderrTail}
 	var stdout io.Reader
@@ -729,9 +755,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		titleLookup = acpTitleLookupDelay
 	}
 	runID := entry.runID
-	prompt, systemPrompt := task, instructions
+	prompt, systemPrompt := []acp.ContentBlock{acp.TextBlock(task)}, instructions
 	if !profile.ACPSystemPrompt {
-		prompt, systemPrompt = withInstructions(task, instructions), ""
+		prompt, systemPrompt = taskBlocks(task, instructions, packed), ""
 	}
 	var mcp []acp.McpServer
 	if coordDir != "" {
@@ -912,7 +938,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if held == nil {
 		r.session = sess
 	}
-	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
+	arm := task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log()))
+	if packed && !fresh && !profile.ACPSystemPrompt {
+		arm = reached
+	}
+	if arm {
 		// Under the lock: a spare's agent is published while it waits.
 		d.mu.Lock()
 		r.instructions = instructions
@@ -957,7 +987,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case oneShot:
 		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
-		receipt, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil)
+		receipt, err := sess.Prompt(ctx, prompt, false, nil)
 		if err != nil {
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
 		}
@@ -987,6 +1017,31 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	return nil
+}
+
+// taskBlocks is the first prompt of an agent with no system prompt: the
+// task with the instructions it needs in one text block or, with the
+// context pack, the task and the instructions each in a block of its
+// own, so the recorded message shows where each came from.
+func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
+	if !packed || task == "" || instructions == "" {
+		return []acp.ContentBlock{acp.TextBlock(withInstructions(task, instructions))}
+	}
+	return []acp.ContentBlock{acp.TextBlock(task), acp.TextBlock(instructions)}
+}
+
+// answered reports whether run's recorded conversation has answered a
+// prompt, as acphost.Answered reads its item log.
+func (d *acpDriver) answered(run domain.RunID) (bool, error) {
+	log, err := acphost.OpenLogReadOnly(d.s.cfg.PTY.ItemLogPath(run))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = log.Close() }()
+	return acphost.Answered(log), nil
 }
 
 func (d *acpDriver) current(run domain.RunID) *acpRun {

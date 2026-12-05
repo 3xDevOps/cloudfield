@@ -1990,6 +1990,13 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			return
 		}
 		s.startSupervision(entry)
+		// A Standard agent the restart left running gets no prompt; the
+		// open gives context.md the pack it gets now, and a notice tells it.
+		if s.entryDriver(entry) != AgentDriver(s.acp) {
+			if perr := s.refreshPack(ctx, r.ID, cid); perr != nil {
+				s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "context pack not given: "+perr.Error())
+			}
+		}
 		s.resumeUsageMove(entry)
 		if sc.KillRequested {
 			if serr := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); serr != nil {

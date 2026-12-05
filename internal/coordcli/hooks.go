@@ -177,8 +177,11 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		g := coordhooks.StatusGuide(status)
 		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
-		if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
-			card += "\n" + brief
+		// The context pack, in context.md, takes the brief's place.
+		if !g.Knowledge {
+			if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
+				card += "\n" + brief
+			}
 		}
 		text = strings.TrimSuffix(card+"\n"+text, "\n")
 	}

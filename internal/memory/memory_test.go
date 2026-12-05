@@ -795,10 +795,19 @@ func TestCapabilitiesFollowTheOwnersReach(t *testing.T) {
 		{viewer, read},
 		{outsider, nil},
 	} {
-		got, err := scoped.Capabilities(ctx, f.run(tc.owner, "claude", "task").ID)
-		if err != nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s's run capabilities = %v, %v; want %v", tc.owner.DisplayName, got, err, tc.want)
+		got, cerr := scoped.Capabilities(ctx, f.run(tc.owner, "claude", "task").ID)
+		if cerr != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s's run capabilities = %v, %v; want %v", tc.owner.DisplayName, got, cerr, tc.want)
 		}
+	}
+	// The knowledge switch tells a session's hooks that the context pack
+	// takes the brief's place.
+	if err = f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoped.Capabilities(ctx, f.run(viewer, "claude", "task").ID)
+	if want := append(slices.Clone(read), protocol.CapabilityContextPack); err != nil || !slices.Equal(got, want) {
+		t.Errorf("capabilities with the switch on = %v, %v; want %v", got, err, want)
 	}
 }
 

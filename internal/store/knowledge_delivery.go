@@ -55,11 +55,13 @@ var ErrKnowledgeAttemptSuperseded = errors.New("store: context attempt supersede
 // its block (authority or reference), how it is shown (full, indexed,
 // title, withdrawn, omitted, or purged for a version or session already
 // gone when the pack was rendered, shown by id alone) and why the session
-// gets it.
+// gets it. Form is the pack form showing it: inline, the text given on
+// the route, or file, the text in context.md.
 type KnowledgePackLine struct {
 	ItemID  string
 	Version int
 	RunID   domain.RunID
+	Form    string
 	Block   string
 	Shown   string
 	Why     string
@@ -70,20 +72,23 @@ type KnowledgePackLine struct {
 // from MarkKnowledgeResolve before reading its inputs, rendered at Seq. Attempt names the launch or open giving it, the same on every
 // retry of that attempt. Unreached is an open whose route does not give
 // the running agent the pack, as for an adopted session or a
-// memory-restored VM, so it owes a notice as an update does. Lines are in
-// the order the pack shows them, the whole overflow index included.
+// memory-restored VM, so it owes a notice as an update does. Body is the
+// file form, written to context.md; InlineBody the smaller form given on
+// the route, empty when the route carries none. Lines are in the order
+// each form shows them, the file form's whole overflow index included.
 type KnowledgePack struct {
-	RunID     domain.RunID
-	After     int64
-	Resolve   int64
-	Seq       int
-	Hash      string
-	Event     KnowledgeDeliveryEvent
-	Channel   string
-	Attempt   string
-	Unreached bool
-	Body      string
-	Lines     []KnowledgePackLine
+	RunID      domain.RunID
+	After      int64
+	Resolve    int64
+	Seq        int
+	Hash       string
+	Event      KnowledgeDeliveryEvent
+	Channel    string
+	Attempt    string
+	Unreached  bool
+	Body       string
+	InlineBody string
+	Lines      []KnowledgePackLine
 }
 
 // KnowledgeResolve is a session's mark that its context must be resolved
@@ -106,7 +111,7 @@ type KnowledgePending struct {
 
 // KnowledgeDelivery is one pack given to a session. NoticeKey is the
 // idempotency key of the notice for its seq, the same for every delivery
-// that owes it. Body and Lines are read only by GetKnowledgeDelivery;
+// that owes it. Body, InlineBody and Lines are read only by GetKnowledgeDelivery;
 // Purged is a pack a purge deleted, whose lines stay.
 type KnowledgeDelivery struct {
 	ID          int64
@@ -125,6 +130,7 @@ type KnowledgeDelivery struct {
 	WrittenAt   *time.Time
 	NoticedAt   *time.Time
 	Body        string
+	InlineBody  string
 	Purged      bool
 	Lines       []KnowledgePackLine
 }
@@ -327,19 +333,20 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING id`, p.RunID, p.Seq, p.Hash, p.Event, p.Channel, p.Attempt, notice, key, now).Scan(&id); err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, mapConstraint(err, ErrNotFound))
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_packs (delivery_id, body) VALUES (?, ?)`, id, p.Body); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_packs (delivery_id, body, inline_body) VALUES (?, ?, ?)`, id, p.Body, p.InlineBody); err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, err)
 	}
+	positions := map[string]int{}
 	for i, l := range p.Lines {
 		if (l.ItemID == "") == (l.RunID == "") {
 			return nil, fmt.Errorf("store: record context pack for session %s: line %d must name one item version or one session", p.RunID, i)
 		}
 		var res sql.Result
-		if res, err = tx.ExecContext(ctx, `INSERT INTO knowledge_delivery_items (delivery_id, position, item_id, version, run_id, block, shown, why)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE CASE WHEN ?7 = 'purged' THEN 1 WHEN ?3 <> ''
+		if res, err = tx.ExecContext(ctx, `INSERT INTO knowledge_delivery_items (delivery_id, form, position, item_id, version, run_id, block, shown, why)
+			SELECT ?1, ?9, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE CASE WHEN ?7 = 'purged' THEN 1 WHEN ?3 <> ''
 				THEN EXISTS (SELECT 1 FROM knowledge_versions WHERE item_id = ?3 AND version = ?4)
 				ELSE EXISTS (SELECT 1 FROM visible_runs WHERE id = ?5) END`,
-			id, i, l.ItemID, l.Version, l.RunID, l.Block, l.Shown, l.Why); err != nil {
+			id, positions[l.Form], l.ItemID, l.Version, l.RunID, l.Block, l.Shown, l.Why, l.Form); err != nil {
 			return nil, fmt.Errorf("store: record context pack for session %s: line %d: %w", p.RunID, i, err)
 		}
 		var n int64
@@ -353,6 +360,7 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 			}
 			return nil, fmt.Errorf("%w: the pack for session %s names %s, which is no longer stored; resolve it again", ErrConflict, p.RunID, named)
 		}
+		positions[l.Form]++
 	}
 	stored, err := scanKnowledgeDelivery(tx.QueryRowContext(ctx, `SELECT `+knowledgeDeliveryCols+` FROM knowledge_deliveries WHERE id = ?`, id))
 	if err != nil {
@@ -362,20 +370,20 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 }
 
 // sameKnowledgePack reports whether d's stored pack is p's: its hash and
-// body. A pack a purge deleted is never the same.
+// bodies. A pack a purge deleted is never the same.
 func sameKnowledgePack(ctx context.Context, tx *sql.Tx, d *KnowledgeDelivery, p *KnowledgePack) (bool, error) {
 	if d.Hash != p.Hash {
 		return false, nil
 	}
-	var body string
-	err := tx.QueryRowContext(ctx, `SELECT body FROM knowledge_packs WHERE delivery_id = ?`, d.ID).Scan(&body)
+	var body, inline string
+	err := tx.QueryRowContext(ctx, `SELECT body, inline_body FROM knowledge_packs WHERE delivery_id = ?`, d.ID).Scan(&body, &inline)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: read the pack of context delivery %d: %w", d.ID, err)
 	}
-	return body == p.Body, nil
+	return body == p.Body && inline == p.InlineBody, nil
 }
 
 // MarkKnowledgeResolve marks session run's context to be resolved again
@@ -418,18 +426,18 @@ func (d *DB) GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDeli
 	if err != nil {
 		return nil, fmt.Errorf("store: read context delivery %d: %w", id, err)
 	}
-	err = d.db.QueryRowContext(ctx, `SELECT body FROM knowledge_packs WHERE delivery_id = ?`, id).Scan(&got.Body)
+	err = d.db.QueryRowContext(ctx, `SELECT body, inline_body FROM knowledge_packs WHERE delivery_id = ?`, id).Scan(&got.Body, &got.InlineBody)
 	if got.Purged = errors.Is(err, sql.ErrNoRows); err != nil && !got.Purged {
 		return nil, fmt.Errorf("store: read the pack of context delivery %d: %w", id, err)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT item_id, version, run_id, block, shown, why FROM knowledge_delivery_items
-		WHERE delivery_id = ? ORDER BY position`, id)
+	rows, err := d.db.QueryContext(ctx, `SELECT item_id, version, run_id, form, block, shown, why FROM knowledge_delivery_items
+		WHERE delivery_id = ? ORDER BY form = 'file', position`, id)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the lines of context delivery %d: %w", id, err)
 	}
 	lines, err := collect(rows, func(row interface{ Scan(...any) error }) (*KnowledgePackLine, error) {
 		var l KnowledgePackLine
-		return &l, row.Scan(&l.ItemID, &l.Version, &l.RunID, &l.Block, &l.Shown, &l.Why)
+		return &l, row.Scan(&l.ItemID, &l.Version, &l.RunID, &l.Form, &l.Block, &l.Shown, &l.Why)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: read the lines of context delivery %d: %w", id, err)
@@ -527,6 +535,50 @@ func (d *DB) RecordKnowledgeNotice(ctx context.Context, id int64, noticeErr erro
 		}
 		return nil
 	})
+}
+
+// ReopenKnowledgeNotice owes a notice for delivery id of session run, an
+// open whose route failed while the agent went on: the agent still holds
+// the pack before it. It refuses with ErrKnowledgeAttemptSuperseded a
+// delivery that is no longer the newest, and changes nothing when the
+// pack before it had the same hash or the delivery already owes or sent
+// a notice.
+func (d *DB) ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	latest, err := latestKnowledgeDelivery(ctx, tx, run)
+	if err != nil {
+		return err
+	}
+	if latest == nil || latest.ID != id {
+		return fmt.Errorf("%w: context delivery %d is not the newest of session %s", ErrKnowledgeAttemptSuperseded, id, run)
+	}
+	if latest.Notice != KnowledgeNoticeNone {
+		return nil
+	}
+	var before string
+	err = tx.QueryRowContext(ctx, `SELECT hash FROM knowledge_deliveries WHERE run_id = ? AND id < ? ORDER BY id DESC LIMIT 1`, run, id).Scan(&before)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: read the context delivery before %d: %w", id, err)
+	}
+	if err == nil && before == latest.Hash {
+		return nil
+	}
+	key, err := newID("kn-notice")
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET notice_state = 'owed', notice_key = ?, notice_error = '', noticed_at = NULL WHERE id = ?`,
+		key, id); err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: %w", id, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: commit: %w", id, err)
+	}
+	return nil
 }
 
 // PendingKnowledgeDeliveries returns each live session, spares left out,

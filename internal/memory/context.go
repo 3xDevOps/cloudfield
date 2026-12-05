@@ -41,24 +41,58 @@ const (
 // and of member-scope items only those for both. It writes nothing, so
 // reading it is never a delivery.
 func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error) {
+	r, err := s.resolveContext(ctx, reader, p)
+	if err != nil {
+		return protocol.KnowledgeContextResult{}, err
+	}
+	return r.render(0, protocol.KnowledgeAuthorityBytes), nil
+}
+
+// KnowledgePack resolves session p.RunID's context once, as
+// KnowledgeContext does, and renders that one selection twice at the
+// version version gives for its hash: route, the form a session's route
+// carries, under the inline budgets, and file, the form context.md holds,
+// under the file budget (section 7.1.3 of the knowledge layer plan).
+func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, version func(hash string) int) (route, file protocol.KnowledgeContextResult, err error) {
+	r, err := s.resolveContext(ctx, reader, p)
+	if err != nil {
+		return route, file, err
+	}
+	seq := version(r.authority.hash)
+	room := protocol.KnowledgeFileBytes
+	if r.ref.Text != "" {
+		room -= len(r.ref.Text) + 1
+	}
+	return r.render(seq, protocol.KnowledgeAuthorityBytes), r.render(seq, room), nil
+}
+
+// resolvedContext is what a session's pack shows, before it is rendered
+// under a budget.
+type resolvedContext struct {
+	sc        *packScope
+	authority authoritySelection
+	ref       protocol.KnowledgeContextResult
+}
+
+func (s *Service) resolveContext(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams) (*resolvedContext, error) {
 	const method = protocol.MethodKnowledgeContext
 	if p.RunID == "" {
-		return protocol.KnowledgeContextResult{}, invalid(method, "run_id is required")
+		return nil, invalid(method, "run_id is required")
 	}
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	if err = s.sessionReached(ctx, method, run, reader); err != nil {
-		return protocol.KnowledgeContextResult{}, err
+		return nil, err
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	reach, err := s.reach(ctx, run.MemberID, reader)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	sc := packScope{run: run, reader: reader, repos: []string{ws.Name}, named: namedFiles(run.Task)}
 	checkouts := []domain.WorkspaceID{""}
@@ -67,27 +101,27 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 		checkouts = append(checkouts, repo.WorkspaceID)
 	}
 	if sc.changed, err = s.cfg.Store.ChangedFiles(ctx, run.WorkspaceID, run.ID, checkouts); err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	q := store.KnowledgeQuery{Workspace: run.WorkspaceID, Workspaces: reach, Run: run.ID, Members: []domain.MemberID{run.MemberID, reader},
 		Trust: store.KnowledgeTrustAuthority, Limit: math.MaxInt32}
 	authority, err := s.cfg.Store.SearchKnowledge(ctx, q)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	q.Trust, q.Type, q.States, q.Limit = "", store.KnowledgeRule, []store.KnowledgeState{store.KnowledgeProposed}, protocol.MemorySearchMaxLimit
 	proposals, err := s.cfg.Store.SearchKnowledge(ctx, q)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	decisions, err := s.recordedDecisions(ctx, &sc, q)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	brief, err := s.cfg.Store.ReadMemoryBrief(ctx, store.MemoryBriefQuery{Workspace: ws.ID, Workspaces: reach, Member: run.MemberID,
 		Self: run.ID, Since: time.Now().Add(-protocol.MemoryBriefWindow), Runs: protocol.MemoryBriefMaxRuns + 1})
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	var named []domain.MemberID
 	for _, item := range authority {
@@ -97,18 +131,23 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 		named = append(named, d.item.Current.AuthorID)
 	}
 	if sc.names, err = s.cfg.Store.MemberNames(ctx, named); err != nil {
-		return protocol.KnowledgeContextResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
-	out := authorityBlock(&sc, authority)
-	ref := referenceBlock(&sc, ws, brief, proposals, decisions)
-	if ref.Text != "" {
-		out.Text += "\n" + ref.Text
+	return &resolvedContext{sc: &sc, authority: selectAuthority(&sc, authority), ref: referenceBlock(&sc, ws, brief, proposals, decisions)}, nil
+}
+
+// render is the pack at version, 0 for none, with its authority block
+// under authorityBytes.
+func (r *resolvedContext) render(version, authorityBytes int) protocol.KnowledgeContextResult {
+	out := authorityBlock(r.sc, r.authority, version, authorityBytes)
+	if r.ref.Text != "" {
+		out.Text += "\n" + r.ref.Text
 	}
-	out.Lines = append(out.Lines, ref.Lines...)
+	out.Lines = append(out.Lines, r.ref.Lines...)
 	for i := range out.Lines {
 		out.Lines[i].Why = defuse(inline(out.Lines[i].Why, 0))
 	}
-	return out, nil
+	return out
 }
 
 // sessionReached refuses a session with a workspace its owner or reader no
@@ -220,47 +259,66 @@ func namedFiles(task string) []string {
 	return out
 }
 
-// authorityBlock renders the active items at trust authority whose scope
-// covers the session within its budget: the longest run in priority order
-// that fits in full, then as many of the rest by id as fit, then a count
-// of those left. A path rule with a glob the matcher refuses is listed as
-// omitted, with the reason.
-func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.KnowledgeContextResult {
-	type selected struct {
-		item                *store.KnowledgeItem
-		why, entry, indexed string
-		rank                int
-	}
-	var out protocol.KnowledgeContextResult
-	var items []selected
+// selected is an authority item the session gets, with why, its entry,
+// its index line and its rank.
+type selected struct {
+	item                *store.KnowledgeItem
+	why, entry, indexed string
+	rank                int
+}
+
+// authoritySelection is the active items at trust authority whose scope
+// covers the session, in priority order, the path rules listed as
+// omitted because the matcher refuses a glob, and the hash over the items.
+type authoritySelection struct {
+	items   []selected
+	omitted []protocol.KnowledgeContextLine
+	hash    string
+}
+
+func selectAuthority(sc *packScope, found []*store.KnowledgeItem) authoritySelection {
+	var sel authoritySelection
 	for _, item := range found {
 		c, ok := sc.covers(item)
 		switch {
 		case !ok:
 			continue
 		case c.bad:
-			out.Lines = append(out.Lines, protocol.KnowledgeContextLine{ID: item.ID, Version: item.Version, Block: "authority", Shown: "omitted", Why: c.why})
+			sel.omitted = append(sel.omitted, protocol.KnowledgeContextLine{ID: item.ID, Version: item.Version, Block: "authority", Shown: "omitted", Why: c.why})
 			continue
 		case item.Directive:
 			c.rank = rankDirective
 		case item.Type == store.KnowledgeDecision:
 			c.rank = rankDecision
 		}
-		items = append(items, selected{item: item, why: c.why, rank: c.rank, entry: entry(sc, item),
+		sel.items = append(sel.items, selected{item: item, why: c.why, rank: c.rank, entry: entry(sc, item),
 			indexed: fmt.Sprintf("- %s %s v%d %s - run `%s knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
 				quoteTitle(item.Current.Title), coordhooks.NewCLI, item.ID)})
 	}
-	slices.SortFunc(items, func(a, b selected) int { return strings.Compare(a.item.ID, b.item.ID) })
+	slices.SortFunc(sel.items, func(a, b selected) int { return strings.Compare(a.item.ID, b.item.ID) })
 	sum := sha256.New()
-	for _, it := range items {
+	for _, it := range sel.items {
 		_, _ = fmt.Fprintf(sum, "%s\x00%d\x00%s\x00", it.item.ID, it.item.Version, it.entry)
 	}
-	out.Hash = "sha256:" + hex.EncodeToString(sum.Sum(nil))
-	slices.SortStableFunc(items, func(a, b selected) int {
+	sel.hash = "sha256:" + hex.EncodeToString(sum.Sum(nil))
+	slices.SortStableFunc(sel.items, func(a, b selected) int {
 		return cmp.Or(cmp.Compare(a.rank, b.rank), a.item.CreatedAt.Compare(b.item.CreatedAt), strings.Compare(a.item.ID, b.item.ID))
 	})
+	return sel
+}
+
+// authorityBlock renders sel at version within budget: the longest run in
+// priority order that fits in full, then as many of the rest by id as
+// fit, then a count of those left. A path rule with a glob the matcher
+// refuses is listed as omitted, with the reason.
+func authorityBlock(sc *packScope, sel authoritySelection, version, budget int) protocol.KnowledgeContextResult {
+	out := protocol.KnowledgeContextResult{Hash: sel.hash, Lines: slices.Clone(sel.omitted)}
+	items := sel.items
 	const indexHeading, closing = "\n## Not shown (over budget)\n", "</cloudfield-context>\n"
 	opening := fmt.Sprintf("<cloudfield-context session=%q hash=%q>\n%s\n", string(sc.run.ID), out.Hash, authorityFrame)
+	if version > 0 {
+		opening = fmt.Sprintf("<cloudfield-context session=%q version=\"%d\" hash=%q>\n%s\n", string(sc.run.ID), version, out.Hash, authorityFrame)
+	}
 	heading := map[string]string{"rule": "\n## Rules\n", "directive": "\n## Directives (expire)\n", "decision": "\n## Decisions\n"}
 	more := func(n int) string {
 		if n == 0 {
@@ -292,13 +350,13 @@ func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.Knowle
 		if k < n {
 			tail = len(indexHeading) + min(indexed[n]-indexed[k], len(more(n-k)))
 		}
-		if cost+tail <= protocol.KnowledgeAuthorityBytes {
+		if cost+tail <= budget {
 			full, fullCost = k, cost
 		}
 	}
 	listed := full
 	if full < n {
-		room := protocol.KnowledgeAuthorityBytes - fullCost - len(indexHeading)
+		room := budget - fullCost - len(indexHeading)
 		for j := full; j <= n; j++ {
 			if indexed[j]-indexed[full]+len(more(n-j)) <= room {
 				listed = j

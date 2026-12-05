@@ -391,3 +391,46 @@ func TestContextNamesNoFileForDotPaths(t *testing.T) {
 		t.Errorf("decision line = %+v, %v; want it listed, not as named in the task", l, ok)
 	}
 }
+
+// One resolve renders two forms at the version given for its hash: five
+// path rules of nearly 2 KiB pass the route's 8 KiB authority budget, so
+// that form indexes the last, while context.md's 32 KiB holds all five.
+func TestPackFormsShareOneSelectionUnderTheirOwnBudgets(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	var ids []string
+	for i := range 5 {
+		ids = append(ids, f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "migrations/**",
+			Text: fmt.Sprintf("Migration rule %d\n%s", i, strings.Repeat("Never edit an applied migration. ", 57))}).ID)
+	}
+	r := f.run(f.dana, "claude", "task")
+	f.diff(r, "", "migrations/001_init.sql")
+	var hashed string
+	route, file, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, func(hash string) int {
+		hashed = hash
+		return 7
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := fmt.Sprintf(`<cloudfield-context session=%q version="7" hash=%q>`, string(r.ID), hashed)
+	for name, p := range map[string]protocol.KnowledgeContextResult{"route": route, "file": file} {
+		if p.Hash != hashed || !strings.HasPrefix(p.Text, header) {
+			t.Errorf("%s form = hash %s, text %.120q; want %q", name, p.Hash, p.Text, header)
+		}
+	}
+	if !route.Overflow || len(route.Text) > protocol.KnowledgeAuthorityBytes+protocol.KnowledgeReferenceBytes {
+		t.Errorf("route form is %d bytes, overflow %v; want it over budget and within it", len(route.Text), route.Overflow)
+	}
+	if l, _ := packLine(route, ids[4]); l.Shown != "indexed" {
+		t.Errorf("route form line of the last rule = %+v; want it indexed", l)
+	}
+	if file.Overflow || len(file.Text) > protocol.KnowledgeFileBytes {
+		t.Errorf("file form is %d bytes, overflow %v; want all of it within %d", len(file.Text), file.Overflow, protocol.KnowledgeFileBytes)
+	}
+	for _, id := range ids {
+		if l, _ := packLine(file, id); l.Shown != "full" {
+			t.Errorf("file form line of rule %s = %+v; want it in full", id, l)
+		}
+	}
+}

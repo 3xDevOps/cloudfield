@@ -196,6 +196,7 @@ func StatusGuide(status protocol.CoordStatusResult) Guide {
 	g := Guide{RunID: status.RunID, Parent: status.ParentRunID, Background: envname.Getenv(coordtransport.BackgroundEnv) == "1"}
 	g.Wake = !g.Background && !status.Protected && (envname.Getenv(coordtransport.EnhancedEnv) == "1" || envname.Getenv(coordtransport.WakeEnv) == "1")
 	g.Questions = slices.Contains(status.Capabilities, protocol.CapabilityAskOwner)
+	g.Knowledge = slices.Contains(status.Capabilities, protocol.CapabilityContextPack)
 	switch {
 	case !slices.Contains(status.Capabilities, protocol.MethodCoordReport):
 	case g.Background:

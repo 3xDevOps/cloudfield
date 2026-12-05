@@ -188,41 +188,58 @@ func newCoordinationLaunch(enabled bool, run *domain.Run, profile harness.Profil
 }
 
 func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
-	// A launch gives the pack its own route; an Enhanced one gives it as
-	// its agent opens, and a launch that carries it in its task resolved it
-	// already.
-	var route *packRoute
+	// A launch gives the pack its own route, read under the knowledge
+	// switch it read as it built its command; a move is an open. An
+	// Enhanced agent's first conversation carries the launch's pack, and a
+	// moved one gets its own as it opens again.
 	s.mu.Lock()
-	pack, moving := entry.launchPack, entry.accountSwap != nil
+	packed, moving := entry.packed, entry.accountSwap != nil
 	s.mu.Unlock()
-	switch {
-	case run.ACP:
-	case moving:
-		pack, route = nil, openRoute("", false)
-	case pack == nil:
-		route = launchRoute("")
+	route := launchRoute("")
+	if moving {
+		route = openRoute("", false)
+		if packed, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	instructions, resolved, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), route)
-	if err != nil {
-		return nil, nil, nil, err
+	if run.ACP {
+		route.channel = acpChannel(profile)
+	} else {
+		slot := false
+		if packed && !moving && run.Task != "" && !profile.CarriesInstructions() {
+			if slot, err = s.taskSlot(ctx, run); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		route.channel = standardChannel(profile, slot)
+		route.unreached = moving && route.channel == channelNone
 	}
-	if resolved != nil {
-		pack = resolved
-	}
-	launch, err := newCoordinationLaunch(c.enabled, run, profile, native, instructions)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	maps.Copy(launch.files, pack.packFiles())
-	reporter := launch.reporter
-	launchArgs, launchEnv = launch.args, launch.env
-	dir, err := c.svc.Provision(ctx, run.ID, launch.files)
-	s.recordPackWrite(ctx, run.ID, pack, err)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("provision coordination directory: %w", err)
+	cli := s.createdCLI()
+	var instructions, dir string
+	var launch coordinationLaunch
+	publish := func(p *contextPack) error {
+		var perr error
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, packed, p); perr != nil {
+			return perr
+		}
+		if launch, perr = newCoordinationLaunch(c.enabled, run, profile, native, instructions); perr != nil {
+			return perr
+		}
+		files := maps.Clone(launch.files)
+		maps.Copy(files, p.packFiles(cli))
+		if dir != "" {
+			if perr = c.svc.WriteFiles(run.ID, files); perr != nil {
+				return fmt.Errorf("write the session's instructions: %w", perr)
+			}
+			return nil
+		}
+		if dir, perr = c.svc.Provision(ctx, run.ID, files); perr != nil {
+			return fmt.Errorf("provision coordination directory: %w", perr)
+		}
+		return nil
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && dir != "" {
 			s.mu.Lock()
 			entry.bridgeDigest, entry.bridgePath, entry.coordDir = "", "", ""
 			entry.reporter = harness.ReporterNone
@@ -232,6 +249,20 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 			}
 		}
 	}()
+	var pack *contextPack
+	if run.ACP && moving {
+		err = publish(nil)
+	} else {
+		pack, err = s.givePack(ctx, run, packed, route, publish)
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s.mu.Lock()
+	entry.packed, entry.launchPack = packed, pack
+	s.mu.Unlock()
+	reporter := launch.reporter
+	launchArgs, launchEnv = launch.args, launch.env
 	mounts = []runtime.Mount{
 		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
 		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},

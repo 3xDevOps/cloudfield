@@ -20,30 +20,33 @@ import (
 )
 
 // hookedMemory is team memory whose context pack fails while fail is set,
-// and which runs rendered, once, after the first pack it renders.
+// which counts the packs it resolves in calls, and which runs rendered,
+// once, after the first pack it renders.
 type hookedMemory struct {
 	*memory.Service
 	fail     *atomic.Bool
+	calls    *atomic.Int32
 	rendered func()
 	once     *atomic.Bool
 }
 
-func (h hookedMemory) KnowledgeContext(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error) {
+func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, version func(string) int) (route, file protocol.KnowledgeContextResult, err error) {
+	h.calls.Add(1)
 	if h.fail.Load() {
-		return protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
+		return route, file, errors.New("knowledge.context: database is locked")
 	}
-	res, err := h.Service.KnowledgeContext(ctx, reader, p)
+	route, file, err = h.Service.KnowledgePack(ctx, reader, p, version)
 	if err == nil && h.rendered != nil && h.once.CompareAndSwap(false, true) {
 		h.rendered()
 	}
-	return res, err
+	return route, file, err
 }
 
 // withHookedMemory serves real team memory through a hookedMemory.
 func withHookedMemory(t *testing.T, h *hookedMemory) func(*Config) {
 	return func(cfg *Config) {
 		withTeamMemory(t)(cfg)
-		h.Service, h.fail, h.once = cfg.Memory.(*memory.Service), new(atomic.Bool), new(atomic.Bool)
+		h.Service, h.fail, h.calls, h.once = cfg.Memory.(*memory.Service), new(atomic.Bool), new(atomic.Int32), new(atomic.Bool)
 		cfg.Memory = h
 	}
 }
@@ -215,7 +218,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				t.Fatalf("delivery %+v, want a written launch on %q owing no notice", d, tc.channel)
 			}
 			if !shows(d, seed.rule, 1, "full") || !shows(d, seed.pin, 1, "title") ||
-				!strings.Contains(d.Body, seed.ruleText) || !strings.Contains(d.Body, `<cloudfield-context session="`+string(run.ID)+`"`) {
+				!strings.Contains(d.Body, seed.ruleText) || !strings.Contains(d.Body, `<cloudfield-context session="`+string(run.ID)+`" version="1" hash="`) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
 			if got := string(rc.file(run.ID, coord.ContextName)); got != d.Body {
@@ -223,13 +226,13 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 			}
 			got := launchText(t, e, rc, run, tc.agent, tc.task)
 			if tc.channel == channelNone {
-				if strings.Contains(got, "<cloudfield-") || strings.Contains(got, "<team-memory") {
-					t.Fatalf("taskless argv %q carries a pack or a brief", got)
+				if strings.Contains(got, "<cloudfield-") || strings.Contains(got, "<team-memory") || d.InlineBody != "" {
+					t.Fatalf("taskless argv %q carries a pack or a brief, inline form %q", got, d.InlineBody)
 				}
 				return
 			}
 			if !strings.Contains(got, coordhooks.Named(coordhooks.ContextLine, coordhooks.NewCLI)+"\n\n"+coordhooks.Named(coAuthorInstruction, coordhooks.NewCLI)) ||
-				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.Body, "\n")) || strings.Contains(got, "<team-memory") {
+				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.InlineBody, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the card's context line and the pack in the brief's slot", got)
 			}
 		})
@@ -310,7 +313,7 @@ func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	got, _ := system["append"].(string)
 	d := latestDelivery(t, e, run.ID)
 	if d.Event != store.KnowledgeLaunch || d.Channel != channelSystemPrompt || !strings.Contains(d.Body, seed.ruleText) ||
-		!strings.HasSuffix(got, "\n\n"+d.Body) || strings.Contains(got, "<team-memory") {
+		!strings.HasSuffix(got, "\n\n"+d.InlineBody) || strings.Contains(got, "<team-memory") {
 		t.Fatalf("systemPrompt.append %q with delivery %+v, want the recorded pack in the brief's slot", got, d)
 	}
 }
@@ -390,7 +393,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("the same attempt records once", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		first := latestDelivery(t, e, run.ID)
-		again, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt))
+		again, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), e.sched.writePackFile(run.ID, coordhooks.NewCLI))
 		if err != nil || again.delivery == nil || again.delivery.ID != first.ID {
 			t.Fatalf("retried launch = %+v, %v; want delivery %d again", again, err, first.ID)
 		}
@@ -399,7 +402,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 		e, h, _, run := launchPacked(t)
 		var update *store.KnowledgeDelivery
 		h.rendered = func() { update = recordUpdate(t, e, run.ID) }
-		got, err := e.sched.resolvePack(t.Context(), run, openRoute(channelSystemPrompt, false))
+		got, err := e.sched.resolvePack(t.Context(), run, openRoute(channelSystemPrompt, false), e.sched.writePackFile(run.ID, coordhooks.NewCLI))
 		if err != nil || got.delivery == nil || update == nil || got.delivery.ID <= update.ID || got.delivery.Seq != update.Seq+1 {
 			t.Fatalf("open = %+v, %v after update %+v; want a pack resolved after the update", got, err, update)
 		}
@@ -407,7 +410,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("a superseded attempt resolves nothing more", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		update := recordUpdate(t, e, run.ID)
-		got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt))
+		got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), e.sched.writePackFile(run.ID, coordhooks.NewCLI))
 		if err != nil || got.delivery != nil || !errors.Is(got.failed, store.ErrKnowledgeAttemptSuperseded) {
 			t.Fatalf("retried launch = %+v, %v; want no pack and the attempt superseded", got, err)
 		}
@@ -418,10 +421,12 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("an open on no route leaves the agent unreached", func(t *testing.T) {
 		e, h, _, run := launchPacked(t)
 		addRule(t, e, h.Service)
-		profile, _ := harness.Lookup("gemini")
-		text, pack, err := e.sched.launchInstructions(t.Context(), run, profile, harness.NativeLaunch{}, coordhooks.NewCLI, openRoute("", false))
-		if err != nil || text != "" || pack.delivery == nil || pack.delivery.Channel != channelNone || pack.delivery.Notice != store.KnowledgeNoticeOwed {
-			t.Fatalf("open = %q, %+v, %v; want a pack on no route that owes a notice", text, pack, err)
+		pack, err := e.sched.givePack(t.Context(), run, true, openRoute(channelNone, true), e.sched.writePackFile(run.ID, coordhooks.NewCLI))
+		if err != nil || pack.delivery == nil || pack.delivery.Channel != channelNone || pack.delivery.Notice != store.KnowledgeNoticeOwed {
+			t.Fatalf("open = %+v, %v; want a pack on no route that owes a notice", pack, err)
+		}
+		if d := latestDelivery(t, e, run.ID); d.InlineBody != "" || slices.ContainsFunc(d.Lines, func(l store.KnowledgePackLine) bool { return l.Form != "file" }) {
+			t.Fatalf("pack on no route = inline %q, lines %+v; want the file form alone", d.InlineBody, d.Lines)
 		}
 	})
 }
@@ -438,7 +443,7 @@ func TestKnowledgePackResolvedAgainAfterAPurge(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	got, err := e.sched.resolvePack(t.Context(), run, openRoute(channelSystemPrompt, false))
+	got, err := e.sched.resolvePack(t.Context(), run, openRoute(channelSystemPrompt, false), e.sched.writePackFile(run.ID, coordhooks.NewCLI))
 	if err != nil || got.delivery == nil {
 		t.Fatalf("open = %+v, %v", got, err)
 	}

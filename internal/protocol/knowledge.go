@@ -21,14 +21,20 @@ const (
 	MethodKnowledgeContext    = "knowledge.context"
 )
 
-// The byte budgets of a context pack's blocks, and the most recorded
-// decisions its reference block names (section 5 of the knowledge layer
-// plan).
+// The byte budgets of a context pack's blocks, the whole pack's in
+// context.md, and the most recorded decisions its reference block names
+// (sections 5 and 7.1.3 of the knowledge layer plan).
 const (
 	KnowledgeAuthorityBytes    = 8 << 10
 	KnowledgeReferenceBytes    = 2 << 10
+	KnowledgeFileBytes         = 32 << 10
 	KnowledgeReferenceMaxItems = 10
 )
+
+// CapabilityContextPack is in the status of a session whose workspace's
+// knowledge switch gives it the context pack in place of the team memory
+// brief.
+const CapabilityContextPack = "knowledge.context.pack"
 
 // KnowledgeTypePreference names a member's private preference, which the
 // knowledge methods return only to that member.

@@ -3300,6 +3300,43 @@ UPDATE runs SET adoption_needed = 1 WHERE id IN (
 	SELECT rc.run_id FROM run_children rc JOIN runs parent ON parent.id = rc.parent_run_id
 	WHERE rc.detached = 0 AND parent.adoption_needed = 1);
 `,
+	// v145: a pack has two forms from one selection, the file form in body
+	// and the form given on the route in inline_body, and each line names
+	// the form showing it; positions count within a form. Changing the
+	// primary key rebuilds knowledge_delivery_items, which no table
+	// references, with its indexes and the purge triggers that read it.
+	`
+ALTER TABLE knowledge_packs ADD COLUMN inline_body TEXT NOT NULL DEFAULT '';
+DROP TRIGGER knowledge_packs_version_purge;
+DROP TRIGGER knowledge_packs_run_purge;
+CREATE TABLE knowledge_delivery_items_v145 (
+	delivery_id INTEGER NOT NULL REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	form        TEXT NOT NULL DEFAULT 'file' CHECK (form IN ('inline', 'file')),
+	position    INTEGER NOT NULL,
+	item_id     TEXT NOT NULL DEFAULT '',
+	version     INTEGER NOT NULL DEFAULT 0,
+	run_id      TEXT NOT NULL DEFAULT '',
+	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
+	why         TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (delivery_id, form, position),
+	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
+);
+INSERT INTO knowledge_delivery_items_v145 (delivery_id, form, position, item_id, version, run_id, block, shown, why)
+SELECT delivery_id, 'file', position, item_id, version, run_id, block, shown, why FROM knowledge_delivery_items;
+DROP TABLE knowledge_delivery_items;
+ALTER TABLE knowledge_delivery_items_v145 RENAME TO knowledge_delivery_items;
+CREATE INDEX idx_knowledge_delivery_items_version ON knowledge_delivery_items(item_id, version);
+CREATE INDEX idx_knowledge_delivery_items_run ON knowledge_delivery_items(run_id);
+CREATE TRIGGER knowledge_packs_version_purge AFTER DELETE ON knowledge_versions BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = old.item_id AND version = old.version);
+END;
+CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
