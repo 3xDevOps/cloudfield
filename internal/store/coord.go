@@ -915,7 +915,7 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 	if err != nil {
 		return false, fmt.Errorf("store: finalize coord report evidence refs: %w", err)
 	}
-	note, knowledge, err := d.reportMemory(ctx, report)
+	note, err := d.reportMemory(ctx, report)
 	if err != nil {
 		return false, fmt.Errorf("store: finalize coord report: %w", err)
 	}
@@ -956,7 +956,7 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 		}
 		var outcome OutcomeNote
 		if note != nil {
-			if outcome, err = upsertReportOutcome(ctx, tx, note, knowledge); err != nil {
+			if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
 				return false, err
 			}
 		}

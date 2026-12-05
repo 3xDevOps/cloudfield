@@ -118,3 +118,76 @@ func TestSessionOutcomeFollowsTheSwitch(t *testing.T) {
 		t.Errorf("purge tombstones = %v; want the session outcome", got)
 	}
 }
+
+// Removing the note that replaced a session's outcome note brings the
+// outcome note back only while the session has no later outcome: once a
+// report with the switch on gave it a session outcome, the old note stays
+// replaced and session search returns the newer outcome alone.
+func TestReplacedOutcomeNoteStaysReplacedBehindASessionOutcome(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	report := func(summary, key string) {
+		t.Helper()
+		if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+			Summary: summary, IdempotencyKey: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report("Osprey first", "o1")
+	note := columnIDs(t, db, `SELECT id FROM memory WHERE run_id = ?`, run.ID)
+	if len(note) != 1 {
+		t.Fatalf("notes of the session = %v; want its outcome note", note)
+	}
+	replacement := &Memory{WorkspaceID: w.ID, Kind: MemoryGotcha, Source: MemoryFromMember, AuthorID: ada.ID, Body: "Osprey replaced"}
+	if _, _, err := db.SupersedeMemory(ctx, note[0], replacement, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetWorkspaceKnowledge(ctx, w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	report("Osprey second", "o2")
+	outcome := columnIDs(t, db, `SELECT i.id FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = 1
+		WHERE v.run_id = ? AND i.note_kind = 'outcome' AND i.id NOT IN (SELECT id FROM memory)`, run.ID)
+	if len(outcome) != 1 {
+		t.Fatalf("session outcomes no note made = %v; want one", outcome)
+	}
+	if err := db.DeleteMemory(ctx, w.ID, replacement.ID, ada.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "osprey", Sessions: true}); !slices.Equal(got, outcome) {
+		t.Errorf("session search = %v; want only the session outcome %v", got, outcome)
+	}
+	if got := columnIDs(t, db, `SELECT id FROM memory WHERE run_id = ? AND invalid_at IS NULL`, run.ID); len(got) != 0 {
+		t.Errorf("live notes of the session = %v; want its old outcome note still replaced", got)
+	}
+}
+
+// The knowledge switch decides where a first outcome goes as it stands in
+// the transaction that finalizes the report: a trigger turns it on there,
+// after the report was prepared with it off.
+func TestFirstOutcomeFollowsTheSwitchAtFinalization(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if _, err := db.db.ExecContext(ctx, `CREATE TRIGGER test_switch_on AFTER UPDATE OF state ON coord_reports
+		BEGIN UPDATE workspaces SET knowledge = 1; END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+		Summary: "Kestrel landed", IdempotencyKey: "k1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnIDs(t, db, `SELECT id FROM memory WHERE run_id = ?`, run.ID); len(got) != 0 {
+		t.Errorf("notes of the session = %v; want none, the switch was on when the report was finalized", got)
+	}
+	if got := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "kestrel", Sessions: true}); len(got) != 1 {
+		t.Errorf("session search = %v; want the session outcome", got)
+	}
+}

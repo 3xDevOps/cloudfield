@@ -765,7 +765,9 @@ func readMemoryWhere(ctx context.Context, tx *sql.Tx, where string, args ...any)
 // order. A note one of them replaced takes its place in the supersede
 // chain: the next surviving note replaces it, or with none it is live
 // again. OR IGNORE leaves it replaced when a live note already holds its
-// text or, for an outcome note, its run has a newer one.
+// text or, for an outcome note, its run has a newer one; an outcome note
+// also stays replaced once its run's outcome is a session outcome no note
+// made, which the memory index cannot see.
 func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `DELETE FROM memory WHERE `+where+` RETURNING id, superseded_by`, args...)
 	if err != nil {
@@ -795,7 +797,9 @@ func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 		for later, gone := replacedBy[next]; gone; later, gone = replacedBy[next] {
 			next = later
 		}
-		restore, restoreArgs := `UPDATE OR IGNORE memory SET invalid_at = NULL, superseded_by = '', updated_at = ? WHERE superseded_by = ?`, []any{now, id}
+		restore, restoreArgs := `UPDATE OR IGNORE memory SET invalid_at = NULL, superseded_by = '', updated_at = ? WHERE superseded_by = ?
+			AND NOT (source = 'report' AND EXISTS (SELECT 1 FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = 1
+				WHERE v.run_id = memory.run_id AND i.note_kind = 'outcome' AND NOT EXISTS (SELECT 1 FROM memory n WHERE n.id = i.id)))`, []any{now, id}
 		if next != "" {
 			restore, restoreArgs = `UPDATE memory SET superseded_by = ?, updated_at = ? WHERE superseded_by = ?`, []any{next, now, id}
 		}
@@ -973,32 +977,30 @@ func (d *DB) latestRunDiff(ctx context.Context, workspace domain.WorkspaceID, ru
 }
 
 // reportMemory prepares the outcome note a success or failure report
-// writes when it is finalized; a blocked report writes none. knowledge is
-// the workspace's knowledge switch.
-func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (note *Memory, knowledge bool, err error) {
+// writes when it is finalized; a blocked report writes none.
+func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, error) {
 	if report.Outcome != CoordOutcomeSuccess && report.Outcome != CoordOutcomeFailure {
-		return nil, false, nil
+		return nil, nil
 	}
 	// An isolated run writes nothing other runs read.
 	var permission domain.Permission
 	var ownerRole domain.Role
 	var ownerPending bool
-	if err = d.db.QueryRowContext(ctx, `
-		SELECT r.permission, COALESCE(m.role, ''), COALESCE(m.pending, 0), w.knowledge
-		FROM visible_runs r JOIN workspaces w ON w.id = r.workspace_id
-			LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
-		WHERE r.id = ?`, report.RunID).Scan(&permission, &ownerRole, &ownerPending, &knowledge); err != nil {
-		return nil, false, fmt.Errorf("read the permission of session %s: %w", report.RunID, err)
+	if err := d.db.QueryRowContext(ctx, `
+		SELECT r.permission, COALESCE(m.role, ''), COALESCE(m.pending, 0)
+		FROM visible_runs r LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
+		WHERE r.id = ?`, report.RunID).Scan(&permission, &ownerRole, &ownerPending); err != nil {
+		return nil, fmt.Errorf("read the permission of session %s: %w", report.RunID, err)
 	}
 	if permission == domain.PermissionIsolated {
-		return nil, false, nil
+		return nil, nil
 	}
 	// A viewer's sessions only read team memory. Mirror the Push gate that
 	// memory.add applies, so an outcome note is never written for a run whose
 	// owner (for example after a demotion that left the session running) may
 	// not push to the workspace.
 	if ownerPending || ownerRole == domain.RoleViewer || ownerRole == "" {
-		return nil, false, nil
+		return nil, nil
 	}
 	body := report.Summary
 	if report.NextAction != "" {
@@ -1006,14 +1008,14 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (note *Memor
 	}
 	files, head, err := d.latestRunDiff(ctx, report.WorkspaceID, report.RunID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	body, files = withholdSecret(body, files)
 	return &Memory{
 		WorkspaceID: report.WorkspaceID, Kind: MemoryOutcome, Scope: MemoryScopeWorkspace,
 		Source: MemoryFromReport, SourceRef: report.ID, Title: memoryTitle(string(report.Outcome) + ": " + memoryTitle(body)),
 		Body: body, Files: files, RunID: report.RunID, Commit: head,
-	}, knowledge, nil
+	}, nil
 }
 
 // upsertReportMemory writes the run's outcome note, attributed to the run's

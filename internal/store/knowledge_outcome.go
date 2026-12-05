@@ -13,16 +13,19 @@ import (
 // made, it goes to the knowledge store only, as a session outcome:
 // decision 3 of the knowledge layer plan. Otherwise it writes or rewrites
 // the outcome note as before, so a run keeps one outcome however the
-// switch moves.
-func upsertReportOutcome(ctx context.Context, tx *sql.Tx, m *Memory, knowledge bool) (OutcomeNote, error) {
+// switch moves. The switch is read here, in the transaction that
+// finalizes the report.
+func upsertReportOutcome(ctx context.Context, tx *sql.Tx, m *Memory) (OutcomeNote, error) {
 	var (
-		item  string
-		noted bool
+		item      string
+		noted     bool
+		knowledge bool
 	)
 	if err := tx.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT i.id FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = 1
 			WHERE v.run_id = ?1 AND i.note_kind = 'outcome' AND NOT EXISTS (SELECT 1 FROM memory n WHERE n.id = i.id)), ''),
-		EXISTS (SELECT 1 FROM memory WHERE run_id = ?1 AND source = 'report' AND invalid_at IS NULL)`, m.RunID).Scan(&item, &noted); err != nil {
+		EXISTS (SELECT 1 FROM memory WHERE run_id = ?1 AND source = 'report' AND invalid_at IS NULL),
+		(SELECT knowledge FROM workspaces WHERE id = ?2)`, m.RunID, m.WorkspaceID).Scan(&item, &noted, &knowledge); err != nil {
 		return OutcomeNote{}, fmt.Errorf("store: read the outcome of session %s: %w", m.RunID, err)
 	}
 	if item == "" && (noted || !knowledge) {
