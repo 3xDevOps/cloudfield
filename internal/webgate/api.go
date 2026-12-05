@@ -47,8 +47,9 @@ const (
 // importMethods are the imports that share the gateway's two admission
 // slots and its transfer deadlines, each with the noun its busy refusal uses.
 var importMethods = map[string]string{
-	protocol.MethodConfigImport: "configuration",
-	protocol.MethodMemberImport: "member",
+	protocol.MethodConfigImport:        "configuration",
+	protocol.MethodMemberImport:        "member",
+	protocol.MethodMemberSignInsImport: "sign-ins",
 }
 
 func requestBodyLimit(method string) int64 {

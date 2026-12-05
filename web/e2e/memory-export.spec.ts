@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Download, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -227,15 +227,15 @@ test('a sign-in leaves in an encrypted second file with a made passphrase and im
   await dialog.getByRole('button', { name: 'Make one for me' }).click()
   const words = (await dialog.getByText(/^[a-z]+(-[a-z]+){9}$/).textContent())!
   await shot(page, 'export-signins', undefined, true)
-  const downloads: Download[] = []
-  page.on('download', (d) => downloads.push(d))
-  await dialog.getByRole('button', { name: 'Download both files' }).click()
+  const [readable] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download both files' }).click()])
+  expect(readable.suggestedFilename()).toMatch(/^cloudfield-export-.*\.json$/)
+  const [sealed] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Save the sign-ins file' }).click()])
+  expect(sealed.suggestedFilename()).toMatch(/^cloudfield-logins-.*\.age$/)
+  await shot(page, 'export-signins-ready', undefined, true)
+  await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(section.getByRole('status')).toContainText('encrypted; age -d opens it too.')
-  expect(downloads).toHaveLength(2)
-  const [readable, sealed] = downloads
-  expect([readable!.suggestedFilename(), sealed!.suggestedFilename()]).toEqual([expect.stringMatching(/^cloudfield-export-.*\.json$/), expect.stringMatching(/^cloudfield-logins-.*\.age$/)])
-  const file = testInfo.outputPath(sealed!.suggestedFilename())
-  await sealed!.saveAs(file)
+  const file = testInfo.outputPath(sealed.suggestedFilename())
+  await sealed.saveAs(file)
   const bytes = readFileSync(file)
   expect(bytes.toString()).toMatch(/^-----BEGIN AGE ENCRYPTED FILE-----\n/)
   expect(bytes.toString()).not.toContain('made-up-refresh')

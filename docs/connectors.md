@@ -1198,8 +1198,12 @@ entries in the workspaces they own, except another member's entries about a
 session they do not reach in every workspace, or one since deleted, and about a
 note from such a session or one since deleted. The `audit.list` RPC
 returns the same entries, at most 200 a page; `"method"` narrows them to
-one method and `"security":true` to the changes that took effect, which
-is how **Settings → Memory** finds your last sign-ins export and import. The server keeps each member's
+one method, `"security":true` to the security entries (a change that took
+effect, or a sign-ins export or import as it started, since that entry is
+written before the file is returned or a login added), and `"mine":true`
+to your own, also for an admin. Each entry carries `"security":true` when
+it is one. **Settings → Memory** reads your last sign-ins export and import
+this way, and says `unavailable` from a server that ignores the filters. The server keeps each member's
 newest 10,000 call entries and, apart from them, their newest 10,000 connector,
 account, member and Slack changes that took effect, so a flood of calls cannot
 push a security change out of the history. A call that changed nothing, such

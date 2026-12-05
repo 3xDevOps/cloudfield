@@ -1816,7 +1816,12 @@ on its own and reported with its outcome. The gateway admits a
 and counts it against the two import slots `config.import` uses, with the
 same body and response time limits (see the HTTP proxy limits below).
 It admits a `member.signins.import` body of up to 2.3 MiB, room for a
-1 MiB sign-ins file in base64 with its passphrase and plan.
+1 MiB sign-ins file in base64 with its passphrase and plan, and counts it
+against the same two import slots and limits. `cloudfield gui` never
+resends `member.signins.export` or `member.signins.import` after a lost
+connection: a resent import would answer that the plan changed after
+adding the logins, and a resent export would make a second file, audit
+entry and notice.
 
 ### Session branch and pull request methods
 

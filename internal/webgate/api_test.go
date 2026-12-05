@@ -203,9 +203,9 @@ func TestSignInsImportAPIFitsTheLargestFile(t *testing.T) {
 	}
 }
 
-// member.import shares config.import's two admission slots, held through
-// the backend call: the server dashboard reaches the server in-process,
-// past the SSH large-frame slots.
+// member.import and member.signins.import share config.import's two
+// admission slots, held through the backend call: the server dashboard
+// reaches the server in-process, past the SSH large-frame slots.
 func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{}, 2)
@@ -247,6 +247,9 @@ func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 	}
 	if status := importTestPost(t, server, protocol.MethodConfigImport, "{}"); status != http.StatusServiceUnavailable {
 		t.Fatalf("config.import while two member imports run = %d, want 503", status)
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberSignInsImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("member.signins.import while two member imports run = %d, want 503", status)
 	}
 	release <- struct{}{}
 	release <- struct{}{}

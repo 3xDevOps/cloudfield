@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import type { AuditEntry, MemberExportResult, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
@@ -40,6 +41,11 @@ function sealedResult(over: Partial<MemberSignInsExportResult> = {}): MemberSign
 const exported = /^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/
 const logins = /^cloudfield-logins-\d{4}-\d{2}-\d{2}\.age$/
 
+afterEach(() => {
+  vi.restoreAllMocks()
+  Reflect.deleteProperty(window, 'isSecureContext')
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   useStore.setState({ ...useStore.getInitialState(), info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } }, true)
@@ -52,7 +58,7 @@ async function openExport(client: ReturnType<typeof fakeApi>) {
 }
 
 describe('sign-ins export', () => {
-  it('lists the sign-ins only once ticked, makes a passphrase shown once, and saves both files', async () => {
+  it('lists the sign-ins only once ticked, makes a passphrase shown until the dialog closes, and saves the sealed file from its own button', async () => {
     const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
     const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : sealedResult({ slack_error: 'channel_not_found' })))
     const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
@@ -78,13 +84,21 @@ describe('sign-ins export', () => {
     expect(dialog.textContent).toContain('Write it down. Without it the file cannot be opened, by you or by Cloudfield.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
 
-    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2))
+    const save = await within(dialog).findByRole('button', { name: 'Save the sign-ins file' })
+    expect(saveFile).toHaveBeenCalledOnce()
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true })
     expect(memberSignInsExport).toHaveBeenLastCalledWith({ passphrase: made, inventory: 'inventory-1' })
+    await userEvent.click(save)
     expect(vi.mocked(saveFile).mock.calls.map((c) => c[1])).toEqual([expect.stringMatching(exported), expect.stringMatching(logins)])
     expect(await (vi.mocked(saveFile).mock.calls[1]![0] as Blob).text()).toBe(sealed)
+    expect(dialog.textContent).toContain(made)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save the sign-ins file again' }))
+    expect(saveFile).toHaveBeenCalledTimes(3)
+    expect(memberSignInsExport).toHaveBeenCalledTimes(2)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     const status = await screen.findByRole('status')
     expect(status.textContent).toContain(readableSum)
+    expect(status.textContent).toMatch(/Download started for cloudfield-logins-\d{4}-\d{2}-\d{2}\.age/)
     expect(status.textContent).toContain(sealedSum)
     expect(screen.getByRole('alert').textContent).toBe('Slack notice failed: channel_not_found')
     expect(document.body.textContent).not.toContain(made)
@@ -130,14 +144,99 @@ describe('sign-ins export', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
 
     const alert = await within(dialog).findByRole('alert')
-    expect(alert.textContent).toMatch(/^your sign-ins changed since the list; run the export again; cloudfield-export-\d{4}-\d{2}-\d{2}\.json was saved, the sign-ins file was not$/)
+    expect(alert.textContent).toMatch(/^your sign-ins changed since the list; run the export again; the download of cloudfield-export-\d{4}-\d{2}-\d{2}\.json started, the sign-ins file was not made$/)
     expect(alert.textContent).not.toContain(pass)
     expect(saveFile).toHaveBeenCalledOnce()
     await waitFor(() => expect(memberSignInsExport).toHaveBeenLastCalledWith({ dry_run: true }))
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Download the sign-ins file' }))
-    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make the sign-ins file' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' }))
+    expect(saveFile).toHaveBeenCalledTimes(2)
     expect(memberExport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
     expect(memberSignInsExport).toHaveBeenLastCalledWith({ passphrase: pass, inventory: 'inventory-2' })
+  })
+
+  it('cannot be closed while the sign-ins file is being made', async () => {
+    const seal = Promise.withResolvers<MemberSignInsExportResult>()
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : seal.promise))
+    const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    await waitFor(() => expect(memberSignInsExport).toHaveBeenCalledTimes(2))
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'Export' })).toBe(dialog)
+    seal.resolve(sealedResult())
+    expect(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' })).toBeDefined()
+  })
+
+  it('lists again after a failed list, and lets Sign-ins be unticked once the readable file is saved', async () => {
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : sealedResult()))
+    memberSignInsExport.mockImplementationOnce(async () => signInsList())
+    memberSignInsExport.mockImplementationOnce(async () => {
+      throw new ApiError(409, 'member.signins.export: your sign-ins changed since the list; run the export again', -32003)
+    })
+    memberSignInsExport.mockImplementationOnce(async () => {
+      throw new ApiError(503, 'server unreachable: connection reset', -32004)
+    })
+    const onSaved = vi.fn()
+    render(<PortableSection client={fakeApi({ memberExport, memberSignInsExport })} onImported={onSaved} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    expect((await within(dialog).findByText('server unreachable: connection reset')).textContent).toBe('server unreachable: connection reset')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'List again' }))
+    expect(await within(dialog).findByRole('button', { name: 'Make the sign-ins file' })).toBeDefined()
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect((await screen.findByRole('status')).textContent).toContain(readableSum)
+    expect(memberExport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
+  })
+
+  it('exports sign-ins alone when there is nothing else to export', async () => {
+    const empty = { preferences: 0, notes: 0 }
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan(empty) : exportPlan({ ...empty, content_base64: b64(readable), sha256: readableSum })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : sealedResult()))
+    const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
+    expect((await within(dialog).findByRole('button', { name: 'Nothing to export yet' })).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    expect(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' })).toBeDefined()
+  })
+
+  it('copies the made words without ever putting them in a toast', async () => {
+    const memberExport = vi.fn(async () => exportPlan())
+    const memberSignInsExport = vi.fn(async () => signInsList())
+    const toasts = [vi.spyOn(toast, 'error'), vi.spyOn(toast, 'info'), vi.spyOn(toast, 'success'), vi.spyOn(toast, 'warning')]
+    const writeText = vi.fn(async () => {
+      throw new Error('denied')
+    })
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    expect(await within(dialog).findByText('Selected; press Ctrl+C to copy.')).toBeDefined()
+    expect(writeText).toHaveBeenCalledOnce()
+    for (const t of toasts) expect(t).not.toHaveBeenCalled()
+  })
+
+  it('asks for no passphrase on a page that is not a secure context', async () => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+    const memberExport = vi.fn(async () => exportPlan())
+    const memberSignInsExport = vi.fn(async () => signInsList())
+    const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('This page is not a secure context (plain HTTP)')
+    expect(within(dialog).queryByLabelText('Passphrase')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Make one for me' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Download both files' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('offers no sign-ins on a server without the method', async () => {
@@ -179,7 +278,7 @@ describe('sign-ins import', () => {
     const dialog = await pick(fakeApi({ memberSignInsImport, memberImport }))
     await userEvent.type(within(dialog).getByLabelText('Passphrase'), pass)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
-    expect(memberSignInsImport).toHaveBeenCalledWith({ content_base64: b64(sealed), passphrase: pass, dry_run: true })
+    expect(memberSignInsImport).toHaveBeenCalledWith({ content_base64: b64(sealed), passphrase: pass, dry_run: true }, expect.any(AbortSignal))
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
       'claude · importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMOVES',
@@ -202,7 +301,7 @@ describe('sign-ins import', () => {
   })
 
   it('shows a wrong passphrase and a changed plan in the server’s words, and previews again', async () => {
-    const memberSignInsImport = vi.fn(async () => importPreview())
+    const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview())
     memberSignInsImport.mockRejectedValueOnce(new ApiError(400, 'member.signins.import: the passphrase is wrong or the file is damaged', -32602))
     const dialog = await pick(fakeApi({ memberSignInsImport }))
     await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'not-the-passphrase')
@@ -216,8 +315,47 @@ describe('sign-ins import', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toContain('what this server would do changed since the preview, so nothing was imported')
     expect(within(dialog).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(true)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview again' }))
-    await waitFor(() => expect(memberSignInsImport).toHaveBeenLastCalledWith(expect.objectContaining({ dry_run: true })))
+    await waitFor(() => expect(memberSignInsImport.mock.lastCall?.[0]).toMatchObject({ dry_run: true }))
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(false))
+  })
+
+  it('stops a preview on Cancel, keeps a write open until it answers, and says a lost reply leaves the outcome unknown', async () => {
+    const pending = Promise.withResolvers<MemberSignInsImportResult>()
+    let signal: AbortSignal | undefined
+    const memberSignInsImport = vi.fn((_: unknown, s?: AbortSignal) => {
+      signal = s
+      return pending.promise
+    })
+    const dialog = await pick(fakeApi({ memberSignInsImport }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(signal?.aborted).toBe(true)
+
+    const write = Promise.withResolvers<MemberSignInsImportResult>()
+    memberSignInsImport.mockImplementation(async (p: unknown) => ((p as { dry_run?: boolean }).dry_run ? importPreview() : write.promise))
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([sealed], 'cloudfield-logins-2026-12-04.age'))
+    const again = await screen.findByRole('dialog', { name: 'Import sign-ins' })
+    await userEvent.type(within(again).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(again).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(again).findByRole('button', { name: 'Import 1 sign-in' }))
+    expect(within(again).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(again, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'Import sign-ins' })).toBe(again)
+    write.reject(new ApiError(503, 'server unreachable: connection reset', -32004))
+    const alert = await within(again).findByRole('alert')
+    expect(alert.textContent).toContain('server unreachable: connection reset. The reply was lost, so whether the import went ahead is unknown')
+    expect(alert.textContent).not.toContain('nothing was imported')
+    expect(within(again).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('asks for no passphrase on a page that is not a secure context', async () => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+    const memberSignInsImport = vi.fn()
+    const dialog = await pick(fakeApi({ memberSignInsImport }))
+    expect(within(dialog).getByRole('alert').textContent).toContain('This page is not a secure context (plain HTTP)')
+    expect(within(dialog).queryByLabelText('Passphrase')).toBeNull()
   })
 
   it('refuses a file over 1 MiB before reading it', async () => {
@@ -230,23 +368,122 @@ describe('sign-ins import', () => {
 })
 
 function entry(over: Partial<AuditEntry>): AuditEntry {
-  return { seq: 1, at: '2026-12-03T10:00:00Z', member_id: alice.id, via: 'cli', method: 'member.signins.export', target: sealedSum, outcome: 'ok', ...over }
+  return { seq: 1, at: '2026-12-03T10:00:00Z', member_id: alice.id, via: 'cli', method: 'member.signins.export', target: sealedSum, outcome: 'ok', security: true, ...over }
 }
+
+describe('a passphrase', () => {
+  it('never reaches an error, a toast or the console on any failing path', async () => {
+    const typed = 'made-up-typed-passphrase-of-this-test'
+    const toasts = [vi.spyOn(toast, 'error'), vi.spyOn(toast, 'info'), vi.spyOn(toast, 'success'), vi.spyOn(toast, 'warning'), vi.spyOn(toast, 'message')]
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}))
+    const seen: string[] = []
+    const record = () => {
+      seen.push(...screen.queryAllByRole('alert').map((a) => a.textContent ?? ''))
+      seen.push(...screen.queryAllByRole('status').map((a) => a.textContent ?? ''))
+    }
+    const lost = new ApiError(503, 'server unreachable: connection reset', -32004)
+    const refused = new ApiError(500, 'member.signins.export: encrypting failed in this test', -32603)
+    const failures = [lost, refused, refused]
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (p.dry_run) return signInsList()
+      throw failures.shift()
+    })
+    let rejectCopy: (err: Error) => void = () => {}
+    const writeText = vi.fn(() => new Promise<void>((_, reject) => {
+      rejectCopy = reject
+    }))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (!p.dry_run) throw lost
+      if (memberSignInsImport.mock.calls.length === 1) throw new ApiError(400, 'member.signins.import: the passphrase is wrong or the file is damaged', -32602)
+      return importPreview()
+    })
+    render(<PortableSection client={fakeApi({ memberExport, memberSignInsExport, memberSignInsImport })} onImported={() => {}} />)
+
+    // Made words: the copy fails, the server refuses, then the reply is lost.
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
+    const made = within(dialog).getByText(/^[a-z]+(-[a-z]+){9}$/).textContent!
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    rejectCopy(new Error(`denied ${made}`))
+    await within(dialog).findByText('Selected; press Ctrl+C to copy.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    await within(dialog).findByText(/the sign-ins file did not arrive/)
+    record()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make the sign-ins file' }))
+    await within(dialog).findByText(/encrypting failed in this test/)
+    record()
+
+    // A copy that completes after the dialog closed.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    rejectCopy(new Error(`denied ${made}`))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    record()
+
+    // A typed passphrase, refused by the server.
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
+    await userEvent.type(await within(dialog).findByLabelText('Passphrase'), typed)
+    await userEvent.type(within(dialog).getByLabelText('Again'), typed)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
+    await within(dialog).findByRole('alert')
+    record()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    // Import: a wrong passphrase, then a lost reply to the write.
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([sealed], 'cloudfield-logins-2026-12-03.age'))
+    dialog = await screen.findByRole('dialog', { name: 'Import sign-ins' })
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), typed)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await within(dialog).findByText('the passphrase is wrong or the file is damaged')
+    record()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 sign-in' }))
+    await within(dialog).findByText(/whether the import went ahead is unknown/)
+    record()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    // A page that is not a secure context takes none.
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([sealed], 'cloudfield-logins-2026-12-04.age'))
+    await screen.findByText(/This page is not a secure context/)
+    record()
+
+    const told = JSON.stringify([seen, toast.getHistory(), toasts.map((t) => t.mock.calls), logs.map((l) => l.mock.calls)])
+    expect(seen.length).toBeGreaterThan(5)
+    expect(told).not.toContain(made)
+    expect(told).not.toContain(typed)
+    expect(document.body.innerHTML).not.toContain(made)
+    expect(document.body.innerHTML).not.toContain(typed)
+  })
+})
 
 describe('last sign-ins export and import', () => {
   it('reads each from the member’s own security entries, naming how the call came', async () => {
     const at = '2026-12-03T10:00:00Z'
     const auditList = vi.fn(async (p: { method?: string }) => ({
-      entries: p.method === 'member.signins.export'
-        ? [entry({ member_id: bob.id, via: 'dashboard' }), entry({ client: 'v1.2.3', at })]
-        : [],
+      entries: p.method === 'member.signins.export' ? [entry({ client: 'v1.2.3', at })] : [],
     }))
     render(<PortableSection client={fakeApi({ auditList })} onImported={() => {}} />)
     const when = new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
     expect(await screen.findByText(`Last sign-ins export: ${when}, from a cloudfield client at release v1.2.3`)).toBeDefined()
     expect(screen.getByText('Last sign-ins import: none')).toBeDefined()
-    expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.export', security: true, limit: 200 })
-    expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.import', security: true, limit: 200 })
+    expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.export', security: true, mine: true, limit: 1 })
+    expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.import', security: true, mine: true, limit: 1 })
+  })
+
+  it('says unavailable when the server ignored the filters', async () => {
+    const auditList = vi.fn(async (p: { method?: string }) => ({
+      entries: p.method === 'member.signins.export' ? [entry({ security: undefined })] : [entry({ method: 'member.signins.import', member_id: bob.id })],
+    }))
+    render(<PortableSection client={fakeApi({ auditList })} onImported={() => {}} />)
+    expect(await screen.findByText('Last sign-ins export: unavailable; this server cannot list it yet (cloudfield audit shows your history)')).toBeDefined()
+    expect(screen.getByText('Last sign-ins import: unavailable; this server cannot list it yet (cloudfield audit shows your history)')).toBeDefined()
   })
 
   it('says the dashboard this server hosts, and shows a read that failed', async () => {

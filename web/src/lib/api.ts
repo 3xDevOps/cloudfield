@@ -1157,7 +1157,7 @@ export const api = {
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),
-  memberSignInsImport: (params: MemberSignInsImportParams) => call<MemberSignInsImportResult>('member.signins.import', params),
+  memberSignInsImport: (params: MemberSignInsImportParams, signal?: AbortSignal) => call<MemberSignInsImportResult>('member.signins.import', params, signal),
   auditList: (params: AuditListParams) => call<AuditListResult>('audit.list', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),

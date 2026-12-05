@@ -12,13 +12,15 @@ const (
 )
 
 // AuditListParams narrows audit.list to one connector's entries when
-// ConnectorID is set, to one method's when Method is set, and to the
-// security entries, the changes that took effect, when Security is set.
-// Before is a previous page's next_before.
+// ConnectorID is set, to one method's when Method is set, to the security
+// entries when Security is set, and to the caller's own entries, whatever
+// else they may read, when Mine is set. Before is a previous page's
+// next_before.
 type AuditListParams struct {
 	ConnectorID string `json:"connector_id,omitempty"`
 	Method      string `json:"method,omitempty"`
 	Security    bool   `json:"security,omitempty"`
+	Mine        bool   `json:"mine,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
 	Before      int64  `json:"before,omitempty"`
 }
@@ -28,7 +30,9 @@ type AuditListParams struct {
 // or the Slack link; a sign-ins export from the CLI gives the client's
 // release in Client.
 // Target is the run, connector or member acted on. Outcome is ok,
-// or error with the protocol error code in Code.
+// or error with the protocol error code in Code. Security marks a
+// security entry: a change that took effect, or a sign-ins export or
+// import as it started.
 type AuditEntry struct {
 	Seq         int64  `json:"seq"`
 	At          string `json:"at"`
@@ -41,6 +45,7 @@ type AuditEntry struct {
 	Target      string `json:"target,omitempty"`
 	Outcome     string `json:"outcome"`
 	Code        int    `json:"code,omitempty"`
+	Security    bool   `json:"security,omitempty"`
 }
 
 // AuditListResult is one page; NextBefore is set when older entries may

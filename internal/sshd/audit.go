@@ -361,6 +361,9 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 			return true
 		}
 	}
+	if p.Mine {
+		q.Member, q.Workspaces = member, nil
+	}
 	var entries []*store.AuditEntry
 	for len(entries) < limit {
 		page, err := as.ListAudit(ctx, q)
@@ -381,7 +384,7 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 	for _, e := range entries {
 		w := protocol.AuditEntry{Seq: e.Seq, At: e.At.UTC().Format(time.RFC3339), MemberID: string(e.Member), Via: e.Via,
 			ConnectorID: e.ConnectorID, Client: e.Client, Method: e.Method, WorkspaceID: e.WorkspaceID, Target: e.Target,
-			Outcome: "ok", Code: e.Code}
+			Outcome: "ok", Code: e.Code, Security: e.Security}
 		if e.Code != 0 {
 			w.Outcome = "error"
 		}

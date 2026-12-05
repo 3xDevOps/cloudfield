@@ -3146,8 +3146,10 @@ export interface MemberSignInsImportResult {
 export interface AuditListParams {
   connector_id?: string
   method?: string
-  /** Only the changes that took effect. */
+  /** Only the security entries. */
   security?: boolean
+  /** Only the caller's own entries, also for an admin. */
+  mine?: boolean
   limit?: number
   before?: number
 }
@@ -3165,6 +3167,8 @@ export interface AuditEntry {
   target?: string
   outcome: 'ok' | 'error'
   code?: number
+  /** A security entry; absent from a server older than the filter, which cannot tell. */
+  security?: boolean
 }
 
 export interface AuditListResult {

@@ -1015,15 +1015,27 @@ In the dashboard, **Settings → Memory → Export…** has a **Sign-ins** box,
 off by default. Ticking it lists what the second file would hold, as
 `--logins` does, and asks for a passphrase: type one twice, or select
 **Make one for me**, which makes ten words in the browser and shows them
-until the dialog closes. **Download both files** saves the readable export,
-then `cloudfield-logins-<YYYY-MM-DD>.age`, after checking each file's
-SHA-256. When the sign-ins file fails after the readable one was saved, the
-dialog says so in the server's words and **Download the sign-ins file**
-asks for that file alone; when your sign-ins changed since the list, it
-lists them again first. **Import…** takes the `.age` file too: it asks for
-the passphrase, shows the server's preview row by row, and adds only on
-**Import**. The passphrase stays in the dialog's own state, out of the
-address, browser storage and logs, and is gone when the dialog closes.
+until the dialog closes; its **Copy** never puts them in a notification.
+**Download both files** starts the readable export's download, then has
+the server make `cloudfield-logins-<YYYY-MM-DD>.age`, and **Save the
+sign-ins file** starts its download; a browser can refuse a second
+download from one click, so it has its own button, and saves again from
+the copy the dialog keeps until it closes. Each file's SHA-256 is checked
+first. The dialog cannot be closed while the server makes the file. When
+the sign-ins file fails after the readable one, the dialog says so in the
+server's words and **Make the sign-ins file** asks for that file alone;
+when your sign-ins changed since the list, it lists them again first, and
+**List again** retries a list that failed. When the reply is lost, it says
+the server may have made the file and points to the **Last sign-ins
+export** line. **Import…** takes the `.age` file too: it asks for the
+passphrase, shows the server's preview row by row, and adds only on
+**Import**. **Cancel** stops a preview; an import, once confirmed, stays
+until it answers, and a lost reply is reported as an unknown outcome, to
+check under **Settings → Agents** before importing again. On a page that
+is not a secure context, plain HTTP other than localhost, the dashboard
+asks for no passphrase. The passphrase stays in the dialog's own state,
+out of the address, browser storage and logs, and is gone when the dialog
+closes.
 
 #### Import sign-ins
 

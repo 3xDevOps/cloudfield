@@ -3,13 +3,12 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
-import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ApiError, type Api, readFileBase64 } from '@/lib/api'
+import { ApiError, type Api, codeUnavailable, readFileBase64 } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { makePassphrase } from '@/lib/passphrase'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
@@ -26,6 +25,19 @@ export const signInsConsequences = [
   'MOVES: the vendor replaces this login at each refresh, so it works on one server at a time. Stop using it here before you use it there. Import soon: once a session here refreshes it, the copy in the file is dead.',
   'Cloudfield cannot check whose account a subscription login is. If a teammate typed /login in a session on your shared account, it is theirs.',
 ]
+
+export const insecureWords = 'This page is not a secure context (plain HTTP), so the dashboard does not ask for or send a sign-ins passphrase here. Open the dashboard over https or on localhost.'
+
+/** Plain HTTP other than localhost: a passphrase typed or sent here crosses the network in the clear. */
+export function insecurePage(): boolean {
+  return window.isSecureContext === false
+}
+
+/** A lost reply, where the server may have done the write: no answer from it, only the transport's failure. */
+export function outcomeUnknown(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true
+  return err.code === undefined || (err.code === codeUnavailable && /^(server|network) unreachable: /.test(err.message))
+}
 
 /** A passphrase the person types twice, or one made for them and shown once. */
 export type Passphrase = { made: string } | { typed: string; again: string }
@@ -79,6 +91,39 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
   )
 }
 
+/** Copies the made words, or selects them for a manual copy; never through a toast, which would show them outside this dialog. */
+function CopyWords({ text, source }: { text: string; source: React.RefObject<HTMLElement | null> }) {
+  const [state, setState] = useState<'copied' | 'selected' | null>(null)
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+  const select = () => {
+    if (!live.current || !source.current) return
+    const range = document.createRange()
+    range.selectNodeContents(source.current)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    setState('selected')
+  }
+  const copy = () => {
+    if (!navigator.clipboard) {
+      select()
+      return
+    }
+    navigator.clipboard.writeText(text).then(() => live.current && setState('copied'), select)
+  }
+  return (
+    <>
+      <Button type="button" size="sm" variant="secondary" onClick={copy}>Copy</Button>
+      {state && <span role="status" className="text-ui-sm text-muted">{state === 'copied' ? 'Copied.' : 'Selected; press Ctrl+C to copy.'}</span>}
+    </>
+  )
+}
+
 /** The passphrase the sign-ins file is encrypted with: typed twice, or ten words made in this browser and shown once. */
 export function PassphraseFields({ value, disabled, onChange }: { value: Passphrase; disabled: boolean; onChange: (next: Passphrase) => void }) {
   const words = useRef<HTMLElement>(null)
@@ -86,12 +131,12 @@ export function PassphraseFields({ value, disabled, onChange }: { value: Passphr
     return (
       <div className="flex min-w-0 flex-col gap-2">
         <p className="text-ui font-medium text-text">Passphrase</p>
-        <p className="flex min-w-0 items-center gap-1">
+        <p className="flex min-w-0 flex-wrap items-center gap-2">
           <Code ref={words} className="min-w-0 break-all">{value.made}</Code>
-          <CopyButton text={value.made} label="Copy the passphrase" source={words} />
+          <CopyWords text={value.made} source={words} />
         </p>
         <p className="text-ui-sm text-text">Write it down. Without it the file cannot be opened, by you or by Cloudfield. It is shown only until this dialog closes.</p>
-        <span><Button size="sm" variant="ghost" disabled={disabled} onClick={() => onChange({ typed: '', again: '' })}>Type my own instead</Button></span>
+        {!disabled && <span><Button size="sm" variant="ghost" onClick={() => onChange({ typed: '', again: '' })}>Type my own instead</Button></span>}
       </div>
     )
   }
@@ -149,7 +194,8 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const [preview, setPreview] = useState<MemberSignInsImportResult | null>(null)
   const [done, setDone] = useState<MemberSignInsImportResult | null>(null)
   const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'preview' | 'write' | null>(null)
+  const previewAbort = useRef<AbortController | null>(null)
   const open = useRef(true)
   const fileName = visible(file.name)
 
@@ -172,38 +218,57 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     }
   }, [file, fileName])
 
-  const act = async (work: () => Promise<void>) => {
-    setBusy(true)
+  const look = async () => {
+    if (content === null) return
+    const abort = new AbortController()
+    previewAbort.current = abort
+    setBusy('preview')
     setError(null)
     try {
-      await work()
+      const result = await client.memberSignInsImport({ content_base64: content, passphrase, dry_run: true }, abort.signal)
+      if (open.current) setPreview(result)
     } catch (err) {
-      if (open.current) setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
+      if (open.current && !abort.signal.aborted) setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
     } finally {
-      if (open.current) setBusy(false)
+      if (open.current) setBusy(null)
     }
   }
-  const look = () => act(async () => {
-    if (content === null) return
-    const result = await client.memberSignInsImport({ content_base64: content, passphrase, dry_run: true })
-    if (open.current) setPreview(result)
-  })
-  const run = () => act(async () => {
+  const run = async () => {
     if (content === null || !preview) return
-    const result = await client.memberSignInsImport({ content_base64: content, passphrase, plan: preview.plan })
-    if (!open.current) return
-    setDone(result)
-    setContent(null)
-    setPassphrase('')
-    onImported()
-  })
+    setBusy('write')
+    setError(null)
+    try {
+      const result = await client.memberSignInsImport({ content_base64: content, passphrase, plan: preview.plan })
+      if (!open.current) return
+      setDone(result)
+      setContent(null)
+      setPassphrase('')
+      onImported()
+    } catch (err) {
+      if (!open.current) return
+      if (outcomeUnknown(err)) {
+        setError({ text: `${errorSentence(err)}. The reply was lost, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.` })
+        onImported()
+      } else {
+        setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
+      }
+    } finally {
+      if (open.current) setBusy(null)
+    }
+  }
+  // A preview reads only, so Cancel stops it; a write stays until it answers.
+  const close = () => {
+    if (busy === 'write') return
+    previewAbort.current?.abort()
+    onClose()
+  }
 
   const shown = done ?? preview
   const adds = preview?.sign_ins.filter((s) => s.outcome === 'add').length ?? 0
   const tooLarge = file.size > maxSignInsBytes
   return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !busy}>
+    <Dialog open onOpenChange={(next) => !next && close()}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && busy !== 'write'}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported sign-ins' : 'Import sign-ins'}</DialogTitle>
           <DialogDescription>
@@ -211,12 +276,13 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
             {!done && ' Nothing is added until you select Import.'}
           </DialogDescription>
         </DialogHeader>
-        {!preview && !tooLarge && (
+        {!preview && !tooLarge && insecurePage() && <Callout tone="failed" role="alert">{insecureWords}</Callout>}
+        {!preview && !tooLarge && !insecurePage() && (
           <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void look() }}>
             <FormField label="Passphrase" className="min-w-0 flex-[1_1_14rem]" help="The one the file was exported with. The server uses it in memory and never stores it.">
-              <Input type="password" autoComplete="off" autoFocus disabled={busy} value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
+              <Input type="password" autoComplete="off" autoFocus disabled={busy !== null} value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
             </FormField>
-            <Button type="submit" variant="secondary" disabled={busy || content === null || passphrase === ''}>{busy ? 'Opening…' : 'Preview'}</Button>
+            <Button type="submit" variant="secondary" disabled={busy !== null || content === null || passphrase === ''}>{busy ? 'Opening…' : 'Preview'}</Button>
           </form>
         )}
         {shown && <p className="text-ui-sm break-all text-muted">SHA-256 {shown.sha256}</p>}
@@ -227,7 +293,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         {preview && !done && <Callout tone="needs-you" role="status">Import only a file you made: a sign-in from someone else runs your sessions on their account.</Callout>}
         {done && importedLines(done).map((line) => <p key={line} className="text-ui text-text">{line}</p>)}
         {done?.slack_error && <Callout tone="failed" role="alert">Slack notice failed: {done.slack_error}</Callout>}
-        {busy && !preview && <Skeleton className="h-10" />}
+        {busy === 'preview' && <Skeleton className="h-10" />}
         {error && (
           <Callout
             tone="failed"
@@ -242,8 +308,8 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
             <Button onClick={onClose}>Close</Button>
           ) : (
             <>
-              <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-              {preview && <Button disabled={busy || adds === 0 || error?.stale} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Nothing to import' : `Import ${counted(adds, 'sign-in')}`}</Button>}
+              <Button variant="secondary" disabled={busy === 'write'} onClick={close}>Cancel</Button>
+              {preview && <Button disabled={busy !== null || adds === 0 || error !== null} onClick={() => void run()}>{busy === 'write' ? 'Importing…' : adds === 0 ? 'Nothing to import' : `Import ${counted(adds, 'sign-in')}`}</Button>}
             </>
           )}
         </DialogFooter>
@@ -258,7 +324,7 @@ function caller(e: AuditEntry): string {
   return e.client ? `from a cloudfield client at release ${visible(e.client)}` : 'from a cloudfield client'
 }
 
-type Last = { entry: AuditEntry | null } | { error: string }
+type Last = { entry: AuditEntry | null } | { error: string } | { unavailable: true }
 
 /** "Last sign-ins export" and "import": the newest security entry of each method in the member's own audit history. */
 export function LastSignIns({ client, refresh }: { client: Api; refresh: number }) {
@@ -267,8 +333,12 @@ export function LastSignIns({ client, refresh }: { client: Api; refresh: number 
   useEffect(() => {
     if (!self) return
     let live = true
-    const read = (method: string): Promise<Last> => client.auditList({ method, security: true, limit: 200 }).then(
-      (r) => ({ entry: r.entries.find((e) => e.method === method && e.member_id === self) ?? null }),
+    const read = (method: string): Promise<Last> => client.auditList({ method, security: true, mine: true, limit: 1 }).then(
+      (r): Last => {
+        // A server older than these filters ignores them and returns other entries, without `security`.
+        if (r.entries.some((e) => e.method !== method || e.security !== true || e.member_id !== self)) return { unavailable: true }
+        return { entry: r.entries[0] ?? null }
+      },
       (err: unknown) => ({ error: errorSentence(err) }),
     )
     void Promise.all([read('member.signins.export'), read('member.signins.import')]).then(([exported, imported]) => live && setLast({ export: exported, import: imported }))
@@ -279,6 +349,7 @@ export function LastSignIns({ client, refresh }: { client: Api; refresh: number 
   if (!last) return null
   const line = (label: string, l: Last) => {
     if ('error' in l) return `${label}: could not be read: ${l.error}`
+    if ('unavailable' in l) return `${label}: unavailable; this server cannot list it yet (cloudfield audit shows your history)`
     if (!l.entry) return `${label}: none`
     return `${label}: ${new Date(l.entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${caller(l.entry)}`
   }

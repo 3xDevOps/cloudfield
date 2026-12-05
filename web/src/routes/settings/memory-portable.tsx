@@ -17,7 +17,7 @@ import { errorSentence, formatBytes } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberImportResult, MemberSignInsExportResult, PortableSection, Workspace } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
-import { LastSignIns, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
+import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
@@ -34,7 +34,8 @@ const page = 20
 export const stickyFooter = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-seam bg-raised px-4 pt-3 pb-4 max-md:-bottom-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mb-[calc(1rem+env(safe-area-inset-bottom))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]'
 
 type SavedFile = { name: string; size: number; sha256: string }
-type Saved = SavedFile & { signIns?: SavedFile & { slackError?: string } }
+/** signIns.requested: its download was asked for; a sign-ins file made and never saved is still in the audit history. */
+type Saved = SavedFile & { signIns?: SavedFile & { slackError?: string; requested: boolean } }
 
 export function counted(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -123,7 +124,11 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
               </p>
               {saved.signIns && (
                 <>
-                  <p>Saved {saved.signIns.name} ({formatBytes(saved.signIns.size)}), encrypted; <Code>age -d</Code> opens it too.</p>
+                  <p>
+                    {saved.signIns.requested
+                      ? <>Download started for {saved.signIns.name} ({formatBytes(saved.signIns.size)}), encrypted; <Code>age -d</Code> opens it too. Check your downloads for it.</>
+                      : `${saved.signIns.name} was made but not saved: the dialog closed first. Its export is in your audit history; export again for a new one.`}
+                  </p>
                   <p className="flex min-w-0 items-center gap-1">
                     <span className="shrink-0">SHA-256</span>
                     <Code ref={sealedHash} className="min-w-0 truncate">{saved.signIns.sha256}</Code>
@@ -152,7 +157,10 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
         <ExportDialog
           client={client}
           signIns={signInsOut}
-          onClose={() => setExporting(false)}
+          onClose={() => {
+            setExporting(false)
+            setAudited((n) => n + 1)
+          }}
           onSaved={(next) => {
             setSaved(next)
             setExporting(false)
@@ -194,8 +202,12 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const [listed, setListed] = useState(0)
   const [signInsAnswer, setSignInsAnswer] = useState<{ listed: number; result?: MemberSignInsExportResult; error?: unknown } | null>(null)
   const [passphrase, setPassphrase] = useState<Passphrase>({ typed: '', again: '' })
-  // The readable file, saved before its sign-ins file failed; Download then fetches only the sign-ins file.
+  // The readable file, once downloaded; Download then makes only the sign-ins file.
   const [readable, setReadable] = useState<SavedFile | null>(null)
+  // The sign-ins file the server made, kept until the dialog closes so its own button can save it again.
+  // The server is making the sign-ins file, which it audits and announces; closing now would drop it.
+  const [sealing, setSealing] = useState(false)
+  const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string }; requested: boolean } | null>(null)
   const open = useRef(true)
   const name = `cloudfield-export-${today()}.json`
   const signInsName = `cloudfield-logins-${today()}.age`
@@ -239,16 +251,18 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   // The sign-ins export is bound to the inventory of the list shown.
   const signInsCurrent = signIns && signInsAnswer?.listed === listed ? signInsAnswer : null
   const signInsPlan = signInsCurrent?.result ?? null
-  const signInsBlocked = !signIns ? null : !signInsPlan ? '' : signInsPlan.sign_ins.length === 0 ? 'You have no sign-in to export; untick Sign-ins to export the rest.' : passphraseProblem(passphrase)
-  const saveSignIns = async (inventory: string): Promise<NonNullable<Saved['signIns']> | null> => {
+  const hasSignIns = signIns && (signInsPlan?.sign_ins.length ?? 0) > 0
+  const signInsBlocked = !signIns || sealed ? null
+    : !signInsPlan ? ''
+      : signInsPlan.sign_ins.length === 0 ? 'You have no sign-in to export; untick Sign-ins to export the rest.'
+        : insecurePage() ? insecureWords
+          : passphraseProblem(passphrase)
+  const seal = async (inventory: string) => {
     const result = await client.memberSignInsExport({ passphrase: passphraseText(passphrase), inventory })
-    if (!open.current) return null
     const bytes = decodeBase64(result.content_base64 ?? '')
     const sum = await sha256(bytes)
-    if (!open.current) return null
     if (sum !== result.sha256) throw new Error(`the sign-ins file arrived damaged: its SHA-256 is ${sum}, the server sent ${result.sha256}; it was not saved`)
-    saveFile(new Blob([bytes], { type: 'application/octet-stream' }), signInsName)
-    return { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }) }
+    return { bytes, file: { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }) }, requested: false }
   }
   const download = async () => {
     if (!current || signInsBlocked !== null) return
@@ -271,25 +285,39 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         saveFile(new Blob([bytes], { type: 'application/json' }), name)
         saved = { name, size: bytes.length, sha256: sum }
       }
-      if (!signInsPlan) {
+      if (!signIns || !signInsPlan) {
         onSaved(saved)
         return
       }
-      let sealed: Saved['signIns'] | null
+      setReadable(saved)
+      setSealing(true)
       try {
-        sealed = await saveSignIns(signInsPlan.inventory)
+        setSealed(await seal(signInsPlan.inventory))
       } catch (err) {
-        if (!open.current) return
-        setReadable(saved)
         if (err instanceof ApiError && err.code === codeConflict) setListed((n) => n + 1)
-        throw new Error(`${errorSentence(err)}; ${saved.name} was saved, the sign-ins file was not`)
+        throw new Error(outcomeUnknown(err)
+          ? `${errorSentence(err)}; the download of ${saved.name} started, and the sign-ins file did not arrive. The reply was lost, so the server may have made it: the Last sign-ins export line on Settings → Memory shows whether it did`
+          : `${errorSentence(err)}; the download of ${saved.name} started, the sign-ins file was not made`)
       }
-      if (sealed) onSaved({ ...saved, signIns: sealed })
     } catch (err) {
       if (open.current) setError(errorSentence(err))
     } finally {
-      if (open.current) setBusy(false)
+      if (open.current) {
+        setBusy(false)
+        setSealing(false)
+      }
     }
+  }
+  // Its own button, so the browser takes it as a download the person asked for, not a second one from one click.
+  const saveSealed = () => {
+    if (!sealed) return
+    saveFile(new Blob([sealed.bytes], { type: 'application/octet-stream' }), sealed.file.name)
+    setSealed({ ...sealed, requested: true })
+  }
+  const close = () => {
+    if (sealing) return
+    if (sealed && readable) onSaved({ ...readable, signIns: { ...sealed.file, requested: sealed.requested } })
+    else onClose()
   }
 
   const secrets = plan?.left_out.filter((l) => l.reason.startsWith('secret detected at ')).length ?? 0
@@ -308,8 +336,8 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   }
   const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)]">
+    <Dialog open onOpenChange={(next) => !next && close()}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)]" showCloseButton={!sealing}>
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>One readable JSON file. Keep it somewhere you trust.</DialogDescription>
@@ -349,7 +377,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         {signInsServed && (
           <InsetList aria-label="Sign-ins">
             <InsetListItem>
-              <Checkbox id="export-signins" checked={signIns} disabled={busy || readable !== null} onCheckedChange={(checked) => {
+              <Checkbox id="export-signins" checked={signIns} disabled={busy || sealed !== null} onCheckedChange={(checked) => {
                 setSignIns(checked === true)
                 setPassphrase({ typed: '', again: '' })
               }} />
@@ -363,8 +391,21 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         )}
         {signIns && !signInsCurrent && <Skeleton className="h-10" />}
         {signInsPlan && <SignInsPreview plan={signInsPlan} />}
-        {signInsPlan && signInsPlan.sign_ins.length > 0 && <PassphraseFields value={passphrase} disabled={busy} onChange={setPassphrase} />}
-        {signInsCurrent?.error !== undefined && <Callout tone="failed" role="alert">{errorSentence(signInsCurrent.error)}</Callout>}
+        {hasSignIns && (insecurePage()
+          ? <Callout tone="failed" role="alert">{insecureWords}</Callout>
+          : <PassphraseFields value={passphrase} disabled={busy || sealed !== null} onChange={setPassphrase} />)}
+        {signInsCurrent?.error !== undefined && (
+          <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => setListed((n) => n + 1)}>List again</Button>}>
+            {errorSentence(signInsCurrent.error)}
+          </Callout>
+        )}
+        {sealed && (
+          <Callout tone="needs-you" role="status" title="The sign-ins file is ready">
+            {sealed.requested
+              ? 'Download started. If your browser did not save it, select Save the sign-ins file again; it is kept until this dialog closes.'
+              : 'Select Save the sign-ins file. Closing this dialog first discards it; its export is already in your audit history.'}
+          </Callout>
+        )}
         {shownError && (
           <Callout tone="failed" role="alert">
             {shownError}
@@ -372,11 +413,20 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooter}>
-          {signInsBlocked && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && plan && !empty && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={busy || !plan || empty || signInsBlocked !== null} onClick={() => void download()}>
-            {busy ? 'Downloading…' : empty ? 'Nothing to export yet' : readable ? 'Download the sign-ins file' : signIns ? 'Download both files' : 'Download'}
-          </Button>
+          {signInsBlocked && signInsBlocked !== insecureWords && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && plan && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {sealed ? (
+            <>
+              <Button variant="secondary" onClick={close}>Done</Button>
+              <Button onClick={saveSealed}>{sealed.requested ? 'Save the sign-ins file again' : 'Save the sign-ins file'}</Button>
+            </>
+          ) : (
+            <>
+              <Button variant="secondary" disabled={sealing} onClick={close}>Cancel</Button>
+              <Button disabled={busy || !plan || (empty && !hasSignIns) || signInsBlocked !== null} onClick={() => void download()}>
+                {busy ? 'Downloading…' : empty && !hasSignIns ? 'Nothing to export yet' : readable ? (signIns ? 'Make the sign-ins file' : 'Done') : signIns ? 'Download both files' : 'Download'}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
