@@ -106,6 +106,9 @@ type Run struct {
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
 	CleanupError           string  `json:"cleanup_error,omitempty"`
+	// PublishRefusals are the branches of the ended session Cloudfield has
+	// not published, apart from Reason.
+	PublishRefusals []PublishRefusal `json:"publish_refusals,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`
@@ -239,6 +242,9 @@ type Workspace struct {
 	// Always sent: a client tells a server without the setting by its
 	// absence.
 	Questions bool `json:"questions"`
+	// Knowledge is the knowledge switch (docs/knowledge.md), sent only when
+	// on until Release 1 of the knowledge layer is switched on.
+	Knowledge bool `json:"knowledge,omitempty"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -286,6 +292,23 @@ func rfc3339ValuePtr(t time.Time) *string {
 	}
 	s := rfc3339(t)
 	return &s
+}
+
+// PublishRefusal is a branch of an ended session Cloudfield has not
+// published. Outcome is refused, branch-moved or branch-deleted. Size, at
+// least that many bytes unless Whole, and Bound describe a refusal; Command
+// raises the bound enough for it, with "<bytes>" when Size is a lower
+// bound. Note is the whole of it in words, as the session's timeline gives
+// it.
+type PublishRefusal struct {
+	Branch  string `json:"branch"`
+	Outcome string `json:"outcome"`
+	Head    string `json:"head"`
+	Size    int64  `json:"size"`
+	Whole   bool   `json:"whole"`
+	Bound   int64  `json:"bound"`
+	Command string `json:"command,omitempty"`
+	Note    string `json:"note"`
 }
 
 func RunFromDomain(r *domain.Run) Run {
@@ -372,6 +395,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		Origin:        w.Origin,
 		OwnerMemberID: string(w.OwnerID),
 		Questions:     w.Questions,
+		Knowledge:     w.Knowledge,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -417,6 +441,9 @@ type ServerInfoResult struct {
 	MinClientBuild  int      `json:"min_client_build,omitempty"`
 	MinClientHotfix int      `json:"min_client_hotfix,omitempty"`
 	Features        []string `json:"features,omitempty"`
+	// StagingGitUnconfined is set when git-view is off: the git that stages
+	// session checkouts runs outside a view.
+	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
 }
 
 const FeatureMultiRepo = "multi-repo"

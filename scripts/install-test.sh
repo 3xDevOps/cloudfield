@@ -445,7 +445,7 @@ reset() {
 	: >"$reqs"
 	: >"$out"
 	: >"$err"
-	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" \
+	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" "$bindir/cfd" \
 		"$AETHER_UNIT_PATH"
 	chmod 0755 "$sysbin"
 	rm -rf "${sysbin:?}"/* "$home/.local"
@@ -569,13 +569,13 @@ not_ran "aether-server setup"
 printed "This machine is a client"
 printed "$quickstart"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
 plain
 
 reset "--role client, gui build fails"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cfd gui build\` exited 1; its error is above"
 not_printed "The desktop app was not built"
 
 # --- a client run from a terminal on the desktop opens the app -----------
@@ -599,8 +599,8 @@ ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
 not_ran "launcher inherited fd"
 printed "$started"
 not_printed "open Cloudfield from your applications"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
 
 reset "--role client on Wayland opens the app"
 WAYLAND_DISPLAY=wayland-0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -658,7 +658,7 @@ printed "launcher $home/.local/share/applications/aether-desktop.desktop"
 not_ran "gio "
 not_printed "Cloudfield is starting"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cloudfield gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
+tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cfd gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
 	fail "the last line is not mkfifo's error"
 
 # The checks for someone to see the app come first, so a run nobody watches
@@ -671,7 +671,7 @@ not_opened
 reset "--role client whose build fails does not open the app"
 GUI_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cfd gui build\` exited 1; its error is above"
 
 reset "--role server on a desktop does not open the app"
 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
@@ -719,21 +719,27 @@ not_printed "sudo aether-server setup"
 # an install over the links a v0.8.7 updater made, leaves the same state.
 
 links_are() {
-	for pair in aether:cloudfield aether-server:cloudfield-server; do
+	for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
 		[ -L "$bindir/${pair#*:}" ] || fail "$bindir/${pair#*:} is not a link"
 		[ "$(readlink "$bindir/${pair#*:}")" = "${pair%%:*}" ] ||
 			fail "$bindir/${pair#*:} links to $(readlink "$bindir/${pair#*:}"), want ${pair%%:*}"
 	done
 	grep -Fq "# release v0.0.0-test" "$bindir/cloudfield" || fail "cloudfield does not run the installed aether"
+	grep -Fq "# release v0.0.0-test" "$bindir/cfd" || fail "cfd does not run the installed aether"
 }
 
 reset "a fresh install links the new names, and a rerun keeps them"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 links_are
+not_ran "aether version"
 not_printed "warning"
+not_printed "not Cloudfield's"
+ls -li "$bindir/cfd" "$bindir/cloudfield" "$bindir/cloudfield-server" >"$tmp/layout"
 sh "$script" --role none >"$out" 2>&1 || fail "rerunning the installer failed"
 links_are
 not_printed "warning"
+not_printed "not Cloudfield's"
+ls -li "$bindir/cfd" "$bindir/cloudfield" "$bindir/cloudfield-server" | diff "$tmp/layout" - || fail "rerunning the installer changed the links"
 
 reset "an install over an old one without links adds them"
 printf 'old cli' >"$bindir/aether"
@@ -754,17 +760,21 @@ reset "an absolute link to the binary is kept as it is"
 ln -s "$bindir/aether" "$bindir/cloudfield"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield")" = "$bindir/aether" ] || fail "the absolute link was replaced"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
 
 # Whatever else holds a new name was not made here: it is left as it is,
-# no warning, and the printed commands keep the old names.
+# no warning, and the printed commands keep the old names. Only cfd, a
+# name other programs use, gets one line saying so.
 reset "a new name that holds something else is left alone"
 printf 'not ours' >"$bindir/cloudfield"
 ln -s elsewhere "$bindir/cloudfield-server"
+ln -s aether-server "$bindir/cfd"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(cat "$bindir/cloudfield")" = "not ours" ] || fail "the installer replaced $bindir/cloudfield"
 [ "$(readlink "$bindir/cloudfield-server")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield-server"
+[ "$(readlink "$bindir/cfd")" = aether-server ] || fail "the installer replaced $bindir/cfd"
 not_printed "warning"
+printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
@@ -777,12 +787,53 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 printed "did not set up the server: aether-server setup asks questions and there is no terminal"
 printed "sudo aether-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 
+reset "another program at cfd is left alone, said once, and cloudfield is printed"
+printf 'not ours' >"$bindir/cfd"
+sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+[ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd was not said exactly once"
+printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type cloudfield"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "the CLI was not installed"
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
 printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+
+# On macOS a release before cfd, started as cfd, saves .../cfd for
+# programs to run, so the installer neither makes cfd nor runs the binary
+# nor names cfd there; a release that knows cfd makes it when it starts.
+reset "macOS: the installer makes no cfd and runs no binary"
+STUB_OS=Darwin sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "aether version"
+[ ! -e "$bindir/cfd" ] && [ ! -L "$bindir/cfd" ] || fail "the installer made $bindir/cfd"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+
+reset "macOS: a root-owned directory gets no binary run as root"
+chmod 0555 "$sysbin"
+(
+	unset AETHER_BIN_DIR
+	STUB_OS=Darwin STUB_ROOT_DIR="$sysbin" sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+ran "sudo ln -sn aether $sysbin/cloudfield"
+not_ran "aether version"
+[ ! -e "$sysbin/cfd" ] && [ ! -L "$sysbin/cfd" ] || fail "the installer made $sysbin/cfd"
+
+reset "macOS: a release before cfd installed over a cfd link prints cloudfield"
+ln -s aether "$bindir/cfd"
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+not_printed "cfd link"
+
+reset "macOS leaves another program's cfd alone and does not name it"
+printf 'not ours' >"$bindir/cfd"
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
+not_printed "not Cloudfield's"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
 
@@ -972,7 +1023,7 @@ PATH="$no_node_path" sh "$script" --role client >"$out" 2>&1 || fail "installer 
 ran "aether gui build"
 not_ran "aether-server setup"
 printed "This machine is a client"
-printed "cloudfield link <server-host> "
+printed "cfd link <server-host> "
 not_printed "Node.js 22+"
 printed "$quickstart"
 
@@ -1023,6 +1074,7 @@ ran "sudo ln -sn aether-server $sysbin/cloudfield-server"
 reset "--bin-dir wins over the client role"
 sh "$script" --role client --bin-dir "$bindir" >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "--bin-dir was ignored"
+[ "$(readlink "$bindir/cfd")" = aether ] || fail "--bin-dir got no cfd beside aether"
 [ ! -e "$home/.local/bin/aether" ] || fail "--bin-dir still used ~/.local/bin"
 
 reset "--bin-dir wins over the server role"
@@ -1151,11 +1203,12 @@ not_printed "$sysbin/cloudfield"
 reset "a stale /usr/local/bin/aether and its link"
 : >"$sysbin/aether"
 ln -s aether "$sysbin/cloudfield"
+ln -s aether "$sysbin/cfd"
 (
 	unset AETHER_BIN_DIR
 	sh "$script" --role client
 ) >"$out" 2>&1 || fail "installer exited non-zero"
-printed "sudo rm -f $sysbin/aether $sysbin/cloudfield"
+printed "sudo rm -f $sysbin/aether $sysbin/cloudfield $sysbin/cfd"
 
 reset "stale /usr/local/bin/aether warns for an explicit --bin-dir too"
 : >"$sysbin/aether"

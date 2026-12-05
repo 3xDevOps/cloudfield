@@ -204,6 +204,7 @@ type Relay struct {
 	flushed   chan struct{}
 
 	// Durations, rates and limits that tests shorten.
+	handshakeTimeout  time.Duration
 	attachDeadline    time.Duration
 	httpConnWait      time.Duration
 	returnWait        time.Duration
@@ -369,6 +370,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		store:             cfg.Egress,
 		budget:            cfg.EgressBudget,
 		flushed:           make(chan struct{}),
+		handshakeTimeout:  handshakeTimeout,
 		attachDeadline:    edgeproto.AttachDeadline,
 		httpConnWait:      edgeproto.HTTPConnWait,
 		returnWait:        cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),

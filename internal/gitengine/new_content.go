@@ -214,8 +214,11 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Ro
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: stat staging index for session %s: %w", run, err)
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "--git-dir", filepath.Dir(index), "-c", "safe.directory=*", "-c", "core.quotePath=false",
+	cmd, err := e.repoCommand(ctx, filepath.Dir(index), "--git-dir", filepath.Dir(index), "-c", "safe.directory=*", "-c", "core.quotePath=false",
 		"ls-files", "-z", "--debug", "-s")
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = append(e.gitEnv(), "GIT_INDEX_FILE="+index)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -504,18 +507,24 @@ func (e *Engine) retainNewObjects(ctx context.Context, staging string, held held
 // so when index-pack stops early, as on a full disk, pack-objects stops on
 // the broken pipe and index-pack's error is the one returned.
 func (e *Engine) copyObjects(ctx context.Context, from, to, names string) error {
+	pack, err := e.repoCommand(ctx, from, "-C", from, "-c", "safe.directory=*", "pack-objects", "--stdout", "-q")
+	if err != nil {
+		return err
+	}
+	argv := append([]string{"-C", to, "-c", "safe.directory=*"}, guestReceiveConfig...)
+	index, err := e.repoCommand(ctx, to, append(argv, "index-pack", "--stdin", "--strict")...)
+	if err != nil {
+		return err
+	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("gitengine: pipe evidence objects: %w", err)
 	}
-	pack := exec.CommandContext(ctx, e.cfg.GitPath, "-C", from, "-c", "safe.directory=*", "pack-objects", "--stdout", "-q")
 	pack.Env = e.gitEnv()
 	pack.Stdin = strings.NewReader(names)
 	pack.Stdout = writer
 	var packErr bytes.Buffer
 	pack.Stderr = &packErr
-	argv := append([]string{"-C", to, "-c", "safe.directory=*"}, guestReceiveConfig...)
-	index := exec.CommandContext(ctx, e.cfg.GitPath, append(argv, "index-pack", "--stdin", "--strict")...)
 	index.Env = guestReceiveEnv(e.gitEnv())
 	index.Stdin = reader
 	var indexErr bytes.Buffer

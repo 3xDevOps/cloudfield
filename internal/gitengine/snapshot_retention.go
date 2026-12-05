@@ -363,11 +363,18 @@ func (e *Engine) switchAlternates(ctx context.Context, store, repo string, key d
 }
 
 // readsAlternate reports whether git, in store, reads the objects directory
-// objects as an alternate.
+// objects as an alternate. In a view git names an alternate by where the
+// view holds it, which need not be where the host does.
 func (e *Engine) readsAlternate(ctx context.Context, store, objects string) (bool, error) {
 	want, err := os.Stat(objects)
 	if err != nil {
 		return false, err
+	}
+	var held []viewPath
+	if e.view != nil {
+		if held, err = e.borrowedObjects(filepath.Join(store, "objects")); err != nil {
+			return false, err
+		}
 	}
 	out, _, err := e.gitBareBounded(ctx, store, -1, "count-objects", "-v")
 	if err != nil {
@@ -382,6 +389,9 @@ func (e *Engine) readsAlternate(ctx context.Context, store, objects string) (boo
 			if path, err = strconv.Unquote(path); err != nil {
 				return false, fmt.Errorf("gitengine: alternate %s: %w", line, err)
 			}
+		}
+		if i := slices.IndexFunc(held, func(p viewPath) bool { return p.target == filepath.Clean(path) }); i >= 0 {
+			path = held[i].host
 		}
 		if got, statErr := os.Stat(path); statErr == nil && os.SameFile(got, want) {
 			return true, nil

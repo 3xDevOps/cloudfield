@@ -113,6 +113,8 @@ var memberRefs = map[string]bool{
 	"delegate_pauses.member_id":                false,
 	"delegate_actions.member_id":               false,
 	"delegate_pauses.paused_by":                false,
+	"member_events.member_id":                  false,
+	"wake_batches.member_id":                   false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

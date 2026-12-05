@@ -33,7 +33,8 @@ func (d *acpDriver) owedContinuation(entry *supervised) *accountSwap {
 // sendContinuation sends swap's continuation once into the run's session,
 // only while swap is still the run's marker and the conversation is idle: a
 // conversation that went on since the move does not get it late. A prompt
-// that never reached the agent leaves it owed.
+// that never reached the agent leaves it owed. A failed send ends only the
+// agent it went to: a move can publish another before the failure returns.
 func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
@@ -42,6 +43,13 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 	sess, err := d.live(ctx, entry.runID)
 	if err != nil {
 		slog.Warn("scheduler: reach the agent for its continuation", "run", entry.runID, "error", err)
+		return
+	}
+	d.mu.Lock()
+	r := d.runs[entry.runID]
+	ours := r != nil && r.session == sess
+	d.mu.Unlock()
+	if !ours {
 		return
 	}
 	if !d.markSending(entry, swap) {
@@ -60,7 +68,7 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 		d.continuationSkipped(sess, entry, swap)
 	case err == nil || usageLimited(err):
 	case d.oneShot(entry):
-		d.endOneShot(entry, d.current(entry.runID), false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: " + err.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: " + err.Error()})
 	default:
 		slog.Warn("scheduler: send the continuation to the agent", "run", entry.runID, "error", err)
 	}

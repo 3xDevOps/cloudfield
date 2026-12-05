@@ -234,6 +234,9 @@ build it; the steps are in [New command `cfd`](#new-command-cfd-beside-cloudfiel
    program, type `cloudfield` (or the name the installer printed). A client
    that follows a server on an older stable updates to a binary without
    `cfd`.
+8. On macOS the installer makes `cfd` only with a binary that knows it,
+   because an older binary started as `cfd` there saves that path for
+   programs; a fresh macOS install on stable gets `cfd` at its first update.
 
 **Where these rows land:** after the R1 client rows; not tied to a stable
 release. Every program that reads `cfd` is the binary that made it, on the
@@ -1180,14 +1183,25 @@ jobs, fstab, `.mount` units, monitors.
    (`findmnt`). (e) It never creates a host key while
    `/var/lib/cloudfield.before-restore/ssh/host_ed25519_key` or
    `/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key` exists: it
-   refuses and names the copy-back line of the restore steps. Each guard
+   refuses and names the copy-back line of the restore steps. As built
+   (#2203, the owner's liaison on 2026-12-05), (a) and (e) print no
+   command: each refusal lists what `data-dir`, the other name and each
+   set-aside directory hold and points to "Data under the other name or
+   set aside" in `docs/install.md`, because a printed line was wrong for
+   some layouts. That section explains the refusals and gives only the
+   two blocks a harness case runs; recovery walkthroughs for the other
+   layouts are split into their own docs pull request (#2208). Each guard
    stops a start that would otherwise make a new database or host key,
    which every member's client sees as a host key change. Existing hosts
    change nothing. The part of PR 1 that makes the missing old names on a
    host that has only the new ones is not merged before SH-1R (aether.db,
    below) has merged: a `v0.10.0` updater's rollback would otherwise rename
    its snapshot over the `aether.db` link, and the server would start on the
-   failed migration.
+   failed migration. `cloudfield.slice` for new containers and the
+   `cloudfield-omp` lookup moved out of PR 1 to the row for the host-move
+   cases that need a real machine: no container harness case can show them
+   (a session container needs the session image and Sysbox, omp's brokers
+   `/dev/kvm`).
 2. R1, PR 2: fresh installs write `/var/lib/cloudfield` and make no
    `/var/lib/aether`; an install with `--version` older than R1 keeps
    today's layout. Not merged before SH-1R (aether.db, below) has merged:
@@ -2469,7 +2483,12 @@ where only the shim exists. `cliUpdateName`
 `update_command` type gains `'cfd update'`. The read-only-directory hint
 records `<dir> cfd` in `second-name-hint`, so a directory that got the
 `cloudfield` hint still gets the `cfd` hint once. `install.sh` adds
-`aether:cfd` to its pair list, picks `cfd` first in `command_name`, and
+`aether:cfd` to its pair list, except on macOS, where it makes no `cfd`,
+runs no binary and prints `cloudfield`, and the binary's start-time link
+makes `cfd` (decision 8: on macOS only a binary that knows `cfd` makes it,
+because an older binary started as `cfd` there saves that path for
+programs; a fresh macOS install on stable gets `cfd` at its first
+update). Elsewhere it picks `cfd` first in `command_name`, and
 lists a `/usr/local/bin/cfd` that links to the `aether` there in the shadow
 warning. `install.ps1` writes `cfd.cmd` with the same text as
 `cloudfield.cmd`. `docs/install.md` adds `cfd` to [Old
@@ -2518,16 +2537,19 @@ is in a nightly and a fresh install made with the documented command ends
 with a working `cfd`, and says in one sentence that `cfd` comes with the
 first release carrying CFD-1, and that where `cfd` is not found or is
 another program the reader types `cloudfield` or the name the installer
-printed (decision 7).
+printed (decision 7), and for macOS: "on macOS, `cfd` appears at the first
+update after installing; until then type `cloudfield`" (decision 8).
 **On a live server.** Nothing: the server's own text keeps `cloudfield`. A
 server host's CLI gets `cfd` as any client does.
 **On an installed client.** The documented install commands fetch the
 scripts from `main` (`README.md:45,50`, `docs/quickstart.md:31,45`,
 `docs/install.md:397,493`) and install the newest stable (`resolve_latest`,
 `scripts/install.sh:651-661`; `scripts/install.ps1:1163`). The script makes
-the extra names, so every fresh install gets `cfd` the moment CFD-1 merges,
-before any release, with the stable `v0.10.0` binary, whose `Link` leaves
-an unknown name alone (`links.go:41-76` at `v0.10.0`). An existing install
+the extra names, so every fresh Linux and Windows install gets `cfd` the
+moment CFD-1 merges, before any release, with the stable `v0.10.0` binary,
+whose `Link` leaves an unknown name alone (`links.go:41-76` at `v0.10.0`).
+A fresh macOS install on that stable gets `cfd` at its first update
+(decision 8). An existing install
 gets `cfd` at the first start of a new binary after its next update: the
 older updater makes the names in its own process with its own pairs, and
 the start-time link exists from `v0.11.0-nightly.7` (#1420), so every

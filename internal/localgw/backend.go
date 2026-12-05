@@ -610,6 +610,13 @@ var noReplay = map[string]bool{
 	protocol.MethodAgentRemove:       true,
 	protocol.MethodProfilePush:       true,
 	protocol.MethodSyncConflict:      true,
+
+	protocol.MethodKnowledgeWrite:      true,
+	protocol.MethodKnowledgePropose:    true,
+	protocol.MethodKnowledgeActivate:   true,
+	protocol.MethodKnowledgeSupersede:  true,
+	protocol.MethodKnowledgeInvalidate: true,
+	protocol.MethodKnowledgeRestore:    true,
 }
 
 // Call redials and retries once on a transport failure, except for methods

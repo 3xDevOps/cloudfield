@@ -44,7 +44,7 @@ expect go false web/src/components/ui/button.tsx
 expect go true docs/harnesses.md
 expect go true docs/agents.md
 expect go true docs/embed.go
-expect go false docs/install.md
+expect go true docs/install.md
 
 # Every Go file under web, docs or android, and every file there Go code
 # names by a relative path, is a Go input. The node_modules comparison skips
@@ -159,6 +159,7 @@ internal/stoplog: reached only through the scheduler; it times and logs the step
 internal/store/storetest: reached only through the scheduler
 internal/watch: reached only through the scheduler
 internal/grant: reached only through the scheduler, by way of watch relays
+internal/memberevent: reached only through the scheduler, by way of watch; it routes member events in code, with no VM
 '
 cd "$script_dir/.."
 kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)

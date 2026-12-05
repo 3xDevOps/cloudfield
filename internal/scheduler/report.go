@@ -33,14 +33,20 @@ var errProvisioning = errors.New("the session is still provisioning")
 // The agent starts before its launch marks the run running, so a report that
 // arrives while the run is provisioning waits for that, up to reportWait.
 func (s *Scheduler) ReportAgentState(ctx context.Context, run domain.RunID, report agentstatus.Report) error {
+	return s.reportAgentStateIf(ctx, run, report, nil)
+}
+
+// reportAgentStateIf is ReportAgentState that applies nothing unless
+// current, if set, holds for the run's entry under the same lock.
+func (s *Scheduler) reportAgentStateIf(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) error {
 	if report.UsageLimit {
-		if taken, err := s.continueTerminalRun(ctx, run, report); taken {
+		if taken, err := s.continueTerminalRun(ctx, run, report, current); taken {
 			return err
 		}
 	}
 	deadline := time.Now().Add(reportWait)
 	for {
-		newSession, err := s.applyAgentReport(ctx, run, report)
+		newSession, err := s.applyAgentReportIf(ctx, run, report, current)
 		if newSession != nil {
 			s.recordAgentSession(ctx, newSession)
 		}
@@ -96,10 +102,12 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if entry.status == domain.RunProvisioning {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: %w", run, errProvisioning)
 	}
+	// The replacement's agent can report before the move lets the run go.
 	if (entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention) ||
-		entry.exitObserved || entry.finalizing || entry.retained || entry.destroyPending {
+		entry.exitObserved || entry.finalizing && !entry.replacing || entry.retained || entry.destroyPending {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: the session is no longer active (%s)", run, entry.status)
 	}
+	entry.usageReplay = nil
 	// The start notice of the turn a stall parked, or of an earlier one, can
 	// arrive after the park. It says nothing new, so it neither releases the
 	// run nor counts as activity.
@@ -316,6 +324,10 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	var newSession *supervised
 	if s.recordReportedSessionLocked(entry, report.SessionID) {
 		newSession = entry
+	}
+	// The end of a move publishes its replacement's requests.
+	if entry.finalizing {
+		return newSession, refreshErr
 	}
 	return newSession, errors.Join(refreshErr, s.publishPendingInputLocked(ctx, entry))
 }

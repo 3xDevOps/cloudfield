@@ -1,0 +1,149 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func TestMemberEventOncePerNeed(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+
+	const racers = 8
+	created := make([]bool, racers)
+	ids := make([]string, racers)
+	var wg sync.WaitGroup
+	for i := range racers {
+		wg.Go(func() {
+			e := &MemberEvent{MemberID: m.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen,
+				Payload: MemberEventPayload{Urgency: "blocking", Route: "inside a grant"}}
+			ok, err := db.RecordMemberEvent(ctx, e)
+			if err != nil {
+				t.Errorf("record %d: %v", i, err)
+				return
+			}
+			created[i], ids[i] = ok, e.ID
+		})
+	}
+	wg.Wait()
+	if n := len(slices.DeleteFunc(slices.Clone(created), func(c bool) bool { return !c })); n != 1 {
+		t.Fatalf("%d of %d concurrent inserts for one need created an event; want 1", n, racers)
+	}
+	if len(slices.Compact(slices.Clone(ids))) != 1 || ids[0] == "" {
+		t.Fatalf("concurrent inserts returned events %q; want the one event", ids)
+	}
+	open, err := db.OpenMemberEvents(ctx, m.ID)
+	if err != nil || len(open) != 1 || open[0].ID != ids[0] || open[0].Payload.Urgency != "blocking" || open[0].HandledAt != nil {
+		t.Fatalf("open events = %+v, %v; want the one event, typed payload kept, not handled", open, err)
+	}
+	other := mustCreateMember(t, db)
+	if ok, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: other.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventInbox}); err != nil || !ok {
+		t.Fatalf("the same need for another member = %v, %v; want an event of its own", ok, err)
+	}
+}
+
+func TestMemberEventMovesOnlyFromTheStateItIsIn(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	if _, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: m.ID, NeedKey: "input:run-1:p1", Kind: "input", State: MemberEventOpen}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(100, 0).UTC()
+	move := func(from, to string, want bool) {
+		t.Helper()
+		if moved, err := db.MoveMemberEvent(ctx, m.ID, "input:run-1:p1", from, to, at); err != nil || moved != want {
+			t.Fatalf("move %s to %s = %v, %v; want %v", from, to, moved, err, want)
+		}
+	}
+	move(MemberEventInbox, MemberEventHandled, false)
+	move(MemberEventOpen, MemberEventWoken, true)
+	move(MemberEventOpen, MemberEventHandled, false)
+	if open, err := db.OpenMemberEvents(ctx, m.ID); err != nil || len(open) != 0 {
+		t.Fatalf("open events after the move = %+v, %v; want none", open, err)
+	}
+	e := &MemberEvent{MemberID: m.ID, NeedKey: "input:run-1:p1", Kind: "input", State: MemberEventOpen}
+	if _, err := db.RecordMemberEvent(ctx, e); err != nil || e.State != MemberEventWoken || e.HandledAt == nil || !e.HandledAt.Equal(at) {
+		t.Fatalf("event after the move = %+v, %v; want woken at %v", e, err, at)
+	}
+	if _, err := db.db.Exec(`UPDATE member_events SET state = 'later'`); err == nil {
+		t.Error("member_events.state took a state outside the plan's")
+	}
+}
+
+// The member events migration takes events on an existing database's
+// members.
+func TestMemberEventMigrationOnAnExistingDatabase(t *testing.T) {
+	t.Parallel()
+	version := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "CREATE TABLE member_events") }) + 1
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, version-1)
+	if _, err := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1)`,
+		testKey(t, "")); err != nil {
+		t.Fatalf("seed v%d: %v", version-1, err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (migration to v%d): %v", version, err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := context.Background()
+	if ok, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: "m1", NeedKey: "card:c1:failed", Kind: "card", State: MemberEventDigest}); err != nil || !ok {
+		t.Fatalf("RecordMemberEvent after the migration = %v, %v", ok, err)
+	}
+	if _, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: "m-missing", NeedKey: "card:c1:failed", Kind: "card", State: MemberEventDigest}); err == nil {
+		t.Error("an event of a member that does not exist was recorded")
+	}
+}
+
+// A session handed to another member takes its earlier owner's open and
+// inbox events off their queue, by either transfer path; the new owner's
+// events stay.
+func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	byHandoff := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	byTransfer := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	for _, e := range []*MemberEvent{
+		{MemberID: ada.ID, RunID: byHandoff.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen},
+		{MemberID: ada.ID, RunID: byTransfer.ID, NeedKey: "question:q-2", Kind: "question", State: MemberEventInbox},
+		{MemberID: bob.ID, RunID: byTransfer.ID, NeedKey: "question:q-3", Kind: "question", State: MemberEventOpen},
+	} {
+		if _, err := db.RecordMemberEvent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: byHandoff.ID,
+		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TransferRun(ctx, byTransfer.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	for member, want := range map[domain.MemberID]int{ada.ID: 0, bob.ID: 1} {
+		if open, err := db.OpenMemberEvents(ctx, member); err != nil || len(open) != want {
+			t.Fatalf("open events of %s after the handoffs = %+v, %v; want %d", member, open, err, want)
+		}
+	}
+	var dropped int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE member_id = ? AND state = ? AND handled_at IS NOT NULL`,
+		ada.ID, MemberEventDropped).Scan(&dropped); err != nil || dropped != 2 {
+		t.Fatalf("Ada's dropped events = %d, %v; want both", dropped, err)
+	}
+}

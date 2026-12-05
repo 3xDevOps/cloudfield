@@ -188,7 +188,7 @@ func TestWorkspaceEnvEgress(t *testing.T) {
 		"on with a host":    {"on", "github.com"},
 		"flag after a host": {"allow", "github.com", "--workspace", "app"},
 	} {
-		if err := workspaceEnvEgress(args); err == nil || err.Error() != workspaceEnvEgressUsage {
+		if err := workspaceEnvEgress(args); err == nil || err.Error() != named(workspaceEnvEgressUsage) {
 			t.Errorf("%s: err = %v, want the usage", name, err)
 		}
 	}

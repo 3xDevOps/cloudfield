@@ -22,8 +22,9 @@ func TestWorkspaceSettingsQuestionsKeepsSteerOthers(t *testing.T) {
 		protocol.MethodWorkspaceList:     {result: old},
 		protocol.MethodWorkspaceSettings: settings,
 	})
-	if err := workspaceSettings([]string{"--questions", "on"}); !errors.Is(err, errNoQuestionsSetting) || settings.params() != nil {
-		t.Fatalf("--questions on an older server = %v, sent %s; want errNoQuestionsSetting and nothing sent", err, settings.params())
+	if err := workspaceSettings([]string{"--questions", "on"}); !errors.Is(err, errNoQuestionsSetting) || settings.params() != nil ||
+		!strings.HasSuffix(err.Error(), "; update the server with cloudfield server update") {
+		t.Fatalf("--questions on an older server = %v, sent %s; want errNoQuestionsSetting naming cloudfield server update for the super admin, and nothing sent", err, settings.params())
 	}
 
 	// The list still says everyone; another admin has since set admins-only.

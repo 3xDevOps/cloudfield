@@ -80,7 +80,6 @@ func TestKVMWriteBackBeforeADowngrade(t *testing.T) {
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			host, a, b := lockMounts(t)
-			fb := openRW(t, b)
 			cmd := exec.Command(python, "-c", mapStores, tc.kind, a)
 			cmd.Stderr = os.Stderr
 			in, err := cmd.StdinPipe()
@@ -91,10 +90,9 @@ func TestKVMWriteBackBeforeADowngrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
+			startChild(t, cmd)
 			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			fb := openRW(t, b)
 			lines := bufio.NewReader(out)
 			step := func(want string) {
 				t.Helper()

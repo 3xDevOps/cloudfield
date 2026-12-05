@@ -69,6 +69,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientBuild:        floor.Build,
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
+		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
 	}, nil
 }
 
@@ -627,6 +628,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if err != nil {
 			out.CleanupError = "Runtime retention could not be checked; resources remain protected"
 		}
+		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
 	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {

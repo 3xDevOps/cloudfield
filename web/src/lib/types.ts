@@ -268,6 +268,21 @@ export interface AutoAllow {
   client: 'dashboard' | 'cli' | 'connector'
 }
 
+/**
+ * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
+ * `command` raises the bound enough for it, for a refusal only. `note` is the server's words for all of it.
+ */
+export interface PublishRefusal {
+  branch: string
+  outcome: 'refused' | 'branch-moved' | 'branch-deleted'
+  head: string
+  size: number
+  whole: boolean
+  bound: number
+  command?: string
+  note: string
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -375,6 +390,8 @@ export interface Run {
   container_retained_until?: string
   cleanup_pending?: boolean
   cleanup_error?: string
+  /** The branches of the ended session Cloudfield has not published. */
+  publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
@@ -428,6 +445,8 @@ export interface Workspace {
   role?: Member['role']
   /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
   questions?: boolean
+  /** The knowledge switch (docs/knowledge.md); sent only when on. */
+  knowledge?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */
@@ -807,6 +826,8 @@ export interface ServerInfo {
   tailnet_identity_auth?: boolean
   /** Why the dashboard web-port asks for is not serving on the tailnet. */
   tailnet_dashboard_error?: string
+  /** git-view is off: the git that stages session checkouts runs outside a view. */
+  staging_git_unconfined?: boolean
   disk?: DiskUsage
   /** Client-side failure from the separate disk request. */
   diskError?: string
@@ -2228,9 +2249,10 @@ export interface UpdateStatus {
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
    * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
-  /** The command that updates this CLI from a terminal: `cloudfield update`
-   * where that name runs this binary, else `aether update`. Absent with cli_path. */
-  update_command?: 'cloudfield update' | 'aether update'
+  /** The command that updates this CLI from a terminal: `cfd update`, else
+   * `cloudfield update`, where that name runs this binary, else
+   * `aether update`. Absent with cli_path. */
+  update_command?: 'cfd update' | 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */

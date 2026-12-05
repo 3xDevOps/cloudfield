@@ -1651,6 +1651,21 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.member_id).toBe(bob.id)
     expect(store.getState().lastSeq).toBe(5)
   })
+  it('re-reads a run when its unpublished branches change, and not on another note', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const deleted = { branch: 'b', outcome: 'branch-deleted' as const, head: 'h', size: 0, whole: true, bound: 1, note: 'Cloudfield did not publish branch b: a member deleted it' }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ publish_refusals: [deleted] })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'a note about something else'), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, note(6, 'Cloudfield did not publish branch b: a member deleted it'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([deleted])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(7, 'Cloudfield published branch b, which it did not publish when the session ended.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+  })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1720,6 +1735,23 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: questions set to off' } }), client)
     expect(store.getState().workspaces[workspace.id].questions).toBe(false)
     expect(client.runGet).not.toHaveBeenCalled()
+  })
+  it('reads the workspace again on a knowledge note, so the Knowledge page follows the switch', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, knowledge: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => [{ ...workspace }]) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
+    expect(store.getState().workspaces[workspace.id].knowledge).toBeUndefined()
+  })
+  it('hides the knowledge switch and asks for a repair when the read after a knowledge note fails', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, knowledge: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => { throw new Error('server unreachable') }) })
+    const applied = await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
+    expect(applied).toBe(false)
+    expect(store.getState().workspaces[workspace.id].knowledge).toBeFalsy()
   })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()

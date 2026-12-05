@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/version"
+)
+
+// TestHelpNamesTheCommandThatRunsIt runs this binary installed as aether,
+// whose start links cfd and cloudfield beside it, under four PATHs: help,
+// a command's help, the version line, the error prefix, the flag error,
+// a usage refusal, error and hint of the workspace and agent commands, and
+// help agents name cfd only where the cfd PATH finds is that link, else
+// cloudfield by the same proof, else aether.
+func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
+	if argv := os.Getenv("AETHER_CLI_TEST_ARGV"); argv != "" {
+		os.Args = strings.Split(argv, "\x1f")
+		main()
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("cfd.cmd proof is covered by internal/selfupdate name_windows_test.go")
+	}
+	dir := t.TempDir()
+	self, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = self.Close() }()
+	f, err := os.OpenFile(filepath.Join(dir, "aether"), os.O_CREATE|os.O_WRONLY, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.Copy(f, self); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other := func(name string) string {
+		d := t.TempDir()
+		if werr := os.WriteFile(filepath.Join(d, name), []byte("#!/bin/sh\necho another program\n"), 0o755); werr != nil {
+			t.Fatal(werr)
+		}
+		return d
+	}
+	sep := string(os.PathListSeparator)
+	run := func(path string, args ...string) (string, string) {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(dir, "aether"), "-test.run=^TestHelpNamesTheCommandThatRunsIt$")
+		home := t.TempDir()
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "AETHER_") && !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "PATH=") {
+				cmd.Env = append(cmd.Env, kv)
+			}
+		}
+		cmd.Env = append(cmd.Env, "PATH="+path, "HOME="+home, "XDG_CONFIG_HOME="+home,
+			"AETHER_CLI_TEST_ARGV="+strings.Join(append([]string{"aether"}, args...), "\x1f"))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		_ = cmd.Run()
+		return stdout.String(), stderr.String()
+	}
+
+	for _, tc := range []struct {
+		layout, path, name, also string
+	}{
+		{"cfd and cloudfield ours, first on PATH", dir, "cfd", "aether and cloudfield still work in place of cfd\n"},
+		{"another cloudfield first on PATH", other("cloudfield") + sep + dir, "cfd", "aether still works in place of cfd\n"},
+		{"another cfd first on PATH", other("cfd") + sep + dir, "cloudfield", ""},
+		{"no name of ours on PATH", t.TempDir(), "aether", ""},
+	} {
+		t.Run(tc.layout, func(t *testing.T) {
+			if out, _ := run(tc.path); !strings.HasPrefix(out, "usage: "+tc.name+" <command> [args]\n"+tc.also+"\ncommands:\n") ||
+				!strings.Contains(out, "\nstart: "+tc.name+" status shows") {
+				t.Errorf("help =\n%s\nwant usage and start naming %s", out, tc.name)
+			}
+			if out, _ := run(tc.path, "link", "--help"); !strings.HasPrefix(out, "usage: "+tc.name+" link <host:port>") ||
+				!strings.Contains(out, "\nexample:\n  "+tc.name+" link ") {
+				t.Errorf("link --help =\n%s\nwant usage and example naming %s", out, tc.name)
+			}
+			if out, _ := run(tc.path, "version"); !strings.HasPrefix(out, tc.name+" "+version.String()+"\n") {
+				t.Errorf("version = %q, want %s %s", out, tc.name, version.String())
+			}
+			if _, errOut := run(tc.path, "nope"); !strings.HasSuffix(errOut, "\n"+tc.name+": unknown command \"nope\"\n") {
+				t.Errorf("nope printed\n%s\nwant the %s: error prefix", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "sessions", "--nope"); !strings.Contains(errOut, "; see "+tc.name+" sessions --help\n") {
+				t.Errorf("sessions --nope printed %q, want the help command naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "workspace", "access"); !strings.Contains(errOut, tc.name+": usage: "+tc.name+" workspace access <workspace>\n") {
+				t.Errorf("workspace access printed %q, want its usage naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "agent", "logins", "remove", "work"); !strings.Contains(errOut,
+				"--yes is required because "+tc.name+" agent logins remove deletes the login's files from Cloudfield: "+tc.name+" agent logins remove work --yes\n") {
+				t.Errorf("agent logins remove without a terminal printed %q, want the refusal naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "workspace", "env", "set", "--secret", "A=b"); !strings.Contains(errOut, "from the command line:\n  "+tc.name+" workspace env set --secret <NAME> < <file>\n") {
+				t.Errorf("workspace env set --secret A=b printed %q, want the hint naming %s", errOut, tc.name)
+			}
+			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, `else the clone's "cloudfield" remote on`) {
+				t.Errorf("daemon install --help =\n%s\nwant the remote named cloudfield", out)
+			}
+			guide, _ := run(tc.path, "help", "agents")
+			for _, want := range []string{
+				"`" + tc.name + " status`\nkeeps naming `cloudfield agent login`",
+				"\n" + tc.name + " agent login claude --as work    # add a login named work\n",
+				"run `cloudfield help agents` (use `aether` wherever",
+				"prints the\n`cloudfield device approve` command",
+				"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
+				"## Add another laptop\n\nInstall the CLI there (step 1), then:\n\n```sh\ncloudfield login --json\ncloudfield servers\n",
+				"Then run `cloudfield link <server id>` again.",
+				"the teammate runs `cloudfield link <host>:2222`, which prints\ntheir member ID; **Human:** run `" + tc.name + " member approve <member-id>` with it.",
+				"run\n`" + tc.name + " workspace mirror adopt --workspace",
+				"the command fails; run\n`" + tc.name + " resume <session-id>` to wake it first.",
+				"\n" + tc.name + ": cli: terminal: terminal: at most 6 tabs\nthe sign-in runs",
+				"no longer need: " + tc.name + " terminal status lists them; in " + tc.name + " terminal --tab <name>, quit",
+				"Then run " + tc.name + " agent login claude again\n",
+				"return to it with: " + tc.name + " agent login claude --attach lgn-…\n",
+				"turn it off with: " + tc.name + " agent logins auto work off\n",
+				"turn it on with: " + tc.name + " agent logins share console on\n",
+				"run " + tc.name + " agent add\nclaude first`",
+				"update the server with cloudfield\nserver update`, which a super admin runs",
+				"`" + tc.name + " agent logins remove: nothing was removed`",
+				"because " + tc.name + " agent logins remove deletes the login's files from\nCloudfield: " + tc.name + " agent logins remove personal --yes`",
+				"with cloudfield account revoke <member-id>, moves their running sessions off it",
+				"name one with cloudfield session --agent claude --login <name>",
+				"\n" + tc.name + ": rpc error -32003: ",
+			} {
+				if !strings.Contains(guide, want) {
+					t.Errorf("help agents lacks %q", want)
+				}
+			}
+		})
+	}
+}
+
+// Each place agentsGuide keeps as written is still in docs/agents.md, so a
+// rewrapped guide cannot let a quote become the local name unnoticed.
+func TestAgentsGuideFindsEveryQuote(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "agents.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, quote := range agentsQuotes {
+		if !strings.Contains(string(guide), quote) {
+			t.Errorf("docs/agents.md no longer contains %q", quote)
+		}
+	}
+	for _, quote := range agentsOutput {
+		if n := strings.Count(string(guide), quote); n != 1 {
+			t.Errorf("docs/agents.md contains %q %d times, want once", quote, n)
+		}
+	}
+	for _, section := range agentsElsewhere {
+		if !strings.Contains(string(guide), "\n"+section) {
+			t.Errorf("docs/agents.md no longer has the section %q", section)
+		}
+	}
+	if got := agentsGuide(string(guide), "cloudfield"); got != string(guide) {
+		t.Error("agentsGuide changed the guide for cloudfield")
+	}
+}

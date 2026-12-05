@@ -121,7 +121,7 @@ echo "$entry" | grep -qx " dev: [0-9]* ino: $(stat -c %i "$f")" && echo "$entry"
 			t.Fatal(err)
 		}
 		whole := time.Since(began)
-		synced := regexp.MustCompile(`synced the switched checkout to disk checkout=` + key + ` took=(\S+)`)
+		synced := regexp.MustCompile(`synced the switched checkout to disk checkout=` + key + ` took=(\S+)\s`)
 		var sync time.Duration
 		for {
 			console, _ := os.ReadFile(h.e.path(key, consoleLog))

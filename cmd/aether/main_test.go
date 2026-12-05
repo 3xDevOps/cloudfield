@@ -34,7 +34,8 @@ func TestDispatchHelp(t *testing.T) {
 		t.Errorf("relaunch help = %q, want the kept-container wording", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if tail := strings.Join(lines[len(lines)-2:], "\n"); !strings.Contains(tail, "cloudfield status") || !strings.Contains(tail, "coding agents: cloudfield help agents") {
+	name := cli.SelfCommand()
+	if tail := strings.Join(lines[len(lines)-2:], "\n"); !strings.Contains(tail, name+" status") || !strings.Contains(tail, "coding agents: "+name+" help agents") {
 		t.Errorf("help ends with %q, want where to start and the agents guide", tail)
 	}
 }
@@ -84,7 +85,7 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 				t.Errorf("aether %s --help: %v", path, herr)
 				continue
 			}
-			if !strings.HasPrefix(out, "usage: cloudfield "+path) {
+			if !strings.HasPrefix(out, "usage: "+cli.SelfCommand()+" "+path) {
 				t.Errorf("aether %s --help prints %q, want its usage first", path, out)
 			}
 			if slices.Contains(flagSubcommands, path) && !strings.Contains(out, "\nflags:\n  -") {
@@ -93,7 +94,7 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 			if path != c.name {
 				continue
 			}
-			for _, want := range append(strings.Split(c.usage, "\n"), c.short, "\nexample:\n  cloudfield "+c.name) {
+			for _, want := range append(strings.Split(named(c.usage), "\n"), named(c.short), "\nexample:\n  "+cli.SelfCommand()+" "+c.name) {
 				if !strings.Contains(out, want) {
 					t.Errorf("aether %s --help lacks %q:\n%s", c.name, want, out)
 				}
@@ -135,7 +136,7 @@ func TestFlagSetHelpAndErrors(t *testing.T) {
 		t.Errorf("aether sessions --json -h = %q, %v; want the flags and no error", out, err)
 	}
 	err = dispatch([]string{"sessions", "--nope"})
-	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -nope; see cloudfield sessions --help") {
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -nope; see "+cli.SelfCommand()+" sessions --help") {
 		t.Errorf("aether sessions --nope = %v, want the flag error and the help command", err)
 	}
 	out, err = captureStdout(t, func() error { return dispatch([]string{"help", "agents"}) })
@@ -166,8 +167,8 @@ func TestDispatchVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("version: %v", err)
 	}
-	if !strings.HasPrefix(out, "cloudfield ") {
-		t.Fatalf("version printed %q, want it to start with cloudfield", out)
+	if !strings.HasPrefix(out, cli.SelfCommand()+" ") {
+		t.Fatalf("version printed %q, want it to start with %s", out, cli.SelfCommand())
 	}
 }
 func TestParseLeadingArgSupportsBothFlagOrders(t *testing.T) {

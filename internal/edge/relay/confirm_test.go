@@ -47,7 +47,7 @@ func wantClaimResult(t *testing.T, a *agent, conn string, acct edgeproto.Account
 // wantOpen shows a's control channel still reads.
 func wantOpen(t *testing.T, a *agent) {
 	t.Helper()
-	send(t, a.ws, edgeproto.Ping{})
+	a.send(t, edgeproto.Ping{})
 	next[edgeproto.Pong](t, a)
 }
 
@@ -83,10 +83,10 @@ func TestConfirmedClaimIsRecordedOnceAndAnswered(t *testing.T) {
 	acct := account("7")
 	open := claimOpen(t, e, a, acct)
 
-	send(t, a.ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 		{Kind: edgeproto.EntryMember, Provider: acct.Provider, Subject: acct.Subject, Role: "admin"},
 	}})
-	send(t, a.ws, confirmed(open.ConnID, acct))
+	a.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, a, open.ConnID, acct, "")
 	if owner, ok := e.dir.owner(a.id); !ok || owner != edgeproto.AccountPrincipal(acct) || !e.r.Online(a.id) {
 		t.Fatalf("after the answer: owner %+v, online %v", owner, e.r.Online(a.id))
@@ -99,14 +99,14 @@ func TestConfirmedClaimIsRecordedOnceAndAnswered(t *testing.T) {
 
 	// The answer was lost: the server reports again, on the same channel
 	// and after it reconnects.
-	send(t, a.ws, confirmed(open.ConnID, acct))
+	a.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, a, open.ConnID, acct, "")
 	again := enroll(t, e, signer)
 	go again.run()
 	if again.ready.State != edgeproto.StateClaimed {
 		t.Fatalf("reconnect told %q", again.ready.State)
 	}
-	send(t, again.ws, confirmed(open.ConnID, acct))
+	again.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, again, open.ConnID, acct, "")
 	if n := e.claimsRecorded(); n != 1 {
 		t.Fatalf("claim recorded %d times, want once", n)
@@ -129,17 +129,14 @@ func TestConfirmedClaimFromAReplacedRegistration(t *testing.T) {
 	waiting := waitTurn(e)
 	read, proceed := holdEnrollment(e, edgeproto.PolicyApprovedDevices)
 
-	ws := dialControl(t, e)
-	hello := helloFor(t, signer, e.origin, challenge(t, ws).Nonce)
-	hello.AccessPolicy = edgeproto.PolicyApprovedDevices
-	send(t, ws, hello)
+	h := sendHello(t, e, signer, edgeproto.Version, func(h *edgeproto.Hello) { h.AccessPolicy = edgeproto.PolicyApprovedDevices })
 	if wantRead(t, read) {
 		t.Fatal("the reconnect read the server claimed")
 	}
-	send(t, a.ws, confirmed(open.ConnID, acct))
+	a.send(t, confirmed(open.ConnID, acct))
 	wantClosed(t, waiting, "the report waiting for the reconnect")
 	close(proceed)
-	b := readyAgent(t, e, ws, edgeproto.Version)
+	b := readyAgent(t, e, h, false)
 	go b.run()
 	if err := endsWithout(t, a); !strings.Contains(err.Error(), errReplaced.Error()) {
 		t.Fatalf("old control channel closed with %v", err)
@@ -153,7 +150,7 @@ func TestConfirmedClaimFromAReplacedRegistration(t *testing.T) {
 		t.Fatalf("after the replaced report: owned %v, recorded %d, grant kept %v", owned, e.claimsRecorded(), e.holdsClaim(open.ConnID))
 	}
 
-	send(t, b.ws, confirmed(open.ConnID, acct))
+	b.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, b, open.ConnID, acct, "")
 	if owner, _ := e.dir.owner(a.id); owner != edgeproto.AccountPrincipal(acct) || e.claimsRecorded() != 1 {
 		t.Fatalf("owner %+v, recorded %d times", owner, e.claimsRecorded())
@@ -174,7 +171,7 @@ func TestConfirmedClaimNotRecorded(t *testing.T) {
 	e.dir.mu.Lock()
 	e.dir.recordErr = errors.New("disk I/O error at /var/lib/aether-edge/edge.db")
 	e.dir.mu.Unlock()
-	send(t, a.ws, confirmed(open.ConnID, acct))
+	a.send(t, confirmed(open.ConnID, acct))
 	if err := endsWithout(t, a); !strings.Contains(err.Error(), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db") {
 		t.Fatalf("closed with %v", err)
 	}
@@ -188,7 +185,7 @@ func TestConfirmedClaimNotRecorded(t *testing.T) {
 	e.dir.mu.Unlock()
 	b := enroll(t, e, signer)
 	go b.run()
-	send(t, b.ws, confirmed(open.ConnID, acct))
+	b.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, b, open.ConnID, acct, "ownership report refused: "+string(edgeproto.RefusalAccountBlocked))
 	wantOpen(t, b)
 	if _, owned := e.dir.owner(a.id); owned || e.holdsClaim(open.ConnID) {
@@ -205,13 +202,13 @@ func TestConfirmedClaimAfterTheServerLeft(t *testing.T) {
 	acct := account("7")
 	open := claimOpen(t, e, a, acct)
 
-	send(t, a.ws, edgeproto.Unenroll{})
+	a.send(t, edgeproto.Unenroll{})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), errUnenrolled.Error()) {
 		t.Fatalf("leave closed with %v", err)
 	}
 	b := enroll(t, e, signer)
 	go b.run()
-	send(t, b.ws, confirmed(open.ConnID, acct))
+	b.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, b, open.ConnID, acct, "no claim grant remains")
 	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 0 {
 		t.Fatalf("a claim reported after the leave was recorded: owned %v", owned)
@@ -230,7 +227,7 @@ func TestConfirmedClaimAfterTheOwnerRemovedTheServer(t *testing.T) {
 	acct := account("7")
 	first := claimOpen(t, e, a, acct)
 	second := claimOpen(t, e, a, acct)
-	send(t, a.ws, confirmed(first.ConnID, acct))
+	a.send(t, confirmed(first.ConnID, acct))
 	wantClaimResult(t, a, first.ConnID, acct, "")
 
 	if err := e.r.Remove(t.Context(), a.id, acct); err != nil {
@@ -239,7 +236,7 @@ func TestConfirmedClaimAfterTheOwnerRemovedTheServer(t *testing.T) {
 	next[edgeproto.Unenroll](t, a)
 	b := enroll(t, e, signer)
 	go b.run()
-	send(t, b.ws, confirmed(second.ConnID, acct))
+	b.send(t, confirmed(second.ConnID, acct))
 	wantClaimResult(t, b, second.ConnID, acct, "no claim grant remains")
 	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 1 {
 		t.Fatalf("after the removal: owned %v, recorded %d times", owned, e.claimsRecorded())
@@ -261,7 +258,7 @@ func TestConfirmedClaimWaitsBesideTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	send(t, a.ws, confirmed(open.ConnID, acct))
+	a.send(t, confirmed(open.ConnID, acct))
 	wantClosed(t, waiting, "the report waiting for the turn")
 	wantOpen(t, a)
 	release()
@@ -280,11 +277,11 @@ func TestNoClaimConnectionDuringALeave(t *testing.T) {
 	go a.run()
 	acct := account("7")
 	first := claimOpen(t, e, a, acct)
-	send(t, a.ws, confirmed(first.ConnID, acct))
+	a.send(t, confirmed(first.ConnID, acct))
 	wantClaimResult(t, a, first.ConnID, acct, "")
 	removing, commit := holdRemoval(e)
 
-	send(t, a.ws, edgeproto.Unenroll{})
+	a.send(t, edgeproto.Unenroll{})
 	wantClosed(t, removing, "the leave's removal")
 	dev, _ := e.addDevice(t, acct, "dev-late")
 	c, _, err := e.r.register(edgeproto.KindClaim, a.id, acct, dev, netip.AddrPort{}, false)
@@ -302,7 +299,7 @@ func TestNoClaimConnectionDuringALeave(t *testing.T) {
 	if err == nil {
 		b := enroll(t, e, signer)
 		go b.run()
-		send(t, b.ws, confirmed(c.id, acct))
+		b.send(t, confirmed(c.id, acct))
 		wantClaimResult(t, b, c.id, acct, "no claim grant remains")
 		if _, owned := e.dir.owner(a.id); owned {
 			t.Fatal("a claim opened during the leave recreated the owner")

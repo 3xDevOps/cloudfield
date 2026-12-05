@@ -543,6 +543,21 @@ func (d *DB) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, me
 	return out, nil
 }
 
+// MemberOpenQuestions lists the open questions of member's sessions in
+// every workspace, oldest first.
+func (d *DB) MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*Question, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE owner_member_id = ? AND state = 'open' ORDER BY created_at, id`, member)
+	if err != nil {
+		return nil, fmt.Errorf("store: open questions of %s: %w", member, err)
+	}
+	out, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: open questions of %s: %w", member, err)
+	}
+	return out, nil
+}
+
 // DefaultedQuestionsOwnedBy lists the questions of member's sessions in
 // workspace ws that took their default after since, live or ended, in the
 // order they did, from idx_questions_defaulted.

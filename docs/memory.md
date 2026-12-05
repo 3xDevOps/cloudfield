@@ -40,7 +40,7 @@ returns that note instead of a copy. `--supersedes <id>` replaces a note: the
 old one disappears from search unless you pass `--all`, and a pin moves to the
 new note. A member pin stays with the member who pinned it. If a live note
 already holds the replacement's text, that note becomes the replacement.
-`cloudfield memory show` lists the chain in replacement order: the notes this one
+`cfd memory show` lists the chain in replacement order: the notes this one
 replaced, farthest first, then the notes that replaced it.
 
 ## What sessions see automatically
@@ -80,8 +80,8 @@ Members pin notes; agents cannot. A pinned note's title goes into the brief of
 every new session:
 
 ```sh
-cloudfield memory pin note-hwwtypyr97          # every new session in the workspace
-cloudfield memory pin --me note-z7c6ep47d5     # only your own new sessions
+cfd memory pin note-hwwtypyr97          # every new session in the workspace
+cfd memory pin --me note-z7c6ep47d5     # only your own new sessions
 ```
 
 A pin costs its title plus 64 bytes. Workspace pins share 1024 bytes, and each
@@ -166,22 +166,22 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield memory ls [--kind K] [--file P] [--all] [--limit N]` | The newest notes, 100 by default |
-| `cloudfield memory search [--kind K] [--file P] [--all] [--limit N] WORDS` | Notes matching any word, best first, 10 by default |
-| `cloudfield memory show ID` | One note with its author and what it replaced |
-| `cloudfield memory add --kind K [--pin] [--me] [--file P]... [--supersedes ID] TEXT` | Add a note; `--pin` pins it, `--me` limits it to your briefs |
-| `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
-| `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
-| `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
-| `cloudfield export [--only notes] [--agent-files] [--agent-memory] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences and your environment recipe unless `--only notes`, to one file; the two flags add your agents' instruction files and memory files from an allow list ([privacy.md](privacy.md#portable-export)) |
-| `cloudfield import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace, or removed, replaced or withdrawn there, is skipped, and `--leave-out` keeps out every note the file has in that workspace. Agent files and memory are written to your home only with their flag; the environment recipe is written there unless `--only` leaves it out, and never run ([privacy.md](privacy.md#portable-export)) |
+| `cfd memory ls [--kind K] [--file P] [--all] [--limit N]` | The newest notes, 100 by default |
+| `cfd memory search [--kind K] [--file P] [--all] [--limit N] WORDS` | Notes matching any word, best first, 10 by default |
+| `cfd memory show ID` | One note with its author and what it replaced |
+| `cfd memory add --kind K [--pin] [--me] [--file P]... [--supersedes ID] TEXT` | Add a note; `--pin` pins it, `--me` limits it to your briefs |
+| `cfd memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
+| `cfd memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
+| `cfd memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
+| `cfd export [--only notes] [--agent-files] [--agent-memory] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences and your environment recipe unless `--only notes`, to one file; the two flags add your agents' instruction files and memory files from an allow list ([privacy.md](privacy.md#portable-export)) |
+| `cfd import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace, or removed, replaced or withdrawn there, is skipped, and `--leave-out` keeps out every note the file has in that workspace. Agent files and memory are written to your home only with their flag; the environment recipe is written there unless `--only` leaves it out, and never run ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations, except export and
 import, which are on **Settings → Memory**. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
 that composer filled from the note and saves it as `--supersedes` does.
 **Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. Each
-change appears in **Activity** and in `cloudfield timeline --type memory.change`,
+change appears in **Activity** and in `cfd timeline --type memory.change`,
 naming who made it.
 
 ## Limits
@@ -206,13 +206,13 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 | Search returns 1 to 100 notes | `memory.search: limit must be between 1 and 100; got 101` |
 | Unknown note | `memory.rm: store: not found: memory note note-0000000000` |
 
-`cloudfield memory add --pin` keeps the note when the pin is refused or not
+`cfd memory add --pin` keeps the note when the pin is refused or not
 stored and says so:
 `memory.add: note-ypysnvwf06 is stored but not pinned: memory.pin: ...`.
 
 When publishing a change event or listing similar notes fails after the
 note is stored, `memory.add` still returns the note and names the step in
-`warnings`. `cloudfield memory add` and
+`warnings`. `cfd memory add` and
 `cloudfield-internal memory add` print each as a `warning:` line:
 
 ```text
@@ -230,7 +230,7 @@ the add.
 change is stored but publishing its event reports an error, the call
 succeeds and its
 `warnings` hold `Activity may not show that <id> was pinned`,
-`was unpinned` or `was removed`, one per note. `cloudfield memory pin`,
+`was unpinned` or `was removed`, one per note. `cfd memory pin`,
 `unpin` and `rm` print each as a `warning:` line; the change is done, so do
 not repeat it. The warning says "may" because publishing can report an
 error after the event was stored, so **Activity** can still show the change:
@@ -242,16 +242,16 @@ warning: Activity may not show that note-hwwtypyr97 was removed: <cause>
 
 ## Remove what a bad session wrote
 
-Find the session in the `RUN` column of `cloudfield memory ls`, then delete everything
+Find the session in the `RUN` column of `cfd memory ls`, then delete everything
 attributed to it, pinned notes and its outcome note
 included. Where the knowledge switch is on, that includes the session's
 outcome in the knowledge store
 ([knowledge.md](knowledge.md#session-outcomes)), which
-`cloudfield memory rm <kn-id>` also removes on its own:
+`cfd memory rm <kn-id>` also removes on its own:
 
 ```sh
-cloudfield memory rm --run run-955qyxqmae
-cloudfield memory rm note-hwwtypyr97             # or one note
+cfd memory rm --run run-955qyxqmae
+cfd memory rm note-hwwtypyr97             # or one note
 ```
 
 Removal is permanent. Notes the bad session replaced become searchable again,
@@ -265,7 +265,7 @@ enough to be a rule, put it in `AGENTS.md` or `CLAUDE.md` through a pull
 request so it is reviewed with the code, then retire the note:
 
 ```sh
-cloudfield memory show note-h151ddhqzh     # the text and the commit it was written at
+cfd memory show note-h151ddhqzh     # the text and the commit it was written at
 # edit AGENTS.md or CLAUDE.md on a branch and open a pull request
-cloudfield memory rm note-h151ddhqzh       # once the pull request is merged
+cfd memory rm note-h151ddhqzh       # once the pull request is merged
 ```

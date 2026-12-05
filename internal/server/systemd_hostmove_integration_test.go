@@ -3,14 +3,18 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // A systemdCase is one case of the server host move (plan
@@ -38,6 +42,12 @@ var systemdCases = []systemdCase{
 	{name: "guard-c-link-without-data", run: caseGuardCLinkWithoutData},
 	{name: "guard-refusal-writes-nothing", run: caseGuardRefusalWritesNothing},
 	{name: "downgrade-after-move", run: caseDowngradeAfterMove},
+	{name: "tree-links-old-names", run: caseTreeLinksOldNames},
+	{name: "guard-refusal-makes-no-old-names", run: caseGuardRefusalMakesNoOldNames},
+	{name: "guard-a-plain-host-new-data-dir", run: caseGuardAPlainHostNewDataDir},
+	{name: "guard-a-after-rmdir", run: caseGuardAAfterRmdir},
+	{name: "guard-e-key-set-aside", run: caseGuardEKeySetAside},
+	{name: "guard-key-under-other-name", run: caseGuardKeyUnderOtherName},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -224,6 +234,79 @@ systemctl daemon-reload
 ` + restartAfterReset + "aether-server")
 		h.waitServing("cloudfield-server")
 		h.must("tr '\\0' '\\n' </proc/$(systemctl show -p MainPID --value cloudfield-server)/environ | grep -x TRIAL_SETTING=from-alias-dir")
+	})
+
+	// docs/install.md's by-hand rollback, read from the guide: its first
+	// block stops the server and prints the swap record, and the block of
+	// .prev moves whose targets are the record's binaries puts the release
+	// back under the Cloudfield names in place of a new binary that cannot
+	// start, the old names staying links. The .prev files hold the
+	// release, as the release before would refuse its database without
+	// the snapshot.
+	t.Run("manual-rollback-cloudfield-names", func(t *testing.T) {
+		h := h.in(t)
+		guide, err := os.ReadFile("../../docs/install.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var readRecord string
+		moves := map[string]string{}
+		move := regexp.MustCompile(`^sudo mv (\S+)\.prev (\S+)$`)
+		for i, part := range strings.Split(string(guide), "```") {
+			block, ok := strings.CutPrefix(part, "sh\n")
+			if i%2 == 0 || !ok {
+				continue
+			}
+			if strings.Contains(block, "systemctl stop aether-server") && strings.Contains(block, "server-update/swap.json") {
+				readRecord = block
+			}
+			var targets []string
+			for line := range strings.Lines(strings.TrimSpace(block)) {
+				m := move.FindStringSubmatch(strings.TrimSpace(line))
+				if m == nil || m[1] != m[2] {
+					targets = nil
+					break
+				}
+				targets = append(targets, m[2])
+			}
+			if targets != nil {
+				moves[strings.Join(targets, " ")] = block
+			}
+		}
+		if readRecord == "" {
+			t.Fatal("docs/install.md has no block that stops aether-server and prints server-update/swap.json")
+		}
+		h.must(`cp /usr/local/bin/cloudfield-server /root/rollback.server
+cp /usr/local/bin/cloudfield /root/rollback.client
+mv /usr/local/bin/cloudfield-server /usr/local/bin/cloudfield-server.prev
+mv /usr/local/bin/cloudfield /usr/local/bin/cloudfield.prev
+printf '#!/bin/sh\nexit 1\n' >/usr/local/bin/cloudfield-server
+printf '#!/bin/sh\nexit 1\n' >/usr/local/bin/cloudfield
+chmod 755 /usr/local/bin/cloudfield-server /usr/local/bin/cloudfield
+from=$(/root/rollback.server version | cut -d' ' -f2)
+mkdir -p -m 0700 /var/lib/aether/server-update
+printf '{"phase":"verifying","from_version":"%s","to_version":"v0.0.0-cannot-start","binaries":["/usr/local/bin/cloudfield-server","/usr/local/bin/cloudfield"],"boots":0,"at":"%s","recorded":false}' "$from" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/var/lib/aether/server-update/swap.json`)
+		var rec struct {
+			Binaries []string `json:"binaries"`
+		}
+		out := h.must(strings.ReplaceAll(readRecord, "sudo ", ""))
+		if err := json.Unmarshal([]byte(out), &rec); err != nil {
+			t.Fatalf("the guide's record command printed %q: %v", out, err)
+		}
+		block, ok := moves[strings.Join(rec.Binaries, " ")]
+		if !ok {
+			t.Fatalf("docs/install.md has no block of .prev moves for the record's binaries %q", rec.Binaries)
+		}
+		h.must(strings.ReplaceAll(block, "sudo ", "") + startAfterReset)
+		h.waitServing("cloudfield-server")
+		h.must("cmp /usr/local/bin/cloudfield-server /root/rollback.server && cmp /usr/local/bin/cloudfield /root/rollback.client")
+		h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+		h.requireLink("/usr/local/bin/aether", "cloudfield")
+		h.must("test ! -e /usr/local/bin/cloudfield-server.prev && test ! -e /usr/local/bin/cloudfield.prev")
+		if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+			t.Fatalf("after the rollback the unit runs %q, want /usr/local/bin/cloudfield-server", got)
+		}
+		h.waitShell(time.Minute, "the release to close the trial", `grep -q '"phase":"rolled_back"' /var/lib/aether/server-update/swap.json`)
 	})
 
 	// Trial U2: an update through the alias leaves the release before as
@@ -469,6 +552,251 @@ systemctl daemon-reload`)
 	}
 }
 
+// caseGuardRefusalMakesNoOldNames: layout H without the old names, as in
+// tree-links-old-names, and with the data set aside, as in
+// guard-c-link-without-data. Guard (c) refuses the start of the server
+// built from this tree, and the start has made none of aether-server,
+// aether and aether-server.service.
+func caseGuardRefusalMakesNoOldNames(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.putTree(bin)
+	h.must(`rm /usr/local/bin/aether-server /usr/local/bin/aether /etc/systemd/system/aether-server.service
+mv /var/lib/cloudfield /var/lib/cloudfield.aside
+mkdir -m 700 /var/lib/cloudfield
+systemctl daemon-reload`)
+	const listing = "find /usr/local/bin /etc/systemd/system /var/lib/aether /var/lib/cloudfield /var/lib/cloudfield.aside -printf '%p %y %l %s\\n' | sort"
+	before := h.must(listing)
+	h.startFails("cloudfield-server", 1)
+	h.waitShell(time.Minute, "the refusal in the journal", "journalctl -u cloudfield-server -o cat | grep -F \""+guardCRefusal+"\"")
+	if after := h.must(listing); after != before {
+		t.Fatalf("the refused start changed the host:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// placeRefusal is the end of every refusal of guards (a) and (e): the
+// docs/install.md section it sends the operator to.
+const placeRefusal = `. See "Data under the other name or set aside" in docs/install.md`
+
+// placeKey is what the same refusals say where a start would make a host key.
+const placeKey = ", and every member's client would report a host key change"
+
+// guideBlock is the one sh block of docs/install.md that holds text, less
+// its sudo.
+func guideBlock(t *testing.T, text string) string {
+	t.Helper()
+	guide, err := os.ReadFile("../../docs/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for i, part := range strings.Split(string(guide), "```") {
+		if block, ok := strings.CutPrefix(part, "sh\n"); i%2 == 1 && ok && strings.Contains(block, text) {
+			found = append(found, strings.ReplaceAll(block, "sudo ", ""))
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("docs/install.md has %d sh blocks holding %q, want 1", len(found), text)
+	}
+	return found[0]
+}
+
+// paste runs block with sh without -e, as a shell runs lines pasted into it.
+func (h *systemdHost) paste(block string) {
+	h.t.Helper()
+	h.must("sh -c " + shellquote.Quote(block))
+}
+
+// requireRefusal waits for the refusal in aether-server's journal that
+// starts with prefix and requires that it ends with suffix.
+func (h *systemdHost) requireRefusal(prefix, suffix string) {
+	h.t.Helper()
+	if line := h.journalLine("aether-server", prefix); !strings.HasSuffix(line, suffix) {
+		h.t.Fatalf("refusal %q, want it to end %q", line, suffix)
+	}
+}
+
+// caseGuardAPlainHostNewDataDir: the release's plain host, its real
+// /var/lib/aether holding the database and host key, with data-dir set to
+// /var/lib/cloudfield and the server built from this tree as aether-server.
+// Guard (a) refuses and names what /var/lib/aether holds: the start makes
+// no /var/lib/cloudfield and leaves /var/lib/aether a real directory
+// holding what it held. With data-dir set back to the directory the server
+// last ran on, the same server serves the pinned client on the original
+// key. The release would make a new database and
+// host key in /var/lib/cloudfield.
+func caseGuardAPlainHostNewDataDir(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.tree == "" {
+		t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
+	}
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.copyIn(bin.tree, "/root/aether-server.tree")
+	h.must(`systemctl stop aether-server
+aether-server config set data-dir /var/lib/cloudfield >/dev/null
+cp /root/aether-server.tree /usr/local/bin/aether-server.new
+mv /usr/local/bin/aether-server.new /usr/local/bin/aether-server`)
+	const listing = "find /var/lib/aether -printf '%p %y %l %s %T@\\n' | sort"
+	before := h.must(listing)
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new, empty database and a new host key in /var/lib/cloudfield"+placeKey+
+		". Found: data-dir /var/lib/cloudfield does not exist; /var/lib/aether holds aether.db (modified ", ") and ssh/host_ed25519_key"+placeRefusal)
+	h.must("test ! -e /var/lib/cloudfield")
+	if after := h.must(listing); after != before {
+		t.Fatalf("the refused start changed /var/lib/aether:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	h.must("systemctl stop aether-server\ncloudfield-server config set data-dir /var/lib/aether >/dev/null\n" + startAfterReset)
+	h.waitServing("aether-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client after data-dir is set back: %v %q", err, out)
+	}
+	if got := h.hostKey("/var/lib/aether"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
+	}
+	h.must("test ! -e /var/lib/cloudfield")
+}
+
+// caseGuardAAfterRmdir: the release's plain host with its data moved to
+// /var/lib/cloudfield and nothing at /var/lib/aether, as the by-hand move
+// leaves a host after its rmdir line, and the server built from this tree
+// as aether-server with data-dir /var/lib/aether. systemd makes an empty
+// /var/lib/aether for StateDirectory=aether; guard (a) refuses, names what
+// /var/lib/cloudfield holds, makes no database or host key and leaves
+// /var/lib/cloudfield as it was. The block of docs/install.md, "Undo a
+// by-hand move of a plain directory", pasted as printed into the restart
+// loop, brings the original key and rows back. The release would make both.
+func caseGuardAAfterRmdir(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.tree == "" {
+		t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
+	}
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.copyIn(bin.tree, "/root/aether-server.tree")
+	h.must(`systemctl stop aether-server
+cp /root/aether-server.tree /usr/local/bin/aether-server
+mv /var/lib/aether /var/lib/cloudfield`)
+	const listing = "find /var/lib/cloudfield -printf '%p %y %l %s %T@\\n' | sort"
+	before := h.must(listing)
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new, empty database and a new host key in /var/lib/aether"+placeKey+
+		". Found: data-dir /var/lib/aether holds neither a database nor ssh/host_ed25519_key; /var/lib/cloudfield holds aether.db (modified ", ") and ssh/host_ed25519_key"+placeRefusal)
+	h.must(`test -d /var/lib/aether && test ! -L /var/lib/aether && test -z "$(ls -A /var/lib/aether)"`)
+	if after := h.must(listing); after != before {
+		t.Fatalf("the refused start changed /var/lib/cloudfield:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	h.paste(guideBlock(t, "rmdir /var/lib/aether"))
+	h.waitServing("aether-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client after the undo: %v %q", err, out)
+	}
+	if got := h.hostKey("/var/lib/aether"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
+	}
+}
+
+// caseGuardEKeySetAside: on layout H, the live data set aside as each of
+// the restore steps does, whole at /var/lib/cloudfield.before-restore and
+// inside the directory at /var/lib/cloudfield/.before-restore, and a
+// restored tree without ssh/; then both set-aside directories holding a key
+// and a restored ssh/ without its key. Guard (e) refuses the start of the
+// server built from this tree, lists the set-aside directories and makes
+// no host key. In the first two, the block of docs/install.md, "Copy a
+// set-aside host key back", pasted as printed into the restart loop with
+// the directory just set aside as its first path, brings the key back, and
+// the server serves the pinned client on the original key. The release
+// would make a new host key.
+func caseGuardEKeySetAside(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.putTree(bin)
+	const printedPaths = " sh /var/lib/cloudfield.before-restore /var/lib/aether &&"
+	copyBack := guideBlock(t, printedPaths)
+	for _, step := range []struct{ aside, setAside, found string }{
+		{"/var/lib/cloudfield.before-restore", `mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
+cp -a /var/lib/cloudfield.before-restore /var/lib/cloudfield
+rm -r /var/lib/cloudfield/ssh`, "/var/lib/cloudfield.before-restore holds cloudfield.db (modified "},
+		{"/var/lib/cloudfield/.before-restore", `rm -r /var/lib/cloudfield.before-restore
+mkdir /var/lib/cloudfield/.before-restore
+mv /var/lib/cloudfield/ssh /var/lib/cloudfield/.before-restore/`, "/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
+		{"", `cp -a /var/lib/cloudfield/.before-restore /var/lib/cloudfield.before-restore
+rm /var/lib/cloudfield/ssh/host_ed25519_key`, "/var/lib/cloudfield.before-restore holds ssh/host_ed25519_key and no database, set aside by a restore; " +
+			"/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
+	} {
+		h.must("systemctl stop aether-server\n" + step.setAside)
+		h.startFails("cloudfield-server", 1)
+		refusal := h.journalLine("cloudfield-server", "refusing to start: a start would make a new host key in /var/lib/aether"+placeKey+
+			". Found: data-dir /var/lib/aether holds cloudfield.db (modified ")
+		if !strings.Contains(refusal, ") and no ssh/host_ed25519_key; "+step.found) || !strings.HasSuffix(refusal, ", set aside by a restore"+placeRefusal) {
+			t.Fatalf("refusal %q, want it to list %q", refusal, step.found)
+		}
+		h.must("test ! -e /var/lib/cloudfield/ssh/host_ed25519_key")
+		if step.aside == "" {
+			continue
+		}
+		h.paste(strings.Replace(copyBack, printedPaths, " sh "+step.aside+" /var/lib/aether &&", 1))
+		h.waitServing("cloudfield-server")
+		if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+			t.Fatalf("the pinned client after the copy-back from %s: %v %q", step.aside, err, out)
+		}
+		if got := h.hostKey("/var/lib/cloudfield"); got != key {
+			t.Fatalf("host key after the copy-back from %s is %s, want %s", step.aside, got, key)
+		}
+	}
+}
+
+// caseGuardKeyUnderOtherName: the release's plain host, its database
+// backed up alone, as v0.10.0's documented list did, and restored into
+// /var/lib/cloudfield while /var/lib/aether keeps the host key and loses
+// the database, with the server built from this tree as aether-server.
+// The start refuses and says a start on /var/lib/cloudfield would make a
+// new host key; with data-dir then pointed at the restored database it
+// refuses again and makes no key there. With data-dir set back and the
+// backup restored into it, the server serves the backup on the original
+// key. The tree's server before this case would start on
+// /var/lib/cloudfield and make a new key.
+func caseGuardKeyUnderOtherName(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.tree == "" {
+		t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
+	}
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.copyIn(bin.tree, "/root/aether-server.tree")
+	h.must(`systemctl stop aether-server
+cp /root/aether-server.tree /usr/local/bin/aether-server
+cd / && tar czf /root/db.tgz var/lib/aether/aether.db
+mkdir -m 700 /var/lib/cloudfield
+tar xzf /root/db.tgz -C /var/lib/cloudfield --strip-components=3
+rm /var/lib/aether/aether.db`)
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new, empty database in /var/lib/aether. Found: "+
+		"data-dir /var/lib/aether holds ssh/host_ed25519_key and no database; /var/lib/cloudfield holds aether.db (modified ",
+		") and no ssh/host_ed25519_key. A start on /var/lib/cloudfield would make a new host key"+placeKey+placeRefusal)
+	h.must("systemctl stop aether-server\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null")
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new host key in /var/lib/cloudfield"+placeKey+
+		". Found: data-dir /var/lib/cloudfield holds aether.db (modified ", ") and no ssh/host_ed25519_key; /var/lib/aether holds ssh/host_ed25519_key and no database"+placeRefusal)
+	h.must("test ! -e /var/lib/cloudfield/ssh && test ! -e /var/lib/aether/aether.db")
+	h.must(`systemctl stop aether-server
+cloudfield-server config set data-dir /var/lib/aether >/dev/null
+mv /var/lib/cloudfield /var/lib/cloudfield.misplaced
+tar xzf /root/db.tgz -C /
+` + startAfterReset)
+	h.waitServing("aether-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client on the backup: %v %q", err, out)
+	}
+	if got := h.hostKey("/var/lib/aether"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
+	}
+}
+
+// journalLine waits for the last line of unit's journal that holds text and
+// returns it.
+func (h *systemdHost) journalLine(unit, text string) string {
+	h.t.Helper()
+	grep := "journalctl -u " + unit + " -o cat | grep -F " + shellquote.Quote(text) + " | tail -n 1"
+	h.waitShell(time.Minute, "the refusal in the journal", "test -n \"$("+grep+")\"")
+	return h.must(grep)
+}
+
 // caseDowngradeAfterMove: the server built from this tree, started once on
 // layout H, takes the database to its schema; the release, and a build of
 // dca20fcfa (the commit that added schema v141), put back
@@ -494,6 +822,34 @@ func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	}
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
 		t.Fatalf("host key after the downgrades is %s, want %s", got, key)
+	}
+}
+
+// caseTreeLinksOldNames: on layout H with the old names gone, as a host
+// whose real files and unit have only the Cloudfield names, the server
+// built from this tree, started under systemd, links aether-server, aether
+// and aether-server.service to them and names the daemon-reload systemd
+// needs before it loads the two unit names as one; after it, systemd runs
+// the same unit and binary by either name. The release links only the
+// Cloudfield names to the aether ones.
+func caseTreeLinksOldNames(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.putTree(bin)
+	h.must(`rm /usr/local/bin/aether-server /usr/local/bin/aether /etc/systemd/system/aether-server.service
+systemctl daemon-reload
+systemctl start cloudfield-server`)
+	h.waitServing("cloudfield-server")
+	h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+	h.requireLink("/usr/local/bin/aether", "cloudfield")
+	h.requireLink("/etc/systemd/system/aether-server.service", "cloudfield-server.service")
+	h.waitShell(time.Minute, "the daemon-reload line in the journal",
+		"journalctl -u cloudfield-server -o cat | grep -F 'systemd does not load aether-server.service and cloudfield-server.service as one unit yet; it does after: sudo systemctl daemon-reload'")
+	h.must("systemctl daemon-reload\nsystemctl restart aether-server")
+	h.waitServing("cloudfield-server")
+	if got := h.unit("aether-server", "Id"); got != "cloudfield-server.service" {
+		t.Fatalf("Id through the old name = %q, want cloudfield-server.service", got)
+	}
+	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+		t.Fatalf("the unit runs %q through the old name, want /usr/local/bin/cloudfield-server", got)
 	}
 }
 

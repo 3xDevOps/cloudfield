@@ -78,7 +78,7 @@ one.
 Each member links their own account.
 
 ```sh
-cloudfield slack link
+cfd slack link
 ```
 
 It prints a one-use code like `ABCD-EFGH` that expires in 10 minutes. In
@@ -88,10 +88,10 @@ in any case, dash optional. The bot answers `Linked to <your Cloudfield name> on
 member at a time; linking it again moves it.
 
 **Settings → Notifications → Slack** in the dashboard does the same with
-**Link Slack** and **Unlink**. `cloudfield slack` shows whether the server is
+**Link Slack** and **Unlink**. `cfd slack` shows whether the server is
 connected to Slack, and your link.
 
-A link acts as you, judged by the device you ran `cloudfield slack link` on, like a
+A link acts as you, judged by the device you ran `cfd slack link` on, like a
 [connector](connectors.md). It stops working when you unlink, that device is
 revoked, your member is removed, or the server runs under `edge-access
 approved-devices` and that device is not approved. A link made over a member
@@ -100,14 +100,14 @@ SSH key or a tailnet connection has no device.
 Whatever ends or replaces a link first sends its Slack user a last message:
 the link ended, how, when, from which `cloudfield` client, the dashboard,
 Slack or the edge, and that notices of sign-in exports and imports no longer
-arrive there. That is `cloudfield slack unlink`; revoking the device the link
-was made from (`cloudfield device revoke`); removing the edge account that
-device signed in with (`cloudfield member unlink`, or deleting the account at
-the edge); `cloudfield member remove`; a member merge whose kept member has
+arrive there. That is `cfd slack unlink`; revoking the device the link
+was made from (`cfd device revoke`); removing the edge account that
+device signed in with (`cfd member unlink`, or deleting the account at
+the edge); `cfd member remove`; a member merge whose kept member has
 its own link; and linking the member to another Slack user, or this Slack
 user to another member. When Slack refuses the message, the change still
 happens: the CLI prints `slack last message failed: <error>`,
-`cloudfield member remove` and `cloudfield member merge accept` fail with it
+`cfd member remove` and `cfd member merge accept` fail with it
 after the change, a relink's reply in Slack names it, and an edge deletion
 logs it on the server.
 
@@ -179,7 +179,7 @@ to the bot, outside a thread, only links.
 
 ## Turn it off
 
-- A member: `cloudfield slack unlink`, or **Unlink** in **Settings**.
+- A member: `cfd slack unlink`, or **Unlink** in **Settings**.
 - An admin: `sudo cloudfield-server slack remove` deletes both token files, then
   `sudo systemctl restart aether-server`.
 
@@ -189,10 +189,10 @@ Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 
 | You see | Fix |
 | --- | --- |
-| `cloudfield slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
-| `cloudfield slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cloudfield-server slack setup` again |
-| `cloudfield slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
+| `cfd slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
+| `cfd slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cloudfield-server slack setup` again |
+| `cfd slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
 | The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |
 | The bot answers `check your Slack link: ...` | The server could not read its own store to check the link; try again, and read the server log if it repeats |
-| The bot answers `That code is wrong, expired or already used. Run cloudfield slack link for a new one.` | Run `cloudfield slack link` again |
-| Messages stop arriving | Run `cloudfield slack` and check your link; see the list of what stops a link in [Link your Slack account](#link-your-slack-account) |
+| The bot answers `That code is wrong, expired or already used. Run cloudfield slack link for a new one.` | Run `cfd slack link` again |
+| Messages stop arriving | Run `cfd slack` and check your link; see the list of what stops a link in [Link your Slack account](#link-your-slack-account) |

@@ -190,13 +190,15 @@ Many sessions share the same CI runners.
   only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
   `unit-tests`, `store-tests` and `dashboard`; marking it ready runs the
   integration and dashboard end-to-end jobs once, and the merge queue runs
-  both sets; the push to `main` runs the rest (arm64, the edge image,
-  Windows, the release build). Pull
+  both sets, plus the VM tests when a change can affect them; the push to
+  `main` runs the rest (arm64, the edge image, Windows, the release build),
+  so a regression only those jobs catch reaches `main` before that push's
+  red `CI gate` reports it. Pull
   request CI runs the Go unit tests under the race detector too, as the
   merge queue does,
   and `lint` type-checks the client and its tests for Windows and macOS
-  (`make vet-client`); before, the queue's Windows job was the first to
-  check them for Windows, and nothing checked the tests for macOS.
+  (`make vet-client`); the Windows client tests themselves run only on
+  the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Run the checks for what you changed locally first; see
   [docs/testing.md](docs/testing.md).

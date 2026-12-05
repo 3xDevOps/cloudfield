@@ -95,7 +95,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		CLIPath       string            `json:"cli_path,omitempty"`
 		InstallMethod selfupdate.Method `json:"install_method,omitempty"`
 		// UpdateCommand is how a terminal on this machine updates the CLI:
-		// cloudfield only where that name runs this binary. Empty with
+		// cfd or cloudfield only where that name runs this binary. Empty with
 		// CLIPath.
 		UpdateCommand string `json:"update_command,omitempty"`
 		// TargetVersion is the release this CLI should move to, empty when

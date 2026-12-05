@@ -5,6 +5,7 @@ package home
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -121,6 +122,7 @@ func notDone(t *testing.T, name string, done <-chan error) {
 // once it is let go.
 func TestKVMLocksHoldAcrossTwoMounts(t *testing.T) {
 	host, a, b := lockMounts(t)
+	hostLocks := startHostLocker(t, host)
 	fa, fb := openRW(t, a), openRW(t, b)
 
 	if err := fcntlLock(fa, unix.F_SETLK, unix.F_WRLCK); err != nil {
@@ -133,8 +135,7 @@ func TestKVMLocksHoldAcrossTwoMounts(t *testing.T) {
 	if err := unix.FcntlFlock(fb.Fd(), unix.F_GETLK, &got); err != nil || got.Type != unix.F_WRLCK {
 		t.Errorf("F_GETLK in B = %+v, %v; want A's write lock", got, err)
 	}
-	if locked, release := hostLock(t, "fcntl", host); locked {
-		release()
+	if hostLocks.took("fcntl") {
 		t.Error("a host process took the fcntl lock A holds")
 	}
 	waiter := inThread(func() error { return fcntlLock(fb, unix.F_SETLKW, unix.F_WRLCK) })
@@ -156,8 +157,7 @@ func TestKVMLocksHoldAcrossTwoMounts(t *testing.T) {
 	if err := unix.Flock(int(fb.Fd()), unix.LOCK_SH|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
 		t.Errorf("flock in B while A holds = %v, want EWOULDBLOCK", err)
 	}
-	if locked, release := hostLock(t, "flock", host); locked {
-		release()
+	if hostLocks.took("flock") {
 		t.Error("a host process took the flock A holds")
 	}
 	waiter = inThread(func() error { return unix.Flock(int(fb.Fd()), unix.LOCK_SH) })
@@ -219,12 +219,14 @@ func TestKVMCloseEndsTheOwnersLocks(t *testing.T) {
 	}
 }
 
-// waitInterrupted is a program in mount B whose blocking lock of kind is
-// interrupted by SIGALRM after a second; its handler ends the program with
-// status 3, so the call must return EINTR rather than restart.
+// waitInterrupted is a program in mount B whose blocking lock of kind,
+// made once it reads a line, is interrupted by SIGALRM after a second; its
+// handler ends the program with status 3, so the call must return EINTR
+// rather than restart.
 const waitInterrupted = `import fcntl, signal, sys
 signal.signal(signal.SIGALRM, lambda *_: sys.exit(3))
 f = open(sys.argv[2], "r+")
+sys.stdin.readline()
 signal.alarm(1)
 (fcntl.flock if sys.argv[1] == "flock" else fcntl.lockf)(f, fcntl.LOCK_EX)
 `
@@ -240,16 +242,27 @@ func TestKVMInterruptedWaiterTakesNothing(t *testing.T) {
 	for _, kind := range []string{"fcntl", "flock"} {
 		t.Run(kind, func(t *testing.T) {
 			host, a, b := lockMounts(t)
+			hostLocks := startHostLocker(t, host)
+			waiter := exec.Command(python, "-c", waitInterrupted, kind, b)
+			wait, err := waiter.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			startChild(t, waiter)
+			t.Cleanup(func() { _ = waiter.Process.Kill(); _ = waiter.Wait() })
 			fa := openRW(t, a)
 			take, let := func() error { return fcntlLock(fa, unix.F_SETLK, unix.F_WRLCK) }, func() error { return fcntlLock(fa, unix.F_SETLK, unix.F_UNLCK) }
 			if kind == "flock" {
 				take, let = func() error { return unix.Flock(int(fa.Fd()), unix.LOCK_EX|unix.LOCK_NB) }, func() error { return unix.Flock(int(fa.Fd()), unix.LOCK_UN) }
 			}
-			if err := take(); err != nil {
+			if err = take(); err != nil {
 				t.Fatal(err)
 			}
 			start := time.Now()
-			err := exec.Command(python, "-c", waitInterrupted, kind, b).Run()
+			if _, err = io.WriteString(wait, "\n"); err != nil {
+				t.Fatal(err)
+			}
+			err = waiter.Wait()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 3 {
 				t.Fatalf("the interrupted waiter ended with %v, want status 3 from its handler", err)
@@ -257,16 +270,13 @@ func TestKVMInterruptedWaiterTakesNothing(t *testing.T) {
 			if d := time.Since(start); d > 9*time.Second {
 				t.Errorf("the interrupted waiter took %v, want it ended within its slice", d)
 			}
-			if locked, release := hostLock(t, kind, host); locked {
-				release()
+			if hostLocks.took(kind) {
 				t.Fatal("a host process took the lock A still holds")
 			}
-			if err := let(); err != nil {
+			if err = let(); err != nil {
 				t.Fatal(err)
 			}
-			locked, release := hostLock(t, kind, host)
-			release()
-			if !locked {
+			if !hostLocks.took(kind) {
 				t.Error("a host process could not take the lock after A let go: the interrupted waiter left one")
 			}
 		})

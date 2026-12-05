@@ -254,7 +254,7 @@ func TestAReleasedMoveClaimHasTheRunReadAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = sub.Close() }()
-			if e.sched.releaseMoveClaim(entry) {
+			if finalized, _ := e.sched.releaseMoveClaim(entry); finalized {
 				t.Fatal("the release finalized a running session")
 			}
 			if got, want := inputState(e, run.ID), fmt.Sprintf("inputs=%v held=false", tc.want); got != want {

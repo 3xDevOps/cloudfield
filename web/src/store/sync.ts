@@ -767,6 +767,9 @@ export async function applyEvent(
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_refusals say.
+      const publishNote = kind === 'note' && (message?.startsWith('Cloudfield did not publish branch ') || message?.startsWith('Cloudfield published branch '))
+      if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
@@ -774,13 +777,21 @@ export async function applyEvent(
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.
-      // A questions change, from the CLI too, is likewise only its note.
+      // A questions or knowledge change, from the CLI too, is likewise only its note.
       const steering = !!message?.startsWith('workspace settings: steer_others set to')
-      if (kind === 'note' && !ev.run_id && ev.workspace_id && (steering || message?.startsWith('workspace settings: questions set to'))) {
+      const knowledge = !!message?.startsWith('workspace settings: knowledge set to')
+      const switched = knowledge || !!message?.startsWith('workspace settings: questions set to')
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && (steering || switched)) {
         const { identityKey } = store.getState()
         const list = await client.workspaceListFull().catch(() => undefined)
         if (signal?.aborted || store.getState().identityKey !== identityKey) return false
         if (list) store.getState().setWorkspaces(list)
+        // An unconfirmed knowledge switch hides the Knowledge page until the repair reads it.
+        if (!list && knowledge) {
+          const shown = store.getState().workspaces[ev.workspace_id]
+          if (shown) store.getState().upsertWorkspace({ ...shown, knowledge: false })
+          return false
+        }
         if (steering && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       }
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)

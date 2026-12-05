@@ -111,7 +111,7 @@ func TestIntegrationHomeLocksCLI(t *testing.T) {
 		t.Errorf("cloudfield home locks free = exit %d, stdout %q, stderr %q; want no lock on free", code, out, errOut)
 	}
 	if out, errOut, code = user.cli("home", "locks", "../x"); code != 1 || out != "" ||
-		!strings.Contains(errOut, `cloudfield: rpc error -32001: "../x" is not a path inside the home`) {
+		!strings.Contains(errOut, user.name()+`: rpc error -32001: "../x" is not a path inside the home`) {
 		t.Errorf("cloudfield home locks ../x = exit %d, stdout %q, stderr %q; want the server's refusal", code, out, errOut)
 	}
 
