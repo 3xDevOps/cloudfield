@@ -335,10 +335,12 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 }
 
 // pendingPack is what undelivered first-message instructions need while
-// they carry a launch's pack: the owner it was resolved for, the guide
-// that builds them again for another, and what the switch off gives.
+// they carry a launch's pack: the owner it was resolved for, its delivery,
+// the guide that builds them again for another, and what the switch off
+// gives.
 type pendingPack struct {
 	owner    domain.MemberID
+	delivery int64
 	guide    coordhooks.Guide
 	unpacked string
 }
@@ -352,7 +354,8 @@ type claimedInstructions struct {
 
 // claimInstructions takes the run instructions sess still owes for one
 // prompt. settle gives them back, as the prompt left them, when that
-// prompt never reached the agent; only its first call counts.
+// prompt never reached the agent, and records a pack they carry as given
+// when it did; only its first call counts.
 func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (*claimedInstructions, func(error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -366,6 +369,11 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (
 	return c, func(err error) {
 		once.Do(func() {
 			if err == nil {
+				if c.pending != nil {
+					if serr := d.s.cfg.Store.SettleKnowledgeFirstMessage(context.Background(), c.pending.delivery, true, ""); serr != nil {
+						slog.Warn("scheduler: record the context pack given with the first message", "run", run, "error", serr)
+					}
+				}
 				return
 			}
 			d.mu.Lock()
@@ -401,10 +409,13 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 	}
 	pack, err := d.s.resolvePack(ctx, owned, channelFirstMessage, nil)
 	if err == nil {
+		err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
+	}
+	if err == nil {
 		var text string
 		if text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack); err == nil {
 			c.text = text
-			c.pending = &pendingPack{owner: owned.MemberID, guide: c.pending.guide, unpacked: c.pending.unpacked}
+			c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, guide: c.pending.guide, unpacked: c.pending.unpacked}
 		}
 	}
 	if err != nil {
@@ -416,13 +427,20 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 
 // unpackInstructions gives a surviving session's open what the switch off
 // gives: undelivered first-message instructions that carry the launch's
-// pack become those it would carry without one.
-func (d *acpDriver) unpackInstructions(run domain.RunID) {
+// pack become those it would carry without one, and the pack is recorded
+// as not given, for reason.
+func (d *acpDriver) unpackInstructions(ctx context.Context, run domain.RunID, reason string) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	var unpacked *pendingPack
 	if r := d.runs[run]; r != nil && r.pending != nil {
+		unpacked = r.pending
 		r.instructions, r.pending = r.pending.unpacked, nil
 	}
+	d.mu.Unlock()
+	if unpacked == nil {
+		return nil
+	}
+	return d.s.cfg.Store.SettleKnowledgeFirstMessage(ctx, unpacked.delivery, false, reason)
 }
 
 func (d *acpDriver) session(run domain.RunID) *acphost.Session {
@@ -563,6 +581,18 @@ const (
 	// agent: the session's wake does what this could not.
 	openTakeUp
 )
+
+// notGivenAt is why an open of kind how, which gives what the switch off
+// gives, leaves a pack waiting for the first message not given.
+func notGivenAt(how acpOpen) string {
+	switch how {
+	case openContinue:
+		return "the session moved to another account before its first message"
+	case openWake, openSent, openTakeUp:
+		return "the session slept before its first message"
+	}
+	return "the session was opened again before its first message"
+}
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
 
@@ -720,6 +750,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				return err
 			}
 		}
+		if !packed {
+			if err = d.s.firstMessageNotGiven(ctx, run.ID, notGivenAt(how)); err != nil {
+				return err
+			}
+		}
 	}
 	// The first conversation is the pack's first delivery: it carries the
 	// pack of the owner the store has now, read and given under the
@@ -758,7 +793,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		if uerr != nil {
 			return uerr
 		}
-		pending = &pendingPack{owner: owned.MemberID, guide: guide, unpacked: unpacked}
+		if uerr = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); uerr != nil {
+			return uerr
+		}
+		pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, guide: guide, unpacked: unpacked}
 	}
 	runtime.Part(ctx, "agent_prep")
 	var exec, bridge runtime.ManagedExec
@@ -1384,15 +1422,16 @@ func (d *acpDriver) activity(entry *supervised, kind, target string) {
 	})
 }
 
-func (d *acpDriver) resumeAfterPause(ctx context.Context, entry *supervised) {
+func (d *acpDriver) resumeAfterPause(ctx context.Context, entry *supervised) error {
 	// Behind a launch's open, which a pause does not wait for.
 	defer d.lockOp(entry.runID)()
 	if d.session(entry.runID) == nil {
 		d.connectLocked(ctx, entry, openRestore)
-		return
+		return nil
 	}
-	d.unpackInstructions(entry.runID)
+	err := d.unpackInstructions(ctx, entry.runID, "the session paused before its first message")
 	d.wakeIdle(entry.runID)
+	return err
 }
 
 func (d *acpDriver) wakeIdle(run domain.RunID) {

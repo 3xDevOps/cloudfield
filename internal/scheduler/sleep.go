@@ -440,8 +440,11 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		if err = s.restoreInstructionsFile(ctx, entry); err != nil {
 			return woke{}, err
 		}
+		// Either wake gives what the switch off gives.
+		if err = s.acp.unpackInstructions(ctx, entry.runID, notGivenAt(openWake)); err != nil {
+			return woke{}, err
+		}
 		if err = s.wakeHeld(ctx, entry); err == nil {
-			s.acp.unpackInstructions(entry.runID)
 			return woke{held: true}, nil
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)

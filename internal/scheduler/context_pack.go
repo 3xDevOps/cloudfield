@@ -315,7 +315,7 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel str
 	if err != nil {
 		return nil, gen, err
 	}
-	p := &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: seq, Hash: pack.Hash, Event: store.KnowledgeLaunch, Channel: channel,
+	p := &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: seq, Hash: pack.Hash, Event: store.KnowledgeLaunch, Channel: channel,
 		Attempt: launchAttempt, Body: pack.Text}
 	if latest != nil {
 		p.After = latest.ID
@@ -332,6 +332,21 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel str
 		return nil, gen, err
 	}
 	return &contextPack{channel: channel, text: pack.Text, owner: run.MemberID, delivery: d}, gen, nil
+}
+
+// firstMessageNotGiven records the pack session run's newest delivery
+// still waits to give with the first message as not given, for reason:
+// what gives the agent its instructions now gives what the switch off
+// gives.
+func (s *Scheduler) firstMessageNotGiven(ctx context.Context, run domain.RunID, reason string) error {
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting {
+		return nil
+	}
+	return s.cfg.Store.SettleKnowledgeFirstMessage(ctx, latest.ID, false, reason)
 }
 
 // restoreInstructionsFile gives the open of a Standard agent whose process
