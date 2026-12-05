@@ -25,11 +25,11 @@ func runSet(args []string) error {
 	promptsGiven := false
 	fs.Visit(func(f *flag.Flag) { promptsGiven = promptsGiven || f.Name == "permission-prompts" })
 	if (*model == "" && *effort == "" && !promptsGiven) || fs.NArg() != 0 {
-		return errors.New(runSetUsage)
+		return errors.New(named(runSetUsage))
 	}
 	state, ok := promptStates[*prompts]
 	if promptsGiven && !ok {
-		return errors.New("--permission-prompts must be allow, ask or follow\n" + runSetUsage)
+		return errors.New("--permission-prompts must be allow, ask or follow\n" + named(runSetUsage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		if state != "" {

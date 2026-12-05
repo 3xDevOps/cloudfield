@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -67,7 +68,7 @@ func init() {
 
 func runKnowledge(args []string) error {
 	if len(args) == 0 || len(args) == 1 && args[0] == "help" {
-		fmt.Println(knowledgeUsage)
+		fmt.Println(named(knowledgeUsage))
 		return nil
 	}
 	call, err := parseKnowledge(args)
@@ -82,7 +83,7 @@ func runKnowledge(args []string) error {
 func parseKnowledge(args []string) (memoryCall, error) {
 	name := args[0]
 	fs := newFlagSet("knowledge " + name)
-	usage := func(err error) error { return fmt.Errorf("knowledge %s: %w\n%s", name, err, knowledgeUsage) }
+	usage := func(err error) error { return fmt.Errorf("knowledge %s: %w\n%s", name, err, named(knowledgeUsage)) }
 	if name == "context" {
 		session := fs.String("session", "", "the session whose context to print")
 		words, err := memoryArgs(fs, args[1:])
@@ -132,9 +133,9 @@ func parseKnowledge(args []string) (memoryCall, error) {
 		case err != nil:
 			return nil, usage(err)
 		case name == "ls" && len(words) > 0:
-			return nil, usage(errors.New("ls takes no words; use cloudfield knowledge search"))
+			return nil, usage(errors.New(named("ls takes no words; use cloudfield knowledge search")))
 		case name == "search" && len(words) == 0:
-			return nil, usage(errors.New("search needs words; cloudfield knowledge ls lists the newest items"))
+			return nil, usage(errors.New(named("search needs words; cloudfield knowledge ls lists the newest items")))
 		}
 		var res protocol.KnowledgeListResult
 		print := func(w io.Writer) error { return printKnowledgeList(w, res.Items) }
@@ -178,7 +179,7 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			}, &item, printItem), nil
 		}
 		if version <= 0 {
-			return nil, usage(errors.New("--version names the version you reviewed (cloudfield knowledge show " + id + ")"))
+			return nil, usage(errors.New("--version names the version you reviewed (" + cli.SelfCommand() + " knowledge show " + id + ")"))
 		}
 		return call(protocol.MethodKnowledgeActivate, func(ws string) any {
 			return protocol.KnowledgeActivateParams{WorkspaceID: ws, ID: id, Version: version}
@@ -233,7 +234,7 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			}), nil
 		case "edit":
 			if version <= 0 {
-				return nil, usage(errors.New("--version names the version this edit replaces (cloudfield knowledge show " + id + ")"))
+				return nil, usage(errors.New("--version names the version this edit replaces (" + cli.SelfCommand() + " knowledge show " + id + ")"))
 			}
 		}
 		method := protocol.MethodKnowledgeWrite
@@ -245,7 +246,7 @@ func parseKnowledge(args []string) (memoryCall, error) {
 				Scope: scope, ScopeRef: ref, Directive: directive, ExpiresAt: until}
 		}, &item, printItem), nil
 	}
-	return nil, fmt.Errorf("unknown knowledge command %q\n%s", name, knowledgeUsage)
+	return nil, fmt.Errorf("unknown knowledge command %q\n%s", name, named(knowledgeUsage))
 }
 
 // printKnowledgeLine prints one item as "id vN type state: title".

@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import { allowed } from '@/lib/permissions'
 import { useStore } from '@/store'
-import { useSelf } from '@/store/hooks'
+import { useCommandName, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 /** A run id as a host name carries it: one lowercase DNS label, the grammar internal/cli accepts. */
@@ -42,6 +42,7 @@ export function useOpenInEditor(run: RunRecord): { item: ExtraItem | null; dialo
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const paused = useStore((s) => s.pausedRuns[run.id])
+  const cli = useCommandName()
   const [open, setOpen] = useState(false)
   const returnTo = useRef<HTMLElement | null>(null)
 
@@ -85,7 +86,7 @@ export function useOpenInEditor(run: RunRecord): { item: ExtraItem | null; dialo
         </div>
         <div className="grid min-w-0 gap-1">
           <p className="text-ui-sm text-muted">First time on this computer? Run this once, so ssh and your editor know the host</p>
-          <CopyableCommand command="cloudfield ssh-config" />
+          <CopyableCommand command={`${cli} ssh-config`} />
         </div>
       </DialogContent>
     </Dialog>

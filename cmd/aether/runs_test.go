@@ -194,7 +194,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	for _, line := range []string{"agent       claude\n", "mode        enhanced\n", "parent      r0 (detached)\n",
 		"mail        2 not acknowledged, oldest sent 2026-11-26T10:00:00Z\n", "controller  Ada\n", "until       wat-1 pr:acme/app#7:checks failed\n",
 		"report      blocked: no build dir\n", "pending     permission req-1\n",
-		"r1 permission req-1: Run rm -rf build\n", "  cloudfield answer r1 req-1 allow-1    # Allow once\n", "  cloudfield answer r1 req-1 reject-1    # Reject\n"} {
+		"r1 permission req-1: Run rm -rf build\n", named("  cloudfield answer r1 req-1 allow-1    # Allow once\n"), named("  cloudfield answer r1 req-1 reject-1    # Reject\n")} {
 		if !strings.Contains(text, line) {
 			t.Errorf("runs <id> = %q, want the line %q", text, line)
 		}
@@ -259,7 +259,7 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	if attention.params() != nil {
 		t.Error("sessions without --needs-you called attention.list")
 	}
-	if got, want := stderr.String(), "\n2 sessions are waiting for a member: cloudfield sessions --needs-you\n"; got != want {
+	if got, want := stderr.String(), named("\n2 sessions are waiting for a member: cloudfield sessions --needs-you\n"); got != want {
 		t.Errorf("sessions stderr = %q, want %q", got, want)
 	}
 
@@ -276,9 +276,9 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	}
 	wantNeeds := "\n" +
 		"r2 permission req-1: Run rm -rf build\n" +
-		"  cloudfield answer r2 req-1 allow-1    # Allow once\n" +
-		"  cloudfield answer r2 req-1 reject-1    # Reject\n" +
-		"r5 waits on another member; cloudfield sessions r5 shows its state\n"
+		named("  cloudfield answer r2 req-1 allow-1    # Allow once\n") +
+		named("  cloudfield answer r2 req-1 reject-1    # Reject\n") +
+		named("r5 waits on another member; cloudfield sessions r5 shows its state\n")
 	if got := stderr.String(); got != wantNeeds {
 		t.Errorf("sessions --needs-you stderr = %q, want %q", got, wantNeeds)
 	}

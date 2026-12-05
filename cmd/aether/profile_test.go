@@ -42,8 +42,8 @@ func TestProfilePushRefusesUntilAFindingIsAnswered(t *testing.T) {
 		"the secret scanner flagged a file you wrote",
 		"skills/deploy/README.md",
 		"secret detected",
-		"cloudfield profile push --agent claude --skip-secret skills/deploy/README.md",
-		"cloudfield profile push --agent claude --allow-secret skills/deploy/README.md --workspace <workspace>",
+		named("cloudfield profile push --agent claude --skip-secret skills/deploy/README.md"),
+		named("cloudfield profile push --agent claude --allow-secret skills/deploy/README.md --workspace <workspace>"),
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not carry %q", err.Error(), want)
@@ -85,7 +85,7 @@ func TestProfilePushPrintsSkippedFilesBeforeRefusing(t *testing.T) {
 	}
 	for _, want := range []string{
 		"skipped plugins/cache/official/notes/6.3.0/tests/ws.test.js",
-		"to send it anyway: cloudfield profile push --agent claude --allow-secret " +
+		named("to send it anyway: cloudfield profile push --agent claude --allow-secret ") +
 			"plugins/cache/official/notes/6.3.0/tests/ws.test.js --workspace <workspace>",
 	} {
 		if !strings.Contains(out, want) {
@@ -138,8 +138,8 @@ func TestSecretRefusalQuotesPathsForTheShell(t *testing.T) {
 	} {
 		err := secretRefusal("claude", []cliprofile.Exclusion{{Path: tc.path, Detail: "secret detected"}})
 		for _, want := range []string{
-			"cloudfield profile push --agent claude --skip-secret " + tc.want,
-			"cloudfield profile push --agent claude --allow-secret " + tc.want + " --workspace <workspace>",
+			named("cloudfield profile push --agent claude --skip-secret ") + tc.want,
+			named("cloudfield profile push --agent claude --allow-secret ") + tc.want + " --workspace <workspace>",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("refusal %q does not carry %q", err.Error(), want)

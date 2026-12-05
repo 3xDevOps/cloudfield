@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/portable"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -44,7 +45,7 @@ func runExport(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: " + exportUsage)
+		return errors.New(named("usage: " + exportUsage))
 	}
 	path := cmp.Or(*out, "cloudfield-export-"+time.Now().Format(time.DateOnly)+".json")
 	sections, err := onlySections(fs, *only)
@@ -106,7 +107,7 @@ func export(c *protocol.Client, w io.Writer, path string, p protocol.MemberExpor
 	case res.Recipe != nil:
 		line("environment recipe", fmt.Sprintf("1 script, %d bytes", res.Recipe.Size))
 	case slices.Contains(res.Sections, portable.SectionRecipe) && !recipeLeftOut:
-		line("environment recipe", "none: no ~/"+protocol.EnvRecipePath+"; cloudfield env draft writes one")
+		line("environment recipe", "none: no ~/"+protocol.EnvRecipePath+"; "+cli.SelfCommand()+" env draft writes one")
 	}
 	for _, f := range res.Files {
 		label := "agent file"

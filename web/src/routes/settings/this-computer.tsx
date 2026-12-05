@@ -15,7 +15,7 @@ import type { DaemonStatusResult } from '@/lib/types'
 import { SyncPanel } from '@/routes/run-sync'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 export function ThisComputerSections({ client }: { client: Api }) {
   const caps = useCapability()
@@ -40,6 +40,7 @@ export function ThisComputerSections({ client }: { client: Api }) {
 /** Read on every mount: `aether link` may have run in a terminal since. */
 function LinkRows({ client }: { client: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const link = useStore((s) => s.linkStatus)
   const setLinkStatus = useStore((s) => s.setLinkStatus)
   const navigate = useStore((s) => s.navigate)
@@ -88,7 +89,7 @@ function LinkRows({ client }: { client: Api }) {
                 )
               : caps.hasLocal('edge.link')
                 ? 'No server yet.'
-                : <>No server yet. Run <Code>cloudfield link</Code> in a terminal.</>
+                : <>No server yet. Run <Code>{cli} link</Code> in a terminal.</>
         }
         control={caps.hasLocal('edge.link') && (
           <Button
@@ -279,6 +280,7 @@ function MirrorRow({ client }: { client: Api }) {
 
 function ResetSection({ client }: { client: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const [open, setOpen] = useState(false)
   if (!caps.hasLocal('link.reset')) return null
   return (
@@ -296,7 +298,7 @@ function ResetSection({ client }: { client: Api }) {
               Deletes <Code>config.json</Code>, the edge device key and tokens, and this app's saved settings.
               This computer disconnects from its server and onboarding starts over. Your SSH key, your clone and the
               server's data stay. The edge keeps this device approved until you revoke it on its Devices page, or run{' '}
-              <Code>cloudfield logout</Code> first.
+              <Code>{cli} logout</Code> first.
             </>
           )}
           action="Clear local state"

@@ -32,7 +32,7 @@ func setProtected(args []string, protect bool) error {
 		verb = "unprotect"
 	}
 	if len(args) != 1 {
-		return fmt.Errorf("usage: cloudfield %s <session-id>", verb)
+		return fmt.Errorf(named("usage: cloudfield %s <session-id>"), verb)
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.RunResult

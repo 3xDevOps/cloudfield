@@ -17,7 +17,7 @@ import { message } from '@/lib/format'
 import type { AutoUpdate, ServerAutoUpdateSet, ServerUpdateStatus } from '@/lib/types'
 import { SettingRow } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import { readServerStatus } from '@/store/updates'
 
 const modes: AutoUpdate[] = ['off', 'idle', 'available']
@@ -216,11 +216,12 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
 
 /** What changed for a server that updated itself when idle before the setting existed. */
 export function AutoUpdateNoteText({ dropped }: { dropped: boolean }) {
+  const cli = useCommandName()
   return (
     <p role="status" className="border-l-2 border-action pl-3 text-ui-sm text-muted">
       Automatic updates are now off: this server no longer updates itself when idle.
       {dropped && ' The update this server had scheduled was cancelled.'} Pick one to dismiss this note. From a shell:{' '}
-      <Code className="whitespace-nowrap">cloudfield server update --auto idle</Code>, or <Code>off</Code>, or{' '}
+      <Code className="whitespace-nowrap">{cli} server update --auto idle</Code>, or <Code>off</Code>, or{' '}
       <Code>available</Code> for As soon as released.
     </p>
   )

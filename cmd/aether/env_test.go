@@ -17,7 +17,7 @@ func TestEnvDraftOverwritesOnlyWhenAsked(t *testing.T) {
 		want      string
 	}{
 		{name: "none yet", written: true, want: "wrote ~/.aether/environment.sh; read and edit it"},
-		{name: "one exists", want: "~/.aether/environment.sh already exists and was not changed; compare it with this draft, or replace it with cloudfield env draft --overwrite"},
+		{name: "one exists", want: named("~/.aether/environment.sh already exists and was not changed; compare it with this draft, or replace it with cloudfield env draft --overwrite")},
 		{name: "overwrite", overwrite: true, written: true, want: "wrote ~/.aether/environment.sh"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
