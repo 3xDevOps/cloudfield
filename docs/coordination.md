@@ -1494,7 +1494,9 @@ sending it again; for `uncertain` it names the room message and its failure. A s
 recorded and before the prompt is posted leaves it answered with no prompt,
 so type the prompt instead. A connector needs `write` for a needs-input
 question and `control` for any other `blocking` one, and is refused every
-`in_person` question; the Assistant cannot answer questions. An answer that
+`in_person` question. The Assistant is refused every `in_person` question
+and answers any other once, without a card under an `answer.questions` grant
+([assistant.md](assistant.md#grants-and-pause)). An answer that
 loses returns `CodeConflict`: `question q-… is already answered since <time>
 by <member>`. One that lost to the default while the session is live says
 `question q-… took its default at <time>; answering again sends your answer to

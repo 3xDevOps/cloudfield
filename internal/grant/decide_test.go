@@ -97,7 +97,7 @@ func decider(f *fakeStore) *Decider {
 func covered() *fakeStore {
 	return &fakeStore{
 		run: &domain.Run{ID: "run-1", MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1"},
-		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1",
+		question: &store.Question{ID: "q-1", RunID: "run-1", WorkspaceID: "ws-1", OwnerMemberID: "m1", State: protocol.QuestionOpen,
 			Options: []store.QuestionOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}}},
 		authority: &store.Authority{
 			Grant:   &store.Grant{ID: "grant-1", Version: 2, Capabilities: []store.GrantCapability{store.CapAnswerQuestions, store.CapActLaunch}},
@@ -151,6 +151,7 @@ func TestDecideComposition(t *testing.T) {
 		{"session received and adopted", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.HomeMemberID = "m2" }, Pass},
 		{"another member owns the session", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.run.MemberID = "m2" }, Rules},
 		{"question for a person", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.question.InPerson = true }, Rules},
+		{"question took its default", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.question.State = protocol.QuestionDefaulted }, Rules},
 		{"answer in words", person, protocol.MethodQuestionAnswer, `{"question_id":"q-1","text":"yes"}`, false, nil, Rules},
 		{"unknown question", person, protocol.MethodQuestionAnswer, `{"question_id":"q-2","option_id":"yes"}`, false, nil, Rules},
 		{"missing workspace", person, protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authErr = store.ErrNotFound }, Rules},

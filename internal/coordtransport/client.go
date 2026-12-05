@@ -42,7 +42,7 @@ var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose,
 	protocol.MethodRunRelaunch, protocol.MethodRunModeSwitch, protocol.MethodRunProtect, protocol.MethodRunArchive, protocol.MethodRunHandoff,
 	protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
 	protocol.MethodMemoryAdd, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin, protocol.MethodTemplateLaunch, protocol.MethodLaunchDefaultsSet,
-	protocol.MethodWatchCreate, protocol.MethodWatchUpdate, protocol.MethodWatchDelete, protocol.MethodAssistantForget}
+	protocol.MethodWatchCreate, protocol.MethodWatchUpdate, protocol.MethodWatchDelete, protocol.MethodAssistantForget, protocol.MethodQuestionAnswer}
 
 func callTimeout(method string, params any) time.Duration {
 	timeout := callDefaultTimeout
