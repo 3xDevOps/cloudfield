@@ -176,7 +176,7 @@ by its member, among the largest storage owners.
   on, a permission tier, limits, and whether a lead session starts it as a
   subsession. The subsessions of all your lead sessions are one kind: a
   spare serves whichever lead starts one next. You keep a **pool** of 2
-  spares for each kind you launched in the last 2 hours, and 3 for 2 hours
+  spares for each kind you launched in the last 8 hours, and 3 for 2 hours
   after two launches of the kind came within 10 seconds, at most 12 in
   all, and the server keeps at most 16 for all members. At 12, a kind that
   has no spare takes the place of one of the kind you launched longest ago.
@@ -200,7 +200,7 @@ by its member, among the largest storage owners.
   while a launch of yours runs or its agent still opens: making one takes
   about 10 seconds of a VM's CPU, which the session that just began would
   wait for. Opening the launch dialog in a workspace counts as a launch for
-  the kinds you launched there yourself: their 2 hours start again and
+  the kinds you launched there yourself: their 8 hours start again and
   missing spares are made. A launch of yours while a spare still starts
   cancels that start, which begins again after the launch. A kind whose
   spare could not be made, as when memory is short, gets no more until your
@@ -211,7 +211,7 @@ by its member, among the largest storage owners.
   waiting spare uses no CPU and keeps the memory it held. The claim runs it
   again and sets its clock. A spare is not a sleeping session: it is never
   saved to disk, `--vm-unload-after` does not apply to it, and it is
-  removed when its 2 hours end or the host needs its memory.
+  removed when its 8 hours end or the host needs its memory.
 - **Claim.** Your launch becomes the spare of its kind when the spare is
   the session that launch would start now but for its commit: the same
   member, account, workspace, agent, permission tier, limits, profile
@@ -264,13 +264,37 @@ by its member, among the largest storage owners.
   which another start of yours holds until its VM has booted. A launch that
   finds the lock held leaves the spare and runs as it does without one. A
   subsession starts once the lock is free, and then claims its spare.
-- **Removal.** A spare is removed 2 hours after your last launch of its
+- **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
-  when the server starts, when its workspace is deleted, when the share of
+  when its workspace is deleted, when the share of
   the account it runs on is revoked or its login turned off for shares, and
   when you or the owner of the account it runs on are removed, merged into
   another member, change role or lose a workspace grant.
+- **Server restart.** A spare that waits with its vCPUs stopped stays as it
+  is while the server restarts or updates. The next server keeps it for the
+  same kind of launch after it has checked again what the start of a new
+  spare checks: you, the account's owner and the workspace exist, the agent
+  still starts an Enhanced session that takes an effort while it runs, the
+  account's default login is shared with you, signed in and not billed per
+  use, and you and the account's owner reach the workspace. It removes a
+  spare that fails a check, so a share revoked while no server ran leaves
+  none. It also removes one made more than 8 hours ago, one that was
+  still starting, being claimed or reserved for a subsession when the server
+  stopped, one past the limits above, and one whose VM a server with another
+  [guest protocol](vm-guest.md) started. The next server does not run a kept
+  spare's VM and starts no agent in it. The claim runs the VM and attaches
+  to the agent the last server started, through that agent's
+  [keeper](#restarts-and-failures), which kept what the agent answered when
+  it was initialized (ACP `initialize`). The agent is neither started nor
+  initialized again: it opens its first conversation for your launch, as
+  the agent of a spare this server made does. So a kept spare saves your
+  launch what any spare saves: the VM's boot, the checkout and the agent's
+  start. When the server cannot attach to the agent as it waited, the
+  spare is a miss: it is removed and your launch runs as it does without
+  one. The VM keeps the helper of the server that started it, as a session
+  that ran through the update does. A kind of launch outlives a restart
+  only with its spare, whose 8 hours then count from when it was made.
 
 A spare never serves another member, account, workspace or permission
 tier: a subsession is reserved only under a spare of its own member,
@@ -287,7 +311,7 @@ leaves no transcript in your home.
 What follows from an agent whose process started before the launch:
 
 - What the agent's process reads when it starts, before any conversation,
-  is from the spare's start, up to 2 hours before your launch. Claude
+  is from the spare's start, up to 8 hours before your launch. Claude
   Code's adapter (0.86.0) reads nothing of your home or the checkout then:
   Claude Code itself starts with the conversation, so `~/.claude/settings.json`
   (hooks), `~/.claude.json` (MCP servers), `~/.claude/CLAUDE.md` and the

@@ -21,7 +21,7 @@ import (
 // for a launch that goes on cold. A subsession never does under a spare's
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
-	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent)
+	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
 	switch {
 	case reserved == "" && !spareable:
 		// A launch no spare can stand in for leaves the member's spare.
@@ -72,6 +72,10 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		return nil, nil
 	}
 	defer entry.lifecycleMu.Unlock()
+	if err := s.takeUpSpare(ctx, entry); err != nil {
+		miss(err.Error())
+		return nil, nil
+	}
 	s.mu.Lock()
 	cid, paused, waited := entry.containerID, sp.paused, time.Since(sp.since)
 	s.mu.Unlock()
@@ -214,8 +218,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	s.mu.Lock()
 	entry := s.runs[sp.run]
 	live := entry != nil && entry.spare == sp && !entry.status.Terminal() && !entry.paused && !entry.killRequested && !entry.finalizing
+	detached := sp.detached
 	s.mu.Unlock()
-	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil {
+	// One the last server left has its agent taken up under the claim.
+	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil && !detached {
 		return nil, nil, nil, "its session ended"
 	}
 	switch {

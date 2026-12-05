@@ -2096,7 +2096,9 @@ The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the
 container; a negative TTL requests immediate cleanup. Recovery rebinds
-`coord3.sock` for retained sessions. When a session's sandbox is destroyed,
+`coord3.sock` for retained sessions, and for a
+[spare session](enhanced-sessions.md#spare-sessions) the last server left
+waiting. When a session's sandbox is destroyed,
 Cloudfield releases the coordination directory and retires the session's unread
 mail after any required evidence capture has completed; the messages stay listed
 until the session is deleted. With `--conflict-coordination=false`, sessions

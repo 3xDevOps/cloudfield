@@ -92,10 +92,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   `cloudfield-server install` warns below this.
   With `session-runtime vm`, the server keeps each member who launches
   Enhanced sessions
-  [spare sessions](enhanced-sessions.md#spare-sessions) for 2 hours after
+  [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
   a launch, at most 16 at once, and makes one only while twice that memory
   reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
-  production host its VM held 1.3 to 1.5 GB with oh-my-pi started. A started session VM with no agent held 139 to 140 MiB in the VM
+  server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
+  each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian

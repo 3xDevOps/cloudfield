@@ -15,7 +15,7 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory, without connecting to its agent. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it for its member's next launch of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again, or of one that fails a check, and removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
@@ -1754,10 +1754,10 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 kind of launch`, `another member or account`, `another workspace`, `another
 agent or mode`, `the member's profile changed`, `the member's caches are
 busy`, `the session's environment changed`, `its workspace's setup ran at
-another commit than the launch's base`, `resume its VM: ...`, `switch its
-checkout to the launch's base: ...`, `name its branch: ...` or `claim its
-session: ...` with the error of that step, or the error of a read that
-failed. A miss removes the spare. `scheduler: launch left
+another commit than the launch's base`, `resume its VM: ...`, `attach to its
+sandbox: ...`, `reattach to its agent: ...`, `switch its checkout to the
+launch's base: ...`, `name its branch: ...` or `claim its session: ...`
+with the error of that step, or the error of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
 busy"` marks a launch that looked for no spare because another start of the
 member held their cache lock: the spare stays, and a subsession is
@@ -1776,6 +1776,23 @@ under the run ID that `spare session ready` names, so leave those IDs out
 when you measure what members waited for. A spare whose removal fails logs `scheduler: remove a spare session;
 trying again run=<run id> error=...` and is removed again on every poll
 (`--poll-interval`) until it is gone.
+
+A server that starts logs one line for each spare the last server left
+whose VM it finds ([Spare sessions](enhanced-sessions.md#spare-sessions)),
+with how long ago it was made or why it is removed:
+
+```
+INFO scheduler: recovery: kept a spare session the last server left member=<member id> run=<run id> age=<duration>
+INFO scheduler: recovery: removed a spare session the last server left member=<member id> run=<run id> reason="<the check that failed>"
+```
+
+The claim of a kept spare runs its VM again and attaches to its agent, and
+logs `scheduler: took up a spare session the last server
+left run=<run id> took=<duration> resume=<duration>` before the claim's
+own line. That time is inside the claim's `took`, whose `resume` is then 0.
+A claim that cannot attach logs `launch missed the spare
+session` with `reason="reattach to its agent: ..."` or `reason="attach to
+its sandbox: ..."`, and the launch starts cold.
 
 ## Enhanced sessions
 

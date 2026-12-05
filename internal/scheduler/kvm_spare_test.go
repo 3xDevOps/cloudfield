@@ -148,47 +148,107 @@ func TestKVMAClaimReturnsBeforeItsAgentTakesTheTask(t *testing.T) {
 	}
 }
 
-// TestKVMARestartRemovesAHaltedSpare leaves a spare halted in a real VM and
-// starts the next server on it. That server takes the spare for no session
-// asleep in memory: it runs the VM again and removes it, and the member's
-// own session, which ran through the restart, answers its next prompt.
-func TestKVMARestartRemovesAHaltedSpare(t *testing.T) {
+// TestKVMARestartKeepsAHaltedSpareForTheNextLaunch leaves a spare halted in
+// a real VM and starts the next server on it. That server leaves the VM
+// halted, and the member's next launch is the spare: the server runs the VM
+// again and attaches to the agent the last server started, which takes the
+// first message. It logs that launch's time beside the same launch after a
+// restart with no spare, which starts cold. The member's own session, which
+// ran through both restarts, answers its next prompt. A spare kept over a
+// third restart and claimed by no launch is removed with its VM.
+func TestKVMARestartKeepsAHaltedSpareForTheNextLaunch(t *testing.T) {
 	e, first, _ := kvmEnhancedSession(t, func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
 	})
-	spare := e.waitSpare(t)
-	sc, err := e.sched.readSidecar(spare)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cid := runtime.ID(sc.ContainerID)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_ = e.cfg.Runtime.Destroy(ctx, cid)
+		e.sched.DropSpares(ctx, e.member.ID, true)
 	})
+	vmOf := func(run domain.RunID) runtime.ID {
+		t.Helper()
+		sc, err := e.sched.readSidecar(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cid := runtime.ID(sc.ContainerID)
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			_ = e.cfg.Runtime.Destroy(ctx, cid)
+		})
+		return cid
+	}
+	launch := func(what string) *domain.Run {
+		t.Helper()
+		began := time.Now()
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		returned := time.Since(began)
+		if _, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+			t.Fatalf("%s: the first message: %v", what, err)
+		}
+		sent := time.Since(began)
+		waitItems(t, e.sched, run.ID, "the first message's turn", turnEnded("end_turn", 1))
+		t.Logf("%s: launch returned in %s, first message accepted %s and its turn ended %s after the launch began",
+			what, returned.Round(time.Millisecond), sent.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
+		return run
+	}
+	spare := e.waitSpare(t)
+	cid := vmOf(spare)
 	vms := e.cfg.Runtime.(runtime.HaltRuntime)
 	if !vms.Halted(t.Context(), cid) {
 		t.Fatal("the waiting spare's VM is not halted")
 	}
-	began := time.Now()
-	next := e.restartACP(t)
-	recovered := time.Since(began)
+	restart := func(with string) time.Duration {
+		t.Helper()
+		began := time.Now()
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stopped := time.Since(began)
+		e.sched = e.startNextACP(t)
+		t.Logf("the server stopped in %s and the next was ready %s after the restart began, with %s",
+			stopped.Round(time.Millisecond), time.Since(began).Round(time.Millisecond), with)
+		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
+		return stopped
+	}
+	// The halted spare's guest answers nothing, and the stop does not ask it.
+	if stopped := restart("the spare kept"); stopped > 2*time.Second {
+		t.Fatalf("the server took %s to stop over a halted spare", stopped.Round(time.Millisecond))
+	}
+	if kept := e.spare(); kept != spare || !vms.Halted(t.Context(), cid) {
+		t.Fatalf("the next server keeps spare %q, halted %v; want %s as it waited", kept, vms.Halted(t.Context(), cid), spare)
+	}
+	if claimed := launch("after a restart that kept the spare"); claimed.ID != spare || claimed.ID == first.ID {
+		t.Fatalf("the launch made %s, want the spare %s", claimed.ID, spare)
+	}
 	if vms.Halted(t.Context(), cid) {
-		t.Fatal("recovery left the spare's VM halted")
+		t.Fatal("the claimed session's VM is still halted")
 	}
-	if state := next.Sleep(spare); state.AsleepSince != nil {
-		t.Fatalf("recovery took the halted spare for a session asleep: %+v", state)
+	// The claim left a spare of its own: without it the same launch after a
+	// restart starts cold.
+	e.waitSpare(t)
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
+	restart("no spare")
+	vmOf(launch("after a restart with no spare").ID)
+	if _, err := e.sched.Inject(t.Context(), first.ID, e.member.ID, domain.AgentPrompt{Text: "after the restarts"}, false, nil); err != nil {
+		t.Fatalf("a prompt to the member's session after the restarts: %v", err)
 	}
-	waitFor(t, "the leftover spare to go", func() bool {
-		spares, listErr := next.cfg.Store.ListSpareRuns(t.Context())
-		_, vmErr := e.cfg.Runtime.Inspect(t.Context(), cid)
-		return listErr == nil && len(spares) == 0 && errors.Is(vmErr, runtime.ErrNotFound)
-	})
-	t.Logf("the next server was ready %s after the restart began and the halted spare was gone after %s",
-		recovered.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
-	if _, err = next.Inject(t.Context(), first.ID, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
-		t.Fatalf("a prompt to the member's session after the restart: %v", err)
+	waitItems(t, e.sched, first.ID, "a turn after the restarts", turnEnded("end_turn", 2))
+	// A kept spare no launch claims goes with its VM, its agent never
+	// attached to.
+	left := e.waitSpare(t)
+	leftVM := vmOf(left)
+	restart("the spare kept")
+	if kept := e.spare(); kept != left {
+		t.Fatalf("the next server keeps spare %q, want %s", kept, left)
 	}
-	waitItems(t, next, first.ID, "a turn after the restart", turnEnded("end_turn", 2))
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
+	e.waitNoSpares(t)
+	if _, err := e.cfg.Runtime.Inspect(t.Context(), leftVM); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the removed spare's VM: %v, want it gone", err)
+	}
 }
