@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -24,10 +26,11 @@ func agentsIn(rt *spareRuntime, cid runtime.ID) int {
 	return n
 }
 
-// A server restart keeps a ready spare as it waits: its VM stays halted and
-// nothing is published about it. The member's next launch of its kind
-// claims it from the next server, which attaches to the agent the last one
-// started and starts none.
+// A server restart keeps a ready spare as it waits: its VM stays halted,
+// nothing is published about it and its agent hears nothing. The member's
+// next launch of its kind claims it from the next server, which attaches to
+// the agent the last one started and initialized, starts none, and opens
+// that agent's first conversation as a cold launch opens its own.
 func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
@@ -36,10 +39,15 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	spare := e.waitSpare(t)
 	cid := e.cid(t, spare)
 	agents := agentsIn(rt, cid)
+	agent := e.agentOf(t, rt.all(), spare)
 	sub := e.subscribe(t)
 	e.sched = e.restartACP(t)
+	withCoordination(t, e)
 	if !rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 0 {
 		t.Fatalf("the restart left the spare's VM halted %v after %d unhalts, want it halted and never run", rt.Halted(t.Context(), cid), rt.halts.unhalts.Load())
+	}
+	if waiting := agent.heard(t); len(waiting) != 1 || !strings.HasPrefix(waiting[0], acp.AgentMethodInitialize+" ") {
+		t.Fatalf("the kept spare's agent heard %q, want the last server's initialize alone", waiting)
 	}
 	if kept := e.spare(); kept != spare {
 		t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
@@ -49,11 +57,14 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 			t.Fatalf("the restart published %+v about the spare", ev)
 		}
 	}
-	claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	claimed := e.launchClaude(t, "say pong", domain.LaunchOptions{})
 	if claimed.ID != spare || e.cid(t, spare) != cid {
 		t.Fatalf("the launch after the restart made %s in VM %s, want the spare %s in VM %s", claimed.ID, e.cid(t, claimed.ID), spare, cid)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	if want, got := e.agentOf(t, rt.all(), first.ID).heard(t, first.ID), agent.heard(t, spare); !slices.Equal(got, want) {
+		t.Fatalf("the kept spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 || agentsIn(rt, cid) != agents {
 		t.Fatalf("the claimed session's VM is halted %v after %d unhalts and %d agents started in it, want it running with the spare's agent",
 			rt.Halted(t.Context(), cid), rt.halts.unhalts.Load(), agentsIn(rt, cid)-agents)
@@ -63,52 +74,76 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 
 // A launch that claims a spare the last server left attaches to its agent
 // before it returns, and still returns before that agent has the task,
-// which it gets once. A spare whose agent cannot be attached to is missed
-// while it is nobody's session: the launch starts cold, and its task goes
-// once, to the agent it starts.
+// which it gets once. A spare whose agent cannot be attached to as it
+// waited is missed while it is nobody's session: the launch starts cold,
+// and its task goes once, to the agent it starts.
 func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
-	t.Parallel()
-	for name, attaches := range map[string]bool{
-		"its agent is attached to":        true,
-		"its agent cannot be attached to": false,
+	for name, tc := range map[string]struct {
+		// down runs while no server does, and up once the next one has.
+		down, up func(t *testing.T, e *testEnv, spare domain.RunID, cid runtime.ID)
+		reason   string
+	}{
+		"its agent is attached to": {},
+		"its sandbox cannot be attached to": {reason: "attach to its sandbox", up: func(_ *testing.T, e *testEnv, _ domain.RunID, cid runtime.ID) {
+			var refuse func(context.Context, runtime.ID) (runtime.Attachment, error)
+			refuse = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+				if id == cid {
+					return nil, errors.New("fake runtime: attach failed")
+				}
+				e.rt.mu.Lock()
+				e.rt.attachHook = nil
+				e.rt.mu.Unlock()
+				att, err := e.rt.Attach(ctx, id)
+				e.rt.mu.Lock()
+				e.rt.attachHook = refuse
+				e.rt.mu.Unlock()
+				return att, err
+			}
+			e.rt.mu.Lock()
+			e.rt.attachHook = refuse
+			e.rt.mu.Unlock()
+		}},
+		"its agent's keeper refuses the next server": {reason: "reattach to its agent", down: func(t *testing.T, e *testEnv, spare domain.RunID, _ runtime.ID) {
+			sc, err := e.sched.readSidecar(spare)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keeper := *sc.AgentKeeper
+			keeper.Token = "another"
+			sc.AgentKeeper = &keeper
+			if err = e.sched.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			logs := captureLog(t)
 			e, rt := newSpareEnv(t)
 			e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 			spare := e.waitSpare(t)
 			cid := e.cid(t, spare)
 			agent := rt.all()[len(rt.all())-1]
 			agents := agentsIn(rt, cid)
-			e.sched = e.restartACP(t)
+			e.sched = e.restartAfter(t, func() {
+				if tc.down != nil {
+					tc.down(t, e, spare, cid)
+				}
+			})
 			if kept := e.spare(); kept != spare {
 				t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
 			}
-			if !attaches {
-				var refuse func(context.Context, runtime.ID) (runtime.Attachment, error)
-				refuse = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
-					if id == cid {
-						return nil, errors.New("fake runtime: attach failed")
-					}
-					e.rt.mu.Lock()
-					e.rt.attachHook = nil
-					e.rt.mu.Unlock()
-					att, err := e.rt.Attach(ctx, id)
-					e.rt.mu.Lock()
-					e.rt.attachHook = refuse
-					e.rt.mu.Unlock()
-					return att, err
-				}
-				e.rt.mu.Lock()
-				e.rt.attachHook = refuse
-				e.rt.mu.Unlock()
+			if tc.up != nil {
+				tc.up(t, e, spare, cid)
 			}
 			began := time.Now()
 			launched := e.launchClaude(t, acpmock.PromptWait, domain.LaunchOptions{})
 			took := time.Since(began)
-			if !attaches {
+			if tc.reason != "" {
 				if launched.ID == spare {
 					t.Fatalf("the launch claimed spare %s, whose agent it could not attach to", spare)
+				}
+				if lines := logs.of("scheduler: launch missed the spare session", spare); len(lines) != 1 || !strings.Contains(lines[0], tc.reason) {
+					t.Fatalf("the launch logged %q about missing the spare, want one line with %q", lines, tc.reason)
 				}
 				vm := e.cid(t, launched.ID)
 				waitFor(t, "the task at the agent the launch started", func() bool {
@@ -116,8 +151,9 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 						return exec.identity.ContainerID == vm && slices.Equal(sentPrompts(t, exec), []string{acpmock.PromptWait})
 					})
 				})
-				if got := sentPrompts(t, agent); len(got) != 0 {
-					t.Fatalf("the missed spare's agent was prompted %q, want nothing", got)
+				if got, opened := sentPrompts(t, agent), agent.wire.conversations(); len(got) != 0 || opened != 0 || agentsIn(rt, cid) != agents {
+					t.Fatalf("the missed spare's agent was prompted %q in %d conversations and %d agents started in its VM, want nothing",
+						got, opened, agentsIn(rt, cid)-agents)
 				}
 				return
 			}
@@ -129,8 +165,9 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 			if err != nil || row.HarnessSessionID == "" {
 				t.Fatalf("claimed row = %+v, %v; want its agent session recorded once the task was sent", row, err)
 			}
-			if got := sentPrompts(t, agent); !slices.Equal(got, []string{acpmock.PromptWait}) || agentsIn(rt, cid) != agents {
-				t.Fatalf("the spare's agent was prompted %q and %d agents started in its VM, want the task once at the agent the last server started", got, agentsIn(rt, cid)-agents)
+			if got, opened := sentPrompts(t, agent), agent.wire.conversations(); !slices.Equal(got, []string{acpmock.PromptWait}) || opened != 1 || agentsIn(rt, cid) != agents {
+				t.Fatalf("the spare's agent was prompted %q in %d conversations and %d agents started in its VM, want the task once in one conversation at the agent the last server started",
+					got, opened, agentsIn(rt, cid)-agents)
 			}
 		})
 	}

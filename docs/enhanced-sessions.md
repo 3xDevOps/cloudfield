@@ -256,11 +256,18 @@ by its member, among the largest storage owners.
   still starting, being claimed or reserved for a subsession when the server
   stopped, one past the limits above, and one whose VM a server with another
   [guest protocol](vm-guest.md) started. The next server does not run a kept
-  spare's VM. The claim runs it, attaches to the agent the last server
-  started, and compares the spare with your launch as any claim does. The
-  VM keeps the helper of the server that started it, as a session that ran
-  through the update does. A kind of launch outlives a restart only with
-  its spare, whose 8 hours then count from when it was made.
+  spare's VM and starts no agent in it. The claim runs the VM and attaches
+  to the agent the last server started, through that agent's
+  [keeper](#restarts-and-failures), which kept what the agent answered when
+  it was initialized (ACP `initialize`). The agent is neither started nor
+  initialized again: it opens its first conversation for your launch, as
+  the agent of a spare this server made does. So a kept spare saves your
+  launch what any spare saves: the VM's boot, the checkout and the agent's
+  start. When the server cannot attach to the agent as it waited, the
+  spare is a miss: it is removed and your launch runs as it does without
+  one. The VM keeps the helper of the server that started it, as a session
+  that ran through the update does. A kind of launch outlives a restart
+  only with its spare, whose 8 hours then count from when it was made.
 
 A spare never serves another member, account or workspace: the claim
 compares all three with the launch, checks your access to the workspace

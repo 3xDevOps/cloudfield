@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -193,8 +194,8 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openContinue)
 		d.sendContinuation(entry, swap)
 	default:
-		// A spare the last server left is removed once recovery is done,
-		// and holds no conversation to take up.
+		// A spare the last server left holds no conversation to take up.
+		// takeUpSpare takes up its waiting agent for a claim or a removal.
 		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && run.Spare {
 			return nil
 		}
@@ -480,6 +481,10 @@ const (
 	// being sent, which the agent may be working on: a Background run's task
 	// is not started again either.
 	openSent
+	// openHeld takes up the agent of a spare the last server left: it is
+	// initialized and holds no conversation. It starts no agent, and fails
+	// for one that cannot be reattached to as it waited.
+	openHeld
 )
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
@@ -518,7 +523,8 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 }
 
 // openRestored restores the run's stored session, how being openSwitch,
-// openContinue or openWake, and returns the failure instead of recording it.
+// openContinue or openWake, or takes up a spare's waiting agent with
+// openHeld, and returns the failure instead of recording it.
 func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acpOpen) error {
 	defer d.lockOp(entry.runID)()
 	return d.open(ctx, entry, how)
@@ -593,31 +599,36 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
-	if (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
+	var initialized json.RawMessage
+	if how == openHeld || (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
 		reach := ctx
 		if how == openWake {
 			var stop context.CancelFunc
 			reach, stop = context.WithTimeout(parent, d.s.reattachTimeout())
 			defer stop()
 		}
-		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, protect)
+		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, protect, how == openHeld)
 		unreached := reach.Err() != nil
 		if how == openWake {
 			var stop context.CancelFunc
 			ctx, stop = context.WithTimeout(parent, acpConnectTimeout)
 			defer stop()
 		}
-		if err == nil {
+		switch {
+		case err == nil && how == openHeld:
+			initialized = keeper.State().Initialize
+		case err == nil:
 			state := keeper.State()
 			adopt = &acphost.Adoption{Initialize: state.Initialize, Session: state.Session, SessionID: state.SessionID, ReplayWait: acpRecoveryWait, Subagents: state.Subagents}
 			if state.Prompt != nil {
 				adopt.PromptTurn = state.Prompt.Turn
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
-		} else {
-			if unreached {
-				return fmt.Errorf("%w: %w", errKeeperUnreached, err)
-			}
+		case unreached:
+			return fmt.Errorf("%w: %w", errKeeperUnreached, err)
+		case how == openHeld:
+			return err
+		default:
 			slog.Warn("scheduler: reattach to the agent's keeper", "run", entry.runID, "error", err)
 			after := "the server restarted"
 			if how == openWake {
@@ -788,9 +799,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				c.svc.ConversationCleared(runID)
 			}
 		},
-		OnPart: func(name string) { runtime.Part(ctx, name) },
-		Adopt:  adopt,
-		Hold:   run.Spare,
+		OnPart:      func(name string) { runtime.Part(ctx, name) },
+		Adopt:       adopt,
+		Hold:        run.Spare,
+		Initialized: initialized,
 	}
 	if held != nil {
 		if err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart); err != nil {

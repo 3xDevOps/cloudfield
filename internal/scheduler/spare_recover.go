@@ -55,11 +55,12 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 }
 
 // leaveSpareHalted reports whether r is a spare the last server left
-// waiting: halted with its agent started, reserved for no subsession, by a
-// server whose guest protocol this one speaks. It is then supervised as it
-// stands, with nothing asked of its guest: recoverSpares keeps or removes
-// it, and takeUpSpare attaches to its agent for whichever comes. Of any
-// other spare it logs why recoverSpares removes it.
+// waiting: halted, which a spare is once its agent is initialized and until
+// a claim runs it, with that agent under a keeper, reserved for no
+// subsession, by a server whose guest protocol this one speaks. It is then
+// supervised as it stands, with nothing asked of its guest: recoverSpares
+// keeps or removes it, and takeUpSpare attaches to its agent for whichever
+// comes. Of any other spare it logs why recoverSpares removes it.
 func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc sidecar, cid runtime.ID) bool {
 	if !r.Spare {
 		return false
@@ -78,7 +79,9 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 		reason = "it was reserved for a subsession"
 	case sc.KillRequested:
 		reason = "it was being removed"
-	case sc.AgentSessionID == "" || !vms.Halted(ctx, cid):
+	case sc.AgentKeeper == nil:
+		reason = "its agent runs under no keeper for this server to attach to"
+	case !vms.Halted(ctx, cid):
 		reason = "it was still starting or being claimed"
 	default:
 		entry := s.adoptLiveSidecar(r, sc)
@@ -264,9 +267,10 @@ func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 }
 
 // takeUpSpare attaches to the agent of spare entry when the last server
-// left it, as recovery does to a session that ran through the restart, and
-// runs its VM again first. It does nothing to a spare this server made.
-// Caller holds entry.lifecycleMu.
+// left it, and runs its VM again first: the agent waits initialized with no
+// conversation, as the last server held it, for the claim to open one or
+// the removal to end it. It starts no agent, and does nothing to a spare
+// this server made. Caller holds entry.lifecycleMu.
 func (s *Scheduler) takeUpSpare(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	sp, cid := entry.spare, entry.containerID
@@ -293,7 +297,11 @@ func (s *Scheduler) takeUpSpare(ctx context.Context, entry *supervised) error {
 	if err = s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID); err != nil {
 		slog.Warn("scheduler: restart diff watch", "run", entry.runID, "error", err)
 	}
-	if err = s.resumeRecoveredAgent(ctx, entry, att); err != nil {
+	// Resume connects to no agent in a spare.
+	if err = s.resumeRecoveredAgent(ctx, entry, att); err == nil {
+		err = s.acp.openRestored(ctx, entry, openHeld)
+	}
+	if err != nil {
 		_ = att.Close()
 		s.cfg.Git.StopDiffWatch(entry.runID)
 		return fmt.Errorf("reattach to its agent: %w", err)
@@ -301,9 +309,6 @@ func (s *Scheduler) takeUpSpare(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	sp.detached = false
 	s.mu.Unlock()
-	if _, err, _ = s.acp.liveNow(entry.runID); err != nil {
-		return fmt.Errorf("reattach to its agent: %w", err)
-	}
 	slog.Info("scheduler: took up a spare session the last server left", "run", entry.runID,
 		"took", time.Since(began).Round(time.Millisecond), "resume", resumed.Round(time.Millisecond))
 	return nil
