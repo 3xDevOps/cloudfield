@@ -654,8 +654,9 @@ var profiles = map[string]Profile{
 		NPMPackage:       "opencode-ai",
 		// Not https://opencode.ai/install, which installs into ~/.opencode/bin.
 		// opencode-ai carries only OpenCode 1, as that installer does, and its
-		// postinstall puts the binary in place, so no --ignore-scripts.
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
+		// postinstall puts the binary in place, so scripts run even where the
+		// member's npm configuration sets ignore-scripts.
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --ignore-scripts=false --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
 		LoginCommand:  "opencode auth login",
 		// No UpdateScript: an upgrade can cross a major version that the
 		// managed OpenCode launch wrapper refuses.
