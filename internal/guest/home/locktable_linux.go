@@ -161,8 +161,15 @@ func (h *held) done(c *lockCall) {
 	}
 }
 
+// lockRecord is one owner's locks on one file. pending: a close's
+// LockRelease of the owner was refused ENOLCK and is not answered yet: the
+// service still holds what the owner held at the close, which nobody
+// believes held any more; the owner's later calls on the file wait, and
+// the release is sent again (#1938 condition 3). resender: a goroutine
+// sends it.
 type lockRecord struct {
 	held
+	pending, resender bool
 }
 
 type lockedFile struct {
@@ -233,11 +240,12 @@ var errFenced = errors.New("the handle's file was fenced")
 // forwarded. Like releasing, releasingOwner and beginFlock, it waits while a
 // recovery runs, for a non-waiting lock too. After that wait, it refuses a
 // fenced h with errFenced, so no call begins through a handle a recovery
-// fenced while the call waited.
+// fenced while the call waited. It also waits while a close's release of
+// id is pending.
 func (t *lockTable) begin(ctx context.Context, id lockID, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.admitThrough(ctx, h); err != nil {
+	if err := t.admitThrough(ctx, h, func() bool { r := t.records[id]; return r == nil || !r.pending }); err != nil {
 		return nil, err
 	}
 	return t.beginRecord(id), nil
@@ -295,7 +303,7 @@ func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) 
 func (t *lockTable) beginFlock(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.admitThrough(ctx, h); err != nil {
+	if err := t.admitThrough(ctx, h, func() bool { return true }); err != nil {
 		return nil, err
 	}
 	return t.beginFileFlock(h), nil
@@ -358,8 +366,9 @@ func (t *lockTable) observe(run string, seq, gen uint64) (lost, stale bool) {
 // newRun makes run the current run of the service, which the caller learns
 // in the order it connected to the runs: the table cannot order run ids. A
 // new run holds none of the VM's locks and counts lock_seq and lock_gen from
-// the start, and answers from any other run are stale. It reports whether
-// the table held anything, which the new run lost.
+// the start, and answers from any other run are stale; a pending release
+// has nothing left to end. It reports whether the table held anything,
+// which the new run lost.
 func (t *lockTable) newRun(run string) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -372,6 +381,9 @@ func (t *lockTable) newRun(run string) (lost bool) {
 	t.run, t.gen, t.seq = run, 0, 0
 	for id, r := range t.records {
 		clear(r.out)
+		if r.pending {
+			r.held, r.pending = held{out: r.out}, false
+		}
 		r.done(nil)
 		t.settle(id, r)
 	}
@@ -423,7 +435,10 @@ func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ 
 }
 
 // ownerReleased ends a LockRelease of c's owner: the owner closed a
-// descriptor of the file, which ends all its locks there.
+// descriptor of the file, which ends all its locks there. ENOLCK, a
+// refusal that changed nothing, makes the release pending; so does EBADFD
+// to a release sent again, whose handle's Release ran first. Any other
+// answer ends a pending release.
 func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -434,12 +449,63 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 	if r == nil {
 		return lost, stale
 	}
-	if !stale && a.seq != 0 && a.errno == 0 {
-		r.add(lockStep{key: 2 * a.seq, kind: stepEnd})
+	switch {
+	case stale:
+	case a.errno == unix.ENOLCK || a.errno == unix.EBADFD && r.pending:
+		r.pending = true
+	default:
+		r.pending = false
+		if a.seq != 0 && a.errno == 0 {
+			r.add(lockStep{key: 2 * a.seq, kind: stepEnd})
+		}
 	}
 	r.done(c)
 	t.settle(id, r)
 	return lost, stale
+}
+
+// quiet waits until no call of id is out while its release is pending, so
+// that a grant the program got before close(2) returned ends with the
+// release. It reports whether the caller is to send the release again.
+func (t *lockTable) quiet(ctx context.Context, id lockID) (resend bool, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err = t.wait(ctx, func() bool { r := t.records[id]; return r == nil || !r.pending || len(r.out) == 0 }); err != nil {
+		return false, err
+	}
+	r := t.records[id]
+	if r == nil || !r.pending || r.resender {
+		return false, nil
+	}
+	r.resender = true
+	return true, nil
+}
+
+// resending begins id's pending release again, once no recovery runs and
+// no call of id is out, through the lowest open handle linked to its
+// record. c is nil once it is not pending: answered, or with no linked
+// handle open, as the last one's Release ended the record.
+func (t *lockTable) resending(ctx context.Context, id lockID) (c *lockCall, h uint64, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err = t.wait(ctx, func() bool { r := t.records[id]; return !t.recovering && (r == nil || len(r.out) == 0) }); err != nil {
+		return nil, 0, err
+	}
+	r := t.records[id]
+	if r == nil {
+		return nil, 0, nil
+	}
+	if r.pending {
+		for _, l := range slices.Sorted(slices.Values(r.now().links)) {
+			if t.files[l] != nil {
+				return t.beginRecord(id), l, nil
+			}
+		}
+	}
+	r.pending, r.resender = false, false
+	t.settle(id, r)
+	t.ended(false)
+	return nil, 0, nil
 }
 
 // released ends c, the Release of c.h; the file is forgotten once the
@@ -451,7 +517,7 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 // the call's mark and reports a loss: the service may lack a range taken
 // through another handle after that mark, which a retake of what is
 // believed takes again, or still hold one the table ended, until it ends
-// that record.
+// that record. EBADFD, the service holding no such id, is placed the same.
 func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -460,7 +526,7 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	key := uint64(0)
 	switch {
 	case stale:
-	case a.errno == unix.ESTALE:
+	case a.errno == unix.ESTALE || a.errno == unix.EBADFD:
 		key, lost = 2*c.mark+1, true
 		for _, id := range c.ids {
 			if r := t.records[id]; r != nil {
@@ -498,12 +564,24 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 // the caller ends each such call before it calls newRun. What the program
 // gave up leaves what the table holds, placed just after c's mark: the
 // service ran it after that, if at all, possibly after answers numbered
-// later, so each reports a loss.
+// later, so each reports a loss. lostOwnerRelease is lostUnlock of a
+// LockRelease, which also ends a release pending: a range unlock begun
+// before the release was refused can end after.
 func (t *lockTable) lostUnlock(c *lockCall, start, end uint64) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	defer func() { t.ended(lost) }()
 	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, start: start, end: end, typ: unix.F_UNLCK})
+}
+
+func (t *lockTable) lostOwnerRelease(c *lockCall) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
+	if r := t.records[c.ids[0]]; r != nil {
+		r.pending = false
+	}
+	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, end: offsetMax, typ: unix.F_UNLCK})
 }
 
 func (t *lockTable) lostFlockUnlock(c *lockCall) (lost bool) {
@@ -687,10 +765,12 @@ func (h *held) fences() bool {
 // began and is listed to take again: its ranges through the record's first
 // linked handle and one through each other, so the service links each
 // again. Each linked handle is open and took a read, since a Release of a
-// linked handle unlinks it and fencing forgets the record. t.mu is held.
+// linked handle unlinks it and fencing forgets the record. A record whose
+// release is pending is neither: its owner closed the file, and the release
+// is still sent. t.mu is held.
 func (t *lockTable) decide() (fence []fileKey, retakes []lockRetake) {
 	for id, r := range t.records {
-		if file := (fileKey{id.share, id.node}); r.fences() && !slices.Contains(fence, file) {
+		if file := (fileKey{id.share, id.node}); r.fences() && !r.pending && !slices.Contains(fence, file) {
 			fence = append(fence, file)
 		}
 	}
@@ -708,6 +788,9 @@ func (t *lockTable) decide() (fence []fileKey, retakes []lockRetake) {
 		}
 		r.lost = false
 		s := r.now()
+		if r.pending {
+			s.links = nil
+		}
 		ranges := s.ranges
 		for i, h := range s.links {
 			if i > 0 {
@@ -851,9 +934,10 @@ func (t *lockTable) admit(ctx context.Context) error {
 	return t.wait(ctx, func() bool { return !t.recovering })
 }
 
-// admitThrough admits a program's lock call through h. t.mu is held.
-func (t *lockTable) admitThrough(ctx context.Context, h uint64) error {
-	if err := t.admit(ctx); err != nil {
+// admitThrough admits a program's lock call through h once ready holds.
+// t.mu is held.
+func (t *lockTable) admitThrough(ctx context.Context, h uint64, ready func() bool) error {
+	if err := t.wait(ctx, func() bool { return !t.recovering && ready() }); err != nil {
 		return err
 	}
 	if f := t.files[h]; f != nil && f.fenced {

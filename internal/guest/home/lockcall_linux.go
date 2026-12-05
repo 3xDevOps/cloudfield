@@ -153,23 +153,47 @@ func (f *file) writeBack() syscall.Errno {
 	return 0
 }
 
+// reopen opens f's handle at the service again after a lock call through
+// it was answered EBADFD, the service not holding it, as after a new run:
+// with Getattr naming f's path and the handle, which opens the path only
+// for an id the service does not hold and never replaces one, never with
+// Open (#1938 condition 1). ESTALE, the path naming another file now,
+// fences the file; any other failure leaves it as it is. Either answers
+// the lock call EIO.
+func (f *file) reopen(ctx context.Context) syscall.Errno {
+	p := f.path()
+	req := &guestpb.HomeNodeRequest{Path: p, Handle: f.handle}
+	_, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return f.fsys.api.Getattr(ctx, req) })
+	if errno == unix.ESTALE {
+		f.fsys.locks.fence(fileKey{f.share, f.handle.GetNode()})
+		slog.Warn("guest: home file fenced: its path names another file than the one open", "path", p)
+	}
+	return errno
+}
+
 func (f *file) Getlk(ctx context.Context, owner uint64, lk *fuse.FileLock, _ uint32, out *fuse.FileLock) syscall.Errno {
 	if f.fsys.locks.fenced(f.handle.GetId()) {
 		return syscall.EIO
 	}
 	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid}
-	r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeLockReply, error) {
-		return f.fsys.api.Getlk(ctx, req, opts...)
-	})
-	if refused {
-		return syscall.EIO
+	for {
+		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeLockReply, error) {
+			return f.fsys.api.Getlk(ctx, req, opts...)
+		})
+		if refused {
+			return syscall.EIO
+		}
+		f.fsys.locks.heard(run, 0, r.GetLockGen())
+		switch errno := f.answer(ctx, syscall.Errno(r.GetErrno())); errno {
+		case unix.EBADFD:
+			continue
+		case 0:
+		default:
+			return errno
+		}
+		*out = fuse.FileLock{Start: r.GetStart(), End: r.GetEnd(), Typ: r.GetType(), Pid: r.GetPid()}
+		return 0
 	}
-	f.fsys.locks.heard(run, 0, r.GetLockGen())
-	if errno := syscall.Errno(r.GetErrno()); errno != 0 {
-		return errno
-	}
-	*out = fuse.FileLock{Start: r.GetStart(), End: r.GetEnd(), Typ: r.GetType(), Pid: r.GetPid()}
-	return 0
 }
 
 func (f *file) Setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flags uint32) syscall.Errno {
@@ -276,10 +300,24 @@ func (f *file) rangeLock(ctx context.Context, req *guestpb.HomeLockRequest) sysc
 		default:
 			a := answerOf(r, run)
 			if _, stale := t.ranged(c, a, f.handle.GetId(), req.GetStart(), req.GetEnd(), int16(req.GetType()), req.GetPid()); !stale {
-				return a.errno
+				if errno := f.answer(ctx, a.errno); errno != unix.EBADFD {
+					return errno
+				}
 			}
 		}
 	}
+}
+
+// answer is what a lock call answered errno returns, or EBADFD for the
+// call to be sent again, its handle reopened.
+func (f *file) answer(ctx context.Context, errno syscall.Errno) syscall.Errno {
+	switch {
+	case errno != unix.EBADFD:
+		return errno
+	case f.reopen(ctx) == 0:
+		return unix.EBADFD
+	}
+	return syscall.EIO
 }
 
 // flock takes, converts or drops the open file's flock. The service's wait
@@ -329,14 +367,18 @@ func (f *file) flockOp(ctx context.Context, typ int16, wait bool) syscall.Errno 
 		default:
 			a := answerOf(r, run)
 			if _, stale := t.flocked(c, a, wait, typ); !stale {
-				return a.errno
+				if errno := f.answer(ctx, a.errno); errno != unix.EBADFD {
+					return errno
+				}
 			}
 		}
 	}
 }
 
 // releaseOwner sends the LockRelease of the closing owner, if it may hold
-// a lock on the file. close(2) waits for it, even when interrupted.
+// a lock on the file. close(2) waits for it, even when interrupted. One
+// refused ENOLCK stays pending (#1938 condition 3): the close returns once
+// no call of the owner on the file is out, and the release is sent again.
 func (f *file) releaseOwner(ctx context.Context) syscall.Errno {
 	owner, ok := f.fsys.flushing.Load(ctx.(*fuse.Context).Cancel)
 	if !ok {
@@ -347,24 +389,56 @@ func (f *file) releaseOwner(ctx context.Context) syscall.Errno {
 		return 0
 	}
 	ctx = context.WithoutCancel(ctx)
-	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: id.owner}
 	for {
 		c, _ := t.releasingOwner(ctx, id)
-		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
-			return f.fsys.api.LockRelease(ctx, req, opts...)
-		})
-		switch {
-		case refused && run != c.run:
-			t.failed(c)
-		case refused:
-			t.lostUnlock(c, 0, offsetMax)
-			return 0
-		default:
-			if _, stale := t.ownerReleased(c, answerOf(r, run)); !stale {
-				return 0
-			}
+		errno, answered := f.fsys.lockRelease(c, f.handle)
+		if answered && (errno != unix.EBADFD || f.reopen(ctx) != 0) {
+			break
 		}
 	}
+	if resend, _ := t.quiet(ctx, id); resend {
+		go f.fsys.resend(id)
+	}
+	return 0
+}
+
+// resend sends id's pending release again, as a new operation after each
+// busyPause, through a handle linked to its record, until it is answered.
+// An EBADFD, the handle's Release having run first, is not answered by a
+// reopen, which would open a released id again: the next try takes
+// another handle.
+func (fsys *filesystem) resend(id lockID) {
+	for {
+		time.Sleep(busyPause)
+		c, h, _ := fsys.locks.resending(context.Background(), id)
+		if c == nil {
+			return
+		}
+		share := id.share
+		fsys.lockRelease(c, &guestpb.HomeHandle{Id: h, Node: id.node, Share: &share})
+	}
+}
+
+// lockRelease sends c, a LockRelease of c's owner through h, and ends it
+// in the table with its answer; answered is false when the answer was
+// stale, and the caller begins it again.
+func (fsys *filesystem) lockRelease(c *lockCall, h *guestpb.HomeHandle) (errno syscall.Errno, answered bool) {
+	t := fsys.locks
+	req := &guestpb.HomeLockRequest{Handle: h, Owner: c.ids[0].owner}
+	r, run, refused := lockOp(context.Background(), fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
+		return fsys.api.LockRelease(ctx, req, opts...)
+	})
+	switch {
+	case refused && run != c.run:
+		t.failed(c)
+		return 0, false
+	case refused:
+		t.lostOwnerRelease(c)
+		return 0, true
+	}
+	a := answerOf(r, run)
+	_, stale := t.ownerReleased(c, a)
+	return a.errno, !stale
 }
 
 // release closes the handle through the lock table: sent again as a new

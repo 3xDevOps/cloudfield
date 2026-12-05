@@ -519,6 +519,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	h.Node = r.GetAttr().GetNode()
 	child := n.newChild(ctx, name, r.GetAttr(), out)
 	f := &file{handle: h, inode: child, fsys: n.fsys, share: uint32(n.childShare(name))}
+	h.Share = &f.share
 	if errno = f.opened(ctx); errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -548,6 +549,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	}
 	h.Node = r.GetAttr().GetNode()
 	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys, share: uint32(n.share)}
+	h.Share = &f.share
 	if errno = f.opened(ctx); errno != 0 {
 		return nil, 0, errno
 	}
@@ -588,7 +590,9 @@ type file struct {
 	handle *guestpb.HomeHandle
 	inode  *fs.Inode
 	fsys   *filesystem
-	// share is the share the handle was opened through.
+	// share is the share the handle was opened through, the first part of
+	// its path; the handle names it to the service, as the Open reply
+	// carries none.
 	share uint32
 }
 
