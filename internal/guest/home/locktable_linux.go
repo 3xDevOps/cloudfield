@@ -576,9 +576,8 @@ func (h *held) fences() bool {
 // began and is listed to take again: its ranges through the record's first
 // linked handle and one through each other, so the service links each
 // again. Each linked handle is open and took a read, since a Release of a
-// linked handle unlinks it and fencing forgets the record. release lists
-// what the fences forgot, as fence returns it.
-func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake, release []fencedLock) {
+// linked handle unlinks it and fencing forgets the record.
+func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for id, r := range t.records {
@@ -592,7 +591,7 @@ func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake, release [
 		}
 	}
 	for _, file := range fence {
-		release = append(release, t.fenceFile(file)...)
+		t.fenceFile(file)
 	}
 	for id, r := range t.records {
 		if !r.lost {
@@ -620,53 +619,39 @@ func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake, release [
 			retakes = append(retakes, lockRetake{id: lockID{share: f.share, node: f.node}, h: h, flock: true})
 		}
 	}
-	return fence, retakes, release
-}
-
-// fencedLock is a lock a fence forgot that the service may still hold: the
-// locks of owner id on the file (a LockRelease), or with flock the flock of
-// handle h, including a lost one whose unlock got no answer. The caller
-// releases it before a program's lock call on the file goes out again.
-type fencedLock struct {
-	id    lockID
-	h     uint64
-	flock bool
+	return fence, retakes
 }
 
 // fence fails every handle of the file open now, after a retake of its lock
 // was refused, and forgets the file's records and flocks: its programs lost
-// them. It returns what it forgot, which includes what earlier retakes of
-// the file took.
-func (t *lockTable) fence(file fileKey) []fencedLock {
+// them. Nothing is released: what the service still holds for this VM on
+// the file (another owner's read lock when there was no lapse, a lock taken
+// under the new lock_gen, what a retake took, a lock left by an unlock that
+// got no answer) stays held until the program closes its handles of the
+// file, with no time limit; other sessions wait for the file until then.
+func (t *lockTable) fence(file fileKey) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.fenceFile(file)
+	t.fenceFile(file)
 }
 
 // fenceFile is fence with t.mu held. Calls still out on the file are
 // marked, so their answers change nothing.
-func (t *lockTable) fenceFile(file fileKey) (release []fencedLock) {
-	for h, f := range t.files {
+func (t *lockTable) fenceFile(file fileKey) {
+	for _, f := range t.files {
 		if f.fileKey == file {
 			f.fenced = true
-			if len(f.flock.now().ranges) > 0 || f.flock.lost {
-				release = append(release, fencedLock{id: lockID{share: file.share, node: file.node}, h: h, flock: true})
-			}
 			fenceCalls(f.flock.out)
 			f.flock = held{out: f.flock.out}
 		}
 	}
 	for id, r := range t.records {
 		if (fileKey{id.share, id.node}) == file {
-			if len(r.now().ranges) > 0 || r.lost {
-				release = append(release, fencedLock{id: id})
-			}
 			fenceCalls(r.out)
 			r.held = held{out: r.out}
 			t.settle(id, r)
 		}
 	}
-	return release
 }
 
 func fenceCalls(out map[*lockCall]struct{}) {

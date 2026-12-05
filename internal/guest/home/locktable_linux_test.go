@@ -602,7 +602,7 @@ func TestLapseFencesExclusiveFilesAndRetakesSharedLocks(t *testing.T) {
 	if lost, _ := tab.heard(lockRun, 10, 2); !lost {
 		t.Fatal("the lapse was not reported")
 	}
-	fence, retakes, _ := tab.recovery()
+	fence, retakes := tab.recovery()
 	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
 	if want := []fileKey{{0, 7}, {0, 9}}; !slices.Equal(fence, want) {
 		t.Errorf("fenced %v, want %v: a write range downgraded since, and an exclusive flock", fence, want)
@@ -626,7 +626,7 @@ func TestLapseFencesExclusiveFilesAndRetakesSharedLocks(t *testing.T) {
 	if tab.owned(downgraded) || tab.files[4].flock.now().ranges != nil {
 		t.Errorf("the fenced files' record kept %v, flock %v", tab.owned(downgraded), tab.files[4].flock.now())
 	}
-	if fence, retakes, _ := tab.recovery(); fence != nil || retakes != nil {
+	if fence, retakes := tab.recovery(); fence != nil || retakes != nil {
 		t.Errorf("a second recovery with nothing lost: fence %v, retakes %v", fence, retakes)
 	}
 }
@@ -638,7 +638,7 @@ func TestNewRunLosesEveryLock(t *testing.T) {
 	tab.opened(1, 0, 7)
 	take(tab, id, 1, 1, 0, 9, unix.F_RDLCK)
 	tab.newRun("run-b")
-	if _, retakes, _ := tab.recovery(); len(retakes) != 1 {
+	if _, retakes := tab.recovery(); len(retakes) != 1 {
 		t.Errorf("after a new run: retakes %+v, want the read range", retakes)
 	}
 }
@@ -668,7 +668,7 @@ func TestTakeAnsweredUnderAnOlderGenerationIsLost(t *testing.T) {
 			t.Errorf("%s answered under lock_gen 1 after lock_gen 2 was no loss", c.name)
 		}
 	}
-	fence, _, _ := tab.recovery()
+	fence, _ := tab.recovery()
 	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
 	if want := []fileKey{{0, 7}, {0, 8}, {0, 9}}; !slices.Equal(fence, want) {
 		t.Errorf("fenced %v, want %v", fence, want)
@@ -688,20 +688,20 @@ func TestLossesWithinARunAreRecovered(t *testing.T) {
 	rebound := answer(0, 0)
 	rebound.errno = unix.ESTALE
 	tab.released(tab.releasing(1), rebound)
-	if fence, _, _ := tab.recovery(); len(fence) != 1 {
+	if fence, _ := tab.recovery(); len(fence) != 1 {
 		t.Errorf("after ESTALE: fence %v, want the file whose record held a write", fence)
 	}
 	other := lockID{node: 8, owner: 1}
 	tab.opened(3, 0, 8)
 	take(tab, other, 3, 3, 0, 9, unix.F_RDLCK)
 	tab.failed(tab.begin(other))
-	if _, retakes, _ := tab.recovery(); len(retakes) != 1 {
+	if _, retakes := tab.recovery(); len(retakes) != 1 {
 		t.Errorf("after a call given up in its run: retakes %+v, want the read range", retakes)
 	}
 	tab.opened(4, 0, 9)
 	tab.flocked(tab.beginFlock(4), answer(4, 1), false, unix.F_RDLCK)
 	tab.failed(tab.beginFlock(4))
-	if _, retakes, _ := tab.recovery(); !slices.Equal(retakes, []lockRetake{{id: lockID{node: 9}, h: 4, flock: true}}) {
+	if _, retakes := tab.recovery(); !slices.Equal(retakes, []lockRetake{{id: lockID{node: 9}, h: 4, flock: true}}) {
 		t.Errorf("after a flock call given up in its run: retakes %+v, want the read flock", retakes)
 	}
 	unlocked := lockID{node: 10, owner: 1}
@@ -711,7 +711,7 @@ func TestLossesWithinARunAreRecovered(t *testing.T) {
 	tab.flocked(tab.beginFlock(6), answer(6, 1), false, unix.F_WRLCK)
 	tab.lostUnlock(tab.begin(unlocked), 5, 9)
 	tab.lostFlockUnlock(tab.beginFlock(6))
-	fence, _, _ := tab.recovery()
+	fence, _ := tab.recovery()
 	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
 	if want := []fileKey{{0, 10}, {0, 11}}; !slices.Equal(fence, want) {
 		t.Errorf("after an unlock and a flock unlock of exclusive locks without an answer: fence %v, want %v", fence, want)
@@ -727,12 +727,9 @@ func TestRefusedRetakeFencesTheFile(t *testing.T) {
 	take(tab, id, 1, 1, 0, 9, unix.F_RDLCK)
 	tab.opened(2, 0, 7)
 	tab.flocked(tab.beginFlock(2), answer(2, 1), false, unix.F_RDLCK)
-	release := tab.fence(fileKey{0, 7})
+	tab.fence(fileKey{0, 7})
 	if !tab.fenced(1) || !tab.fenced(2) || tab.owned(id) || tab.holding() {
 		t.Errorf("after a fence: handles fenced %v and %v, record kept %v, holding %v", tab.fenced(1), tab.fenced(2), tab.owned(id), tab.holding())
-	}
-	if want := []fencedLock{{id: lockID{node: 7}, h: 2, flock: true}, {id: id}}; !slices.Equal(release, want) {
-		t.Errorf("fence returned %+v; want %+v, whose retakes the caller releases", release, want)
 	}
 }
 
@@ -755,7 +752,7 @@ func TestFreshTakeUnderTheNewGenerationIsNotLost(t *testing.T) {
 	tab.flocked(tab.beginFlock(3), answer(5, 2), false, unix.F_WRLCK)
 	tab.ranged(read, answer(6, 2), 4, 0, 9, unix.F_RDLCK, 0)
 	tab.flocked(tab.beginFlock(5), answer(7, 2), false, unix.F_RDLCK)
-	fence, retakes, _ := tab.recovery()
+	fence, retakes := tab.recovery()
 	if want := []lockRetake{{id: held, h: 1, start: 0, end: 9}}; fence != nil || !slices.Equal(retakes, want) {
 		t.Errorf("fence %v, retakes %+v; want no fence and %+v", fence, retakes, want)
 	}
@@ -770,7 +767,7 @@ func TestFenceIsDecidedAtTheLoss(t *testing.T) {
 	tab.opened(1, 0, 7)
 	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
 	tab.ranged(tab.begin(id), answer(3, 2), 1, 0, 9, unix.F_UNLCK, 0)
-	if fence, _, _ := tab.recovery(); !slices.Equal(fence, []fileKey{{0, 7}}) {
+	if fence, _ := tab.recovery(); !slices.Equal(fence, []fileKey{{0, 7}}) {
 		t.Errorf("fence %v, want the file whose write the lapse dropped", fence)
 	}
 }
@@ -816,12 +813,12 @@ func TestLateAnswerOnAFencedFileIsNotRetaken(t *testing.T) {
 	tab.flocked(tab.beginFlock(2), answer(2, 1), false, unix.F_WRLCK)
 	down, conv := tab.begin(id), tab.beginFlock(2)
 	tab.heard(lockRun, 3, 2)
-	if fence, _, _ := tab.recovery(); len(fence) != 2 {
+	if fence, _ := tab.recovery(); len(fence) != 2 {
 		t.Fatalf("fence %v, want both files", fence)
 	}
 	tab.ranged(down, answer(4, 1), 1, 0, 9, unix.F_RDLCK, 0)
 	tab.flocked(conv, answer(5, 1), false, unix.F_RDLCK)
-	if fence, retakes, _ := tab.recovery(); fence != nil || retakes != nil {
+	if fence, retakes := tab.recovery(); fence != nil || retakes != nil {
 		t.Errorf("after late answers on fenced files: fence %v, retakes %+v; want nothing", fence, retakes)
 	}
 	if tab.owned(id) {
@@ -843,7 +840,7 @@ func TestExclusiveWhileLostFencesTheFile(t *testing.T) {
 	tab.heard(lockRun, 3, 2)
 	tab.ranged(tab.begin(upgraded), answer(4, 2), 1, 0, 9, unix.F_WRLCK, 0)
 	tab.flocked(tab.beginFlock(2), answer(5, 2), false, unix.F_WRLCK)
-	fence, retakes, _ := tab.recovery()
+	fence, retakes := tab.recovery()
 	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
 	if want := []fileKey{{0, 7}, {0, 8}}; !slices.Equal(fence, want) || retakes != nil {
 		t.Errorf("after upgrades answered under the new lock_gen: fence %v, retakes %+v; want %v and none", fence, retakes, want)
@@ -856,7 +853,7 @@ func TestExclusiveWhileLostFencesTheFile(t *testing.T) {
 	release, write := tab.begin(unlocked), tab.begin(unlocked)
 	tab.lostUnlock(release, 0, offsetMax)
 	tab.ranged(write, answer(2, 1), 1, 0, 9, unix.F_WRLCK, 0)
-	if fence, retakes, _ := tab.recovery(); !slices.Equal(fence, []fileKey{{0, 9}}) || retakes != nil {
+	if fence, retakes := tab.recovery(); !slices.Equal(fence, []fileKey{{0, 9}}) || retakes != nil {
 		t.Errorf("after a LockRelease without an answer and a write answered later: fence %v, retakes %+v; want the file and none", fence, retakes)
 	}
 }
@@ -874,48 +871,5 @@ func TestOpenOutAtTheFenceIsFenced(t *testing.T) {
 	}
 	if fenced := tab.opened(3, 2, 7); fenced || tab.fenced(3) {
 		t.Errorf("an Open through another share: opened reported %v, handle fenced %v; want neither", fenced, tab.fenced(3))
-	}
-}
-
-// A fence the recovery decides returns what it forgot, as fence does: here
-// another owner's read and a flock taken under the new lock_gen, which the
-// service holds, besides the lost write.
-func TestRecoveryFenceReturnsWhatItForgot(t *testing.T) {
-	lost, fresh := lockID{node: 7, owner: 1}, lockID{node: 7, owner: 2}
-	tab := lockTableFor(t)
-	tab.opened(1, 0, 7)
-	tab.opened(2, 0, 7)
-	tab.opened(3, 0, 7)
-	take(tab, lost, 1, 1, 0, 9, unix.F_WRLCK)
-	read, flock := tab.begin(fresh), tab.beginFlock(3)
-	tab.heard(lockRun, 2, 2)
-	tab.ranged(read, answer(3, 2), 2, 20, 29, unix.F_RDLCK, 0)
-	tab.flocked(flock, answer(4, 2), false, unix.F_RDLCK)
-	fence, _, release := tab.recovery()
-	slices.SortFunc(release, func(a, b fencedLock) int { return cmp.Or(cmp.Compare(a.id.owner, b.id.owner), cmp.Compare(a.h, b.h)) })
-	want := []fencedLock{{id: lockID{node: 7}, h: 3, flock: true}, {id: lost}, {id: fresh}}
-	if !slices.Equal(fence, []fileKey{{0, 7}}) || !slices.Equal(release, want) {
-		t.Errorf("fence %v, release %+v; want the file and %+v", fence, release, want)
-	}
-}
-
-// An exclusive lock whose unlock got no answer may still be held: the fence
-// it causes returns its owner and its flock handle to release.
-func TestFenceReleasesALockWhoseUnlockGotNoAnswer(t *testing.T) {
-	id := lockID{node: 7, owner: 1}
-	tab := lockTableFor(t)
-	tab.opened(1, 0, 7)
-	tab.opened(2, 0, 8)
-	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
-	tab.flocked(tab.beginFlock(2), answer(2, 1), false, unix.F_WRLCK)
-	unlock, flockUnlock := tab.begin(id), tab.beginFlock(2)
-	tab.lostUnlock(unlock, 0, 9)
-	tab.lostFlockUnlock(flockUnlock)
-	fence, _, release := tab.recovery()
-	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
-	slices.SortFunc(release, func(a, b fencedLock) int { return cmp.Compare(a.h, b.h) })
-	want := []fencedLock{{id: id}, {id: lockID{node: 8}, h: 2, flock: true}}
-	if !slices.Equal(fence, []fileKey{{0, 7}, {0, 8}}) || !slices.Equal(release, want) {
-		t.Errorf("fence %v, release %+v; want both files and %+v", fence, release, want)
 	}
 }
