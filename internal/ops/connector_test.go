@@ -1312,12 +1312,15 @@ func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
 	}
 }
 
-// A close whose own boot of the stopped VM failed answers, once the session
-// holds that boot error, as a close over it does: a person closes over it.
+// run.close writes the outcome before its capture boots the stopped VM, so
+// a close whose boot failed has closed the session: once the session holds
+// that boot error, the answer says so, with the error and how a person
+// closes over it, and carries no close warnings, as a refused close does.
 // Before the error is stored, as while Cloudfield still stops the VM, or
 // when it cannot be acknowledged, as for a session whose removal is
-// pending, and for a relabel, which gives nothing up, run.close's error
-// passes on as it is, as it does when the session cannot be read back.
+// pending, for a session not closed, and for a relabel, which gives nothing
+// up, run.close's error passes on as it is, as it does when the session
+// cannot be read back.
 func TestConnectorCloseHitsABootError(t *testing.T) {
 	bootError := domain.WorkNotCapturedPrefix + "scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
 	boot := "scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
@@ -1326,8 +1329,9 @@ func TestConnectorCloseHitsABootError(t *testing.T) {
 		name, status, outcome, err, after string
 		refused                           bool
 	}{
-		{"own boot failed", "running", "abandoned", boot, "boot", true},
-		{"own boot failed after closing", "merged", "merged", boot, "boot", true},
+		{"own boot failed", "abandoned", "abandoned", boot, "boot", true},
+		{"own boot failed as merged", "merged", "merged", boot, "boot", true},
+		{"not closed", "running", "abandoned", boot, "boot", false},
 		{"VM still stopping", "abandoned", "abandoned", held, "none", false},
 		{"removal pending", "abandoned", "abandoned", boot, "unacknowledgeable", false},
 		{"relabel", "completed", "merged", held, "boot", false},
@@ -1336,7 +1340,7 @@ func TestConnectorCloseHitsABootError(t *testing.T) {
 		{"warnings unread", "running", "abandoned", boot, "unread", false},
 		{"session unread", "running", "abandoned", boot, "boot", false},
 	} {
-		f, warnings := bootErrorFake(t, c.status, bootError)
+		f, _ := bootErrorFake(t, c.status, bootError)
 		stored := f.answers[protocol.MethodRunCloseCheck]
 		checks := 0
 		f.answers[protocol.MethodRunCloseCheck] = func(params json.RawMessage) (any, error) {
@@ -1360,8 +1364,8 @@ func TestConnectorCloseHitsABootError(t *testing.T) {
 		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
 		want := c.err
 		if c.refused {
-			want = "closing session run-1 over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. " +
-				"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force\n" + warnings
+			want = "session run-1 was closed as " + c.outcome + ", but booting its stopped VM to commit its work failed, and Cloudfield keeps retrying it. " +
+				"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force. The boot error: " + bootError
 		}
 		cs := connectorSession(t, f, ScopeControl)
 		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != want {

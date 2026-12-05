@@ -946,9 +946,7 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		return unread(res.Runs[0].Error)
 	}
 	warnings := res.Runs[0].Warnings
-	if guarded && slices.ContainsFunc(warnings, func(w protocol.CloseWarning) bool {
-		return w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" && w.BootError != ""
-	}) {
+	if guarded && ownBootError(warnings) != "" {
 		r, err := getRunRecord(ctx, read, id)
 		if err != nil {
 			return err
@@ -1193,12 +1191,35 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if !errors.As(err, &perr) || !strings.Contains(perr.Message, domain.CaptureBootFailed) {
 		return text, out, err
 	}
-	// Only a boot error the session holds can be closed over: before it is
+	// run.close writes the outcome before its capture boots the VM. Only a
+	// boot error the closed session holds can be closed over: before it is
 	// stored, while Cloudfield stops the VM, or on a session whose removal
 	// is pending, nothing acknowledges it, and a relabel gives nothing up.
-	var refused *untrustedError
-	if werr := closeWarned(ctx, c.read, in.RunID, in.Outcome, "closing", "close", false, true, true); errors.As(werr, &refused) {
-		return "", nil, werr
+	var check protocol.RunCloseCheckResult
+	if c.read(ctx, protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{in.RunID}, Outcome: in.Outcome}, &check) != nil ||
+		len(check.Runs) != 1 || check.Runs[0].Error != nil {
+		return text, out, err
 	}
-	return text, out, err
+	bootError := ownBootError(check.Runs[0].Warnings)
+	if bootError == "" {
+		return text, out, err
+	}
+	if r, rerr := getRunRecord(ctx, c.read, in.RunID); rerr != nil || r.Status != in.Outcome {
+		return text, out, err
+	}
+	return "", nil, &protocol.Error{Code: perr.Code, Message: fmt.Sprintf(
+		"session %s was closed as %s, but booting its stopped VM to commit its work failed, and Cloudfield keeps retrying it. "+
+			"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: "+finishOverBootError+". The boot error: ",
+		in.RunID, in.Outcome, in.RunID, in.Outcome) + bootError}
+}
+
+// ownBootError is the boot error on a session's own cleanup_pending
+// warning, empty without one.
+func ownBootError(warnings []protocol.CloseWarning) string {
+	for _, w := range warnings {
+		if w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" && w.BootError != "" {
+			return w.BootError
+		}
+	}
+	return ""
 }

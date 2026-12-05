@@ -2578,10 +2578,13 @@ abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
 assistant cannot do this for you: `aether_stop_session` refuses such a close,
 also with `acknowledge: true`, and names **Close session…** and
 `cloudfield close <session-id> --outcome <outcome> --force`
-([connectors.md](connectors.md)), also when its own close stored the error;
-it still relabels a closed session as another outcome, which gives nothing
-up. A close that fails before the error is stored, while Cloudfield stops
-the VM, answers with the server's error as it is. The close sends the boot error
+([connectors.md](connectors.md)); it still relabels a closed session as
+another outcome, which gives nothing up. A connector close whose own boot
+fails has already closed the session: once the boot error is stored it
+says so, with the error and the same two ways; before that, while
+Cloudfield stops the VM, or for a session with no sandbox owner, whose
+error is no `boot_error`, it answers with the server's error as it is.
+The close sends the boot error
 it showed; when that is still the session's stored error, Cloudfield gives
 the capture up without booting the VM, as the sixth failed try does above,
 and the close succeeds: `cloudfield close` prints `work in the VM was not
