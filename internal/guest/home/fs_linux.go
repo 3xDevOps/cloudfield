@@ -103,7 +103,14 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	if locks {
 		raw = rawHooks{RawFileSystem: raw, fsys: fsys}
 	}
+	// go-fuse's direct mount opens /dev/fuse without O_CLOEXEC; ForkLock
+	// keeps a spawn of this process from starting before it is marked.
+	syscall.ForkLock.RLock()
 	server, err := fuse.NewServer(raw, dir, &opts.MountOptions)
+	if err == nil {
+		err = fuseDevicesCloseOnExec()
+	}
+	syscall.ForkLock.RUnlock()
 	if err == nil {
 		go server.Serve()
 		err = server.WaitMount()
@@ -119,6 +126,32 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	bdi := fmt.Sprintf("/sys/class/bdi/%d:%d/read_ahead_kb", unix.Major(st.Dev), unix.Minor(st.Dev))
 	if err = os.WriteFile(bdi, []byte(strconv.Itoa(readAheadKiB)), 0); err != nil {
 		return fmt.Errorf("set the home's read-ahead: %w", err)
+	}
+	return nil
+}
+
+// fuseDevice is /dev/fuse: misc major 10, FUSE_MINOR 229.
+var fuseDevice = unix.Mkdev(10, 229)
+
+// fuseDevicesCloseOnExec marks every descriptor of this process that is open
+// on the FUSE device close-on-exec.
+func fuseDevicesCloseOnExec() error {
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return fmt.Errorf("list the descriptors: %w", err)
+	}
+	for _, e := range entries {
+		fd, err := strconv.Atoi(e.Name())
+		if err != nil {
+			return fmt.Errorf("list the descriptors: %w", err)
+		}
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFCHR || st.Rdev != fuseDevice {
+			continue
+		}
+		if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+			return fmt.Errorf("mark descriptor %d close-on-exec: %w", fd, err)
+		}
 	}
 	return nil
 }
