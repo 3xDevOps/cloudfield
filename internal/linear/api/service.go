@@ -49,6 +49,14 @@ func (s *Service) Disconnect(member domain.MemberID) error {
 	return nil
 }
 
+// DisconnectKey deletes member's key only while it is still key.
+func (s *Service) DisconnectKey(member domain.MemberID, key string) error {
+	if err := s.Keys.DeleteIfUnchanged(member, key); err != nil && !errors.Is(err, ErrNotConnected) {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) Teams(ctx context.Context, member domain.MemberID) ([]Team, error) {
 	key, err := s.Keys.Get(member)
 	if err != nil {
