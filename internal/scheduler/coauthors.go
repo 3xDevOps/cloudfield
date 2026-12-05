@@ -263,8 +263,10 @@ func (s *Scheduler) RecordSteer(ctx context.Context, run domain.RunID, actor dom
 // Ownership is what separates the author from the co-authors, so a transfer
 // swaps two lines at once: the member who just gave the run away joins the
 // steerers, and the one who took it stops being credited as their own
-// co-author. Both the steerer row and its deterministic timeline entry are idempotent,
-// so a retry after either write boundary converges without duplicate credit.
+// co-author. A member who already steered the run, such as one it is
+// handed back to, gets no second timeline entry. The entry is published
+// before the row is added, under an ID fixed by the operation, so a retry
+// after either write publishes it once.
 func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -277,15 +279,21 @@ func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID
 		at = time.Now().UTC()
 	}
 	if from != "" && from != r.MemberID {
-		if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
-			return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+		steerers, err := s.cfg.Store.ListRunSteerers(ctx, run)
+		if err != nil {
+			return fmt.Errorf("scheduler: read session steerers after handoff: %w", err)
 		}
-		if _, err := s.cfg.Bus.Publish(ctx, events.Event{
-			ID: "handoff:" + operationID + ":coauthor", Time: at,
-			WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
-			Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
-		}); err != nil {
-			return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+		if !slices.ContainsFunc(steerers, func(m *domain.Member) bool { return m.ID == from }) {
+			if _, err := s.cfg.Bus.Publish(ctx, events.Event{
+				ID: "handoff:" + operationID + ":coauthor", Time: at,
+				WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
+				Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
+			}); err != nil {
+				return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+			}
+			if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
+				return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+			}
 		}
 	}
 	if err := s.refreshCoAuthorsErr(ctx, run); err != nil {

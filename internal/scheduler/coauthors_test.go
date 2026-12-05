@@ -103,6 +103,39 @@ func TestSteeringByTypingIsRecordedOnce(t *testing.T) {
 	}
 }
 
+// A run handed back to a member who already steered it, or a handoff
+// replayed, stamps no second co-author entry.
+func TestHandoffBackStampsTheCoAuthorOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	run, _ := e.launchFake(t, "add OAuth login")
+	sub := e.subscribe(t)
+
+	e.sched.RecordSteer(t.Context(), run.ID, bob.ID)
+	if ev := waitTimelineEvent(t, sub, run.ID, events.TimelineCoAuthor); ev.ActorID != bob.ID {
+		t.Fatalf("co-author event actor = %s, want %s", ev.ActorID, bob.ID)
+	}
+	handoff := func(to, from domain.MemberID, op string) {
+		t.Helper()
+		if err := e.db.TransferRun(t.Context(), run.ID, to); err != nil {
+			t.Fatalf("TransferRun: %v", err)
+		}
+		if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, from, op, time.Time{}); err != nil {
+			t.Fatalf("RecordHandoffOperation: %v", err)
+		}
+	}
+	handoff(bob.ID, e.member.ID, "handoff-1")
+	if ev := waitTimelineEvent(t, sub, run.ID, events.TimelineCoAuthor); ev.ActorID != e.member.ID {
+		t.Fatalf("co-author event actor = %s, want %s", ev.ActorID, e.member.ID)
+	}
+	handoff(e.member.ID, bob.ID, "handoff-2")
+	handoff(bob.ID, e.member.ID, "handoff-3")
+	if got := countTimelineEvents(sub, events.TimelineCoAuthor); got != 0 {
+		t.Errorf("co-author events after handing the run back = %d, want 0", got)
+	}
+}
+
 type cancelAfterInject struct {
 	PTYHost
 	cancel context.CancelFunc
