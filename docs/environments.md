@@ -78,10 +78,10 @@ a newer Git in your environment and save it, or
 
 ### Updating the standard image
 
-`cloudfield server update` brings the matching standard image
+`cfd server update` brings the matching standard image
 ([install.md](install.md#upgrading)). It reaches you only after two steps:
 
-1. A saved environment wins over the standard image. Run `cloudfield env reset`
+1. A saved environment wins over the standard image. Run `cfd env reset`
    (this discards what you installed outside the home), or update the tool
    yourself in your environment and save again.
 2. Stop and reopen your environment and start a new session. A container keeps the
@@ -98,7 +98,7 @@ sudo cloudfield-server config set standard-image <a newer image> && sudo systemc
 
 ## Install tools in your environment
 
-Open your environment with `cloudfield terminal`, or select **Environment** in the
+Open your environment with `cfd terminal`, or select **Environment** in the
 dashboard header (under **More navigation** on a narrow screen). It is a
 persistent shell where you install system tools and language runtimes, for
 example:
@@ -122,7 +122,7 @@ The workspace's setup script and variables apply to sessions, not to this termin
 Select **Save environment** on the **Environment** page, or run:
 
 ```sh
-cloudfield env save
+cfd env save
 ```
 
 Saving pauses the terminal for a few seconds while Docker commits it. The
@@ -150,8 +150,8 @@ pushed to a registry.
   list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
-- Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
-  with `environment terminal is not running`. Open it with `cloudfield terminal`,
+- Saving needs a running terminal. If it is stopped, `cfd env save` fails
+  with `environment terminal is not running`. Open it with `cfd terminal`,
   check your changes are there, then save.
 - The environment survives a stop, a shell exit and a server
   restart, so unsaved changes stay until you reset. Cloudfield recreates the
@@ -236,7 +236,7 @@ state.
 ## Reset to standard
 
 Open **Environment actions**, then **Reset to standard…** (offered once you
-have saved an image), or run `cloudfield env reset`. Reset destroys the container,
+have saved an image), or run `cfd env reset`. Reset destroys the container,
 forgets your saved image and removes it and your previous image from the server. Files outside your
 home are lost. The next open and all new sessions use the standard image.
 
@@ -246,7 +246,7 @@ Anything but `y` or `yes` prints `cloudfield: cloudfield env reset: nothing was 
 and exits 1. Without a terminal it needs `--yes`, or it fails with
 `cloudfield: --yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes`.
 
-**Stop environment…** (`cloudfield terminal stop`) only stops the container. Your
+**Stop environment…** (`cfd terminal stop`) only stops the container. Your
 home, saved image and unsaved changes stay.
 
 ### When a saved image is missing
@@ -258,7 +258,7 @@ your sessions and terminal fail with an error that names the missing tag:
 scheduler: saved environment image "<tag>" is missing from the runtime; run cloudfield env reset to return to the standard image
 ```
 
-Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.
+Cloudfield does not fall back to the standard image silently. Run `cfd env reset`.
 
 ## Recipe
 
@@ -272,15 +272,15 @@ runs it.
 Draft one from what your environment holds:
 
 ```sh
-cloudfield env draft
+cfd env draft
 ```
 
-The command starts your environment if it is stopped, as `cloudfield terminal
+The command starts your environment if it is stopped, as `cfd terminal
 exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
 `PATH`, not your login shell, so your shell start-up files do not run. It
 prints the draft on standard output and the next step on standard error. It
 writes the draft to `~/.aether/environment.sh`, executable, only when that
-file does not exist; otherwise nothing changes, and `cloudfield env draft
+file does not exist; otherwise nothing changes, and `cfd env draft
 --overwrite` replaces it.
 
 The draft starts with `#!/bin/sh` and `set -e`, and its header names the
@@ -321,8 +321,8 @@ Edit the recipe in **Files** or the terminal, then rebuild a fresh
 environment from it. On your computer:
 
 ```sh
-cloudfield env reset
-cloudfield terminal
+cfd env reset
+cfd terminal
 ```
 
 In the environment's shell that opens:
@@ -336,11 +336,11 @@ and a save needs it running. In another shell on your computer, or with
 **Save environment** in the dashboard:
 
 ```sh
-cloudfield env save
+cfd env save
 ```
 
 On another server, put the file in your home there and do the same.
-`cloudfield export` carries the recipe, and `cloudfield import` writes it
+`cfd export` carries the recipe, and `cfd import` writes it
 into your home there and never runs it
 ([privacy.md](privacy.md#portable-export)).
 
@@ -386,7 +386,7 @@ What to expect:
   and terminals get Docker within a minute. Reopen an open environment
   terminal.
 - Images, containers and volumes inside a session are deleted with its container,
-  and `cloudfield env save` does not keep them.
+  and `cfd env save` does not keep them.
 - A port published by an inner container is on the session's own network. Reach it
   at `127.0.0.1`.
 - Inner containers resolve names through `8.8.8.8`: the session's own resolver,
@@ -400,7 +400,7 @@ What to expect:
   unix:///var/run/docker.sock. Is the docker daemon running?`
 - A saved image from before Docker joined the standard image has no CLI.
   Install it with `sudo apt-get install -y docker.io docker-compose-v2
-  docker-buildx` and `cloudfield env save`, or `cloudfield env reset`.
+  docker-buildx` and `cfd env save`, or `cfd env reset`.
 
 How the boundary differs from the host is in
 [security.md](security.md#the-agent-container).
@@ -808,7 +808,7 @@ marked **secret**.
 The workspace's owner or a super admin
 ([roles](teams.md#roles)) edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
-in **Manage workspaces**), or with `cloudfield workspace env`. Every
+in **Manage workspaces**), or with `cfd workspace env`. Every
 member who reaches the workspace can read the script, the variable names and
 the non-secret values.
 
@@ -821,16 +821,16 @@ does not.
 ### Setup script
 
 ```sh
-cloudfield workspace env script                    # print it
-cloudfield workspace env script --file setup.sh    # replace it; - reads stdin
-cloudfield workspace env script --clear
+cfd workspace env script                    # print it
+cfd workspace env script --file setup.sh    # replace it; - reads stdin
+cfd workspace env script --clear
 ```
 
 The script (for a Node project, one line: `npm ci`) runs in each new
 session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec`
 (POSIX `sh`, stops at the first failing command, stderr merged into stdout) in
 `/workspace` as the session's user, which is never root. A session with
-extra repos (`cloudfield session --repo`) runs it in the primary one; the others are at
+extra repos (`cfd session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
 workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
 `CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
@@ -854,16 +854,16 @@ setup script output:
 npm error code E401
 ```
 
-The last 16 KiB of output goes only to whoever launched (`cloudfield session` prints it,
+The last 16 KiB of output goes only to whoever launched (`cfd session` prints it,
 the launch dialog shows it) and is not stored with the session. Secrets in it are
 replaced with `***`.
 
 ### Variables
 
 ```sh
-cloudfield workspace env list
-cloudfield workspace env set NODE_ENV=test API_URL=https://api.example.test
-cloudfield workspace env unset NODE_ENV
+cfd workspace env list
+cfd workspace env set NODE_ENV=test API_URL=https://api.example.test
+cfd workspace env unset NODE_ENV
 ```
 
 A name cannot be empty or contain `=`, and cannot be either name of a variable
@@ -876,7 +876,7 @@ cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself;
 
 A variable or secret of such a name saved before this check, or sent in the
 `environment` of `workspace.add` or `workspace.import`, is kept but not passed
-into sessions. `cloudfield workspace env list` and the dashboard show that
+into sessions. `cfd workspace env list` and the dashboard show that
 note under it; unset it to remove it.
 
 The server also sets some variables after the workspace's, including `HOME`,
@@ -892,19 +892,19 @@ A secret is a variable whose value the server stores and never returns. Its
 value is read from stdin, so it stays out of your shell history:
 
 ```sh
-cloudfield workspace env set --secret NPM_TOKEN < token.txt
-cloudfield workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
+cfd workspace env set --secret NPM_TOKEN < token.txt
+cfd workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
 ```
 
-`cloudfield workspace env list` and the dashboard show only the name, even to
+`cfd workspace env list` and the dashboard show only the name, even to
 the workspace's owner or a super admin. To change a secret, set it again.
 
 Import a `.env` file to add many at once. Values are stored as secrets unless
 you pass `--plain`. The dashboard's **Import .env…** previews each line first.
 
 ```sh
-cloudfield workspace env import .env
-cloudfield workspace env import --plain .env
+cfd workspace env import .env
+cfd workspace env import --plain .env
 ```
 
 A project that needs the `.env` file, not just the variables, can import them
@@ -930,11 +930,11 @@ Off by default. When the workspace's owner or a super admin turns it on, the wor
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
-cloudfield workspace env egress on
-cloudfield workspace env egress allow pypi.example.com '*.mirror.example.com'
-cloudfield workspace env egress deny raw.githubusercontent.com
-cloudfield workspace env egress list
-cloudfield workspace env egress off
+cfd workspace env egress on
+cfd workspace env egress allow pypi.example.com '*.mirror.example.com'
+cfd workspace env egress deny raw.githubusercontent.com
+cfd workspace env egress list
+cfd workspace env egress off
 ```
 
 The dashboard has the same switch and list under **Environment**. A host is an

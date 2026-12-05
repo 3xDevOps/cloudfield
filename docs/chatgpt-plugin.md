@@ -216,10 +216,10 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    `edge-access account`; under `approved-devices` the consent page asks
    the reviewer for a pairing code as it asks anyone.
 4. As an admin of the demo server, bind the login to the reviewer's member,
-   a collaborator: `cloudfield member link --reviewer <random-login> <member-id>`.
+   a collaborator: `cfd member link --reviewer <random-login> <member-id>`.
    An admin member is refused, and a member made admin later is cut off.
 
-Revoke it with `cloudfield member unlink <member-id> reviewer:<random-login>`,
+Revoke it with `cfd member unlink <member-id> reviewer:<random-login>`,
 which deletes the connectors it authorized, or by turning `edge-reviewer`
 off on the demo server and restarting it, which cuts them off at their next
 call. Removing the flag from the edge, or a new password, only stops new
@@ -238,7 +238,7 @@ The rest of the setup:
   `--edge-access account` apply to the whole server, so keep the demo server
   for the review.
 - **Reviewer member.** A collaborator, bound as in step 4, and granted the
-  sample workspace: `cloudfield workspace grant aether-demo <member-id>`.
+  sample workspace: `cfd workspace grant aether-demo <member-id>`.
   Enter the login, password and these steps in **Review details**, never in
   the ZIP: open the connector, choose **Sign in with the reviewer account**
   on the edge's sign-in page, enter the login and password, choose the demo
@@ -353,7 +353,7 @@ plaintext in memory while relaying.
 | Server records | Sessions and messages created through a connector record `via ChatGPT` or `via Claude` | With the session |
 | Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device approvals and removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
-**Controls.** `cloudfield mcp` lists a member's connectors and `cloudfield mcp revoke
+**Controls.** `cfd mcp` lists a member's connectors and `cfd mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately
 ([connectors.md](connectors.md)). Edge account deletion is in
 [privacy.md](privacy.md#what-an-edge-stores).

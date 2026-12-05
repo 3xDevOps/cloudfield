@@ -349,7 +349,7 @@ d=${CLOUDFIELD_CONFIG_DIR:-${AETHER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config
   cmp "$d/config.json" "$d/config.json.before-move" && echo "kept $d/config.json.before-move"
 jq -r '.edges | to_entries[] | "\(.key)  \(.value.account.login // .value.account.email)"' "$d/edge-tokens.json"
 jq '{default: {addr, key, edge_url, server_id}, links: [.links[]? | {name, addr, edge_url, server_id}]}' "$d/config.json"
-cloudfield servers --edge https://edge-old.example.com
+cfd servers --edge https://edge-old.example.com
 ```
 
 No command prints a token. The second line keeps the whole links file,
@@ -374,7 +374,7 @@ it, or with none answers `not signed in to <host>; run: cloudfield login
 your servers when the token for the old address still works. An entry in
 the file does not show that.
 
-While the address is retiring, a `cloudfield` command that the old address
+While the address is retiring, a `cfd` command that the old address
 answers prints, once, on stderr after its own output:
 
 ```
@@ -397,14 +397,14 @@ prints no link, daemon or sign-out command and changes nothing; the steps
 are these:
 
 1. Sign in at the new address with the same GitHub account, and confirm
-   the code in the browser. Skip this when `cloudfield servers --edge
+   the code in the browser. Skip this when `cfd servers --edge
    https://edge-new.example.com` already lists your servers with that
    account: a second sign-in there issues another token and replaces the
    local one without revoking it, so the first stays valid until you
    revoke it on `https://auth-new.example.com/devices`.
 
    ```sh
-   cloudfield login --edge https://edge-new.example.com
+   cfd login --edge https://edge-new.example.com
    ```
 
    ```
@@ -420,7 +420,7 @@ are these:
    with the same name and direct address it had:
 
    ```sh
-   cloudfield link <server id> --edge https://edge-new.example.com [--name <name>] [--addr <host[:port]>]
+   cfd link <server id> --edge https://edge-new.example.com [--name <name>] [--addr <host[:port]>]
    ```
 
    ```
@@ -454,7 +454,7 @@ are these:
       `known_hosts` file holds, for its address, the host key of the first
       server linked above, became that server's edge link. Never restore
       it with
-      `cloudfield link <addr>`: that dials before any `known_hosts` of
+      `cfd link <addr>`: that dials before any `known_hosts` of
       the old link is back, checks the host key against
       `~/.ssh/known_hosts`, and trusts and records a host it does not
       find there. Put the saved top-level fields back instead, keeping
@@ -482,12 +482,12 @@ are these:
 
    ```sh
    grep edge-old.example.com ~/.config/systemd/user/aether-daemon.service
-   cloudfield daemon install --repo <path>
+   cfd daemon install --repo <path>
    systemctl --user daemon-reload && systemctl --user restart aether-daemon
    ```
 
    `daemon install` takes the server and its edge address from the default
-   link. For another server, name both: `cloudfield daemon install --repo
+   link. For another server, name both: `cfd daemon install --repo
    <path> --server-id <server id> --edge-url https://edge-new.example.com`.
    It writes the whole unit again, so repeat `--workspace`, `--base`,
    `--remote`, `--user`, `--key` and `--known-hosts` where the old
@@ -501,7 +501,7 @@ are these:
    that spelling.
 
    ```sh
-   cloudfield logout --edge https://edge-old.example.com
+   cfd logout --edge https://edge-old.example.com
    ```
 
    ```
@@ -511,7 +511,7 @@ are these:
 
 Check it: the first `jq` line no longer lists the old relay host in any
 spelling, the second shows no `edge_url` with it, and
-`cloudfield servers --edge https://edge-new.example.com` prints your
+`cfd servers --edge https://edge-new.example.com` prints your
 servers. That is the edge's list, not a connection to a server; the `link`
 lines of step 2 are. Then delete `config.json.before-move`.
 
@@ -522,7 +522,7 @@ Cloudfield relay shows the notice under the signed-in edge, as text:
 is https://edge-new.example.com.`, then `You are already signed in at
 https://edge-new.example.com.` when this computer is, else `Confirm that
 address with whoever runs the edge before you sign in there. Then run
-cloudfield login --edge <new address>.` The app fills in no address and
+cfd login --edge <new address>.` The app fills in no address and
 starts no sign-in from a notice.
 
 The Android app keeps its own device key and tokens in private storage and
@@ -531,7 +531,7 @@ steps above runs on a phone, and its sign-in step has no field for an edge
 address. A join link names its edge, so the phone moves with one:
 
 1. Once the server has moved, an admin makes a join link for the GitHub
-   account the phone is signed in with: `cloudfield invite --github
+   account the phone is signed in with: `cfd invite --github
    <login> --workspace <workspace>` ([Links](#links)). Only a super admin
    may leave `--workspace` out; another admin is refused with `an admin's
    invitation names at least one workspace they own (--workspace
@@ -548,8 +548,8 @@ address. A join link names its edge, so the phone moves with one:
    app shows `Waiting for an admin of <server> to approve this device`, an
    admin approves it ([teams.md](teams.md#approve-devices)).
 4. The invitation was not used and stays open for 7 days: the admin
-   revokes it with `cloudfield invite revoke <invitation-id>`, which
-   `cloudfield invite list` shows.
+   revokes it with `cfd invite revoke <invitation-id>`, which
+   `cfd invite list` shows.
 
 Never clear the app's storage to start over: that deletes the device key,
 and the phone becomes a new device.
@@ -574,7 +574,7 @@ the connection to server <server id>: <the edge's text>`, and a first load
 that fails with a refusal the app reads as a retired address's shows a
 panel titled `edge-old.example.com says it is retired`. Run steps 1 to 3.
 
-Then `cloudfield logout --edge https://edge-old.example.com` deletes the
+Then `cfd logout --edge https://edge-old.example.com` deletes the
 local token, though a retired address confirms no sign-out:
 
 ```
@@ -614,7 +614,7 @@ cannot be moved: you add it again at the new address and revoke the old one.
 Check: the app's connector settings show the URL you added. In the
 dashboard, **Settings → ChatGPT and Claude** shows `Universal URL` for a
 connector at `/mcp` and `This server’s own URL, <url>` for one at
-`/mcp/<server id>`; `cloudfield mcp` prints `universal URL` and `at <url>`.
+`/mcp/<server id>`; `cfd mcp` prints `universal URL` and `at <url>`.
 
 The server reads the state of an address from the notices its edge signs
 ([Moving a server](#moving-a-server)). From those it marks each of your
@@ -625,7 +625,7 @@ a server build from before these marks shows none, and a CLI from before
 them prints no such line. Nothing moves or revokes a marked connector for
 you. Each text below drops ` on <date>` when the operator set none.
 
-- `cloudfield mcp` prints a marked connector with `at <url>`, at `/mcp`
+- `cfd mcp` prints a marked connector with `at <url>`, at `/mcp`
   too, and one line under it. A CLI older than this one prints `aether mcp`
   in these lines: the same command under its old name:
 
@@ -640,7 +640,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   again at https://edge-new.example.com/mcp if you still use it, remove the
   old one in the app, then: cloudfield mcp revoke <id>`, or with no new URL
   `retired: remove it in the app, then: cloudfield mcp revoke <id>`. When a
-  named URL is a server's own and the URL `cloudfield mcp` offers takes the
+  named URL is a server's own and the URL `cfd mcp` offers takes the
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
   code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
@@ -680,32 +680,32 @@ new relay origin. The server names it only while all of these hold:
 - the edge announces the new address on that connection;
 - the notice did not come with the connection that pinned the edge key,
   which is trusted on first use;
-- for `/mcp` in `cloudfield mcp`, Settings and the tool result, you have a
+- for `/mcp` in `cfd mcp`, Settings and the tool result, you have a
   GitHub account linked. The consent page at `/mcp` names it without this
   check.
 
 When no URL is named, a connector at a retiring address keeps working
 until the address is retired. For `/mcp`, link a GitHub account with
-`cloudfield member link --github <login>`
+`cfd member link --github <login>`
 ([teams.md](teams.md#link-or-merge-sign-ins)). Otherwise ask the server's
 admin, who checks the first three conditions and gives you the URL. Then
 follow the steps below.
 
 While the server's own address is retiring and the new URL is named,
-`cloudfield mcp` and Settings also offer that URL for a new connector.
+`cfd mcp` and Settings also offer that URL for a new connector.
 
 The server must speak edge protocol 6: one that refuses the new address
 with `invalid_target` is updated first
 ([Moving a server](#moving-a-server)).
 
-1. Note the old connector's id: `cloudfield mcp` lists it under
+1. Note the old connector's id: `cfd mcp` lists it under
    `Connected:`. Do this before adding the new one, since a build without
    the marks above prints `universal URL` for both.
 2. Add the connector again at the same path on the new host, such as
    `https://edge-new.example.com/mcp`, as in
    [Add it in ChatGPT](connectors.md#add-it-in-chatgpt) or
    [Add it in Claude](connectors.md#add-it-in-claude). For a server's own
-   URL, `cloudfield mcp code` prints the code it asks for. In Claude Code,
+   URL, `cfd mcp code` prints the code it asks for. In Claude Code,
    add it under a name of its own and leave the working entry in place,
    then run `/mcp` there and authenticate the new entry:
 
@@ -714,14 +714,14 @@ with `invalid_target` is updated first
    ```
 
 3. Check that it works: call a tool through the new connector, and see a
-   result. `cloudfield mcp` then lists a second id with `last used`.
+   result. `cfd mcp` then lists a second id with `last used`.
 4. Only then remove the old connector in the app (in Claude Code, `claude
    mcp remove <old name>`). Removing it there does not revoke it on the
    server.
 5. Revoke the old one on the server, with the id noted in 1:
 
    ```sh
-   cloudfield mcp revoke <old connector id>
+   cfd mcp revoke <old connector id>
    ```
 
    ```
@@ -738,7 +738,7 @@ A connector request to the old address is answered `410 Gone` with:
 
 The app shows its own error for a failed connection. The server no longer
 accepts a token issued at the old address. Once the server is connected at
-the new address, `cloudfield mcp` and Settings mark the connector `retired`
+the new address, `cfd mcp` and Settings mark the connector `retired`
 as above; a retired address gives no note in tool results. Add the
 connector again and revoke the old one as above; the old one also stops
 being listed once its refresh token is unused for 30 days.
@@ -748,7 +748,7 @@ being listed once its refresh token is unused for 30 days.
 Nothing made at the old address carries over once it is retired:
 
 - **Join links** (invitations) name the address they were made at. Once
-  the server has moved, issue new ones with `cloudfield invite --github
+  the server has moved, issue new ones with `cfd invite --github
   <login>` or `--email <address>`, with the `--role` and `--workspace` the
   person is to get; each is valid 7 days
   ([teams.md](teams.md#through-an-edge)). Without `--github` or `--email`
@@ -765,7 +765,7 @@ Nothing made at the old address carries over once it is retired:
 - **Browser sessions** on the edge's pages are per host: sign in at the new
   sign-in host. At a retired host, a browser gets a page with status 410,
   `This address is retired`, naming the new address and two commands,
-  `cloudfield-server edge move <new relay origin>` and `cloudfield login
+  `cloudfield-server edge move <new relay origin>` and `cfd login
   --edge <new relay origin>`, and the edge's cookies on that host are
   cleared.
 
@@ -805,7 +805,7 @@ Entries are comma-separated. Every check is in
    session is issued at, for one issued earlier the pair it is next used
    at, and the pair each claimed server enrolls at. A device sign-in that was
    pending at that restart, started before the edge recorded, is deleted
-   and its person runs `cloudfield login` again.
+   and its person runs `cfd login` again.
 2. Wait while people move, at least 30 days. A device token never expires,
    and one issued before step 1 gets a recorded origin only when it is
    next used. Step 4 deletes every token and session with no recorded
@@ -815,7 +815,7 @@ Entries are comma-separated. Every check is in
    A run with neither option, or of an image from before them, stops the
    recording: what it issues has no origin. Step 4 deletes it too, unless
    it was used once at a pair that stays after recording began again: any
-   request the edge checks the token on records it there, a `cloudfield
+   request the edge checks the token on records it there, a `cfd
    servers` included; `GET /v1/edge` checks none. A connector request
    records only its server and relay
    origin, and gives no token an origin.
@@ -1035,7 +1035,7 @@ curl -fsS -H 'aether-edge-version: 6' https://edge-new.example.com/v1/edge | jq 
 It prints `https://auth-new.example.com` and the edge key's fingerprint,
 the same before and after. Then sign in at
 `https://auth-new.example.com/signin` in a browser profile that has no
-session there (one that has skips GitHub), run `cloudfield servers --edge
+session there (one that has skips GitHub), run `cfd servers --edge
 https://edge-new.example.com` on a device that signed in there earlier,
 and see a server enrolled there reconnect ([Moving a server](#moving-a-server),
 step 4).

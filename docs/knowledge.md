@@ -6,7 +6,7 @@ do, written once in full and kept as versions, beside today's team memory
 notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowledge-layer.md).
 
 **Not switched on yet.** The commands and methods below exist, but are left
-out of `cloudfield help`, `cloudfield-internal --help`, the skill text, the
+out of `cfd help`, `cloudfield-internal --help`, the skill text, the
 MCP tool list, every capability list and the dashboard, and the dashboard
 gateways' `/api/v1/` refuses the methods. No session is given a rule yet:
 the brief a session starts with is still team memory's. Until the release
@@ -45,7 +45,7 @@ or rejected) or `expired`. A directive past its expiry reads as expired at
 once; the server marks it so within a minute.
 
 Team memory notes are still written, pinned, unpinned and removed with
-`cloudfield memory`, whose commands and output are unchanged. The knowledge
+`cfd memory`, whose commands and output are unchanged. The knowledge
 methods read notes but refuse to change one.
 
 ## Session outcomes
@@ -59,7 +59,7 @@ note is an item here with the note's id.
 
 In a workspace with the knowledge switch on, a report writes no note: the
 outcome is stored only here, as an item with a `kn-` id, which
-`cloudfield memory` does not list. A session that already has an outcome
+`cfd memory` does not list. A session that already has an outcome
 note keeps it, and its later reports rewrite that note as before; a
 session whose outcome is an item keeps the item if the switch goes off.
 
@@ -74,7 +74,7 @@ report adds a version, and search shows the latest.
 `knowledge search --sessions` (`sessions: true`) searches only them, of
 the sessions whose workspaces you reach; `knowledge show` prints one.
 Deleting a session deletes its outcome, unless it is a pinned note.
-`cloudfield memory rm <id>` and `cloudfield memory rm --run <session>`
+`cfd memory rm <id>` and `cfd memory rm --run <session>`
 remove an outcome stored only here as they remove an outcome note, for
 the same members, and for good. The `knowledge` methods refuse to change
 one.
@@ -117,19 +117,19 @@ same session, is refused with error code -32003 naming that rule.
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield knowledge ls [--type T] [--state S]` | List items, newest first. `--type preference` lists your own private preferences, to you only |
-| `cloudfield knowledge search WORDS` | List active items matching any word, best first |
-| `cloudfield knowledge search --sessions WORDS` | List [session outcomes](#session-outcomes) matching any word, best first |
-| `cloudfield knowledge show ID` | Print an item and every version of it |
-| `cloudfield knowledge write [--scope S --ref R] TEXT` | Write a rule |
-| `cloudfield knowledge write --directive --expires 4h TEXT` | Write a directive |
-| `cloudfield knowledge propose ...` | Write a rule that waits for a person |
-| `cloudfield knowledge edit --version N ID TEXT` | Write the next version; refused if the rule changed since version N |
-| `cloudfield knowledge activate --version N ID` | Make the version of a proposal you reviewed active |
-| `cloudfield knowledge supersede ID TEXT` | Replace an active rule with a new one in its scope, such as a hold with a go |
-| `cloudfield knowledge withdraw [--reason R] ID` | Withdraw a rule or reject a proposal |
-| `cloudfield knowledge restore ID` | Bring back a withdrawn rule; an expired directive stays expired |
-| `cloudfield knowledge context --session SESSION` | Print the context pack that session would get now, then why each line is in it |
+| `cfd knowledge ls [--type T] [--state S]` | List items, newest first. `--type preference` lists your own private preferences, to you only |
+| `cfd knowledge search WORDS` | List active items matching any word, best first |
+| `cfd knowledge search --sessions WORDS` | List [session outcomes](#session-outcomes) matching any word, best first |
+| `cfd knowledge show ID` | Print an item and every version of it |
+| `cfd knowledge write [--scope S --ref R] TEXT` | Write a rule |
+| `cfd knowledge write --directive --expires 4h TEXT` | Write a directive |
+| `cfd knowledge propose ...` | Write a rule that waits for a person |
+| `cfd knowledge edit --version N ID TEXT` | Write the next version; refused if the rule changed since version N |
+| `cfd knowledge activate --version N ID` | Make the version of a proposal you reviewed active |
+| `cfd knowledge supersede ID TEXT` | Replace an active rule with a new one in its scope, such as a hold with a go |
+| `cfd knowledge withdraw [--reason R] ID` | Withdraw a rule or reject a proposal |
+| `cfd knowledge restore ID` | Bring back a withdrawn rule; an expired directive stays expired |
+| `cfd knowledge context --session SESSION` | Print the context pack that session would get now, then why each line is in it |
 
 A session uses `cloudfield-internal knowledge list|search|show|propose`, or the
 MCP tools `aether_knowledge_search` and `aether_knowledge_propose`.
@@ -178,7 +178,7 @@ only when that member reads their own session. It has two blocks:
   order that fits in full, then as many of the rest as fit by id with
   `cloudfield-internal knowledge show <id>`, then a line counting those
   left. Once one item is not in full, the pack is marked `overflow`. The
-  member preview, `knowledge.context` and `cloudfield knowledge context`,
+  member preview, `knowledge.context` and `cfd knowledge context`,
   lists every id, the counted ones as `omitted`. A path rule whose glob is not valid is
   left out and listed with the reason; `knowledge.write` refuses such a
   glob. The `hash` is a SHA-256 over each selected item's id, version and

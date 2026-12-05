@@ -25,7 +25,7 @@ server hosts the connector endpoint and signs you in.
   [edge.md](edge.md#turning-it-on).
 - A server new enough to serve connectors. Otherwise the edge answers HTTP 501:
   `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
-- A linked CLI (`cloudfield link`) on an approved device, a member SSH key or a
+- A linked CLI (`cfd link`) on an approved device, a member SSH key or a
   tailnet connection. Under `edge-access account`, any registered device works.
 - A ChatGPT or Claude plan that allows custom connectors (see below).
 - The project edge's address is `https://edge.cloudfield.ai`. A server
@@ -50,7 +50,7 @@ section shows the URL at once. What the third step asks depends on the server's
 The section checks every 3 seconds and shows **ChatGPT (chatgpt.com)
 connected** with its scopes once the app connects. It lists your connectors
 with their scopes, the URL each was added at, when each was added and last
-used, and **Reconnect** and **Revoke** buttons. Errors appear as `cloudfield mcp`
+used, and **Reconnect** and **Revoke** buttons. Errors appear as `cfd mcp`
 prints them, with a link to the fix.
 A connector at a retiring or retired address has no **Reconnect** or
 **Move**; see
@@ -59,7 +59,7 @@ A connector at a retiring or retired address has no **Reconnect** or
 From a terminal:
 
 ```sh
-cloudfield mcp
+cfd mcp
 ```
 
 ```
@@ -71,7 +71,7 @@ Connected:
 Remove one: cloudfield mcp revoke <id>
 ```
 
-Where the page asks for a code, `cloudfield mcp` prints one instead of the `No
+Where the page asks for a code, `cfd mcp` prints one instead of the `No
 code` line:
 
 ```
@@ -83,10 +83,10 @@ address of the edge. On the server, `sudo cloudfield-server edge status` also
 prints it while the server is connected. Before edge protocol 3, and for a
 member with no GitHub account linked, it is the server's own URL at that address,
 `<edge-url>/mcp/<server id>`. The code works once, within 10
-minutes. Running `cloudfield mcp` again replaces a code you have not used.
+minutes. Running `cfd mcp` again replaces a code you have not used.
 
 That URL's page asks for a code even when the universal URL needs none, so a
-connector added there reconnects with one. `cloudfield mcp code` prints a code
+connector added there reconnects with one. `cfd mcp code` prints a code
 alone. In Settings, **Reconnect** on such a connector shows the server's own
 URL and a code. A connector added at the universal URL of another address of
 the edge is not such a connector: it shows as **Universal URL** and
@@ -97,14 +97,14 @@ reconnects with the sign-in.
 As of 2026-11-26 the project edge still answers at its older address,
 `https://edge.onaether.dev`, and connectors added there keep working.
 
-Where the URL that `cloudfield mcp` (`aether mcp` is the same command under
+Where the URL that `cfd mcp` (`aether mcp` is the same command under
 its older name) or Settings offers for a new connector starts with
 `https://edge.onaether.dev`, the server is enrolled there:
 
 - On a server at v0.8.7 or later, add the connector at the same URL with
   `https://edge.cloudfield.ai` in its place: the universal URL, or the
   server's own with the code shown. Take the URL and the code from one
-  place, since each new code, from Settings or `cloudfield mcp`, replaces
+  place, since each new code, from Settings or `cfd mcp`, replaces
   your earlier one.
 - On an older server, an admin first runs `sudo aether-server update`. Until
   then the server refuses a connector at the new address: at the universal
@@ -114,7 +114,7 @@ its older name) or Settings offers for a new connector starts with
 While Settings waits for a connector added at the server's own URL of the
 other address, it does not see it and ends with `The last code expired.`
 although the connector connected: it is listed as **This server's own URL**,
-`https://edge.cloudfield.ai/mcp/<server id>`, and `cloudfield mcp` prints
+`https://edge.cloudfield.ai/mcp/<server id>`, and `cfd mcp` prints
 `at https://edge.cloudfield.ai/mcp/<server id>`.
 
 To make the server show the new address, an admin moves it on v0.9.0 or
@@ -137,14 +137,14 @@ server names it only while all of these hold:
 - the edge takes connectors at the new address;
 - the notice did not come with the server's first connection to the edge,
   which nothing vouches for;
-- for the universal URL in `cloudfield mcp`, Settings and the tool note,
+- for the universal URL in `cfd mcp`, Settings and the tool note,
   the member has a GitHub account linked, since the edge offers the server
   there only to accounts it lists for it. The consent page at the universal
   URL names it without this check: its visitor signs in at the edge there.
 
 While the server's own address is retiring and the new URL is named,
-`cloudfield mcp` and Settings offer that URL to add a connector at.
-`cloudfield mcp` marks each of your connectors at a retiring or retired
+`cfd mcp` and Settings offer that URL to add a connector at.
+`cfd mcp` marks each of your connectors at a retiring or retired
 address:
 
 ```
@@ -158,13 +158,13 @@ Connected:
 With no new URL named, a retiring connector's line says `ask this server's
 admin where to add it again`, and a retired one's says `remove it in the
 app, then: cloudfield mcp revoke <id>`. When no code can be minted and one of
-your connectors is marked, `cloudfield mcp` still prints this list before
+your connectors is marked, `cfd mcp` still prints this list before
 the error.
 
 In Settings a connector at a retiring address shows **This address is
 retiring on 2027-03-01**, one at a retired address **This address is
 retired**, each with the new URL to copy when one is named, or else the
-same advice as `cloudfield mcp`. Such a row has no **Reconnect** or
+same advice as `cfd mcp`. Such a row has no **Reconnect** or
 **Move**, and Settings does not revoke it: once the connector works at the
 new URL, select **Revoke** on the old one. Starting a move or reconnect is refused when
 the connector, or one added meanwhile that would replace it, is at such an
@@ -206,7 +206,7 @@ To move a connector:
    works.
 3. Remove the old connector in the app: the app still sends its token to
    the old address.
-4. Revoke the old one on the server: `cloudfield mcp revoke <id>`.
+4. Revoke the old one on the server: `cfd mcp revoke <id>`.
 
 ## Add it in ChatGPT
 
@@ -215,7 +215,7 @@ Custom MCP servers are added on the web only, at chatgpt.com
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
 2. Select the plus button, then **Add custom MCP server**.
-3. Name it `Cloudfield`, paste the URL from `cloudfield mcp` as the server URL
+3. Name it `Cloudfield`, paste the URL from `cfd mcp` as the server URL
    (if it starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
@@ -235,7 +235,7 @@ On claude.ai
 ([Anthropic: add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted)):
 
 1. Free, Pro and Max: open **Customize → Connectors**, select **Add custom
-   connector**, name it `Cloudfield`, paste the URL from `cloudfield mcp` (if it
+   connector**, name it `Cloudfield`, paste the URL from `cfd mcp` (if it
    starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), leave **Advanced
    settings** empty and select **Add**. Free allows one custom connector.
@@ -271,7 +271,7 @@ the server's [`edge-access`](edge.md#access-policies) policy:
   with the [scopes](#scopes) and no code. Signing in at the edge already
   admits you there.
 - `approved-devices`: the page asks for the code. Paste the code from
-  **Settings → ChatGPT and Claude** in the app, or `cloudfield mcp`.
+  **Settings → ChatGPT and Claude** in the app, or `cfd mcp`.
 
 **Continue** posts the edge's signed statement that your GitHub account chose
 this server to the edge, never in a URL. The server binds it to the first
@@ -280,7 +280,7 @@ within 5 minutes. A link copied out of your browser, history or a log connects
 nobody. [edge.md](edge.md#mcp-connectors) has the details.
 
 The sign-in page lists a server only to the GitHub accounts bound to its
-members. So the app and `cloudfield mcp` show the universal URL only to a member with a
+members. So the app and `cfd mcp` show the universal URL only to a member with a
 GitHub account bound, and `<edge>/mcp/<server id>` to one with only a member
 SSH key or tailnet login. `sudo cloudfield-server edge status` prints the
 server's own URL, and the universal URL while the server is connected at
@@ -288,7 +288,7 @@ edge protocol 3 or later.
 
 A connector added without a code stops working when the server switches to
 `approved-devices`, when its GitHub account is unbound from the member
-(`cloudfield member identities`, or deleting the account at the edge), or when the
+(`cfd member identities`, or deleting the account at the edge), or when the
 member is removed. It has no device, so a method that needs an approved device
 refuses it, as it refuses a device no person approved, and it cannot mint a
 pairing code or a Slack link code. Connectors added at
@@ -297,7 +297,7 @@ pairing code or a Slack link code. Connectors added at
 ### Move a connector to the universal URL
 
 A connector keeps the URL it was added at. Settings marks each one
-**Universal URL** or **This server's own URL**, and `cloudfield mcp` prints
+**Universal URL** or **This server's own URL**, and `cfd mcp` prints
 `universal URL` or `at <url>`. Once Settings shows the universal URL for you,
 **Move to the universal URL** next to a connector on the server's own URL
 starts a new connection: add Cloudfield again in the app with the universal URL
@@ -314,7 +314,7 @@ If Claude Code answers that the name already exists, left from a move that
 did not finish, run `claude mcp remove` with that name and add it again. Remove
 the old connector in ChatGPT or Claude yourself (in Claude Code, `claude mcp
 remove <old name>`). From a terminal, connect again at the
-universal URL, then run `cloudfield mcp revoke <old id>`.
+universal URL, then run `cfd mcp revoke <old id>`.
 
 ### Self-hosted and custom edges
 
@@ -360,7 +360,7 @@ than `offline_access`, the only one the OAuth metadata lists in
 A connector reads as its member does: every session whose workspace, and
 every extra repository's workspace, the member reaches
 ([workspace access](teams.md#workspace-access)). A connector
-lists only the tools of its scopes, and `cloudfield mcp` shows each
+lists only the tools of its scopes, and `cfd mcp` shows each
 connector's scopes.
 
 The server also checks the scope of every call a connector makes, whatever the
@@ -728,7 +728,7 @@ whether its agent may start [subsessions](teams.md#subsessions); without it, you
 setting decides) and `permission` (`root`, `default` or `isolated`: the
 session's [permission tier](security.md#permission-tiers)) and `linear_issue_url`
 (the Linear issue the session works on; without it, the first Linear issue link in
-`task`), as `cloudfield session` does. Any other `permission` fails with the
+`task`), as `cfd session` does. Any other `permission` fails with the
 tool's schema error, such as
 `validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. The server
 checks the account before anything starts: a launch with an agent
@@ -902,7 +902,7 @@ is refused with or without `acknowledge`, as `closing session <id> over its
 boot error gives up what that error says is lost, ...`, with the warnings
 and the boot error in full under `untrusted.warnings`, and names the two
 ways a person who may close the session, such as its owner or an admin,
-closes it: **Close session…** in the dashboard, or `cloudfield close <id>
+closes it: **Close session…** in the dashboard, or `cfd close <id>
 --outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 `run.close` writes the outcome before it boots the stopped VM to commit
@@ -1189,12 +1189,12 @@ device, Slack user, host or login it acted on (for an accepted merge, the absorb
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
-desktop app and `cloudfield gui`.
+desktop app and `cfd gui`.
 
 ```sh
-cloudfield audit                                  # your entries, newest first
-cloudfield audit --connector con-7k2m9q4xbd       # one connector's calls, creation and end
-cloudfield audit --before 812                     # the page after one ending at 812
+cfd audit                                  # your entries, newest first
+cfd audit --connector con-7k2m9q4xbd       # one connector's calls, creation and end
+cfd audit --before 812                     # the page after one ending at 812
 ```
 
 ```
@@ -1226,7 +1226,7 @@ keep their id, so only super admins see them.
 Select **Revoke** next to it in **Settings → ChatGPT and Claude**, or run:
 
 ```sh
-cloudfield mcp revoke con-7k2m9q4xbd
+cfd mcp revoke con-7k2m9q4xbd
 ```
 
 The connector's next call fails, including one in a session the app already has
@@ -1238,11 +1238,11 @@ Revoke it here too.
 
 A connector also stops working at its next request when:
 
-- the device it was minted on is revoked (`cloudfield device revoke <device id>`)
+- the device it was minted on is revoked (`cfd device revoke <device id>`)
 - its member is removed
 - the server runs under `edge-access approved-devices` and that device is not
   approved
-- its refresh token goes unused for 30 days (`cloudfield mcp` then no longer lists
+- its refresh token goes unused for 30 days (`cfd mcp` then no longer lists
   it)
 - the server moved to another edge, or its edge no longer announces the
   address the connector was added at; an `edge move` to another address of
@@ -1250,19 +1250,19 @@ A connector also stops working at its next request when:
 
 A connector whose code was minted over a member SSH key or a tailnet
 connection has no device, so revoking a device never cuts it off. Revoke it
-with `cloudfield mcp revoke`.
+with `cfd mcp revoke`.
 
 ## Troubleshooting
 
-`cloudfield mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
+`cfd mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
 
 | Message | Fix |
 | --- | --- |
 | `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart aether-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
-| `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cloudfield mcp` from an approved one |
+| `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cfd mcp` from an approved one |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
-| `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
+| `connector.revoke: no connector <id>; cfd mcp lists yours` | The id is wrong or already revoked |
 
 A tool call can fail with:
 
@@ -1282,14 +1282,14 @@ On the page that opens when you connect:
 | `300 wrong codes came to this server from all addresses in the last minute. Wait a minute, then paste the code again.` | Someone is guessing codes from many addresses. Pairing resumes a minute after the guessing stops |
 | `Cloudfield connectors work with ChatGPT and Claude; <host> is not one of them.` | Only `chatgpt.com` and `claude.ai` can connect |
 | `None of your servers can take this connection.` (edge sign-in page) | Each server listed under **Not available** says why: not connected, too old for the universal URL (an admin runs `sudo cloudfield-server update`), or an invitation you have not joined |
-| The edge sign-in page does not list your server | Your GitHub account is not bound to a member there. Link it with `cloudfield member link --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)) or use the `<edge>/mcp/<server id>` URL `cloudfield mcp` prints; for one at `https://edge.onaether.dev`, see [Older edge address](#older-edge-address) |
+| The edge sign-in page does not list your server | Your GitHub account is not bound to a member there. Link it with `cfd member link --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)) or use the `<edge>/mcp/<server id>` URL `cfd mcp` prints; for one at `https://edge.onaether.dev`, see [Older edge address](#older-edge-address) |
 | `Cannot connect as your GitHub account: <account> is not a member of <server>; ...` | That GitHub account is not bound to a member. Sign in at the edge as the right account, or connect with a code |
 | `Cannot connect as your GitHub account: the edge's sign-in for it was already used.`, `... expired at <time>` or `... was issued at <time>, and this server takes only sign-ins issued from <time>, 30s after it last started` | Start again from ChatGPT or Claude |
 | `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from ChatGPT or Claude in one browser |
 | `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from ChatGPT or Claude |
 
 If an app asks you to sign in again, the connector was revoked or cut off.
-Connect again from the app; `cloudfield mcp` prints the URL and a code if the page
+Connect again from the app; `cfd mcp` prints the URL and a code if the page
 asks for one.
 
 ## Security model

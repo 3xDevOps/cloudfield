@@ -121,7 +121,7 @@ directory connectors"
 3. Check the connector shows **Connected** and all 35 tools appear under
    **Tool permissions**, read tools without a confirmation prompt.
 4. Run every [example prompt](#the-listing) and each tool at least once
-   through **+ → Connectors**. Revoke the connector afterwards (`cloudfield mcp
+   through **+ → Connectors**. Revoke the connector afterwards (`cfd mcp
    revoke <id>`).
 
 **MCP Inspector.** The Inspector's own OAuth client is not `claude.ai` or
@@ -186,10 +186,10 @@ Checklist:
 - [ ] Each read tool returns a result with no generic error.
 - [ ] Each write and control tool, called on a throwaway demo session, does what
       its description says.
-- [ ] `cloudfield mcp revoke <id>` on a second connector makes its next call
+- [ ] `cfd mcp revoke <id>` on a second connector makes its next call
       answer 401.
 - [ ] Last: reusing a rotated refresh token a minute later answers
-      `invalid_grant` and `cloudfield mcp` no longer lists the connector.
+      `invalid_grant` and `cfd mcp` no longer lists the connector.
 
 ## Reviewer account
 

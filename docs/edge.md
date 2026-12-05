@@ -28,7 +28,7 @@ flowchart LR
 The edge splices the two outbound connections. SSH runs end to end between
 client and server, so the edge cannot read it. The edge says who signed in; the
 server alone decides what that person may do. Tailnet identities, member SSH
-keys, invite codes and `cloudfield gui` keep working beside the edge.
+keys, invite codes and `cfd gui` keep working beside the edge.
 
 An edge can list [regional relays](#regional-relays): hosts that carry a
 connection in place of the edge when its server chose one. The edge still
@@ -79,7 +79,7 @@ sudo cloudfield-server edge leave                 # unenroll at the old edge, fo
 sudo cloudfield-server config set edge-url https://<edge-host>
 sudo cloudfield-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
 sudo systemctl restart aether-server
-sudo cloudfield-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cloudfield edge connect
+sudo cloudfield-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
 ### Moving to another address of the edge
@@ -222,7 +222,7 @@ After the move:
   registered at the old address fail until the server is updated or moved back.
 
 A client keeps the address it already uses, before and after a server moves.
-Without `--edge`, `cloudfield login`, `logout`, `servers`, `link --claim` and the
+Without `--edge`, `cfd login`, `logout`, `servers`, `link --claim` and the
 dashboard's edge verbs use the one edge the machine is signed in to; with
 several, the project's edge at an address it holds a token for, the new one
 first; with none, the project's edge at an address a saved link names, the new
@@ -338,9 +338,9 @@ and without `--admin` while it has members.
 1. Start the server: `sudo systemctl daemon-reload && sudo systemctl enable
    --now aether-server`.
 2. On your computer, open the claim link (the desktop app's Connect step also
-   accepts it pasted), or run `cloudfield link --claim '<claim link>'` (`aether`
+   accepts it pasted), or run `cfd link --claim '<claim link>'` (`aether`
    on Windows, where `cloudfield.cmd` splits a link at its `&`). The claim
-   link names its edge, so `--edge` is not needed; `cloudfield link --claim <code>`
+   link names its edge, so `--edge` is not needed; `cfd link --claim <code>`
    takes the bare code and claims through `--edge`, else the one edge you are
    signed in to.
 
@@ -385,18 +385,18 @@ over the tailnet), a super admin claims it under **Settings → Remote access �
 my GitHub account**, or from a linked terminal:
 
 ```sh
-cloudfield login --edge <edge url>   # if this machine is not signed in there
-cloudfield edge connect
+cfd login --edge <edge url>   # if this machine is not signed in there
+cfd edge connect
 ```
 
 This binds your GitHub account to your own member, changes no role, and adds the
 edge to the current link. If the server already has an owner it prints `this
 server is already connected to <edge url> as github <login>` and changes
 nothing. Any other claim on a server with members is refused with `server is
-already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield link
+already claimed`. `cfd link --claim` adds `; link it with: cloudfield link
 <server id>`, which is also the answer when you run a claim again after it
-succeeded. Until the edge has recorded the server, `cloudfield invite
---github|--email`, the Invite dialog and `cloudfield member link` are refused with
+succeeded. Until the edge has recorded the server, `cfd invite
+--github|--email`, the Invite dialog and `cfd member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
 first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
 shows `ownership report refused: <reason>`. A claim while the server is not
@@ -423,7 +423,7 @@ admins.
 
 When the claim's connection ends before the server answers (EOF, a reset, an
 edge that stops and closes it with `server is not connected to the edge`, or
-no answer within the client's 20 second handshake limit), `cloudfield link
+no answer within the client's 20 second handshake limit), `cfd link
 --claim` (and the dashboard's claim form) prints that error, then `The claim
 was not confirmed. Claim again with the same code; if the claim code is
 refused, get a new one with sudo cloudfield-server edge claim-code.` The server spends the code when it reports
@@ -435,13 +435,13 @@ which case you are in:
 - `server is not connected to the edge`: the server has not reconnected to the
   edge yet. Wait a few seconds and run it again.
 - `server is already claimed; link it with: cloudfield link <server id>`: the
-  claim was stored. Run `cloudfield link <server id>`.
+  claim was stored. Run `cfd link <server id>`.
 - `claim code is wrong`, `claim code expired` or `claim code has no attempts
   left`: the code is spent, or the edge never stored the claim and the server
   dropped the owner when it reconnected. Run `sudo cloudfield-server edge
   claim-code` and claim with the new code; once the failed claim made you a
   member, it refuses without `--admin <member id>` and lists the admins.
-- `cloudfield link <server id>` is then refused with `server is connected to
+- `cfd link <server id>` is then refused with `server is connected to
   the edge but not claimed`: the edge and the server disagree about the owner.
   Run `sudo systemctl restart aether-server`, which reconnects the server and
   leaves it without an owner on both sides, then claim with a code from `sudo
@@ -650,7 +650,7 @@ whose swap record cannot be read is treated as a possible trial and sends no
 `signing`, the edge accepts a connection whose messages are not signed, as
 before.
 
-The server's update checks do not cover this: `cloudfield server update
+The server's update checks do not cover this: `cfd server update
 --allow-downgrade` checks the release and the database schema, not whether the
 release signs, so it installs a release below this one without a warning, and
 the edge then refuses the server as above.
@@ -658,9 +658,9 @@ the edge then refuses the server as above.
 ### Signing in and linking
 
 ```sh
-cloudfield login              # prints an address and a code; open the address, sign in with GitHub, enter the code
-cloudfield servers            # servers your account reaches
-cloudfield logout             # revokes this device's token at the edge and deletes it here
+cfd login              # prints an address and a code; open the address, sign in with GitHub, enter the code
+cfd servers            # servers your account reaches
+cfd logout             # revokes this device's token at the edge and deletes it here
 ```
 
 Confirm only a code you started. `--edge <url>` takes the relay origin; without
@@ -668,10 +668,10 @@ it commands use the one edge this machine is signed in to, else the project's
 edge at the address this machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
-`cloudfield servers` shows the access policy the edge reports; the server enforces
+`cfd servers` shows the access policy the edge reports; the server enforces
 its own.
 
-`cloudfield login --json` is for a script or a coding agent that relays the code to
+`cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
 and prints a second:
 
@@ -690,10 +690,10 @@ safest first:
 
 | Command | Where the id comes from | Who you trust |
 | --- | --- | --- |
-| `cloudfield link <join link>` | The invitation link an admin sent | The admin and the channel they used |
-| `cloudfield link --claim <code>` | The claim link printed on the server's console | Whoever handed it to you |
-| `cloudfield link <server id>` | The admin, from Settings → Remote access or `sudo cloudfield-server edge status` | The admin and the channel. The edge cannot substitute another server |
-| `cloudfield link --from-edge <server id>` | `cloudfield servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
+| `cfd link <join link>` | The invitation link an admin sent | The admin and the channel they used |
+| `cfd link --claim <code>` | The claim link printed on the server's console | Whoever handed it to you |
+| `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cloudfield-server edge status` | The admin and the channel. The edge cannot substitute another server |
+| `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
@@ -702,10 +702,10 @@ and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
 falls back to the edge. The direct path admits approved devices only, so under
 `account` a new device works through the edge but not directly until approved.
 
-`cloudfield link` points the repository's `aether` remote at
+`cfd link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
 edge-ssh`, so `git push aether` goes through the edge. It names the binary by
-the same path as `cloudfield ssh-config` ([terminal.md](terminal.md)). A
+the same path as `cfd ssh-config` ([terminal.md](terminal.md)). A
 value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
 repository already sets a different `core.sshCommand`, it prints the line to
 add instead.
@@ -752,8 +752,8 @@ stdout, `--json` output included, unchanged.
 
 Once the pair is retired, every command there fails with the edge's text:
 `<command>: <host> refused: <text> (HTTP 410)`, where `<host>` is the host the
-request went to, the sign-in host for `cloudfield servers` and `cloudfield
-logout`. `cloudfield logout --edge https://<old relay host>` then deletes the
+request went to, the sign-in host for `cfd servers` and `cfd
+logout`. `cfd logout --edge https://<old relay host>` then deletes the
 token here, since the retired address never confirms a sign-out, and prints:
 
 ```
@@ -773,19 +773,19 @@ signed-in edge as text, `<old relay host> says it is retiring[ on <date>] and
 that its new address is <new>.`, followed by `You are already signed in at
 <new>.` when this computer is, or else the line asking you to confirm the
 address. The app fills in no address and starts no sign-in because of a notice;
-sign in there yourself, with `cloudfield login --edge <new address>`. When a linked server is behind a retired
+sign in there yourself, with `cfd login --edge <new address>`. When a linked server is behind a retired
 address, the connection error is titled `<old relay host> says it is retired`,
-gives the `cloudfield login --edge <new address>` command and shows the edge's
+gives the `cfd login --edge <new address>` command and shows the edge's
 refusal text.
 
-`cloudfield login` sends the relay origin it signs in for with the device start
+`cfd login` sends the relay origin it signs in for with the device start
 (`relay_origin`), so the edge can check that the request reached that origin's
 own pair; an edge that does not know the field ignores it.
 
 ### Members, invitations and devices
 
 Invitations, device approval and removing access are in
-[teams.md](teams.md#through-an-edge). `cloudfield member identities <id>` lists the
+[teams.md](teams.md#through-an-edge). `cfd member identities <id>` lists the
 GitHub accounts bound to a member.
 
 #### Join page
@@ -866,9 +866,9 @@ traffic is the exception to end to end encryption, under both policies.
 
 | Action | Relayed connections | Direct connections with the device key |
 | --- | --- | --- |
-| `cloudfield member remove <id>`, `cloudfield device revoke <id>` | Closed at once | Closed at once |
+| `cfd member remove <id>`, `cfd device revoke <id>` | Closed at once | Closed at once |
 | Revoking in `sudo cloudfield-server device review` | Closed within 3 seconds | The same |
-| `cloudfield logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
+| `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
 
@@ -884,7 +884,7 @@ A revocation made on a server works without the edge. To end a device
 completely, revoke it on both the edge and the server. A device token never
 expires. A sign-in code lasts 10 minutes, an edge session 30 days after last use,
 an invitation 7 days and a claim code 30 minutes. If the edge cannot be reached,
-`cloudfield logout` keeps the token so you can retry. It never deletes the device key
+`cfd logout` keeps the token so you can retry. It never deletes the device key
 or a link. With the token revoked, a link fails through the edge with `device
 token revoked`, and its `--addr` path still works with the approved device key.
 SSH keys and tailnet identities are unaffected.
@@ -897,14 +897,14 @@ SSH keys and tailnet identities are unaffected.
   the edge, which then holds none of them, or about 90 seconds into an
   outage at the latest. A regional relay keeps no connection up without the
   edge. Links with `--addr`, tailnet members, member SSH keys,
-  invite codes, `cloudfield gui` and the tailnet dashboard work as before.
+  invite codes, `cfd gui` and the tailnet dashboard work as before.
 - Every revocation and approval made on a server works.
-- `cloudfield login`, `cloudfield servers`, `cloudfield logout` and account deletion fail with
+- `cfd login`, `cfd servers`, `cfd logout` and account deletion fail with
   the edge's error.
 
 A server reinstalled with a new data directory has a new host key and so a new
 id. When the edge has no live registration for the linked id but sees other
-servers of your account online, it lists them, and `cloudfield link --from-edge <id>`
+servers of your account online, it lists them, and `cfd link --from-edge <id>`
 links the new one.
 
 ### Recovering a GitHub account
@@ -915,13 +915,13 @@ expire, and stay on every server until revoked.
 
 1. Sign in on the edge's Devices page (`https://auth.cloudfield.ai/devices` on the
    project's edge) and revoke every device you do not recognize.
-2. On each server, run `cloudfield device list` and `cloudfield device revoke
+2. On each server, run `cfd device list` and `cfd device revoke
    <device-id>` for each unknown device. On the machine, `sudo cloudfield-server
    device review` shows each device with its account and first-seen time.
 3. Under `account`, if the account was an admin's or super admin's, check what
-   they could have done: `cloudfield member list`, `cloudfield invite list`, and the SSH keys and tailnet
-   logins `device review` lists. Revoke with `cloudfield invite revoke <id>` and
-   `cloudfield member remove <id>`. An invite code minted by an approved device is a
+   they could have done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
+   logins `device review` lists. Revoke with `cfd invite revoke <id>` and
+   `cfd member remove <id>`. An invite code minted by an approved device is a
    file in the server's invites directory until redeemed or expired, and no
    command lists it.
 4. If the account was linked to a member while someone else held it, remove the
@@ -930,8 +930,8 @@ expire, and stay on every server until revoked.
    keys and tailnet identity stay:
 
    ```sh
-   cloudfield member identities <member-id>
-   cloudfield member unlink <member-id> github:<user id>
+   cfd member identities <member-id>
+   cfd member unlink <member-id> github:<user id>
    ```
 
 Under `approved-devices` the attacker's devices are pending and had no access.
@@ -948,11 +948,11 @@ sudo cloudfield-server edge claim-code --admin <member id>
 ```
 
 This prints a claim link bound to that member. They open it signed in with
-the account they now use, or runs `cloudfield link --claim <code>`. The server binds
+the account they now use, or runs `cfd link --claim <code>`. The server binds
 the account to that member, approves the device and becomes owned by that
 account. It creates no member and raises no role: a member who is not an admin is
 refused (`is collaborator, not an admin; the claim was refused`), as is an account
-bound to another member. Find the member id with `cloudfield member list`. The
+bound to another member. Find the member id with `cfd member list`. The
 code is used up right before the server binds the account, so a claim that is
 refused or stops after that point needs a new code, and the claiming account
 may not be bound to the member yet. Run `claim-code --admin` again with the
@@ -960,16 +960,16 @@ same member id; the person then claims with the new code as before.
 
 ### Ownership and deleting an account
 
-`cloudfield member transfer <member-id>` hands ownership at the edge to an admin or super
+`cfd member transfer <member-id>` hands ownership at the edge to an admin or super
 admin with a linked GitHub account. Only a super admin can run it. It fails with `ownership report refused: <reason>`
 when the edge refuses or does not answer within 10 seconds, and the server keeps
 its previous owner. It is refused while the server is not connected to the edge
 or has no owner, or when the target has two linked accounts (remove one with
-`cloudfield member unlink`). A transfer never creates a super admin or changes a role.
+`cfd member unlink`). A transfer never creates a super admin or changes a role.
 
 When the owner's identity leaves the server (the member was removed or the account
 deleted), the server is **ownerless**. It stays enrolled and keeps relaying for
-its members. Give it an owner with **Connect my GitHub account**, `cloudfield edge
+its members. Give it an owner with **Connect my GitHub account**, `cfd edge
 connect` or [Console recovery](#console-recovery).
 
 #### Deleting an account
@@ -979,7 +979,7 @@ the project's edge). It lists the servers the account owns and belongs to, and
 needs a GitHub sign-in in this browser from the last 5 minutes plus the account's
 login typed back. Otherwise it is refused with `deleting an account needs a
 sign-in in this browser from the last 5m0s: sign in again at <url>, then delete it
-within 5m0s`. `cloudfield logout --delete-account` lists the same servers and where to
+within 5m0s`. `cfd logout --delete-account` lists the same servers and where to
 delete.
 
 Transfer ownership of each server the account owns first. Deleting ends the
@@ -988,7 +988,7 @@ its edge devices (when it next connects, if it is offline). No server loses a
 member, role or data. An SSH key or tailnet identity of the same person keeps
 working until an admin removes it, and invitations to the login or email stay
 until revoked. Signing in again creates a new account that no server knows: link
-it with `cloudfield member link`, or an admin invites it, which creates a new member.
+it with `cfd member link`, or an admin invites it, which creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
 exists or that they also have an SSH key or tailnet identity there.
 Otherwise only the machine's administrator can restore them
@@ -997,7 +997,7 @@ Otherwise only the machine's administrator can restore them
 ### The dashboard
 
 The edge serves no dashboard. A dashboard that reaches a server through an edge
-is `cloudfield gui` on a computer, or the [Android app](install.md#android-app) in
+is `cfd gui` on a computer, or the [Android app](install.md#android-app) in
 Edge mode ([local-gateway.md](local-gateway.md)). A phone without that mode
 reaches a dashboard over a tailnet
 ([networking.md](networking.md#the-dashboard)).
@@ -1009,7 +1009,7 @@ sessions as a member ([connectors.md](connectors.md)). The edge forwards it at t
 URLs, and the server authenticates every request:
 
 - `https://<relay host>/mcp`, the universal URL every server on the edge
-  shares. `cloudfield mcp` and `sudo cloudfield-server edge status` print it once the
+  shares. `cfd mcp` and `sudo cloudfield-server edge status` print it once the
   server and the edge both speak edge protocol 3 or later.
 - `https://<relay host>/mcp/<server id>`, the server's own URL. Connectors
   added there keep working.
@@ -1105,10 +1105,10 @@ The server decides the rest. It takes the assertion only under
 `edge-access account`, with `edge-reviewer` on (off by default; set it on
 the server's host with `sudo cloudfield-server config set edge-reviewer true`
 and restart), and once an admin bound the login to a member who is no admin
-with `cloudfield member link --reviewer <login> <member-id>`. Otherwise the
+with `cfd member link --reviewer <login> <member-id>`. Otherwise the
 consent page refuses with the reason; under `approved-devices` it asks for a
 pairing code as for anyone. A connector the reviewer authorized acts as that
-member, and every call checks again: `cloudfield member unlink <member-id>
+member, and every call checks again: `cfd member unlink <member-id>
 reviewer:<login>` deletes the connectors it authorized, so binding the
 login again does not revive them; turning `edge-reviewer` off or making the
 member an admin cuts them off at their next call. A new password, written
@@ -1191,7 +1191,7 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
   consistent: a browser signs in again, a device sign-in code approved just
   before is pending again until it is approved again or expires (if its
   creation rolled back too, the CLI reports it expired and
-  `cloudfield login` starts again), and a
+  `cfd login` starts again), and a
   server's directory goes back to the one it pushed before until it
   reconnects and pushes again; the server refuses a removed member itself.
 
@@ -1368,7 +1368,7 @@ limits.
   container: a named volume, or a directory owned by uid 65532 (`chown -R
   65532:65532 <dir> && chmod 0700 <dir>`). A container started without it makes
   a new signing key, which every server refuses with `edge key changed`, and
-  every client must run `cloudfield login` again.
+  every client must run `cfd login` again.
 - The client secret is a file mounted read-only, readable by uid 65532. Never
   put it in an image layer or a committed file. `AETHER_EDGE_GITHUB_CLIENT_SECRET`
   works, but `docker inspect` shows it.
@@ -1799,7 +1799,7 @@ a pending sign-in that records no origin is confirmed and redeemed on any
 pair, as before; one started while the edge recorded origins still completes
 only where the origins it records match. A start with either option deletes
 the pending sign-ins that record no relay origin, from a run without the
-options or an older image; the person runs `cloudfield login` again. Device
+options or an older image; the person runs `cfd login` again. Device
 tokens and sessions are not touched by this.
 
 [edge-retire.md](edge-retire.md) is the guide for moving off a retiring pair, and the operator's order of steps.
@@ -2242,8 +2242,8 @@ Check from another machine:
    /var/lib/aether-edge/edge_key` on the edge prints the same one. Publish it
    where server operators compare it during `cloudfield-server edge trust`, and back
    the key up now.
-3. On a laptop, `cloudfield login --edge https://<relay-host>`, confirm the code,
-   then `cloudfield servers --edge https://<relay-host>`.
+3. On a laptop, `cfd login --edge https://<relay-host>`, confirm the code,
+   then `cfd servers --edge https://<relay-host>`.
 4. Enroll a canary server on another machine and keep it running:
 
    ```sh
@@ -2253,7 +2253,7 @@ Check from another machine:
    sudo cloudfield-server edge claim-code
    ```
 
-   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `cloudfield
+   Then `cfd link --claim <code> --edge https://<relay-host>` and `cfd
    sessions` on the laptop.
 
 ### Monitoring
@@ -2447,7 +2447,7 @@ docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
 
 `backup` never removes old copies, and a full volume stops the next upgrade, so
 rotate them and copy them off the machine. A lost `edge.db` forgets every
-account, device token and owner: each client runs `cloudfield login` again, and each
+account, device token and owner: each client runs `cfd login` again, and each
 server drops its owner and logs ``edge: the edge does not know this server's
 owner; claim it again with a code from `cloudfield-server edge claim-code` ``.
 Members, roles and devices live on the servers and survive. Restoring an older
