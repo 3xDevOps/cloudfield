@@ -444,13 +444,18 @@ func grace(t *testing.T, e *testEnv) *domain.Member {
 }
 
 // handOff transfers run to to as a handoff does, under the session's
-// ownership, and reports whether the agent had its first delivery by then.
+// ownership, which it tries again, as a person would, while a launch's
+// first delivery holds it, and reports whether the agent had its first
+// delivery by then.
 func handOff(t *testing.T, s *Scheduler, e *testEnv, run domain.RunID, to domain.MemberID, delivered func() bool) <-chan bool {
 	done := make(chan bool, 1)
 	go func() {
-		release, err := s.HoldOwnership(t.Context(), run)
-		if err != nil {
-			t.Error(err)
+		release, ok := s.TryHoldOwnership(run)
+		for deadline := time.Now().Add(10 * time.Second); !ok && time.Now().Before(deadline); release, ok = s.TryHoldOwnership(run) {
+			time.Sleep(time.Millisecond)
+		}
+		if !ok {
+			t.Error("the session's ownership was never let go")
 			done <- false
 			return
 		}
@@ -464,10 +469,10 @@ func handOff(t *testing.T, s *Scheduler, e *testEnv, run domain.RunID, to domain
 	return done
 }
 
-// A handoff that comes while a launch gives its pack lands only after the
+// A handoff that comes while a launch gives its pack is refused until the
 // agent has its first delivery, so the pack is always that of the member
 // who owned the session when the agent got it.
-func TestKnowledgeHandoffWaitsForTheFirstDelivery(t *testing.T) {
+func TestKnowledgeHandoffLandsOnlyAfterTheFirstDelivery(t *testing.T) {
 	t.Run("standard", func(t *testing.T) {
 		h := &hookedMemory{}
 		e := newTestEnv(t, func(cfg *Config) {

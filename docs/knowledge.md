@@ -275,19 +275,29 @@ store's pins. An open records no pack. A restart or move before an
 Enhanced launch's first conversation was recorded still owes the launch,
 so it gives the launch's pack. So does an Enhanced session handed to
 another member before its first conversation: that conversation gets the
-new owner's pack. A handoff waits while a launch reads the session's
-owner and gives the agent its pack, so the pack is always that of the
-member who owned the session when the agent got it. The handoff waits
-at most 30 seconds, then fails with
-`run.handoff: handoff waits for the session's first delivery: context deadline exceeded`
-and the session keeps its owner. An Enhanced agent
-with no task that takes instructions in its first message gets the pack
-with that message: the new owner's when the session was handed off
-before it, and the brief after a wake of a VM kept in memory or a resume
-after a pause. That first message never waits for a handoff in progress:
-a message sent then is not sent, with
-`agent prompt was not sent: a handoff of this session is in progress; send it again`,
-and a mail wake is tried again after the handoff, carrying the new
+new owner's pack.
+
+A launch holds the session's ownership from reading its owner until the
+agent has its first delivery, so the pack is always that of the member
+who owned the session when the agent got it. Only the launch waits for
+that hold. A Standard launch holds it at most 2 minutes, through its
+container's start, and fails past that; an Enhanced launch holds it
+inside its open, at most 1 minute (the open's connect timeout), once more
+when a claimed spare's agent has to be started again. A handoff then is
+refused, and nothing changes:
+`the session is still giving its first context; hand it off again in a moment`.
+
+Everything else only tries the hold. An open other than the launch's
+(a relaunch, a restart, an account move) that finds it held opens the
+session once it is let go, with the owner the session has then. An
+Enhanced agent with no task that takes instructions in its first message
+gets the pack with that message: the new owner's when the session was
+handed off before it, and the brief after a wake of a VM kept in memory
+or a resume after a pause. A message sent while the hold is taken is not
+sent, with
+`agent prompt was not sent: a handoff of this session is in progress; send it again`;
+a mail wake, or a wake that has to open the session again, is tried
+again by the coordination service and arrives once, carrying the new
 owner's pack.
 
 Copilot and opencode read their instructions file, which holds the pack,

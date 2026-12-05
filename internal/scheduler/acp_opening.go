@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -37,7 +38,9 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 	}
 	// The move that started this container reports a failed restore as its
 	// own error, so it is recorded here rather than reported.
-	if err := d.openRestored(ctx, entry, openContinue); err != nil {
+	if err := d.openRestored(ctx, entry, openContinue); errors.Is(err, errHandoffInProgress) {
+		d.connectAfterOwnership(context.WithoutCancel(ctx), entry, openContinue)
+	} else if err != nil {
 		d.setRun(entry.runID, &acpRun{err: err})
 		d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
 	}

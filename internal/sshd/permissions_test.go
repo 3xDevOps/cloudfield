@@ -354,12 +354,12 @@ func TestHandoffOwnerOrAdminOnly(t *testing.T) {
 		owners <- got.MemberID
 	}
 	e.runs.mu.Lock()
-	e.runs.onHold = func(_ context.Context, run domain.RunID) (func(), error) {
+	e.runs.onHold = func(run domain.RunID) (func(), bool) {
 		if run != own.ID {
-			return func() {}, nil
+			return func() {}, true
 		}
 		owner()
-		return owner, nil
+		return owner, true
 	}
 	e.runs.mu.Unlock()
 	if herr := cc.Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{

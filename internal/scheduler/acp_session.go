@@ -535,8 +535,11 @@ func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	if !enhanced {
 		return false
 	}
+	// A claimed spare's agent waits idle while the launch's open gives it
+	// its first conversation, under the session's ownership, which a wake
+	// under control must not wait on.
 	sess := s.acp.session(run)
-	if sess == nil {
+	if held, _ := s.acp.holds(run); sess == nil || held != nil && s.acp.starting(run) {
 		return false
 	}
 	st := sess.State()

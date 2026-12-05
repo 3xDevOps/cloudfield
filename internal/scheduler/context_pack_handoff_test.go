@@ -56,6 +56,17 @@ func (e *handoffEnv) prompts(t *testing.T) []string {
 	return got
 }
 
+// hold holds the session's ownership as a launch's first delivery or a
+// handoff's transfer does.
+func (e *handoffEnv) hold(t *testing.T) func() {
+	t.Helper()
+	release, ok := e.sched.TryHoldOwnership(e.run.ID)
+	if !ok {
+		t.Fatal("the session's ownership is held")
+	}
+	return release
+}
+
 // owed reports whether the session still owes its first-message pack.
 func (e *handoffEnv) owed() bool {
 	e.sched.acp.mu.Lock()
@@ -81,16 +92,13 @@ func TestKnowledgeASteerDuringAHandoffIsRefusedWithTheReason(t *testing.T) {
 	e := newHandoffEnv(t)
 	withCoordination(t, e.testEnv)
 	e.launch(t)
-	release, err := e.sched.HoldOwnership(t.Context(), e.run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	release := e.hold(t)
 	start := time.Now()
-	_, err = e.sched.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	_, err := e.sched.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
 	if !errors.Is(err, domain.ErrPromptNotSent) || !strings.Contains(err.Error(), "a handoff of this session is in progress; send it again") {
 		t.Fatalf("a steer during the handoff: %v; want it not sent, saying a handoff is in progress", err)
 	}
-	if waited := time.Since(start); waited > 5*time.Second {
+	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("the steer waited %s for the handoff", waited)
 	}
 	if got := e.prompts(t); len(got) != 0 || !e.owed() {
@@ -111,10 +119,10 @@ func TestKnowledgeASteerDuringAHandoffIsRefusedWithTheReason(t *testing.T) {
 	}
 }
 
-// A wake that comes while a handoff holds the session, under the control
-// the handoff takes next, gives way at once, and arrives once after the
-// handoff with the new owner's pack: for new mail and for an agent's own
-// wait notice.
+// A wake that comes while the session's ownership is held gives way at
+// once, leaving its control free, and the coordination service's retry
+// delivers it once after the hold is let go, with the new owner's pack: for
+// new mail and for an agent's own wait notice.
 func TestKnowledgeAWakeDuringAHandoffArrivesOnceAfterIt(t *testing.T) {
 	for _, kind := range []struct {
 		name, want string
@@ -161,10 +169,7 @@ func TestKnowledgeAWakeDuringAHandoffArrivesOnceAfterIt(t *testing.T) {
 			e.sched.UseCoordination(svc, filepath.Join(dir, "bin"))
 			e.launch(t)
 
-			release, err := e.sched.HoldOwnership(t.Context(), e.run.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			release := e.hold(t)
 			defer release()
 			if err = e.db.AppendRunMessage(t.Context(), kind.mail(e), 100); err != nil {
 				t.Fatal(err)
@@ -176,13 +181,14 @@ func TestKnowledgeAWakeDuringAHandoffArrivesOnceAfterIt(t *testing.T) {
 				t.Fatal("the mail never woke the session")
 			}
 			start := time.Now()
-			if _, err = ctl.AdmitRevoke(string(e.run.ID), control.RevocationRevoked, func() error {
-				return e.db.TransferRun(t.Context(), e.run.ID, e.to.ID)
-			}); err != nil {
+			if err = ctl.Admit(string(e.run.ID), func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			if waited := time.Since(start); waited > 5*time.Second {
-				t.Fatalf("the handoff waited %s for the wake's control", waited)
+			if waited := time.Since(start); waited > time.Second {
+				t.Fatalf("control waited %s for the wake", waited)
+			}
+			if err = e.db.TransferRun(t.Context(), e.run.ID, e.to.ID); err != nil {
+				t.Fatal(err)
 			}
 			if got := e.prompts(t); len(got) != 0 || !e.owed() {
 				t.Fatalf("prompts %q, first message still owed %v; want nothing delivered during the handoff", got, e.owed())

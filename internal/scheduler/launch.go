@@ -709,23 +709,26 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	s.mu.Lock()
 	packed := entry.packed && entry.accountSwap == nil && !run.ACP
 	s.mu.Unlock()
-	owned, release := run, func() {}
+	owned, release, held := run, func() {}, ctx
 	if packed {
+		var cancelHold context.CancelFunc
+		held, cancelHold = context.WithTimeout(ctx, launchHoldTimeout)
+		defer cancelHold()
 		var ownerErr error
-		if release, ownerErr = s.HoldOwnership(ctx, run.ID); ownerErr != nil {
-			return nil, fmt.Errorf("wait for a handoff of the session: %w", ownerErr)
+		if release, ownerErr = s.holdForLaunch(held, run.ID); ownerErr != nil {
+			return nil, fmt.Errorf("wait for the session's ownership: %w", ownerErr)
 		}
 		defer release()
-		if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+		if owned, ownerErr = s.ownedRun(held, run); ownerErr != nil {
 			return nil, ownerErr
 		}
 	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
-	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native)
+	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(held, entry, owned, profile, native)
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, owned, argv)
+	argv, taskErr := s.taskPack(held, entry, owned, argv)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -755,7 +758,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		if s.cfg.Egress == nil {
 			return nil, errors.New("workspace egress control needs the Docker runtime")
 		}
-		proxyEnv, err := s.cfg.Egress.Prepare(ctx)
+		proxyEnv, err := s.cfg.Egress.Prepare(held)
 		if err != nil {
 			return nil, fmt.Errorf("prepare the egress proxy: %w", err)
 		}
@@ -764,22 +767,22 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	s.mu.Lock()
 	entry.appServer, entry.idleWake = appServer, native.IdleWake
 	s.mu.Unlock()
-	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
+	stored, err := s.cfg.Store.GetRun(held, run.ID)
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
 	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.subsession {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
-	limits, err := s.runLimits(ctx, run.Limits)
+	limits, err := s.runLimits(held, run.Limits)
 	if err != nil {
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
-	if err = s.spareVMBegins(ctx, entry); err != nil {
+	if err = s.spareVMBegins(held, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
-	cid, err := s.createContainer(ctx, s.containerSpec(run, actor, argv, plan, limits))
+	cid, err := s.createContainer(held, s.containerSpec(run, actor, argv, plan, limits))
 	if err != nil {
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
@@ -795,7 +798,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
-	if serr := s.cfg.Runtime.Start(ctx, cid); serr != nil {
+	if serr := s.cfg.Runtime.Start(held, cid); serr != nil {
 		if entry.spare != nil {
 			// The launch that cancelled this spare waits on the member's
 			// cache lock, not on the VM's removal: the run's row still

@@ -349,9 +349,9 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	mu sync.Mutex
-	// onHold, when set, runs as HoldOwnership takes a run, and the
+	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
-	onHold          func(context.Context, domain.RunID) (func(), error)
+	onHold          func(domain.RunID) (func(), bool)
 	stalls          map[domain.RunID]domain.Stall
 	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
 	held            []domain.RunID
@@ -712,14 +712,14 @@ func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.Member
 	return f.record(fmt.Sprintf("kill:%s:%s", run, actor))
 }
 
-func (f *fakeRuns) HoldOwnership(ctx context.Context, run domain.RunID) (func(), error) {
+func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
 	f.mu.Lock()
 	onHold := f.onHold
 	f.mu.Unlock()
 	if onHold == nil {
-		return func() {}, nil
+		return func() {}, true
 	}
-	return onHold(ctx, run)
+	return onHold(run)
 }
 
 func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {

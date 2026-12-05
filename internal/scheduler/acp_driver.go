@@ -578,6 +578,10 @@ func (d *acpDriver) connect(ctx context.Context, entry *supervised, how acpOpen)
 func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how acpOpen) {
 	ctx = context.WithoutCancel(ctx)
 	if err := d.open(ctx, entry, how); err != nil {
+		if errors.Is(err, errHandoffInProgress) {
+			d.connectAfterOwnership(ctx, entry, how)
+			return
+		}
 		if acphost.AuthRequired(err) {
 			loginCtx, cancel := context.WithTimeout(ctx, acpLoginTimeout)
 			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(loginCtx, entry.runID), err, refusedUnrestarted))
@@ -597,6 +601,25 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 		}
 		d.fail(entry, err)
 	}
+}
+
+// connectAfterOwnership connects entry again once its ownership is let
+// go, for an open that found it held: the session stays owed its first
+// conversation until then, and gets it once.
+func (d *acpDriver) connectAfterOwnership(ctx context.Context, entry *supervised, how acpOpen) {
+	d.s.afterOwnership(entry.runID, func() {
+		d.s.mu.Lock()
+		current := d.s.superCtx.Err() == nil && d.s.runs[entry.runID] == entry
+		if current {
+			d.s.wg.Add(1)
+		}
+		d.s.mu.Unlock()
+		if !current {
+			return
+		}
+		defer d.s.wg.Done()
+		d.connect(ctx, entry, how)
+	})
 }
 
 // openRestored restores the run's stored session, how being openSwitch,
@@ -689,13 +712,23 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	// The first conversation is the pack's first delivery: it carries the
 	// pack of the owner the store has now, read and given under the
-	// ownership a handoff takes, held until this open returns.
+	// ownership a handoff takes, held until this open returns. Only the
+	// launch's open, a claimed spare's included, waits for the hold; any
+	// other open tries it once and is connected again once it is let go.
 	owned, releaseOwner := run, func() {}
 	defer func() { releaseOwner() }()
 	if packed {
-		if releaseOwner, err = d.s.HoldOwnership(ctx, entry.runID); err != nil {
+		if how == openNew {
+			releaseOwner, err = d.s.holdForLaunch(ctx, entry.runID)
+		} else {
+			releaseOwner, err = d.s.tryHoldOwnership(entry.runID)
+		}
+		if err != nil {
 			releaseOwner = func() {}
-			return fmt.Errorf("wait for a handoff of the session: %w", err)
+			if errors.Is(err, errHandoffInProgress) {
+				return err
+			}
+			return fmt.Errorf("wait for the session's ownership: %w", err)
 		}
 		if owned, err = d.s.ownedRun(ctx, run); err != nil {
 			return err

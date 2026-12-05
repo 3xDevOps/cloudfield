@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -108,21 +109,34 @@ func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceI
 	return s.packsIn(ws), nil
 }
 
-// HoldOwnership holds run's ownership and returns its release. A handoff
-// holds it while it transfers the run, and a launch while it reads the
-// run's owner and gives the first delivery of the pack resolved for that
-// owner, so a handoff never lands between the two. It fails with ctx's
-// error when ctx ends first.
-func (s *Scheduler) HoldOwnership(ctx context.Context, run domain.RunID) (func(), error) {
+// holdForLaunch holds run's ownership for a launch, which reads the run's
+// owner and gives the first delivery of the pack resolved for that owner
+// under it, so a handoff never lands between the two. Only a launch waits
+// for the hold, and it takes no authorization or control lock while it
+// holds it; it fails with ctx's error when ctx ends first.
+func (s *Scheduler) holdForLaunch(ctx context.Context, run domain.RunID) (func(), error) {
 	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error { return mu.LockContext(ctx) })
 }
 
-// errHandoffInProgress refuses a delivery that would wait for a handoff
-// while it holds the session's control: the handoff takes ownership
-// before control.
+// launchHoldTimeout bounds a Standard launch's hold, from reading the
+// owner through its container's start, and fails the launch past it. An
+// Enhanced launch holds it inside its open, which acpConnectTimeout
+// bounds.
+var launchHoldTimeout = 2 * time.Minute
+
+// TryHoldOwnership holds run's ownership, for a handoff's transfer of the
+// run, and reports false at once while a launch's first delivery, or
+// anyone else, holds it.
+func (s *Scheduler) TryHoldOwnership(run domain.RunID) (func(), bool) {
+	release, err := s.tryHoldOwnership(run)
+	return release, err == nil
+}
+
+// errHandoffInProgress refuses what would otherwise wait for run's
+// ownership: everything but a launch only tries the hold.
 var errHandoffInProgress = errors.New("a handoff of this session is in progress; send it again")
 
-// tryHoldOwnership is HoldOwnership that fails at once, with
+// tryHoldOwnership is holdForLaunch that fails at once, with
 // errHandoffInProgress, while someone else holds it.
 func (s *Scheduler) tryHoldOwnership(run domain.RunID) (func(), error) {
 	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error {
@@ -131,6 +145,20 @@ func (s *Scheduler) tryHoldOwnership(run domain.RunID) (func(), error) {
 		}
 		return nil
 	})
+}
+
+// afterOwnership runs f in its own goroutine once run's ownership is next
+// let go, at once when nobody holds it.
+func (s *Scheduler) afterOwnership(run domain.RunID, f func()) {
+	s.ownersMu.Lock()
+	l := s.owners[run]
+	if l != nil {
+		l.freed = append(l.freed, f)
+	}
+	s.ownersMu.Unlock()
+	if l == nil {
+		go f()
+	}
 }
 
 func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) error) (func(), error) {
@@ -158,18 +186,27 @@ func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) er
 	}
 	return sync.OnceFunc(func() {
 		l.mu.Unlock()
+		s.ownersMu.Lock()
+		freed := l.freed
+		l.freed = nil
+		s.ownersMu.Unlock()
 		drop()
+		for _, f := range freed {
+			go f()
+		}
 	}), nil
 }
 
-// ownerLock lives only while someone holds or waits on it.
+// ownerLock lives only while someone holds or waits on it. freed runs
+// once it is next let go.
 type ownerLock struct {
-	mu   ctxlock.Mutex
-	refs int
+	mu    ctxlock.Mutex
+	refs  int
+	freed []func()
 }
 
 // ownedRun is run with its owner as the store has it now, read under
-// HoldOwnership.
+// holdForLaunch.
 func (s *Scheduler) ownedRun(ctx context.Context, run *domain.Run) (*domain.Run, error) {
 	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
 	if err != nil {
