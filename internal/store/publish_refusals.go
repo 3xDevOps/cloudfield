@@ -40,19 +40,6 @@ func (d *DB) DeletePublishRefusal(ctx context.Context, run, key domain.RunID) er
 	return nil
 }
 
-// DeletePublishRefusals removes every row of run, reporting how many there were.
-func (d *DB) DeletePublishRefusals(ctx context.Context, run domain.RunID) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM run_publish_refusals WHERE run_id = ?`, run)
-	if err != nil {
-		return 0, fmt.Errorf("store: delete publish refusals: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("store: delete publish refusals: %w", err)
-	}
-	return n, nil
-}
-
 // ListPublishRefusals lists run's rows, or every run's when run is "", in
 // run and repository order.
 func (d *DB) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error) {
