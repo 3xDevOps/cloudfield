@@ -278,8 +278,8 @@ type lyingGit struct {
 	files   []events.FileDiffStat
 	gap     atomic.Bool
 	objects func(send func([]byte) error) error
-	stage   func()
-	write   func()
+	stage   func(context.Context)
+	write   func(context.Context)
 	refused chan string
 	// objectCalls counts the server's calls for objects.
 	objectCalls atomic.Int32
@@ -308,7 +308,7 @@ type lyingGit struct {
 
 func (l *lyingGit) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
 	if l.stage != nil {
-		l.stage()
+		l.stage(ctx)
 	}
 	return l.gitService.Stage(l.counting(ctx), req)
 }
@@ -331,7 +331,7 @@ func (l *lyingGit) counting(ctx context.Context) context.Context {
 
 func (l *lyingGit) WriteFile(stream grpc.ClientStreamingServer[guestpb.WriteFileChunk, guestpb.WriteFileReply]) error {
 	if l.write != nil {
-		l.write()
+		l.write(stream.Context())
 	}
 	return l.gitService.WriteFile(stream)
 }
@@ -434,7 +434,7 @@ func (l *lyingGit) Counted(stream grpc.BidiStreamingServer[guestpb.CountedIn, gu
 		})
 	}
 	if l.stage != nil && first.GetCall().GetStage() != nil {
-		l.stage()
+		l.stage(stream.Context())
 	}
 	r := &replayed{BidiStreamingServer: stream, first: first}
 	if first.GetCall().GetObjects() != nil {
@@ -767,12 +767,15 @@ func TestServerBoundsAHostilePackReceive(t *testing.T) {
 func TestEvidenceStallDoesNotBlockTheEngine(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	liar := &lyingGit{stage: func() {
+	liar := &lyingGit{stage: func(ctx context.Context) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
-		<-release
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 	ctx := testContext(t)
@@ -813,12 +816,15 @@ func TestEvidenceStallDoesNotBlockTheEngine(t *testing.T) {
 func TestFilesWriteStallDoesNotBlockTheEngine(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	liar := &lyingGit{write: func() {
+	liar := &lyingGit{write: func(ctx context.Context) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
-		<-release
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 	ctx := testContext(t)
