@@ -453,19 +453,30 @@ func TestLaunchRejectsAccountRevokeCompletedWhileWaitingForAdmission(t *testing.
 	params := launchParams(t, e.ws.ID, e.member.ID)
 	e.srv.authorizationMu.Lock()
 	admit := sync.OnceFunc(e.srv.authorizationMu.Unlock)
-	defer admit()
-	done := make(chan *protocol.Error, 1)
+	var perr *protocol.Error
+	ended := make(chan struct{})
 	go func() {
-		_, perr := e.srv.runLaunch(ctx, grantee.ID, params)
-		done <- perr
+		defer close(ended)
+		_, perr = e.srv.runLaunch(ctx, grantee.ID, params)
 	}()
-	<-checked
+	defer func() {
+		admit()
+		<-ended
+	}()
+	select {
+	case <-checked:
+	case <-ended:
+		t.Fatalf("launch ended before it passed its first access check: %+v", perr)
+	case <-time.After(time.Minute):
+		t.Fatal("launch did not pass its first access check within a minute")
+	}
 	if _, err := e.store.RevokeAccountShare(ctx, e.member.ID, grantee.ID); err != nil {
 		t.Fatalf("revoke account share: %v", err)
 	}
 	admit()
+	<-ended
 
-	if perr := <-done; perr == nil ||
+	if perr == nil ||
 		perr.Code != protocol.CodeDenied ||
 		!strings.Contains(perr.Message, "has not shared") {
 		t.Fatalf("launch after its share was revoked while it waited = %+v, want account denial", perr)
