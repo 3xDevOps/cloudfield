@@ -53,9 +53,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	s.wakeBeforeEnd(ctx, entry, actor)
-
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
@@ -838,10 +836,11 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 }
 
 // CloseRunAnyway is CloseRun for a person shown bootError, the session's
-// cleanup error naming a failed boot of its stopped VM to commit its work.
-// While the session still holds that error, the close gives the capture up
-// without booting again (giveUpCapture) and goes ahead; otherwise it is
-// CloseRun.
+// cleanup error naming a failed boot of its stopped VM to commit its work,
+// or a sleeping session's loadErr. While the session still holds that
+// error, the close gives the capture up without booting again
+// (giveUpCapture), or discards the saved memory it could not load, and
+// goes ahead; otherwise it is CloseRun.
 func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
 	spec := humanClose(outcome, actor)
 	spec.acknowledged = bootError
@@ -980,8 +979,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
-	s.wakeBeforeEnd(ctx, entry, actor)
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()

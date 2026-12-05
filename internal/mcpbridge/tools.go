@@ -262,7 +262,10 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		}
 		return nil, out, nil
 	})
-	return registerMemoryTools(srv, socket)
+	if err := registerMemoryTools(srv, socket); err != nil {
+		return err
+	}
+	return registerKnowledgeTools(srv, socket)
 }
 
 // failed reports a coordination failure the way MCP means a tool to report

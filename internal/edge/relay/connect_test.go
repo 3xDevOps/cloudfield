@@ -75,7 +75,7 @@ func TestConnectServerRefusal(t *testing.T) {
 	_, token := e.addDevice(t, acct, "dev-1")
 	go func() {
 		o := next[edgeproto.Open](t, a)
-		if err := writeControl(t.Context(), a.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "device dev-1 is pending approval"}); err != nil {
+		if _, err := writeControl(t.Context(), a.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "device dev-1 is pending approval"}); err != nil {
 			t.Error(err)
 		}
 	}()

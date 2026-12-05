@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BudgetDialog, WorkspaceSettingsDialog } from '@/routes/admin-dialogs'
 import { useStore } from '@/store'
 import { budget, fakeApi, workspace } from '@/test/fixtures'
@@ -58,6 +58,80 @@ describe('workspace settings dialog', () => {
 
     const dialog = within(await screen.findByRole('dialog'))
     expect(dialog.getByText(workspace.base_branch)).toBeDefined()
+  })
+})
+
+describe('workspace settings questions switch', () => {
+  const withQuestions = { ...workspace, questions: true }
+
+  function open(client = fakeApi(), record: typeof workspace = withQuestions) {
+    useStore.setState({ workspaces: { [record.id]: record }, activeWorkspace: record.id })
+    render(<WorkspaceSettingsDialog workspaceID={record.id} client={client} onClose={() => {}} />)
+    return screen.findByRole('dialog').then(within)
+  }
+
+  it('shows the on line beside the switch', async () => {
+    const dialog = await open()
+    expect(dialog.getByRole('switch', { name: 'Questions' }).getAttribute('aria-checked')).toBe('true')
+    expect(dialog.getByText(/take the default at its deadline if nobody answers\. Off: they report that they need input and wait\./)).toBeDefined()
+    expect(
+      dialog.getByText((_, el) => el?.id === 'workspace-questions-help' && el.textContent === 'Questions is on. Turn it off here or with cloudfield workspace settings --questions off.'),
+    ).toBeDefined()
+  })
+
+  it('sends questions false after the switch is turned off', async () => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withQuestions, questions: false })) })
+    const dialog = await open(client)
+    fireEvent.click(dialog.getByRole('switch', { name: 'Questions' }))
+    expect(dialog.getByText(/Questions is off\./)).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
+    // No steer_others: the server takes a call with it as a steering change and revokes control of live runs.
+    expect(client.workspaceSettings).toHaveBeenCalledWith({
+      workspace_id: workspace.id,
+      questions: false,
+    })
+  })
+
+  it('sends no questions key when only steering changed', async () => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => withQuestions) })
+    const dialog = await open(client)
+    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
+    expect(client.workspaceSettings).toHaveBeenCalledWith({
+      workspace_id: workspace.id,
+      steer_others: 'admins_only',
+    })
+  })
+
+  it('saves nothing when no setting changed', async () => {
+    const onClose = vi.fn()
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => withQuestions) })
+    useStore.setState({ workspaces: { [withQuestions.id]: withQuestions }, activeWorkspace: withQuestions.id })
+    render(<WorkspaceSettingsDialog workspaceID={withQuestions.id} client={client} onClose={onClose} />)
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(client.workspaceSettings).not.toHaveBeenCalled()
+  })
+
+  it('does not re-send questions another dashboard turned off while open', async () => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withQuestions, questions: false })) })
+    const dialog = await open(client)
+    act(() => useStore.getState().upsertWorkspace({ ...withQuestions, questions: false }))
+    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
+    expect(client.workspaceSettings).toHaveBeenCalledWith({
+      workspace_id: workspace.id,
+      steer_others: 'admins_only',
+    })
+  })
+
+  it('has no switch when the workspace lacks questions', async () => {
+    const dialog = await open(fakeApi(), workspace)
+    expect(dialog.queryByRole('switch')).toBeNull()
   })
 })
 

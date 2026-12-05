@@ -47,7 +47,7 @@ func TestTypedAnswerSettlesTheNeedsInputQuestion(t *testing.T) {
 		return got.State
 	}
 
-	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	off := ask("k-off")
@@ -58,7 +58,7 @@ func TestTypedAnswerSettlesTheNeedsInputQuestion(t *testing.T) {
 	if got := state(off); got != protocol.QuestionOpen {
 		t.Fatalf("questions off: typed answer left the question %s, want open", got)
 	}
-	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.SupersedeNeedsInputQuestions(ctx, run.ID, ""); err != nil {

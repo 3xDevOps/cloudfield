@@ -135,6 +135,10 @@ type session struct {
 	// geometry-aware clients before each application, so output delivery can
 	// continue without taking this lock while the runtime is in flight.
 	resizeMu sync.Mutex
+
+	// forget, set for a sign-in tab, removes what was recorded of it once
+	// it ends or stops: its output can show a sign-in link and code.
+	forget func()
 }
 
 // currentPositionLocked returns the terminal boundary represented by screen.
@@ -372,6 +376,9 @@ func (s *session) end() {
 	if tr != nil {
 		_ = tr.close()
 	}
+	if s.forget != nil {
+		s.forget()
+	}
 	s.mu.Lock()
 	// EOF must not expose a transcript whose final output is still buffered.
 	for c := range s.clients {
@@ -466,6 +473,9 @@ func (s *session) stop() error {
 		}
 		if att != nil {
 			_ = att.Close()
+		}
+		if s.forget != nil {
+			s.forget()
 		}
 		close(finishDone)
 		return nil

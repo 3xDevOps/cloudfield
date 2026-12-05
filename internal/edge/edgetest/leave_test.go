@@ -21,11 +21,11 @@ type claimRead struct {
 	proceed <-chan struct{}
 }
 
-func (d claimRead) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
-	claimed, err := d.Directory.Enroll(ctx, serverID, name, policy, origin, agentVersion)
+func (d claimRead) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
+	claimed, signsSince, err := d.Directory.Enroll(ctx, serverID, name, policy, origin, agentVersion, verified)
 	d.read <- claimed
 	<-d.proceed
-	return claimed, err
+	return claimed, signsSince, err
 }
 
 // helloAs dials the control endpoint as s and sends its hello; the

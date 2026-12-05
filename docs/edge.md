@@ -470,6 +470,75 @@ closes the control connection without applying it, and the server reconnects:
 its control messages keeps working as before, and `edge trust` removes this
 record with the rest of `signs.json`.
 
+In the other direction, the edge's `ready` asks the server to sign its own
+control messages (`sign_frames`). A server that does signs every message after
+the `ready` with its host key, numbered from 0, for the address it dialed, the
+`challenge`'s nonce, the protocol and a hash of the `challenge`, `hello` and
+`ready` of this connection. A server whose host key is DSA never signs: an
+ssh-dss signature hashes with SHA-1, and the edge refuses a message signed with
+one with `frame <n>: edgeproto: server messages are not signed with DSA host
+keys ...`. Once a connection's first message comes signed, a later message that
+is not signed, does not verify, or is not the next number closes the control
+connection without applying it, with status 1008 (policy violation) and the
+close reason `frame <n>: <reason>`. A connection whose first message is plain
+stays plain, as before.
+
+The edge records the first signed `signing` message from a claimed server, by
+which the server states that the start of its release has committed, as
+`servers.signs_since` in `edge.db`; `servers list` shows `since <time>` or `no`
+in its `SIGNS` column. A server that sends it while unclaimed is recorded with
+its claim, and so is one that finds the server removed at the edge while the
+connection lives, when it is claimed again on that connection. Each `signing`
+checks the record as stored, so one that arrives after `servers
+accept-unsigned` on a connection enrolled before it records again. A record
+the edge cannot write, alone or with the claim, closes the control connection
+with the close reason `<cause> (signing not recorded)`, where the cause is the
+store's error without the context that names the server; the edge logs the
+whole error. A claim the edge cannot write without a record closes it with
+`ownership report refused: <cause>`. The server sends `signing` again on its
+next connection. A claim writes the record only for a `signing` not recorded
+yet on that connection.
+
+From then on a connection from that server counts only once its first message
+verifies, within the 10 seconds the edge gives an enrollment. Until then the edge
+records nothing from its `hello` (name, access policy, address, release), keeps
+the server's current connection, and sends nothing after the `ready`. A
+connection whose first message is not signed is refused, and none of its
+messages is applied: owner, ownerless, directory, claim or leave. The edge
+logs:
+
+```
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
+```
+
+and the server, in its log and after `disconnected since <time>:`:
+
+```
+control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+```
+
+Three ways back, for a server rolled back below the release that signs:
+
+1. Update the server again.
+2. The edge's operator runs `aether-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
+   ([Operator commands](#operator-commands)); the next connection is accepted.
+3. The owner removes the server at the edge (**Remove** on the edge's Servers
+   page, or the edge's operator runs `servers remove`), and claims it again
+   with a new code from `sudo cloudfield-server edge claim-code`.
+
+On the project's edge at `https://edge.cloudfield.ai` a server's operator
+cannot clear the record: only the edge's operator can. Without them, update the
+server again, or remove it and claim it again. `sudo cloudfield-server edge
+leave` on a refused server reports success, and the server forgets its owner,
+but the edge refuses the leave and keeps the server; remove it at the edge too.
+
+The edge holds no record until the `signing` message arrives, so that a server
+whose update rolls back is not locked out. An update commits once the new
+release serves, and its trial, up to three starts and the rollback, takes at
+most 8 minutes. Until the record exists, and for a server that never sends
+`signing`, the edge accepts a connection whose messages are not signed, as
+before.
+
 ### Signing in and linking
 
 ```sh
@@ -2321,6 +2390,11 @@ not an edge protocol number, so `aether-edge-update --rollback` goes to such a
 release without a warning. Roll back below it only when you can update again or
 reach every server's operator.
 
+The updater's protocol check does not cover the edge's record of servers that
+sign their control messages either. An edge rolled back below the release that
+keeps it reads no record and accepts unsigned messages from every server; the
+records stay in `edge.db`, and the edge refuses again once it is updated again.
+
 ### Automatic updates
 
 `aether-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
@@ -2574,6 +2648,7 @@ sudo -u aether-edge aether-edge servers list
 sudo -u aether-edge aether-edge servers remove <server id>
 sudo -u aether-edge aether-edge servers block <server id>
 sudo -u aether-edge aether-edge servers unblock <server id>
+sudo -u aether-edge aether-edge servers accept-unsigned <server id>
 sudo -u aether-edge aether-edge accounts list
 sudo -u aether-edge aether-edge accounts block github:<user id>
 sudo -u aether-edge aether-edge accounts unblock github:<user id>
@@ -2587,6 +2662,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 | --- | --- |
 | `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
+| `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |

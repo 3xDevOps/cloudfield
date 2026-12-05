@@ -2,6 +2,7 @@ package home
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -21,7 +22,9 @@ import (
 // the guest is held through a handle still open, so it ends at that
 // handle's Release, that neither believes anything held through a handle
 // after its Release ran, that no program call begins during a recovery,
-// that recovered never ends one with its calls out, and that no answer
+// that no program lock call begins through a fenced handle and one through
+// a handle not fenced is not refused as fenced, that recovered never ends
+// one with its calls out, and that no answer
 // finds its handle's entry gone. LOCKTABLE_STRESS_SEEDS raises the number
 // of seeds; LOCKTABLE_STRESS_SEED replays one, or with
 // LOCKTABLE_STRESS_SEEDS starts the run there.
@@ -326,8 +329,9 @@ func (st *stress) fenceOutside() {
 }
 
 // program starts one call of a program on a handle with no call of its
-// own out: a close, or on a handle not fenced a lock call its kind allows.
-// A range call's owner is one of two per file, so an owner can lock
+// own out: a close, or a lock call its kind allows, which the table refuses
+// through a fenced handle, whose program then closes it. A range call's
+// owner is one of two per file, so an owner can lock
 // through more than one handle.
 func (st *stress) program() error {
 	h, sh := st.pick()
@@ -338,21 +342,32 @@ func (st *stress) program() error {
 	types := []int16{unix.F_RDLCK, unix.F_WRLCK, unix.F_UNLCK}
 	c := &stressCall{h: h, id: id, typ: types[st.r.IntN(3)], program: true}
 	switch op := st.r.IntN(5); {
-	case sh.closing || op == 0 || st.tab.fenced(h):
+	case sh.closing || op == 0:
 		c.kind = callRelease
 	case sh.kind == flockOnly || (sh.kind == bothKinds && op%2 == 0):
 		c.kind = callFlock
 	default:
 		c.kind = callRange
 	}
+	fenced := st.tab.fenced(h)
 	var err error
 	switch c.kind {
-	case callRelease:
-		c.c, err = st.tab.releasing(noWait(), h)
 	case callFlock:
 		c.c, err = st.tab.beginFlock(noWait(), h)
-	default:
-		c.c, err = st.tab.begin(noWait(), id)
+	case callRange:
+		c.c, err = st.tab.begin(noWait(), id, h)
+	}
+	switch {
+	case c.kind != callRelease && err == nil && fenced:
+		return fmt.Errorf("a program lock call began through fenced handle %d: %+v", h, *c)
+	case errors.Is(err, errFenced) && !fenced:
+		return fmt.Errorf("a program lock call through handle %d was refused as fenced, which it is not", h)
+	case errors.Is(err, errFenced):
+		// The program got EIO, and closes the handle.
+		c.kind = callRelease
+	}
+	if c.kind == callRelease {
+		c.c, err = st.tab.releasing(noWait(), h)
 	}
 	if err != nil {
 		return nil

@@ -1074,6 +1074,18 @@ merge fails to delete or move the files, it still succeeds: the server logs a
 warning, and the next server start deletes or moves them.
 None of these signs the login out at Anthropic.
 
+A default login's sign-in, from the **Agents** page or
+`cloudfield agent login <name>`, runs in a new tab of your Environment
+terminal named `login-<agent>-<6 characters>`. The server records every
+terminal tab in `<data-dir>/transcripts/terminal-<member-id>-<tab>.cast` and
+files beside it with the same name. For a tab whose name starts with
+`login-`, including one you named that way yourself, it deletes them, and
+drops the tab's last screen from memory, when the tab's process exits or the
+tab is stopped. A recording that cannot be deleted stays, with a warning in
+the server's log. Recordings of sign-in tabs that ended on a server without
+this behaviour, or while the server stopped without shutting down (killed or
+without power), stay until you delete them; the server does not look for them.
+
 ## Dictation
 
 With [dictation](dictation.md) installed, the dashboard sends each clip you

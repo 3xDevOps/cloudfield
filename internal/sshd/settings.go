@@ -130,7 +130,9 @@ func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, 
 		on   *bool
 		set  func(context.Context, domain.WorkspaceID, bool) error
 	}{
-		{"questions", questions, s.cfg.Store.SetWorkspaceQuestions},
+		{"questions", questions, func(ctx context.Context, id domain.WorkspaceID, on bool) error {
+			return s.cfg.Store.SetWorkspaceQuestions(ctx, id, on, member)
+		}},
 		{"knowledge", knowledge, s.cfg.Store.SetWorkspaceKnowledge},
 	} {
 		if sw.on == nil {
