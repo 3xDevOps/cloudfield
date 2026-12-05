@@ -52,7 +52,7 @@ func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base
 			return gitlinks[file.Path] && ignored[file.Path]
 		})
 	}
-	untracked, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, "ls-files", "--others", "--exclude-standard", "-z")
+	listing, err := e.checkoutPaths(ctx, run, checkout, ".")
 	if err != nil {
 		return nil, false, err
 	}
@@ -62,8 +62,9 @@ func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base
 	}
 	defer func() { _ = checkoutRoot.Close() }()
 	budget := int64(MaxSnapshotInputBytes)
-	for path := range strings.SplitSeq(untracked, "\x00") {
-		if path == "" {
+	// git listed them in byte order, which decides the files read in full.
+	for _, path := range slices.Sorted(slices.Values(listing.untracked)) {
+		if strings.HasSuffix(path, "/") {
 			continue
 		}
 		lines, read, err := countLines(ctx, checkoutRoot, path, budget)

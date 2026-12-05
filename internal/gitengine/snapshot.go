@@ -111,15 +111,13 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	listingLimit := int(limit) + (1 << 20)
 	var paths []string
 	if held.none() {
-		listing, over, listErr := e.gitCheckoutBounded(ctx, run, checkout, listingLimit,
-			"ls-files", "-z", "--cached", "--others", "--exclude-standard")
+		listing, listErr := e.checkoutPaths(ctx, run, checkout, ".")
 		if listErr != nil {
 			return fmt.Errorf("gitengine: list evidence input for session %s: %w", run, listErr)
 		}
-		if over {
-			return fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+		if paths, err = listedFiles(slices.Concat(listing.tracked, listing.untracked), listingLimit, limitErr); err != nil {
+			return err
 		}
-		paths = strings.Split(listing, "\x00")
 	} else if paths, err = e.changedFiles(ctx, run, root, checkout, index, listingLimit, limitErr); err != nil {
 		return err
 	}

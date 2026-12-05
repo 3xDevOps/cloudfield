@@ -36,31 +36,14 @@ type checkoutListing struct {
 // every folder nestedAt takes as a repository, tracked or not, which is
 // listed as "name/" in place of its tracked paths.
 func (e *Engine) listCheckoutPaths(ctx context.Context, workTree string, argv, env, skip []string, dir string) (checkoutListing, error) {
-	var listing checkoutListing
 	if under(dir, skip) {
-		return listing, nil
+		return checkoutListing{}, nil
 	}
-	tree, err := e.openCheckoutTree(workTree)
+	w, err := e.walkCheckout(ctx, workTree, argv, env, skip, dir)
 	if err != nil {
-		return listing, fmt.Errorf("gitengine: open checkout for its paths: %w", err)
+		return checkoutListing{}, err
 	}
-	defer func() { _ = tree.root.Close() }()
-	idx, err := e.readIndexPaths(ctx, argv, env)
-	if err != nil {
-		return listing, err
-	}
-	checks := &ignoreChecks{
-		start: func(workTree string) (*ignoreCheck, error) { return e.startIgnoreCheck(ctx, argv, env, workTree) },
-		blob:  func(id string) ([]byte, error) { return e.readIgnoreBlob(ctx, argv, env, id) },
-	}
-	w := &walker{tree: tree, check: checks, skip: skip, idx: idx, listing: &listing}
-	err = w.walkFrom(dir)
-	if closeErr := checks.close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return listing, err
-	}
+	listing, idx := w.listing, w.idx
 	for name := range idx.tracked {
 		if (dir == "." || strings.HasPrefix(name, dir+"/")) && !under(name, skip) && !under(name, w.boundaries) {
 			listing.tracked = append(listing.tracked, name)
@@ -71,7 +54,35 @@ func (e *Engine) listCheckoutPaths(ctx context.Context, workTree string, argv, e
 			listing.tracked = append(listing.tracked, b+"/")
 		}
 	}
-	return listing, nil
+	return *listing, nil
+}
+
+// walkCheckout walks workTree from dir as listCheckoutPaths does and
+// returns the finished walk.
+func (e *Engine) walkCheckout(ctx context.Context, workTree string, argv, env, skip []string, dir string) (*walker, error) {
+	tree, err := e.openCheckoutTree(workTree)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: open checkout for its paths: %w", err)
+	}
+	defer func() { _ = tree.root.Close() }()
+	idx, err := e.readIndexPaths(ctx, argv, env)
+	if err != nil {
+		return nil, err
+	}
+	checks := e.ignoreChecks(ctx, argv, env)
+	w := &walker{tree: tree, check: checks, skip: skip, idx: idx, listing: &checkoutListing{}, ignoredDirs: map[string]bool{}}
+	err = w.walkFrom(dir)
+	if closeErr := checks.close(); err == nil {
+		err = closeErr
+	}
+	return w, err
+}
+
+func (e *Engine) ignoreChecks(ctx context.Context, argv, env []string) *ignoreChecks {
+	return &ignoreChecks{
+		start: func(workTree string) (*ignoreCheck, error) { return e.startIgnoreCheck(ctx, argv, env, workTree) },
+		blob:  func(id string) ([]byte, error) { return e.readIgnoreBlob(ctx, argv, env, id) },
+	}
 }
 
 // frame is a folder on the walk's current path, open through its parent.
@@ -91,6 +102,9 @@ type walker struct {
 	listing    *checkoutListing
 	stack      []frame
 	boundaries []string
+	// ignoredDirs are the folders git ignores that the walk looked into
+	// for the paths the index holds there.
+	ignoredDirs map[string]bool
 }
 
 // untracked reports whether the index holds nothing at or below dir.
@@ -332,11 +346,21 @@ func (w *walker) walk(dir string) (entries, ignoredEntries int, boundary bool, e
 			w.listing.untracked = append(w.listing.untracked, c.path)
 		case ignored[c.path] && w.idx.tracked[c.path]:
 			// git lists nothing for an ignored folder where the index
-			// holds a file.
+			// holds a file, but git add reads its .git.
+			if folder, openErr := rootfs.OpenRoot(w.stack[len(w.stack)-1].folder, c.name); openErr == nil {
+				if w.tree.nestedAt(folder, c.path) {
+					w.ignoredDirs[c.path] = true
+					w.boundary(c.path)
+				}
+				_ = folder.Close()
+			}
 		case ignored[c.path] && !w.idx.holdsTracked[c.path]:
 			w.listing.ignored = append(w.listing.ignored, c.path+"/")
 			ignoredEntries++
 		default:
+			if ignored[c.path] {
+				w.ignoredDirs[c.path] = true
+			}
 			allIgnored, enterErr := w.enter(c.name, c.path)
 			if enterErr != nil {
 				return 0, 0, false, enterErr
@@ -491,19 +515,24 @@ func emptyFolder(parent *os.Root, name string) (bool, error) {
 	return len(entries) == 0 && err == nil, err
 }
 
-// indexPaths is what the index lists: every path, the gitlinks among them
-// with their commits, every folder above a path, and the folders holding a
-// skip-worktree .gitignore, with its blob.
+// indexPaths is what the index lists: every path, once each in the
+// index's order, which is byte order; those it marks assume-unchanged or
+// skip-worktree; the gitlinks among them with their commits; every folder
+// above a path; the folders holding a skip-worktree .gitignore, with its
+// blob; and the length of its object ids.
 type indexPaths struct {
-	tracked, holdsTracked map[string]bool
-	gitlinks              map[string]string
-	sparseIgnores         map[string]string
+	paths                          []string
+	tracked, holdsTracked, flagged map[string]bool
+	gitlinks                       map[string]string
+	sparseIgnores                  map[string]string
+	idLen                          int
 }
 
-// readIndexPaths reads indexPaths from a streamed `ls-files -z -s -t`.
+// readIndexPaths reads indexPaths from a streamed `ls-files -z -s -v`.
 func (e *Engine) readIndexPaths(ctx context.Context, argv, env []string) (indexPaths, error) {
-	idx := indexPaths{tracked: map[string]bool{}, holdsTracked: map[string]bool{}, gitlinks: map[string]string{}, sparseIgnores: map[string]string{}}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, []string{"ls-files", "-z", "-s", "-t"})...)
+	idx := indexPaths{tracked: map[string]bool{}, holdsTracked: map[string]bool{}, flagged: map[string]bool{},
+		gitlinks: map[string]string{}, sparseIgnores: map[string]string{}}
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, []string{"ls-files", "-z", "-s", "-v"})...)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -517,14 +546,21 @@ func (e *Engine) readIndexPaths(ctx context.Context, argv, env []string) (indexP
 	records := bufio.NewReader(stdout)
 	for {
 		record, readErr := records.ReadString(0)
-		// "<tag> <mode> <id> <stage>\t<path>"; tag S is skip-worktree.
+		// "<tag> <mode> <id> <stage>\t<path>"; tag S is skip-worktree, a
+		// lowercase tag assume-unchanged.
 		if meta, name, ok := strings.Cut(strings.TrimSuffix(record, "\x00"), "\t"); ok {
+			if !idx.tracked[name] {
+				idx.paths = append(idx.paths, name)
+			}
 			idx.tracked[name] = true
 			if fields := strings.Fields(meta); len(fields) == 4 {
+				idx.idLen = len(fields[2])
+				tag := fields[0]
+				idx.flagged[name] = tag == "S" || tag != strings.ToUpper(tag)
 				if fields[1] == "160000" && (fields[3] == "0" || idx.gitlinks[name] == "") {
 					idx.gitlinks[name] = fields[2]
 				}
-				if fields[0] == "S" && path.Base(name) == ".gitignore" {
+				if strings.ToUpper(tag) == "S" && path.Base(name) == ".gitignore" {
 					idx.sparseIgnores[path.Dir(name)] = fields[2]
 				}
 			}
