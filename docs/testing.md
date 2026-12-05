@@ -471,13 +471,20 @@ and asserts what the release does there today:
 | `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
 | `tree-reads-cloudfield-db` | on layout H with the `aether.db` link removed, the server built from the tree serves `cloudfield.db` to the pinned client on the same key and makes no `aether.db` |
 | `tree-rollback-old-record-through-link` | on layout H, a swap record planted as the release's updater writes it, naming the `aether.db` link and a snapshot taken before a workspace was added; the server built from the tree, under trial, migrates `cloudfield.db` and fails to bind its SSH port (a socket unit holds it) until it rolls back; the release, then the tree's server again, serve the snapshot's workspaces and not the later one, and `aether.db` is still a link to `cloudfield.db` |
+| `guard-c-link-without-data` | on layout H with `/var/lib/cloudfield` set aside, as with a data disk that is not mounted, the server built from the tree refuses to start (exit status 1, the refusal in the journal names `findmnt /var/lib/cloudfield`) and makes no database or host key in the `/var/lib/cloudfield` systemd makes |
+| `guard-refusal-writes-nothing` | the release's layout with the `cloudfield-server` and `cloudfield` links and the `cloudfield-server.service` alias removed, the server built from the tree as `aether-server`, and `/var/lib/aether` a link to an empty `/var/lib/cloudfield`: the start under systemd refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three names still absent |
+| `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `0bbd0e430` (schema v137, before this step), each put back by hand, refuse the database |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
-cases, which need `migrate-names`, the start guards, the restore steps or
-a machine, are added by the rows that implement them.
+cases that need `migrate-names`, the restore steps, more of the start
+guards or a machine are added by the rows that implement them.
 
-The last two cases run an `aether-server` built from the checkout in place
-of the release, named by `CLOUDFIELD_SYSTEMD_TREE`; without it they skip. Build it with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
+The last five cases run an `aether-server` built from the checkout in
+place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
+`downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
+build of `0bbd0e430`, whose newest migration is v137.
+Without them those cases skip.
+Build each with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
 
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access
