@@ -266,6 +266,13 @@ type CarriedConn struct {
 	ConnID string `json:"conn_id"`
 }
 
+// Signing (server to edge), sent only in a SignServerFrame envelope,
+// states that the server's start is committed and that it signs its
+// control messages to this edge from now on. The edge records it and then
+// refuses a control connection from the server whose messages are not
+// signed. An edge that does not know the message skips it.
+type Signing struct{}
+
 // Ping and Pong keep the control channel alive: see PingInterval and
 // ControlIdleTimeout.
 type (
@@ -293,6 +300,7 @@ func (Home) controlType() string                   { return "home" }
 func (ConnClosed) controlType() string             { return "conn_closed" }
 func (CloseConn) controlType() string              { return "close_conn" }
 func (Carried) controlType() string                { return "carried" }
+func (Signing) controlType() string                { return "signing" }
 func (Ping) controlType() string                   { return "ping" }
 func (Pong) controlType() string                   { return "pong" }
 
@@ -470,6 +478,7 @@ func (m AccountDeletionApplied) validate() error {
 func (Ownerless) validate() error { return nil }
 func (Unenroll) validate() error  { return nil }
 func (Drain) validate() error     { return nil }
+func (Signing) validate() error   { return nil }
 func (Ping) validate() error      { return nil }
 func (Pong) validate() error      { return nil }
 
@@ -591,6 +600,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[CloseConn](data)
 	case "carried":
 		return decodeAs[Carried](data)
+	case "signing":
+		return decodeAs[Signing](data)
 	case "ping":
 		return decodeAs[Ping](data)
 	case "pong":

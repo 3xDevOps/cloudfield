@@ -492,7 +492,7 @@ func TestClaimReportNotRecorded(t *testing.T) {
 		want string
 	}{
 		{"refused", edgeproto.RefusalAccountBlocked, "ownership report refused: " + string(edgeproto.RefusalAccountBlocked)},
-		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: internal error"},
+		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
