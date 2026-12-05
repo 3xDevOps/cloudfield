@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 const movedBaseCommit = "fedcba9876543210fedcba9876543210fedcba98"
@@ -424,6 +426,59 @@ func TestASubsessionThatFindsTheCachesBusyClaimsItsSpareOnceTheyAreFree(t *testi
 	}
 	if second.ID != spare || e.cid(t, spare) != vm {
 		t.Fatalf("the subsession is %s in VM %s, want its spare %s in VM %s", second.ID, e.cid(t, spare), spare, vm)
+	}
+}
+
+// onGetRun is a store that calls hook before it reads a session.
+type onGetRun struct {
+	storetest.Unscoped
+	hook *atomic.Pointer[func(domain.RunID)]
+}
+
+func (o onGetRun) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if hook := o.hook.Load(); hook != nil {
+		(*hook)(id)
+	}
+	return o.Unscoped.GetRun(ctx, id)
+}
+
+// A start of the member's that takes their cache lock once a launch has
+// found it free, as a cache sweep or a spare's removal does for a moment,
+// waits for the claim: the launch claims the spare and does not remove it.
+func TestALaunchClaimsTheSpareWhenTheCachesTurnBusyDuringItsClaim(t *testing.T) {
+	t.Parallel()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, _ := newSpareEnv(t, func(cfg *Config) { cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook} })
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	var tried, took atomic.Bool
+	release := make(chan struct{})
+	defer close(release)
+	busy := func(id domain.RunID) {
+		if id != spare || tried.Swap(true) {
+			return
+		}
+		unlock, ok := e.cfg.Homes.TryLockCaches(e.member.ID)
+		if !ok {
+			return
+		}
+		took.Store(true)
+		go func() {
+			select {
+			case <-release:
+			case <-time.After(200 * time.Millisecond):
+			}
+			unlock()
+		}()
+	}
+	hook.Store(&busy)
+	claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	hook.Store(nil)
+	if !tried.Load() {
+		t.Fatal("the launch never read its spare")
+	}
+	if claimed.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s (the cache lock was taken during its claim: %v)", claimed.ID, spare, took.Load())
 	}
 }
 
