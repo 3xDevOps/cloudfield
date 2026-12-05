@@ -370,12 +370,17 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 // moves ref there from before to head, returning the branch's tip. It holds
 // the workspace's lock shared throughout: the evidence gc, which holds it
 // alone, prunes the quarantine and every object no ref reaches yet.
-func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64) (string, error) {
+func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward bool) (string, error) {
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
 	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound); err != nil {
 		return "", err
+	}
+	// The workspace repository, which now holds head's objects, is what
+	// decides a fast-forward.
+	if fastForward && before != "" && !e.isAncestor(ctx, repo, before, head) {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD %s is not a fast-forward of %s in the workspace repository", run, head, before)
 	}
 	// Recorded before the move, so a crash between the two cannot leave the
 	// branch at a tip the session's store does not name as its own.
@@ -448,8 +453,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// The branch moves only from the tip checked here, and the publish is
 		// not cut at the removal's deadline: it ends itself once its pack
 		// stops arriving. A tip the session published itself may be rewritten,
-		// as the session rewrote it after an amend.
-		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head)
+		// as the session rewrote it after an amend; any other only by a
+		// fast-forward.
+		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, store, tip))
 	default:
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	}

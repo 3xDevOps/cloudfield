@@ -739,14 +739,15 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "")
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "", false)
 }
 
 // publishCheckout publishes the HEAD of run's checkout on the server's disk
 // into repo, moving the branch only if it is still at before. A want other
 // than "" is the HEAD the caller checked, and the publish fails if the
-// checkout has moved from it since.
-func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string) (string, error) {
+// checkout has moved from it since. With fastForward the branch moves only
+// to a HEAD that descends from before.
+func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string, fastForward bool) (string, error) {
 	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
@@ -766,7 +767,7 @@ func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta run
 	if err != nil {
 		return "", err
 	}
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound, fastForward)
 	if err != nil {
 		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
 	}

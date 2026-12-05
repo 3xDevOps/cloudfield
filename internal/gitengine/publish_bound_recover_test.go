@@ -1,11 +1,16 @@
 package gitengine
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,5 +159,110 @@ func TestPublishKeptBranchLeavesTheExtrasOut(t *testing.T) {
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
 		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}
+
+// Cleanup moves a branch a member pushed to only when the session's HEAD is
+// a fast-forward of it in the workspace repository: what the checkout's
+// object directory says of the two commits does not decide it.
+func TestCleanupChecksTheFastForwardInTheWorkspaceRepository(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "fast-forward", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := commitRandom(t, checkout, "small.bin", 100)
+	if got, pubErr := e.PublishRunBranch(ctx, "run1"); pubErr != nil || got != first {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, pubErr, first)
+	}
+	ref := "refs/heads/" + branch
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, member)
+	next := commitRandom(t, checkout, "next.bin", 100)
+	head := commitRandom(t, checkout, "last.bin", 100)
+	runCheckoutGit(t, checkout, "fetch", "--quiet", repo, ref)
+	writeParents(t, checkout, member, next)
+	if _, err = exec.Command("git", "-C", checkout, "merge-base", "--is-ancestor", member, head).Output(); err != nil {
+		t.Fatalf("the checkout's object directory does not give %s %s as an ancestor: %v", head, member, err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept beside the member's push")
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s after cleanup, want the member's push %s", branch, tip, member)
+	}
+}
+
+// writeParents writes into checkout's object directory a record that gives
+// child parent as its only parent.
+func writeParents(t *testing.T, checkout, parent, child string) {
+	t.Helper()
+	type entry struct {
+		oid, tree []byte
+		parent    uint32
+		gen       uint32
+		date      uint64
+	}
+	var entries []entry
+	for i, id := range []string{parent, child} {
+		fields := strings.Fields(runCheckoutGit(t, checkout, "show", "-s", "--format=%T %ct", id))
+		date, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oid, _ := hex.DecodeString(id)
+		tree, _ := hex.DecodeString(fields[0])
+		entries = append(entries, entry{oid: oid, tree: tree, parent: 0x70000000, gen: uint32(i + 1), date: date})
+	}
+	if bytes.Compare(entries[0].oid, entries[1].oid) > 0 {
+		entries[0], entries[1] = entries[1], entries[0]
+	}
+	for i := range entries {
+		if hex.EncodeToString(entries[i].oid) == child {
+			entries[i].parent = uint32(1 - i)
+		}
+	}
+	var fanout, oids, data bytes.Buffer
+	for b := range 256 {
+		n := 0
+		for _, en := range entries {
+			if int(en.oid[0]) <= b {
+				n++
+			}
+		}
+		_ = binary.Write(&fanout, binary.BigEndian, uint32(n))
+	}
+	for _, en := range entries {
+		oids.Write(en.oid)
+		data.Write(en.tree)
+		_ = binary.Write(&data, binary.BigEndian, en.parent)
+		_ = binary.Write(&data, binary.BigEndian, uint32(0x70000000))
+		_ = binary.Write(&data, binary.BigEndian, en.gen<<2|uint32(en.date>>32)&3)
+		_ = binary.Write(&data, binary.BigEndian, uint32(en.date))
+	}
+	var file bytes.Buffer
+	file.WriteString("CGPH")
+	file.Write([]byte{1, 1, 3, 0})
+	offset := uint64(8 + 4*12)
+	for _, chunk := range []struct {
+		id   string
+		size int
+	}{{"OIDF", fanout.Len()}, {"OIDL", oids.Len()}, {"CDAT", data.Len()}, {"\x00\x00\x00\x00", 0}} {
+		file.WriteString(chunk.id)
+		_ = binary.Write(&file, binary.BigEndian, offset)
+		offset += uint64(chunk.size)
+	}
+	file.Write(fanout.Bytes())
+	file.Write(oids.Bytes())
+	file.Write(data.Bytes())
+	sum := sha1.Sum(file.Bytes())
+	file.Write(sum[:])
+	info := filepath.Join(checkout, ".git", "objects", "info")
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info, "commit-graph"), file.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
