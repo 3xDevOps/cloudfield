@@ -503,8 +503,18 @@ Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, wh
 sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
 ```
 
-A running session's diff watch then leaves the branch where it is and
-publishes from it once the session's HEAD moves again.
+A running session's diff watch then leaves the branch where it is. It
+publishes the session's next HEAD only when that HEAD fast-forwards the
+branch; otherwise that publish is refused too, and the session is told
+again, for the new HEAD.
+
+The refused publish has copied the HEAD's commits into the workspace
+repository, but no ref holds them there, so the evidence prune may delete
+them before the command runs; git then reports a missing object. While the
+session runs, nothing copies them again for the same HEAD, as the watch
+does not publish it again. The session's next HEAD move, the publish as it
+ends, and each cleanup pass after that copy them again; run the command
+after one of them.
 
 These commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
