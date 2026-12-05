@@ -65,7 +65,7 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	if locks {
 		o.locks, o.runs = newLockTable(), map[string]bool{}
 		fsys.lockOn(o.locks)
-		fsys.writeBack = func(i *fs.Inode) syscall.Errno { return i.NotifyContent(0, 0) }
+		fsys.writeBack = func(f *file) syscall.Errno { return f.inode.NotifyContent(0, 0) }
 	}
 	conn, err := grpc.NewClient("passthrough:///home",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -133,17 +133,19 @@ type filesystem struct {
 	// holds each writeback WRITE in flight (rawHooks).
 	flushing, writebacks sync.Map
 	// With locks, others holds a slot for each call in flight but a waiting
-	// lock call's slice, and waiting one for each slice; blocked counts the
-	// blocking lock requests (lockcall_linux.go).
-	others, waiting chan struct{}
-	blocked         atomic.Int32
+	// lock call's slice, waiting one for each slice, and writingBack one for
+	// each lock call waiting for its writeback; blocked counts the blocking
+	// lock requests (lockcall_linux.go).
+	others, waiting, writingBack chan struct{}
+	blocked                      atomic.Int32
 	// writeBack drops a file's cached pages, writing the dirty ones back.
-	writeBack func(*fs.Inode) syscall.Errno
+	writeBack func(*file) syscall.Errno
 }
 
 func (fsys *filesystem) lockOn(t *lockTable) {
 	fsys.locks = t
 	fsys.others, fsys.waiting = make(chan struct{}, otherCalls), make(chan struct{}, maxWaiters)
+	fsys.writingBack = make(chan struct{}, maxWritingBack)
 }
 
 // ops numbers the mount's operations, so the service can tell a repeat

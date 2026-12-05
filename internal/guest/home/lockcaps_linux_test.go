@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
@@ -110,7 +109,7 @@ func TestFailedWriteBackSendsNoLockCall(t *testing.T) {
 				}
 				return errnoReply(0, seq.Add(1)), nil
 			})
-			f.fsys.writeBack = func(*fs.Inode) syscall.Errno {
+			f.fsys.writeBack = func(*file) syscall.Errno {
 				_ = writeBackWrite(f, []byte("page"), 0)
 				return 0
 			}
@@ -160,7 +159,7 @@ func TestOwnWriteFailingDuringAWriteBack(t *testing.T) {
 		t.Fatal(errno)
 	}
 	var own syscall.Errno
-	f.fsys.writeBack = func(*fs.Inode) syscall.Errno {
+	f.fsys.writeBack = func(*file) syscall.Errno {
 		_, own = other.Write(ctx, []byte("x"), 1<<50)
 		return 0
 	}
@@ -178,6 +177,86 @@ func TestOwnWriteFailingDuringAWriteBack(t *testing.T) {
 	}
 	if held := f.believes(5); len(held) != 0 {
 		t.Errorf("the table believes %v held, want nothing", held)
+	}
+}
+
+// Past maxWritingBack lock calls waiting in their file's writeback, the
+// next lock call that needs one answers ENOLCK at once, unsent, and its
+// owner keeps the lock; reads and lock calls needing no writeback go on,
+// and once the writebacks end the call is served again.
+func TestWriteBacksAreCapped(t *testing.T) {
+	writingBack := uint64(maxWritingBack)
+	var seq atomic.Uint64
+	f, s := lockMount(t, func(_ context.Context, c fakeCall) (proto.Message, error) {
+		if c.method == "Read" {
+			return &guestpb.HomeReadReply{Data: []byte("data")}, nil
+		}
+		return errnoReply(0, seq.Add(1)), nil
+	})
+	ctx, _ := fuseCtx()
+	release := make(chan struct{})
+	var out atomic.Uint64
+	f.fsys.writeBack = func(*file) syscall.Errno {
+		out.Add(1)
+		<-release
+		return 0
+	}
+	for i := range writingBack + 1 {
+		if errno := f.Setlk(ctx, 1000+i, write(i, i), 0); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	if errno := f.Setlk(ctx, 0, flockOf(unix.F_WRLCK), fuse.FUSE_LK_FLOCK); errno != 0 {
+		t.Fatal(errno)
+	}
+	unlocks := make(chan syscall.Errno, writingBack)
+	for i := range writingBack {
+		go func() { unlocks <- f.Setlk(ctx, 1000+i, unlock(i, i), 0) }()
+	}
+	for deadline := time.Now().Add(10 * time.Second); out.Load() < writingBack; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d unlocks in their writeback after 10s, want %d", out.Load(), writingBack)
+		}
+	}
+	before := len(s.sent())
+	got := make(chan syscall.Errno, 2)
+	go func() {
+		got <- f.Setlk(ctx, 1000+writingBack, unlock(writingBack, writingBack), 0)
+		got <- f.Setlkw(ctx, 0, flockOf(unix.F_RDLCK), fuse.FUSE_LK_FLOCK)
+	}()
+	for _, what := range []string{"an unlock past the cap", "a flock downgrade past the cap"} {
+		if errno := answeredWithin(t, what, got); errno != syscall.ENOLCK {
+			t.Errorf("%s = %v, want ENOLCK", what, errno)
+		}
+	}
+	if n := len(s.sent()); n != before {
+		t.Errorf("the calls past the cap sent %d calls", n-before)
+	}
+	if held := f.believes(1000 + writingBack); len(held) != 1 || held[0].typ != unix.F_WRLCK {
+		t.Errorf("the table believes %v, want the write lock still held", held)
+	}
+	if held := f.believesFlock(); len(held) != 1 || held[0].typ != unix.F_WRLCK {
+		t.Errorf("the table believes the flock %v, want it still exclusive", held)
+	}
+	go func() {
+		_, errno := f.Read(ctx, make([]byte, 4), 0)
+		got <- errno
+		got <- f.Setlk(ctx, 7, read(5000, 5009), 0)
+		got <- f.Setlk(ctx, 7, unlock(5000, 5009), 0)
+	}()
+	for _, what := range []string{"a read", "a read lock", "its unlock"} {
+		if errno := answeredWithin(t, what+" past the cap", got); errno != 0 {
+			t.Errorf("%s past the cap = %v", what, errno)
+		}
+	}
+	close(release)
+	for range writingBack {
+		if errno := answeredWithin(t, "an unlock", unlocks); errno != 0 {
+			t.Errorf("an unlock = %v", errno)
+		}
+	}
+	if errno := f.Setlk(ctx, 1000+writingBack, unlock(writingBack, writingBack), 0); errno != 0 {
+		t.Errorf("the unlock after the writebacks ended = %v, want 0", errno)
 	}
 }
 
@@ -282,12 +361,19 @@ func TestWaitingSlicesAreCapped(t *testing.T) {
 	}
 }
 
-// Past maxBlocked blocking lock requests the next answers ENOLCK at once,
-// unsent; reads, non-blocking lock calls and unlocks still go, and once the
-// waits end a blocking request is served again.
+// Past maxBlocked blocking lock requests the next is tried once without
+// waiting: it takes a free lock, and answers ENOLCK at once when the lock
+// is taken, sending no wait; reads, non-blocking lock calls and unlocks
+// still go, and once the waits end a blocking request is served again.
 func TestBlockedLockRequestsAreCapped(t *testing.T) {
 	release := make(chan struct{})
-	f, s := lockMount(t, heldAnswers(release))
+	held := heldAnswers(release)
+	f, s := lockMount(t, func(ctx context.Context, c fakeCall) (proto.Message, error) {
+		if l := c.lock(); c.method == "Lock" && !l.GetWait() && (l.GetOwner() == 1 || l.GetFlock()) {
+			return errnoReply(unix.EAGAIN, 0), nil
+		}
+		return held(ctx, c)
+	})
 	ctx, _ := fuseCtx()
 	waits := make(chan syscall.Errno, maxBlocked)
 	for i := range maxBlocked {
@@ -310,8 +396,20 @@ func TestBlockedLockRequestsAreCapped(t *testing.T) {
 			t.Errorf("%s = %v, want ENOLCK", what, errno)
 		}
 	}
-	if n := len(s.sent()); n != before {
-		t.Errorf("the requests past the cap sent %d calls", n-before)
+	for _, c := range s.sent()[before:] {
+		if c.lock().GetWait() {
+			t.Errorf("a request past the cap sent a wait: %v", c.req)
+		}
+	}
+	if n := len(s.sent()); n != before+2 {
+		t.Errorf("the requests past the cap sent %d calls, want one try each", n-before)
+	}
+	go func() { got <- f.Setlkw(ctx, 4, write(60, 69), 0) }()
+	if errno := answeredWithin(t, "a blocking request for a free lock past the cap", got); errno != 0 {
+		t.Errorf("a blocking request for a free lock past the cap = %v, want 0", errno)
+	}
+	if held := f.believes(4); len(held) != 1 || held[0].typ != unix.F_WRLCK {
+		t.Errorf("the table believes %v, want the write lock", held)
 	}
 	go func() {
 		got <- f.Setlk(ctx, 3, write(40, 49), 0)

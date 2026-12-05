@@ -107,7 +107,7 @@ func lockMount(t *testing.T, answer func(ctx context.Context, c fakeCall) (proto
 	t.Cleanup(func() { _ = conn.Close() })
 	fsys := &filesystem{api: guestpb.NewHomeClient(conn), ops: o}
 	fsys.lockOn(o.locks)
-	fsys.writeBack = func(*fs.Inode) syscall.Errno {
+	fsys.writeBack = func(*file) syscall.Errno {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.wroteBack = append(s.wroteBack, len(s.calls))

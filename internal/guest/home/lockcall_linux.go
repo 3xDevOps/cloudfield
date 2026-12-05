@@ -29,13 +29,19 @@ const (
 // With locks, at most otherCalls calls other than waiting lock slices are in
 // flight, and at most maxWaiters slices, so a renewal always finds one of
 // the service's maxStreams streams. Past maxBlocked blocking lock requests
-// the next answers ENOLCK at once: each holds a go-fuse request, and some
-// 9,000 would use up the mount's 8 MiB of requests in flight, which would
-// stop go-fuse reading any request.
+// the next is tried once without waiting, and answers ENOLCK if the lock is
+// taken; past maxWritingBack lock calls waiting for their file's writeback,
+// the next answers ENOLCK at once, unsent. Each of them holds a go-fuse
+// request until another request of the mount is read, and some 9,000 would
+// use up the mount's 8 MiB of requests in flight, which would stop go-fuse
+// reading any.
 const (
 	otherCalls = maxStreams - maxWaiters - 1
 	maxBlocked = 256
 )
+
+// maxWritingBack is a variable only so that a mounting test can lower it.
+var maxWritingBack = 256
 
 // rawHooks gives file.Flush the kernel's lock owner of the FLUSH, and
 // file.Write whether the kernel writes a cached page back
@@ -131,9 +137,15 @@ func (f *file) opened(ctx context.Context) syscall.Errno {
 // request's syscall holds no page or inode lock, so its handler can wait. A
 // writeback Write of the file that failed meanwhile fails the lock call.
 func (f *file) writeBack() syscall.Errno {
+	select {
+	case f.fsys.writingBack <- struct{}{}:
+	default:
+		return syscall.ENOLCK
+	}
+	defer func() { <-f.fsys.writingBack }()
 	n := f.inode.Operations().(*node)
 	failed := n.failedWrites.Load()
-	if errno := f.fsys.writeBack(f.inode); errno != 0 {
+	if errno := f.fsys.writeBack(f); errno != 0 {
 		return errno
 	}
 	if n.failedWrites.Load() != failed {
@@ -175,6 +187,9 @@ func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock
 	if wait {
 		if f.fsys.blocked.Add(1) > maxBlocked {
 			f.fsys.blocked.Add(-1)
+			if errno := f.setlk(ctx, owner, lk, flock, false); errno != unix.EAGAIN {
+				return errno
+			}
 			return syscall.ENOLCK
 		}
 		defer f.fsys.blocked.Add(-1)
