@@ -1462,10 +1462,9 @@ checkouts. A guest kernel set with `vm-kernel` needs Linux 5.6 or newer
 `CONFIG_NET_NS`, `CONFIG_SECCOMP`, `CONFIG_SECCOMP_FILTER` and
 `CONFIG_TMPFS`, as `images/kernel/config-x86_64` sets them. One that cannot
 make the view fails the boot: the session ends `failed` with a reason
-that names the view's own error, such as `start git in a view; the git
-service cannot serve the checkouts: git view: start /usr/bin/git --version
-in a view: exit status 125: git view: filter system calls: invalid
-argument`, and runs nothing. The git service's cgroup,
+that names the view's own error, such as `start git: git view: start
+/usr/bin/git --version in a view: exit status 125: git view: filter system
+calls: invalid argument`, and runs nothing. The git service's cgroup,
 `/sys/fs/cgroup/git`, sits beside the session, whose cap and pause leave it
 alone, and has a `memory.max` of 256 MiB; an OOM there kills one git, and
 when the service itself ends, the helper kills whatever is left in it and

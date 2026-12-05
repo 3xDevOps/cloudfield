@@ -218,7 +218,7 @@ func serve() error {
 	at = boot.end("programs", at)
 	record("mount checkouts", mountCheckouts(cfg.Checkouts))
 	if len(cfg.Checkouts) > 0 {
-		record("start git in a view; the git service cannot serve the checkouts", checkGitView(gitDir))
+		record("start git", checkGitView(gitDir))
 	}
 	at = boot.end("checkouts", at)
 	record("configure the network", configureNetwork(cfg))
