@@ -45,7 +45,8 @@ const signInAgain = "no list of its fields exists yet; sign in again on the othe
 // memberSignInsExport builds the caller's sign-ins file in memory,
 // encrypted with their passphrase, and returns it; nothing is written on
 // the server. The member hears of every file made on each of their devices
-// and in Slack before it is returned.
+// and in Slack before it is returned, and in the assistant panel when the
+// Assistant is on for them.
 func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberSignInsExport
 	if !signInsInPerson(ctx) {
@@ -84,12 +85,15 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	slackErr, err := s.tellSignInsExported(ctx, member)
+	slackErr, panelErr, err := s.tellSignInsExported(ctx, member)
 	if err != nil {
 		return nil, rpcError(fmt.Errorf("%s: no file was returned, since telling you of it failed: %w", method, err))
 	}
 	if slackErr != nil {
 		out.SlackError = slackErr.Error()
+	}
+	if panelErr != nil {
+		out.PanelError = panelErr.Error()
 	}
 	sum := sha256.Sum256(sealed)
 	out.Content, out.Size, out.SHA256 = sealed, len(sealed), hex.EncodeToString(sum[:])
@@ -422,13 +426,12 @@ func accountText(a signinfile.Account) string {
 }
 
 // tellSignInsExported tells member, on each of their devices and in Slack
-// when linked, and in the assistant panel when they have an assistant
-// conversation, that their sign-ins were exported, when and how. err is a
-// failure to reach their devices from the server's own store or to publish
-// the panel notice; slackErr is Slack's, which does not hold the export
-// back. A server without the push service, and so without Slack, tells no
-// device.
-func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID) (slackErr, err error) {
+// when linked, that their sign-ins were exported, when and how, and in the
+// assistant panel when the Assistant is on for them. err is a failure to
+// reach their devices from the server's own store, which holds the export
+// back; slackErr and panelErr are Slack's and the panel's, which do not. A
+// server without the push service, and so without Slack, tells no device.
+func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID) (slackErr, panelErr, err error) {
 	return s.tellSignIns(ctx, member, push.Notice{
 		Title: "Your sign-ins were exported",
 		Body: fmt.Sprintf("At %s from %s. Not you? Revoke the API keys and GitHub token at their providers and sign out of the agents; signing in again does not end a copied key.",
@@ -437,25 +440,29 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 }
 
 // tellSignIns tells member n on their devices and in Slack, then in the
-// assistant panel as a notice with no session, when they have an assistant
-// conversation.
-func (s *Server) tellSignIns(ctx context.Context, member domain.MemberID, n push.Notice) (slackErr, err error) {
+// assistant panel as a notice with no session. The panel is tried only for
+// a member with a stored assistant session, which is what the Assistant
+// being on means; no failure of it is returned as err.
+func (s *Server) tellSignIns(ctx context.Context, member domain.MemberID, n push.Notice) (slackErr, panelErr, err error) {
 	if svc := s.cfg.Services.Push; svc != nil {
 		if slackErr, err = svc.Inform(ctx, member, "sign-ins", n); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	if _, err = s.cfg.Store.GetAssistantSession(ctx, member); errors.Is(err, store.ErrNotFound) {
-		return slackErr, nil
+	return slackErr, s.tellAssistantPanel(ctx, member, n), nil
+}
+
+func (s *Server) tellAssistantPanel(ctx context.Context, member domain.MemberID, n push.Notice) error {
+	if _, err := s.cfg.Store.GetAssistantSession(ctx, member); errors.Is(err, store.ErrNotFound) {
+		return nil
 	} else if err != nil {
-		return slackErr, fmt.Errorf("look up the assistant conversation: %w", err)
+		return fmt.Errorf("look up the assistant conversation: %w", err)
 	}
-	_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: events.ServerScope, ActorID: member,
-		Payload: events.AssistantNoticePayload{MemberID: member, Kind: events.AssistantNoticeNeedsAttention, Title: n.Title, Body: n.Body}})
-	if err != nil {
-		return slackErr, fmt.Errorf("publish the assistant panel notice: %w", err)
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: events.ServerScope, ActorID: member,
+		Payload: events.AssistantNoticePayload{MemberID: member, Kind: events.AssistantNoticeNeedsAttention, Title: n.Title, Body: n.Body}}); err != nil {
+		return fmt.Errorf("publish the assistant panel notice: %w", err)
 	}
-	return slackErr, nil
+	return nil
 }
 
 // callerText is how the call behind ctx came, as a person reads it: the

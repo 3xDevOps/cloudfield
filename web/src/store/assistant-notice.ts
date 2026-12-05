@@ -21,17 +21,22 @@ export function serverOffset(store: RootStore): number {
   return serverOffsets.get(store) ?? 0
 }
 
-/** Only the member the notice names reacts. Replayed notices count toward the badge but do not toast. */
+/**
+ * Only the member the notice names reacts. A notice of a session counts toward the badge, and a replayed one
+ * does not toast. A notice with no session is written to no conversation, so it never counts, and stays until closed.
+ */
 export function applyAssistantNotice(store: RootStore, ev: Event): void {
   const p = ev.payload as AssistantNoticePayload
   const state = store.getState()
   if (state.info?.member.id !== p.member_id) return
-  state.noteAssistantNotice()
+  const runId = p.run_id
+  if (runId) state.noteAssistantNotice()
   if (Date.now() + serverOffset(store) - Date.parse(ev.time) > liveWindowMs) return
   const show = p.kind === 'finished' ? toast : toast.warning
-  const runId = p.run_id
   show(p.title, {
     description: p.body || undefined,
-    action: runId ? { label: 'Open session', onClick: () => store.getState().navigate('run', { runId }) } : undefined,
+    ...(runId
+      ? { action: { label: 'Open session', onClick: () => store.getState().navigate('run', { runId }) } }
+      : { action: { label: 'Open Agents', onClick: () => store.getState().navigate('agents') }, duration: Infinity, closeButton: true }),
   })
 }

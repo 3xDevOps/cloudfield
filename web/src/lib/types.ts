@@ -3135,6 +3135,8 @@ export interface MemberSignInsExportResult {
   never_included: string[]
   /** Why the Slack notice failed; the file was still returned. */
   slack_error?: string
+  /** Why the assistant panel's notice failed; the file was still returned. */
+  panel_error?: string
 }
 
 export interface MemberSignInsImportParams {
@@ -3168,6 +3170,7 @@ export interface MemberSignInsImportResult {
   /** Agents of the file to sign in again here. */
   sign_in_again?: string[]
   slack_error?: string
+  panel_error?: string
 }
 
 export interface AuditListParams {

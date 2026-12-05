@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Toaster } from 'sonner'
+import { Toaster, toast as sonnerToast } from 'sonner'
 import { AssistantButton } from '@/components/assistant/button'
 import type { AssistantNoticePayload, Event } from '@/lib/types'
 import { useStore } from '@/store'
@@ -54,6 +54,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   cleanup()
   vi.useRealTimers()
 })
@@ -67,11 +68,33 @@ describe('assistant.notice', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
   })
 
-  it('toasts a notice with no session without an Open session button', async () => {
+  it('keeps a notice with no session until closed, with Open Agents, and does not badge it', async () => {
+    const warning = vi.spyOn(sonnerToast, 'warning')
     await deliver(notice({ run_id: undefined, kind: 'needs_attention', title: 'Your sign-ins were exported', body: 'At 2026-10-15 12:00 UTC.' }))
     const toast = (await screen.findByText('Your sign-ins were exported')).closest<HTMLElement>('[data-sonner-toast]')!
     expect(within(toast).getByText('At 2026-10-15 12:00 UTC.')).toBeTruthy()
     expect(within(toast).queryByRole('button', { name: 'Open session' })).toBeNull()
+    expect(toast.querySelector('[data-close-button]')).toBeTruthy()
+    expect(useStore.getState().assistantNotices).toBe(0)
+    expect(warning).toHaveBeenCalledWith('Your sign-ins were exported', expect.objectContaining({ duration: Infinity, closeButton: true }))
+    await userEvent.click(within(toast).getByRole('button', { name: 'Open Agents' }))
+    expect(useStore.getState().route).toEqual({ name: 'agents', params: {} })
+  })
+
+  it('does not badge a replayed notice with no session', async () => {
+    await deliver(notice({ run_id: undefined, title: 'Replayed sign-ins' }, { time: new Date(now.getTime() - 10 * 60_000).toISOString() }))
+    expect(screen.queryByText('Replayed sign-ins')).toBeNull()
+    expect(useStore.getState().assistantNotices).toBe(0)
+  })
+
+  it('leaves a notice of a session as it was: default timer, no close button, badged', async () => {
+    const warning = vi.spyOn(sonnerToast, 'warning')
+    await deliver(notice({ title: 'Session notice' }))
+    const toast = (await screen.findByText('Session notice')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(toast.querySelector('[data-close-button]')).toBeNull()
+    expect(within(toast).queryByRole('button', { name: 'Open Agents' })).toBeNull()
+    expect(warning).not.toHaveBeenCalled()
+    expect(useStore.getState().assistantNotices).toBe(1)
   })
 
   it('uses the warning style for needs_* kinds only', async () => {

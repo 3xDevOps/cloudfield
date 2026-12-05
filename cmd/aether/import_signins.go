@@ -124,6 +124,9 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 	if res.SlackError != "" {
 		b.WriteString("slack notice failed: " + visible(res.SlackError) + "\n")
 	}
+	if res.PanelError != "" {
+		b.WriteString("assistant panel notice failed: " + visible(res.PanelError) + "\n")
+	}
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return err
 	}
