@@ -17,6 +17,35 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// claimLockWait is how long a member's own launch waits for their cache
+// lock when a spare of its kind waits and no other launch of theirs is
+// under way. The server's own upkeep holds the lock for milliseconds: a
+// cache sweep, and each session of the member's that ends. Another launch
+// of theirs holds it through a VM boot, which no launch waits for: the
+// caller's admission is held meanwhile, and every launch on the server
+// takes that.
+const claimLockWait = 250 * time.Millisecond
+
+// lockCachesForClaim takes member's cache lock for a claim. It reports false
+// when the lock is still held after wait.
+func (s *Scheduler) lockCachesForClaim(ctx context.Context, member domain.MemberID, wait time.Duration) (func(), bool) {
+	if s.cfg.Homes == nil {
+		return func() {}, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		if unlock, free := s.cfg.Homes.TryLockCaches(member); free {
+			return unlock, true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // claimFor makes launch out of one of its member's spares for that kind of
 // launch, or out of the one a subsession of parent was reserved under the
 // session ID reserved of, and returns the run with its kind. It returns nil, nil
@@ -28,17 +57,24 @@ func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, 
 		// A launch no spare can stand in for leaves the member's spare.
 		return nil, kind, nil
 	}
-	// The spare is compared under the member's cache lock, taken before the
-	// spare is: a holder that came between would remove it as a miss. It is
-	// never waited for under the caller's admission, and another start of
-	// the member's may hold it through a VM boot: a launch that finds it
-	// held leaves the spare too.
-	unlock, free := func() {}, true
-	if s.cfg.Homes != nil {
-		unlock, free = s.cfg.Homes.TryLockCaches(launch.MemberID)
+	// A subsession waits for the lock in AwaitSpare, where its caller has
+	// released its admission.
+	var wait time.Duration
+	if reserved == "" {
+		ready, alone := s.spareReadyFor(launch.MemberID, kind)
+		if !ready {
+			return nil, kind, nil
+		}
+		if alone {
+			wait = claimLockWait
+		}
 	}
+	// The spare is compared under the member's cache lock, taken before the
+	// spare is: a holder that came between would remove it as a miss. A
+	// launch that finds it still held after the wait leaves the spare too.
+	unlock, free := s.lockCachesForClaim(ctx, launch.MemberID, wait)
 	if !free {
-		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy")
+		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy", "waited", wait)
 		if reserved != "" {
 			return nil, kind, fmt.Errorf("scheduler: start session %s: the member's caches are busy: %w", reserved, errSpareMissed)
 		}
