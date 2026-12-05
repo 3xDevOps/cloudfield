@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,7 +55,7 @@ func runLogin(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield login [--edge <url>] [--label <name>] [--json]")
+		return errors.New(named("usage: cloudfield login [--edge <url>] [--label <name>] [--json]"))
 	}
 	client, err := edgeClient(*edgeURL)
 	if err != nil {
@@ -130,7 +131,7 @@ func loginJSON(ctx context.Context, w io.Writer, client *edgeclient.Client, logi
 // credentialLifetimes says how long what aether login leaves on this
 // machine lasts, and what ends it. tokens is the file the token is in.
 func credentialLifetimes(tokens string) string {
-	return "the device token in " + tokens + " does not expire and is not refreshed. cloudfield logout revokes it at\n" +
+	return "the device token in " + tokens + " does not expire and is not refreshed. " + cli.SelfCommand() + " logout revokes it at\n" +
 		"the edge and deletes it here; the edge's Devices page and deleting the account revoke it too. Your links stay:\n" +
 		"the edge path refuses with the edge's reason, and a link's --addr still reaches the server with this device's\n" +
 		"key until the account is deleted, which removes the account's devices on every server. SSH keys and tailnet\n" +

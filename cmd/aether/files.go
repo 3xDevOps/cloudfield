@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -22,12 +24,12 @@ func init() {
 
 func runFiles(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: cloudfield files ls <workspace|session> [path] | cloudfield files cat <workspace|session> <path>")
+		return errors.New(named("usage: cloudfield files ls <workspace|session> [path] | cloudfield files cat <workspace|session> <path>"))
 	}
 	switch args[0] {
 	case "ls":
 		if len(args) < 2 || len(args) > 3 {
-			return fmt.Errorf("usage: cloudfield files ls <workspace|session> [path]")
+			return errors.New(named("usage: cloudfield files ls <workspace|session> [path]"))
 		}
 		path := ""
 		if len(args) == 3 {
@@ -36,11 +38,11 @@ func runFiles(args []string) error {
 		return filesList(args[1], path)
 	case "cat":
 		if len(args) != 3 {
-			return fmt.Errorf("usage: cloudfield files cat <workspace|session> <path>")
+			return errors.New(named("usage: cloudfield files cat <workspace|session> <path>"))
 		}
 		return filesCat(args[1], args[2])
 	default:
-		return fmt.Errorf("usage: cloudfield files ls <workspace|session> [path] | cloudfield files cat <workspace|session> <path>")
+		return errors.New(named("usage: cloudfield files ls <workspace|session> [path] | cloudfield files cat <workspace|session> <path>"))
 	}
 }
 
@@ -77,10 +79,10 @@ func filesCat(target, path string) error {
 		}
 		_, _ = fmt.Fprint(os.Stdout, result.Content)
 		if result.Binary {
-			_, _ = fmt.Fprintln(os.Stderr, "cloudfield: binary file")
+			_, _ = fmt.Fprintln(os.Stderr, cli.SelfCommand()+": binary file")
 		}
 		if result.Truncated {
-			_, _ = fmt.Fprintln(os.Stderr, "cloudfield: truncated at 512 KiB")
+			_, _ = fmt.Fprintln(os.Stderr, cli.SelfCommand()+": truncated at 512 KiB")
 		}
 		return nil
 	})

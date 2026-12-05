@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"golang.org/x/term"
 )
@@ -41,7 +42,7 @@ func runEnv(args []string) error {
 			return envDraft(c, len(args) == 2, os.Stdout, os.Stderr)
 		})
 	}
-	return errors.New(envUsage)
+	return errors.New(named(envUsage))
 }
 
 func envSave() error {
@@ -60,11 +61,11 @@ func envSave() error {
 func envReset(yes, interactive bool, in io.Reader, out io.Writer) error {
 	if !yes {
 		if !interactive {
-			return errors.New("--yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes")
+			return errors.New(named("--yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes"))
 		}
 		_, _ = fmt.Fprint(out, "This destroys your Environment's sandbox, unsaved changes and saved image. Your home stays. Reset? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("cloudfield env reset: nothing was reset")
+			return errors.New(named("cloudfield env reset: nothing was reset"))
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
@@ -86,9 +87,9 @@ func envDraft(c *protocol.Client, overwrite bool, out, status io.Writer) error {
 	if _, err := io.WriteString(out, result.Draft); err != nil {
 		return err
 	}
-	next := "~/" + protocol.EnvRecipePath + " already exists and was not changed; compare it with this draft, or replace it with cloudfield env draft --overwrite"
+	next := "~/" + protocol.EnvRecipePath + " already exists and was not changed; compare it with this draft, or replace it with " + cli.SelfCommand() + " env draft --overwrite"
 	if result.Written {
-		next = "wrote ~/" + protocol.EnvRecipePath + "; read and edit it, run it with bash ~/" + protocol.EnvRecipePath + " in cloudfield terminal, then cloudfield env save"
+		next = "wrote ~/" + protocol.EnvRecipePath + "; read and edit it, run it with bash ~/" + protocol.EnvRecipePath + " in " + cli.SelfCommand() + " terminal, then " + cli.SelfCommand() + " env save"
 	}
 	_, err := fmt.Fprintln(status, next)
 	return err

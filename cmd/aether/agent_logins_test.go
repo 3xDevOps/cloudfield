@@ -681,17 +681,17 @@ func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"a task", "--agent", "claude", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
-		{[]string{"a task", "--agent", "claude", "--login", ""}, "--login needs a name: cloudfield agent logins lists yours"},
-		{[]string{"--template", "nightly", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
+		{[]string{"a task", "--agent", "claude", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
+		{[]string{"a task", "--agent", "claude", "--login", ""}, named("--login needs a name: cloudfield agent logins lists yours")},
+		{[]string{"--template", "nightly", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
 		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
 		{[]string{"a task", "--agent", "claude", "--permission-prompts", ""}, "--permission-prompts must be ask or allow"},
 		{[]string{"--template", "daily", "task", "--permission-prompts", "ask"}, templateOnly},
 		{[]string{"--template", "daily", "--permission-prompts="}, templateOnly},
 		{[]string{"--template", "nightly", "task", "--login", "work"},
-			`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`},
+			named(`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`)},
 		{[]string{"a task", "--agent", "claude", "--", "--login=work"},
-			`--login=work comes after "--", where cloudfield session reads no more flags, so it would be ignored; give it before "--"`},
+			named(`--login=work comes after "--", where cloudfield session reads no more flags, so it would be ignored; give it before "--"`)},
 	} {
 		if err := runRun(tc.args); err == nil || err.Error() != tc.want {
 			t.Errorf("cloudfield session %q = %v; want %q before any connection", tc.args, err, tc.want)

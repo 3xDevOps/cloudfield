@@ -16,7 +16,8 @@ import (
 // TestHelpNamesTheCommandThatRunsIt runs this binary installed as aether,
 // whose start links cfd and cloudfield beside it, under four PATHs: help,
 // a command's help, the version line, the error prefix, the flag error,
-// a usage refusal, error and hint of the workspace and agent commands, and
+// a usage refusal, error and hint of the workspace and agent commands, of
+// the session, answer and link commands and of the rest, and
 // help agents name cfd only where the cfd PATH finds is that link, else
 // cloudfield by the same proof, else aether.
 func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
@@ -104,6 +105,24 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			}
 			if _, errOut := run(tc.path, "workspace", "env", "set", "--secret", "A=b"); !strings.Contains(errOut, "from the command line:\n  "+tc.name+" workspace env set --secret <NAME> < <file>\n") {
 				t.Errorf("workspace env set --secret A=b printed %q, want the hint naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "answer"); !strings.Contains(errOut, tc.name+": usage: "+tc.name+" answer <session-id> <request-id>") {
+				t.Errorf("answer printed %q, want its usage naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "session", "a task", "--agent", "claude", "--login="); !strings.Contains(errOut, "--login needs a name: "+tc.name+" agent logins lists yours\n") {
+				t.Errorf("session --login= printed %q, want the refusal naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "link", "--from-edge", "nope"); !strings.Contains(errOut, `"nope" is not a server id; `+tc.name+" servers lists them\n") {
+				t.Errorf("link --from-edge nope printed %q, want the hint naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "kill"); !strings.Contains(errOut, tc.name+": usage: "+tc.name+" kill <session-id>\n") {
+				t.Errorf("kill printed %q, want its usage naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "sessions", "--needs-you", "--archived"); !strings.Contains(errOut, tc.name+": "+tc.name+" sessions: --needs-you and --archived cannot be used together\n") {
+				t.Errorf("sessions --needs-you --archived printed %q, want the refusal naming %s", errOut, tc.name)
+			}
+			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then aether link --claim <code>; or "+tc.name+" link <host:port>\n") {
+				t.Errorf("status =\n%s\nwant the next step naming %s, and aether for the claim link", out, tc.name)
 			}
 			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, `else the clone's "cloudfield" remote on`) {
 				t.Errorf("daemon install --help =\n%s\nwant the remote named cloudfield", out)

@@ -26,7 +26,7 @@ func TestAdoptCommand(t *testing.T) {
 		t.Fatalf("adopt refused = %q, %v, want the server's message and no success line", out, err)
 	}
 
-	if err = runAdopt(nil); err == nil || err.Error() != "usage: cloudfield adopt <session-id>" {
+	if err = runAdopt(nil); err == nil || err.Error() != named("usage: cloudfield adopt <session-id>") {
 		t.Fatalf("adopt with no id = %v", err)
 	}
 }

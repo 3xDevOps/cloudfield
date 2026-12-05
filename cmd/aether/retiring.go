@@ -31,7 +31,7 @@ func printRetiring(w io.Writer, notices map[string]edgeclient.Retiring) {
 		holdings, err = cli.LoadEdgeHoldings(dir)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(w, "cloudfield: an edge says it is retiring, and what this machine holds there could not be read: %v\n", err)
+		_, _ = fmt.Fprintf(w, "%s: an edge says it is retiring, and what this machine holds there could not be read: %v\n", cli.SelfCommand(), err)
 	}
 	// A unit that cannot be read is left unmentioned.
 	daemon, _ := localops.InstalledDaemonArgs()
@@ -56,12 +56,12 @@ func retiringNotice(origin string, r edgeclient.Retiring, holdings cli.EdgeHoldi
 	if r.Date != "" {
 		when = " on " + r.Date
 	}
-	lines := []string{fmt.Sprintf("cloudfield: %s says it is retiring%s and that its new address is %s.", old, when, r.Replacement)}
+	lines := []string{fmt.Sprintf("%s: %s says it is retiring%s and that its new address is %s.", cli.SelfCommand(), old, when, r.Replacement)}
 	switch {
 	case !read || !holdings.Known(old, r.Replacement):
 		lines = append(lines, "Confirm that address with whoever runs the edge before you sign in there.")
 	case !slices.Contains(holdings.SignedIn, r.Replacement):
-		lines = append(lines, "Sign in there with: cloudfield login --edge "+shellquote.Quote(r.Replacement))
+		lines = append(lines, "Sign in there with: "+cli.SelfCommand()+" login --edge "+shellquote.Quote(r.Replacement))
 	}
 	cfg := holdings.Config
 	if cfg.ServerID != "" && cli.SameEdge(cfg.EdgeURL, old) {
