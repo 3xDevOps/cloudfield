@@ -202,7 +202,7 @@ The login and executable live in your home, so every container you launch sees
 them. If you skip the login, the agent's own login prompt appears in the session's
 terminal. Attach with `cfd attach <session>` and finish it there.
 
-Installing `codex`, `pi`, `copilot` or `gemini` needs `npm`. If `npm` is not on
+Installing `codex`, `pi`, `opencode`, `copilot` or `gemini` needs `npm`. If `npm` is not on
 the environment's `PATH`, the install fails with, for example,
 `npm is not in this environment's PATH, and codex installs through npm`. The
 dashboard's **Set up** and `cfd agent add` without a terminal run the

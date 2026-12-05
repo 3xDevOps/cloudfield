@@ -2,9 +2,57 @@ package memberhome
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 )
+
+// OpenCode's install command must leave an executable that sessions run,
+// the owner's own and one borrowed on their shared account. The stand-ins
+// lay out files as npm does for opencode-ai, and as https://opencode.ai/install
+// does, which writes $HOME/.opencode/bin/opencode.
+func TestOpenCodeInstallCommandInstallsWhereSessionsLook(t *testing.T) {
+	stubs := t.TempDir()
+	for name, script := range map[string]string{
+		"npm": `[ "$1 $2 $3 $5" = "install -g --prefix opencode-ai" ] || { echo "npm stand-in: $*" >&2; exit 1; }
+mkdir -p "$4/lib/node_modules/opencode-ai/bin" "$4/bin"
+printf '#!/bin/sh\n' >"$4/lib/node_modules/opencode-ai/bin/opencode.exe"
+chmod 755 "$4/lib/node_modules/opencode-ai/bin/opencode.exe"
+ln -s ../lib/node_modules/opencode-ai/bin/opencode.exe "$4/bin/opencode"
+`,
+		"curl": `echo 'mkdir -p "$HOME/.opencode/bin" && printf "#!/bin/sh\n" >"$HOME/.opencode/bin/opencode" && chmod 755 "$HOME/.opencode/bin/opencode"'
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := m.Path("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Path("ada"); err != nil {
+		t.Fatal(err)
+	}
+	opencode, _ := harness.Lookup("opencode")
+	install := exec.Command("sh", "-c", opencode.InstallScript)
+	install.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin"}
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", opencode.InstallScript, err, out)
+	}
+	for _, launcher := range []domain.MemberID{"owner", "ada"} {
+		if got, err := m.Installation(launcher, "owner", "opencode", opencode.InstallPaths); err != nil || got != "owner" {
+			t.Errorf("after %s, Installation(%s, owner) = %q, %v; want owner", opencode.InstallScript, launcher, got, err)
+		}
+	}
+}
 
 func TestProgramUnitIsTheFileOrPackageALauncherRunsFrom(t *testing.T) {
 	home := t.TempDir()
