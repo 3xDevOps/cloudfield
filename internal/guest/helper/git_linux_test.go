@@ -158,7 +158,7 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(grpc.WaitForHandlers(true))
 	if server == nil {
 		guestpb.RegisterGitServer(srv, git)
 	} else {
