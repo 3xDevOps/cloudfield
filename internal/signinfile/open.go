@@ -201,13 +201,21 @@ func canonical(in SignIn) map[string]json.RawMessage {
 	return kept
 }
 
-// Check refuses a payload of another format, and one naming an agent,
+// MaxSignIns bounds the sign-ins of one file, since an import adds them
+// under a lock every member's launches wait for.
+const MaxSignIns = 64
+
+// Check refuses a payload of another format or of more than MaxSignIns
+// sign-ins, and one naming an agent,
 // slot or field not on the lists, a field of the wrong type, a sign-in
 // without its key or token, or one sign-in twice. Its errors name agents,
 // slots and fields, never a value.
 func Check(p Payload) error {
 	if p.Format != Format {
 		return fmt.Errorf("the file is format %d; this server reads format %d", p.Format, Format)
+	}
+	if len(p.SignIns) > MaxSignIns {
+		return fmt.Errorf("the file holds %d sign-ins; an import takes at most %d", len(p.SignIns), MaxSignIns)
 	}
 	seen := map[[2]string]bool{}
 	for _, in := range p.SignIns {

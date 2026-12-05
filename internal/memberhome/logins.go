@@ -70,6 +70,10 @@ func (a LoginIdentity) clean() LoginIdentity {
 	return a
 }
 
+// Recordable reports whether every field of a keeps to the bounds clean
+// enforces, so a recorded a reads back as written.
+func (a LoginIdentity) Recordable() bool { return a.clean() == a }
+
 // PerUse reports whether the login is billed per use: a Console sign-in or
 // API key, which no subscription window bounds.
 func (a LoginIdentity) PerUse() bool { return a.Kind == LoginConsole || a.Kind == LoginAPIKey }

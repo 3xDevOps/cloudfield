@@ -39,6 +39,10 @@ func signInAgainHere(it protocol.MemberSignInImport) string {
 	}
 }
 
+// unrecordable is why a Claude Code login whose account in the file
+// memberhome would not record is left out.
+const unrecordable = "the file gives its account a field over 256 bytes or with a control character, which this server does not record"
+
 // linearReason is why a Linear key of the file is left out.
 const linearReason = "Linear keys are not imported yet; connect it in Settings, Connections, Linear"
 
@@ -156,7 +160,9 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 		it.Outcome = protocol.SignInSkip
 		switch in.Agent {
 		case signinfile.Claude:
-			if it.Reason = plannedRefusal(planned, it.Login, recordedAccount(in.Account)); it.Reason == "" {
+			if account := recordedAccount(in.Account); !account.Recordable() || !(memberhome.LoginIdentity{Plan: in.Account.Plan}).Recordable() {
+				it.Account, it.Reason = "", unrecordable
+			} else if it.Reason = plannedRefusal(planned, it.Login, account); it.Reason == "" {
 				it.Reason = s.addedSignInRefusal(ctx, member, it.Login, in)
 			}
 			if it.Reason == "" {

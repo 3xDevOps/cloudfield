@@ -152,3 +152,28 @@ func TestSignInsImportPlanReservesNamesAndAccounts(t *testing.T) {
 		t.Fatalf("import = %q, added %+v; want %q", got, e.seam.added, want)
 	}
 }
+
+// A Claude Code login whose recorded account breaks the identity policy,
+// a field over 256 bytes or holding a control character, is skipped with
+// a plain reason and its account never shown or recorded.
+func TestSignInsImportSkipsAnAccountItCannotRecord(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	long, ctrl := importedClaude, importedWork
+	long.Account = signinfile.Account{Email: "ada@example.com", OrganizationID: strings.Repeat("o", 300)}
+	ctrl.Account = signinfile.Account{Email: "bea@example.com", OrganizationName: "Made\x1b[2JUp"}
+	sealed := sealSignIns(t, long, ctrl)
+	preview := e.preview(t, sealed)
+	want := []string{"claude imported skip " + "the file gives its account a field over 256 bytes or with a control character, which this server does not record", "claude work skip " + "the file gives its account a field over 256 bytes or with a control character, which this server does not record"}
+	if got := signInOutcomes(preview); !slices.Equal(got, want) {
+		t.Fatalf("preview = %q, want %q", got, want)
+	}
+	for _, in := range preview.SignIns {
+		if in.Account != "" {
+			t.Fatalf("the preview shows the account %q", in.Account)
+		}
+	}
+	if _, err := e.confirm(sealed, preview.Plan); err != nil || len(e.seam.added) != 0 {
+		t.Fatalf("import = %v, added %+v; want nothing added", err, e.seam.added)
+	}
+}

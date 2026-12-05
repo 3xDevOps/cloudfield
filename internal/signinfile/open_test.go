@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +184,22 @@ func TestOpenWritesOnlyWhatItChecked(t *testing.T) {
 	odd.SignIns[4].Agent = "made\x1b[2Jup"
 	if err = Check(odd); err == nil || strings.ContainsRune(err.Error(), '\x1b') {
 		t.Fatalf("Check = %q; want the agent's name quoted", err)
+	}
+}
+
+// A file holds at most MaxSignIns sign-ins: one more refuses it whole,
+// naming the count and the limit.
+func TestCheckRefusesMoreThanMaxSignIns(t *testing.T) {
+	p := Payload{Format: Format, ExportedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}
+	for i := range 65 {
+		p.SignIns = append(p.SignIns, SignIn{Agent: Claude, Slot: "login-" + strconv.Itoa(i),
+			Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up"}`)}})
+	}
+	if err := Check(p); err == nil || err.Error() != "the file holds 65 sign-ins; an import takes at most 64" {
+		t.Fatalf("65 sign-ins = %v, want refused naming the count and the limit", err)
+	}
+	p.SignIns = p.SignIns[:64]
+	if err := Check(p); err != nil {
+		t.Fatalf("64 sign-ins = %v, want accepted", err)
 	}
 }

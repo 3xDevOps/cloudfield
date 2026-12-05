@@ -1041,7 +1041,8 @@ The server reads a file of at most 1 MiB, encrypted at scrypt work factor
 exports. A wrong passphrase and a damaged file give the same error,
 `the passphrase is wrong or the file is damaged`. A file that names an
 agent, slot or field outside the table above, holds a field of another
-type, a sign-in with no key or token, or one sign-in twice, is refused whole
+type, a sign-in with no key or token, one sign-in twice, or more than 64
+sign-ins, is refused whole
 before anything is added; the error names the field, never a value. So
 is a file in which one JSON object names a member twice, at any depth, or
 that holds anything after its sign-ins. Each login file is built from the
@@ -1062,7 +1063,9 @@ What happens to each sign-in:
   the account the file says this one is: ...`): that account is already
   here, so use the login you have. Within the file, the first sign-in
   takes a name and an account, and a later one under that name or of that
-  account previews as a skip. No home is needed.
+  account previews as a skip. A login whose plan, email or organisation in
+  the file is over 256 bytes or holds a control character is skipped too,
+  without showing it. No home is needed.
 - **Codex and GitHub** are left out, to be signed in again here: a Codex
   ChatGPT sign-in with `cloudfield agent login codex`, a Codex API key with
   `codex login --with-api-key` in `cloudfield terminal`

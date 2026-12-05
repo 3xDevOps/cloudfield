@@ -1759,12 +1759,13 @@ of the caller's added logins, the file's default one named `imported`,
 and writes nothing in the home ([Import sign-ins](privacy.md#import-sign-ins)),
 under the same rights and refusals as the export. A file over 1 MiB, not at
 scrypt work factor 18, that the passphrase does not open, or that names
-anything outside the sign-ins file's lists fails with `-32602` and adds
+anything outside the sign-ins file's lists, or holds more than 64 sign-ins, fails with `-32602` and adds
 nothing. A dry run returns each sign-in's `outcome`, `add` or `skip` with
 a `reason`, `sign_in_again`, the agents whose sign-ins are left out to be
 signed in again here (Codex and GitHub are always `skip`, as is a Linear
 key: not imported yet; a Claude Code sign-in under a name or of an
-account an earlier one in the file takes is `skip` too), and the `plan`, a digest of the file's SHA-256 and
+account an earlier one in the file takes, or whose account has a field over
+256 bytes or with a control character, is `skip` too), and the `plan`, a digest of the file's SHA-256 and
 each outcome; a write sends that `plan` and is refused (`-32003`) when any
 of it changed. As the write starts, before anything is added, it notifies
 the member as the export does and writes its security entry with the
