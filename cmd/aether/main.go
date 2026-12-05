@@ -103,10 +103,15 @@ func dispatch(args []string) error {
 	switch {
 	case helpFlags == nil:
 		return err
-	case errors.Is(err, flag.ErrHelp), slices.ContainsFunc(args[1:], isHelpFlag):
+	// A knowledge rule's text after -- may itself contain --help.
+	case errors.Is(err, flag.ErrHelp), c.name != "knowledge" && slices.ContainsFunc(args[1:], isHelpFlag):
 		return writeHelp(os.Stdout, c, helpFlags.Name(), helpFlags)
 	case err != nil:
-		return fmt.Errorf("%w; see cloudfield %s --help", err, helpFlags.Name())
+		sep := "; "
+		if strings.Contains(err.Error(), "\n") {
+			sep = "\n"
+		}
+		return fmt.Errorf("%w%ssee cloudfield %s --help", err, sep, helpFlags.Name())
 	}
 	return nil
 }
@@ -222,6 +227,9 @@ func printHelp(w io.Writer) {
 	sorted := slices.SortedFunc(slices.Values(commands), func(a, b command) int { return strings.Compare(a.name, b.name) })
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, c := range sorted {
+		if c.unlisted {
+			continue
+		}
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.short)
 	}
 	_ = tw.Flush()

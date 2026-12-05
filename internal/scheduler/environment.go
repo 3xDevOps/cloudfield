@@ -83,6 +83,9 @@ var unprivilegedUser = func() string {
 	return fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
 }()
 
+// serverUnprivileged is true when the server is not root.
+var serverUnprivileged = os.Geteuid() != 0
+
 // sessionUser is the uid:gid a session runs as for an image whose user is
 // user: an image's root runs as unprivilegedUser. The home stays at /root,
 // so absolute paths saved in it keep working.

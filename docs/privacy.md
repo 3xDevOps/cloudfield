@@ -573,7 +573,7 @@ search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 
 Before a release migrates the schema, `cloudfield-server update` and **Update
-now** copy the database to `<data-dir>/server-update/aether.db.pre-update` and delete
+now** copy the database to `<data-dir>/server-update/cloudfield.db.pre-update` and delete
 that copy once the new release has started. A note deleted while the copy
 exists is still in it, and a rollback restores it.
 
@@ -603,7 +603,7 @@ written, the next server start still deletes the preference. The file gains
 one short line per forget or edit and is never compacted. Forgetting does
 not remove:
 
-- the `aether.db.pre-update` copy an update keeps until the new release
+- the `cloudfield.db.pre-update` copy an update keeps until the new release
   starts;
 - backups an operator made of the data directory;
 - sessions already launched with the text in their task;

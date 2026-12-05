@@ -40,8 +40,14 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the native launcher runs in Linux containers, not on Windows clients")
 	}
-	for _, version := range []string{"1.18.32", "1.18.33", "2.0.18", "2.0.19", "3.0.0"} {
-		t.Run(version, func(t *testing.T) {
+	// The first line of `opencode --version`: OpenCode 2.4.4 and 2.4.5 print
+	// their name and a v before the version.
+	for printed, major := range map[string]string{
+		"1.18.32": "1", "1.18.33": "1", "1.19.6": "1",
+		"2.0.18": "2", "2.0.19": "2", "opencode v2.4.5": "2",
+		"3.0.0": "3", "opencode v3.0.0": "3",
+	} {
+		t.Run(printed, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			binary := filepath.Join(dir, "opencode")
@@ -72,13 +78,13 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			command := native.Command(argv)
 			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "TEST_VERSION="+version, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+originalConfig)
+			cmd.Env = append(os.Environ(), "TEST_VERSION="+printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+originalConfig)
 			output, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) {
 				t.Fatalf("launch result: %v %s", err, output)
 			}
-			if version == "3.0.0" {
+			if major == "3" {
 				if exit.ExitCode() != 64 {
 					t.Fatalf("unsupported major exit=%d", exit.ExitCode())
 				}
@@ -95,7 +101,7 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantArgs := argv[1:]
-			if strings.HasPrefix(version, "2.") {
+			if major == "2" {
 				wantArgs = append([]string{"--standalone"}, wantArgs...)
 			}
 			if got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"); !reflect.DeepEqual(got, wantArgs) {
@@ -108,7 +114,7 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.HasPrefix(version, "2.") {
+			if major == "2" {
 				if string(config) != originalConfig {
 					t.Fatal("V2 received a V1 overlay or modified user config")
 				}

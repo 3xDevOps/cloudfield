@@ -255,8 +255,9 @@ func (s *Service) Release(run domain.RunID) error {
 }
 
 // recoverListeners rebuilds the authenticated run transport after a restart,
-// independently of conflict policy. Active runs and retained terminal containers
-// keep their sockets; every other run's directory is garbage collected.
+// independently of conflict policy. Active runs, spare sessions that wait for
+// a launch, and retained terminal containers keep their sockets; every other
+// run's directory is garbage collected.
 func (s *Service) recoverListeners(ctx context.Context) error {
 	entries, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -285,6 +286,12 @@ func (s *Service) recoverListeners(ctx context.Context) error {
 			}
 		}
 	}
+	// No list of sessions shows a spare. Its VM was given this directory
+	// when it booted, and the launch that claims it starts no other.
+	waits := func(run domain.RunID) bool {
+		r, err := s.cfg.Self(ctx, run)
+		return err == nil && r.Spare && !r.Status.Terminal()
+	}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -292,7 +299,7 @@ func (s *Service) recoverListeners(ctx context.Context) error {
 		run := domain.RunID(e.Name())
 		dir := filepath.Join(s.cfg.Dir, e.Name())
 		switch {
-		case active[run] || retained[run]:
+		case active[run] || retained[run] || waits(run):
 			// A retired version's socket goes first: leaving it bound
 			// would answer an old bridge in a shape it cannot read.
 			for _, name := range retiredSocketNames {
@@ -519,6 +526,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result any
 		rpcErr *protocol.Error
 	)
+	if isKnowledgeMethod(req.Method) && s.cfg.Memory != nil {
+		if resp.Error = s.refuseKnowledgeOff(ctx, run, req.Method); resp.Error != nil {
+			return resp
+		}
+	}
 	if leavesRun(req.Method) {
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp

@@ -5,13 +5,24 @@ workspace's **rules**, what every session in their scope must or must not
 do, written once in full and kept as versions, beside today's team memory
 notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowledge-layer.md).
 
-**Not switched on yet.** The methods below exist on the server, but no
-command, skill text, MCP tool or dashboard page reaches them yet, no
-capability list names them, and the dashboard gateways' `/api/v1/` refuses
-them. No session is given a rule yet:
+**Not switched on yet.** The commands and methods below exist, but are left
+out of `cloudfield help`, `cloudfield-internal --help`, the skill text, the
+MCP tool list, every capability list and the dashboard, and the dashboard
+gateways' `/api/v1/` refuses the methods. No session is given a rule yet:
 the brief a session starts with is still team memory's. Until the release
 that delivers rules is switched on, use them only to try the store on a
 private instance.
+
+Each workspace has a **knowledge switch**, off for every workspace, old
+and new. While it is off, every knowledge method a session calls is
+refused with error code -32002, for example
+`knowledge.propose: knowledge is not switched on in this workspace`. A
+workspace admin turns it on with `workspace.settings` and
+`"knowledge": true` (`false` turns it off); no command or dashboard
+control does yet. Send it only to a server that has the switch: a server
+from before it ignores `knowledge` and, given no other setting in the
+call, resets message-others to everyone. A member's own calls over SSH
+are not gated by it.
 
 ## Items
 
@@ -70,6 +81,25 @@ finds, a NUL byte, or a `<team-memory` or `<cloudfield-context`,
 at most 20 notes and items in all. A rule whose text, directive flag and
 scope equal an active rule's, or a proposal the same person wrote from the
 same session, is refused with error code -32003 naming that rule.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `cloudfield knowledge ls [--type T] [--state S]` | List items, newest first. `--type preference` lists your own private preferences, to you only |
+| `cloudfield knowledge search WORDS` | List active items matching any word, best first |
+| `cloudfield knowledge show ID` | Print an item and every version of it |
+| `cloudfield knowledge write [--scope S --ref R] TEXT` | Write a rule |
+| `cloudfield knowledge write --directive --expires 4h TEXT` | Write a directive |
+| `cloudfield knowledge propose ...` | Write a rule that waits for a person |
+| `cloudfield knowledge edit --version N ID TEXT` | Write the next version; refused if the rule changed since version N |
+| `cloudfield knowledge activate --version N ID` | Make the version of a proposal you reviewed active |
+| `cloudfield knowledge supersede ID TEXT` | Replace an active rule with a new one in its scope, such as a hold with a go |
+| `cloudfield knowledge withdraw [--reason R] ID` | Withdraw a rule or reject a proposal |
+| `cloudfield knowledge restore ID` | Bring back a withdrawn rule; an expired directive stays expired |
+
+A session uses `cloudfield-internal knowledge list|search|show|propose`, or the
+MCP tools `aether_knowledge_search` and `aether_knowledge_propose`.
 
 ## Methods
 

@@ -944,10 +944,11 @@ announcing input state that was not saved.
 
 Each actual change publishes a durable `run.input` event with payload
 `{"pending_inputs":[...]}`; closing the last request publishes
-`{"pending_inputs":[]}`. This is a complete replacement snapshot, independent
-of `run.status`, and uses the existing event envelope and replay sequence on
-`/ws/events`. An unchanged set emits no event unless a previous publication
-failed: retrying the report or recovering the live session publishes the current
+`{"pending_inputs":[]}`, and so does every session's end, even with nothing
+open or after a server restart forgot its requests. This is a complete
+replacement snapshot, independent of `run.status`, and uses the existing event
+envelope and replay sequence on `/ws/events`. Otherwise an unchanged set emits
+no event unless a previous publication failed: retrying the report or recovering the live session publishes the current
 set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
@@ -1489,7 +1490,11 @@ a dashboard action with its hold and review. An unknown request is
 A sudo request is answered whoever holds control. `allow-once` needs the
 session's owner or an admin, `-32001` otherwise; `deny-once` needs only Steer.
 One already decided, withdrawn or timed out is `-32000`, so the gateway does
-not replay `run.input.respond`.
+not replay `run.input.respond`. From the moment a close or a stop begins, a
+decision is `-32001` `session <id> is closing, so its sudo request cannot be
+answered`, with `closed` or `being stopped` in place of `closing`. The
+request stays open, within its 10 minutes, for a Relaunch that thaws the
+same agent; a headless session cannot be relaunched.
 
 `question.answer` and `question.dismiss` admit only the question's recipient:
 the member in control of the session while one is (`control_held` for anyone

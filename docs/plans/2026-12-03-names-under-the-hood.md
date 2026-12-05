@@ -1183,10 +1183,16 @@ jobs, fstab, `.mount` units, monitors.
    refuses and names the copy-back line of the restore steps. Each guard
    stops a start that would otherwise make a new database or host key,
    which every member's client sees as a host key change. Existing hosts
-   change nothing.
+   change nothing. The part of PR 1 that makes the missing old names on a
+   host that has only the new ones is not merged before SH-1R (aether.db,
+   below) has merged: a `v0.10.0` updater's rollback would otherwise rename
+   its snapshot over the `aether.db` link, and the server would start on the
+   failed migration.
 2. R1, PR 2: fresh installs write `/var/lib/cloudfield` and make no
    `/var/lib/aether`; an install with `--version` older than R1 keeps
-   today's layout.
+   today's layout. Not merged before SH-1R (aether.db, below) has merged:
+   a `v0.10.0` updater's rollback would otherwise rename its snapshot over
+   the `aether.db` link, and the server would start on the failed migration.
 3. R2, PR 3: `migrate-names` refuses unless root. It stops `aether-server`
    first; refuses, before anything moves, when the data directory lacks
    one of `ssh/`, `edge/`, `push/`, `slack/` that a set-aside directory
@@ -1223,7 +1229,9 @@ jobs, fstab, `.mount` units, monitors.
    reads `/var/lib/aether`; renames `aether-omp`; adds the new enable link
    before removing the old; `systemctl daemon-reload`; starts
    `cloudfield-server`. `--undo` reverses each step, the prefix rewrite
-   included.
+   included. Not merged before SH-1R (aether.db, below) has merged: a
+   `v0.10.0` updater's rollback would otherwise rename its snapshot over the
+   `aether.db` link, and the server would start on the failed migration.
 4. A moved host never writes the old name again; the link is read forever.
    After the rewrite only Docker's recorded bind sources of containers made
    before the move depend on it.
@@ -1508,7 +1516,11 @@ checkpoint; `aether.db` a link, read forever.
 
 **Downgrade and trial rollback.** A PR-1 record names the real file, so any
 binary's restore renames onto it and removes the right `-wal`. A record from a
-`v0.10.0` update names `aether.db` while it is still a real file.
+`v0.10.0` update names `aether.db` by name, which on a host with the new layout
+is a link. SH-1R (R1, with PR 1): the rollback, and the manual rollback in
+`docs/install.md`, resolve that link and restore onto the file it reaches,
+removing the `-wal` and `-shm` of both names; a link to nothing or to itself
+fails with its error. Harness case `tree-rollback-old-record-through-link`.
 
 **Half-finished.** One exchange. Running the old manual rollback after the move
 replaces the link with a file; the two-files guard refuses to start. `--undo`.
@@ -3180,7 +3192,8 @@ operator's `--standard-image` pin.
 2. R1, PR 2: the server pulls `cloudfield-*:<its version>` and sweeps both
    repositories. PR 1 merges first.
 3. Floor (decision 6): the old path stops receiving pushes; old tags are
-   never deleted.
+   never deleted. The fallback that pulls the `aether-*` twin at the
+   approved digest when the `cloudfield-*` pull fails is removed here.
 
 **On a live server.** Sessions started before the update keep their
 containers on `aether-standard:<old>`; Docker refuses to remove an image in

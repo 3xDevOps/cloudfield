@@ -22,7 +22,10 @@ type command struct {
 	// flags is set when run parses a flag set named name before it does
 	// anything else, so dispatch hands it -h and the help lists each flag.
 	flags bool
-	run   func(args []string) error
+	// unlisted keeps the command out of cloudfield help; its own --help
+	// still works.
+	unlisted bool
+	run      func(args []string) error
 }
 
 var commands []command

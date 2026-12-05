@@ -72,6 +72,10 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		return nil, nil
 	}
 	defer entry.lifecycleMu.Unlock()
+	if err := s.takeUpSpare(ctx, entry); err != nil {
+		miss(err.Error())
+		return nil, nil
+	}
 	s.mu.Lock()
 	cid, paused, waited := entry.containerID, sp.paused, time.Since(sp.since)
 	s.mu.Unlock()
@@ -220,8 +224,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	s.mu.Lock()
 	entry := s.runs[sp.run]
 	live := entry != nil && entry.spare == sp && !entry.status.Terminal() && !entry.paused && !entry.killRequested && !entry.finalizing
+	detached := sp.detached
 	s.mu.Unlock()
-	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil {
+	// One the last server left has its agent taken up under the claim.
+	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil && !detached {
 		return nil, nil, nil, "its session ended"
 	}
 	switch {
