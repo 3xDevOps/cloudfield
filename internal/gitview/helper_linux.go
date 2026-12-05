@@ -271,8 +271,8 @@ func dropPrivileges() error {
 
 // refuseCalls answers EPERM to calls git never makes: open_by_handle_at,
 // name_to_handle_at, ptrace, process_vm_readv, process_vm_writev,
-// pidfd_open, pidfd_getfd and pidfd_send_signal, and to every call made as
-// another architecture.
+// pidfd_open, pidfd_getfd, pidfd_send_signal, keyctl, add_key and
+// request_key, and to every call made as another architecture.
 func refuseCalls() error {
 	arch, ok := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
 	if !ok {
@@ -287,6 +287,9 @@ func refuseCalls() error {
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_OPEN},
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_GETFD},
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_SEND_SIGNAL},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_KEYCTL},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_ADD_KEY},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_REQUEST_KEY},
 	}
 	if runtime.GOARCH == "amd64" {
 		// x32 calls carry the x86-64 architecture and this bit in the number.

@@ -39,6 +39,8 @@ func init() {
 		os.Exit(probeHold(args[0]))
 	case os.Args[2] == "reach" && len(args) == 5:
 		os.Exit(probeReach(args))
+	case os.Args[2] == "share" && len(args) == 1:
+		os.Exit(probeShare(args[0]))
 	}
 }
 
@@ -141,6 +143,33 @@ func probeReach(args []string) int {
 		fmt.Println("kill group:", err)
 		return 1
 	}
+	return 0
+}
+
+// probeShare stands in for git in a view: it looks for the System V shared
+// memory segment of key and reads it, and asks for, adds and requests keys.
+func probeShare(key string) int {
+	k, err := strconv.Atoi(key)
+	if err != nil {
+		fmt.Println("parse:", err)
+		return 1
+	}
+	id, err := unix.SysvShmGet(k, 0, 0)
+	fmt.Println("shmget:", err)
+	if err == nil {
+		b, attachErr := unix.SysvShmAttach(id, 0, unix.SHM_RDONLY)
+		fmt.Println("shmat:", attachErr)
+		if attachErr == nil {
+			fmt.Printf("shmat: read %q\n", bytes.TrimRight(b[:64], "\x00"))
+			_ = unix.SysvShmDetach(b)
+		}
+	}
+	_, err = unix.KeyctlInt(unix.KEYCTL_GET_KEYRING_ID, unix.KEY_SPEC_SESSION_KEYRING, 0, 0, 0)
+	fmt.Println("keyctl:", err)
+	_, err = unix.AddKey("user", "made-up", []byte("made-up"), unix.KEY_SPEC_PROCESS_KEYRING)
+	fmt.Println("add_key:", err)
+	_, err = unix.RequestKey("user", "made-up", "", unix.KEY_SPEC_PROCESS_KEYRING)
+	fmt.Println("request_key:", err)
 	return 0
 }
 
@@ -402,5 +431,61 @@ func TestKVMGitViewSeesNoOtherProcess(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled holding program still runs")
+	}
+}
+
+// TestKVMGitViewSharesNoMemoryOrKeys makes a System V shared memory segment
+// holding a made-up value outside the views and starts a program as git in
+// a view: it does not find the segment, and the key calls get EPERM.
+func TestKVMGitViewSharesNoMemoryOrKeys(t *testing.T) {
+	g := probeGit(t)
+	marker := "made-up-" + rand.Text()
+	var key, id int
+	for {
+		var b [4]byte
+		_, _ = rand.Read(b[:])
+		key = int(b[0]&0x7f)<<24 | int(b[1])<<16 | int(b[2])<<8 | int(b[3])
+		if key == unix.IPC_PRIVATE {
+			continue
+		}
+		var err error
+		id, err = unix.SysvShmGet(key, 4096, unix.IPC_CREAT|unix.IPC_EXCL|0o600)
+		if errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	t.Cleanup(func() {
+		if _, err := unix.SysvShmCtl(id, unix.IPC_RMID, nil); err != nil {
+			t.Errorf("remove the segment: %v", err)
+		}
+	})
+	b, err := unix.SysvShmAttach(id, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(b, marker)
+	if err = unix.SysvShmDetach(b); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	out, err := g.Command(t.Context(), View{Binds: []Bind{{Target: dir, Source: dir}}},
+		probe, "share", strconv.Itoa(key)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("the program in the view: %v: %s", err, out)
+	}
+	t.Logf("%s", out)
+	want := []string{"shmget: no such file or directory\n", "keyctl: operation not permitted\n",
+		"add_key: operation not permitted\n", "request_key: operation not permitted\n"}
+	for _, w := range want {
+		if !strings.Contains(string(out), w) {
+			t.Errorf("the program in the view printed %q, want %q in it", out, w)
+		}
+	}
+	if strings.Contains(string(out), marker) {
+		t.Errorf("the program in the view read the segment made outside it")
 	}
 }

@@ -260,9 +260,9 @@ for each other member who messaged or typed into the session.
 
 The server runs the git that stages or reads a session checkout (the
 snapshot watch, change counts, live patch and file diff) in a confined view
-of that one checkout: its own mount and PID namespaces with no network,
-where git is the only process it sees and the mount namespace's root
-holds only the checkout read-only but for its `.git/objects`, the checkout's
+of that one checkout: its own mount, PID and IPC namespaces with no
+network, where git is the only process it sees and the mount namespace's
+root holds only the checkout read-only but for its `.git/objects`, the checkout's
 history store and the command's scratch folders read-write, the workspace
 repository's objects read-only once that history borrows them as its
 checkout is removed, git with its loader and libraries, `/dev/null` and
@@ -273,11 +273,12 @@ of that object into the history store instead, which counts against the
 snapshot size limit. That git runs with `no_new_privs` and no capability but
 `CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, gets `EPERM` from
 `open_by_handle_at`, `name_to_handle_at`, `ptrace`, `process_vm_readv`,
-`process_vm_writev`, `pidfd_open`, `pidfd_getfd` and `pidfd_send_signal`,
-and reads no system or user git configuration. A view that cannot be set
-up refuses the command with the step that failed, for example `git view:
-bind <path>: <error>`; it is never run again without one. The server
-starts git in a view of its checkouts folder at startup and does not start
+`process_vm_writev`, `pidfd_open`, `pidfd_getfd`, `pidfd_send_signal`,
+`keyctl`, `add_key` and `request_key`, and reads no system or user git
+configuration. A view that cannot be set up refuses the command with the
+step that failed, for example `git view: bind <path>: <error>`; it is
+never run again without one. The server starts git in a view of its
+checkouts folder at startup and does not start
 when that fails, so an update that cannot set it up rolls back. Each view
 copies the host's mounts as it starts, so on a host with more than 3,000
 mounts every start logs `serve: this host has <n> mounts`. A server that
