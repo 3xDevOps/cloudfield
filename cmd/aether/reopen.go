@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -18,7 +19,7 @@ func init() {
 
 func runReopen(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield reopen <session-id>")
+		return errors.New(named("usage: cloudfield reopen <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.RunResult

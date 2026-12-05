@@ -34,7 +34,7 @@ func init() {
 
 func runServer(args []string) error {
 	if len(args) < 1 || args[0] != "update" {
-		return errors.New("usage: cloudfield server <update>")
+		return errors.New(named("usage: cloudfield server <update>"))
 	}
 	return serverUpdate(args[1:])
 }
@@ -81,46 +81,46 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 	allowDowngrade := fs.Bool("allow-downgrade", false, "install a release older than the server's")
 	auto := fs.String("auto", "", `when the server updates itself: "off", "idle" or "available"`)
 	if err := fs.Parse(args); err != nil {
-		return serverUpdateOptions{}, fmt.Errorf("%w\n%s", err, serverUpdateUsage)
+		return serverUpdateOptions{}, fmt.Errorf("%w\n%s", err, named(serverUpdateUsage))
 	}
 	if fs.NArg() > 0 {
-		return serverUpdateOptions{}, errors.New(serverUpdateUsage)
+		return serverUpdateOptions{}, errors.New(named(serverUpdateUsage))
 	}
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
 	if seen["auto"] {
 		if len(seen) > 2 || len(seen) == 2 && !seen["yes"] {
-			return serverUpdateOptions{}, errors.New("cloudfield server update: --auto combines with --yes only")
+			return serverUpdateOptions{}, errors.New(named("cloudfield server update: --auto combines with --yes only"))
 		}
 		if _, ok := autoUpdateMeaning[*auto]; !ok {
-			return serverUpdateOptions{}, errors.New(`cloudfield server update: --auto must be "off", "idle" or "available"`)
+			return serverUpdateOptions{}, errors.New(named(`cloudfield server update: --auto must be "off", "idle" or "available"`))
 		}
 		return serverUpdateOptions{auto: *auto, yes: *yes}, nil
 	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("cloudfield server update: --status cannot be combined with other flags")
+			return serverUpdateOptions{}, errors.New(named("cloudfield server update: --status cannot be combined with other flags"))
 		}
 		return serverUpdateOptions{status: true}, nil
 	}
 	if *cancel {
 		if seen["when"] {
-			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --when cannot be used together")
+			return serverUpdateOptions{}, errors.New(named("cloudfield server update: --cancel and --when cannot be used together"))
 		}
 		if seen["version"] {
-			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --version cannot be used together")
+			return serverUpdateOptions{}, errors.New(named("cloudfield server update: --cancel and --version cannot be used together"))
 		}
 		if seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --allow-downgrade cannot be used together")
+			return serverUpdateOptions{}, errors.New(named("cloudfield server update: --cancel and --allow-downgrade cannot be used together"))
 		}
 		return serverUpdateOptions{when: protocol.ServerUpdateCancel}, nil
 	}
 	if *when != protocol.ServerUpdateNow && *when != protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New(`cloudfield server update: --when must be "now" or "idle"`)
+		return serverUpdateOptions{}, errors.New(named(`cloudfield server update: --when must be "now" or "idle"`))
 	}
 	if *allowDowngrade && *when == protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New("cloudfield server update: --allow-downgrade applies now only; drop --when idle")
+		return serverUpdateOptions{}, errors.New(named("cloudfield server update: --allow-downgrade applies now only; drop --when idle"))
 	}
 	return serverUpdateOptions{version: *version, when: *when, yes: *yes, allowDowngrade: *allowDowngrade}, nil
 }
@@ -476,7 +476,7 @@ func awaitServerVersion(ctx context.Context, w io.Writer, target string, probe s
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the server did not come back on %s: %s; check with: cloudfield server update --status", target, last)
+			return fmt.Errorf(named("the server did not come back on %s: %s; check with: cloudfield server update --status"), target, last)
 		case <-time.After(interval):
 		}
 	}
@@ -497,7 +497,7 @@ func confirmServerUpdateNow(r io.Reader, w io.Writer, version string, activeRuns
 	} else {
 		_, _ = fmt.Fprintln(w, "no sessions are active.")
 	}
-	_, _ = fmt.Fprintln(w, "attached terminals, ssh connections into sessions and `cloudfield sync` are cut; the dashboard reconnects its own.")
+	_, _ = fmt.Fprintln(w, named("attached terminals, ssh connections into sessions and `cloudfield sync` are cut; the dashboard reconnects its own."))
 	_, _ = fmt.Fprintln(w, "a launch or wake that arrives while the server restarts is refused until it is back; one already starting gets up to 2 minutes to finish first.")
 	_, _ = fmt.Fprint(w, "continue? [y/N]: ")
 	line, err := bufio.NewReader(r).ReadString('\n')

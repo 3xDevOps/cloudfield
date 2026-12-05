@@ -29,7 +29,7 @@ func TestAnswerAllowsAPermissionOnlyOnce(t *testing.T) {
 	respond := &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}}
 	c, _ := answerControl(t, []protocol.AttentionItem{permissionItem()}, respond)
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "req-1", "always-1", nil, false); err == nil || err.Error() != "option always-1 is not allow once or reject once, and cloudfield answer never answers for always: pick one of allow-1, reject-1, or decide it in the Cloudfield dashboard" {
+	if err := answer(c, &out, nil, "r1", "req-1", "always-1", nil, false); err == nil || err.Error() != named("option always-1 is not allow once or reject once, and cloudfield answer never answers for always: pick one of allow-1, reject-1, or decide it in the Cloudfield dashboard") {
 		t.Fatalf("answer with an always option = %v, want a refusal naming the once options", err)
 	}
 	if respond.params() != nil {
@@ -44,7 +44,7 @@ func TestAnswerAllowsAPermissionOnlyOnce(t *testing.T) {
 	if got, want := out.String(), "session r1 permission req-1: answered allow-1 (Allow once)\n"; got != want {
 		t.Fatalf("answer printed %q, want %q", got, want)
 	}
-	if err := answer(c, &out, nil, "r1", "req-9", "allow-1", nil, false); err == nil || !strings.Contains(err.Error(), "cloudfield sessions r1 lists what is pending") {
+	if err := answer(c, &out, nil, "r1", "req-9", "allow-1", nil, false); err == nil || !strings.Contains(err.Error(), named("cloudfield sessions r1 lists what is pending")) {
 		t.Fatalf("answer to nothing pending = %v", err)
 	}
 }
@@ -68,7 +68,7 @@ func TestAnswerNamesAQueuedRequest(t *testing.T) {
 		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{permissionItem()}}},
 	})
 	err := answer(c, &bytes.Buffer{}, nil, "r1", "req-2", "allow-1", nil, false)
-	if err == nil || !strings.Contains(err.Error(), "request req-2 on session r1 is queued behind") || !strings.Contains(err.Error(), "cloudfield sessions r1") {
+	if err == nil || !strings.Contains(err.Error(), "request req-2 on session r1 is queued behind") || !strings.Contains(err.Error(), named("cloudfield sessions r1")) {
 		t.Fatalf("answer to a queued request = %v", err)
 	}
 }
@@ -83,7 +83,7 @@ func TestAnswerNamesTheWayPastAControlHolder(t *testing.T) {
 		Request: &protocol.AttentionRequest{ID: "q-1", Kind: "question", Title: "Which database?", Options: []protocol.AttentionOption{{ID: "pg", Label: "Postgres"}}}}
 	c, _ := answerControl(t, []protocol.AttentionItem{item}, respond)
 	err = answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "pg", map[string]any{"name": "app"}, false)
-	if err == nil || !strings.HasSuffix(err.Error(), "send your answer to the agent with cloudfield message r1 -") {
+	if err == nil || !strings.HasSuffix(err.Error(), named("send your answer to the agent with cloudfield message r1 -")) {
 		t.Fatalf("answer while control is held = %v", err)
 	}
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"q-1","option_id":"pg","values":{"name":"app"}}`; got != want {
@@ -121,15 +121,15 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		lines = append(lines, needLines(it, true)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
-		"  cloudfield answer r1 req-1 allow-1    # Allow once\n" +
-		"  cloudfield answer r1 req-1 reject-1    # Reject\n" +
+		named("  cloudfield answer r1 req-1 allow-1    # Allow once\n") +
+		named("  cloudfield answer r1 req-1 reject-1    # Reject\n") +
 		"r2 question q-2: Question: answer in the terminal\n" +
-		"  answer it in the session's terminal: cloudfield attach r2\n" +
+		named("  answer it in the session's terminal: cloudfield attach r2\n") +
 		"r4 needs-input: which database?\n" +
-		"  cloudfield message r4 \"<reply>\"\n" +
+		named("  cloudfield message r4 \"<reply>\"\n") +
 		"r5 needs-input: Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue\n" +
 		"  since 2026-11-26T10:00:00Z\n" +
-		"  cloudfield message r5 \"<reply>\""
+		named("  cloudfield message r5 \"<reply>\"")
 	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}
@@ -158,16 +158,16 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	tool := permissionItem()
 	tool.Request.ToolKind = "execute"
 	c, _ = answerControl(t, []protocol.AttentionItem{tool}, respond)
-	if lines := strings.Join(needLines(tool, true), "\n"); !strings.Contains(lines, "cloudfield answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it") {
+	if lines := strings.Join(needLines(tool, true), "\n"); !strings.Contains(lines, named("cloudfield answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it")) {
 		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
 	}
 	multiline := permissionItem()
 	multiline.Request.ToolKind = "execute"
 	multiline.Request.Title = "Run rm -rf build\nand rm -rf ~"
 	want := "r1 permission req-1: Run rm -rf build and rm -rf ~\n" +
-		"  cloudfield answer r1 req-1 allow-1    # Allow once\n" +
+		named("  cloudfield answer r1 req-1 allow-1    # Allow once\n") +
 		"  the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always\n" +
-		"  cloudfield answer r1 req-1 reject-1    # Reject"
+		named("  cloudfield answer r1 req-1 reject-1    # Reject")
 	if got := strings.Join(needLines(multiline, true), "\n"); got != want {
 		t.Fatalf("a multi-line tool request's lines = %q\nwant %q", got, want)
 	}
@@ -193,7 +193,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"req-1","option_id":"allow-1","always":"session"}`; got != want {
 		t.Fatalf("run.input.respond params = %s, want %s", got, want)
 	}
-	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, "Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. cloudfield session set r1 --permission-prompts ask turns it off") {
+	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, named("Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. cloudfield session set r1 --permission-prompts ask turns it off")) {
 		t.Fatalf("answer printed %q", got)
 	}
 }
@@ -226,7 +226,7 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
 		t.Fatalf("the member setting's line does not say where it is changed: %q", line)
 	}
-	if line := promptsLine(protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession, AutoAllowLostBy: "mem-bob"}); line != "ask: always allow was turned off because mem-bob may no longer steer this session; cloudfield session set r1 --permission-prompts allow turns it on" {
+	if line := promptsLine(protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession, AutoAllowLostBy: "mem-bob"}); line != named("ask: always allow was turned off because mem-bob may no longer steer this session; cloudfield session set r1 --permission-prompts allow turns it on") {
 		t.Fatalf("an ended choice = %q", line)
 	}
 }
@@ -312,7 +312,7 @@ func TestNeedLinesOfferNoCommandForAControlCharacterID(t *testing.T) {
 	it.Request.Options[0].ID = "allow\t1"
 	want := "r1 permission req-1: Run rm -rf build\n" +
 		"  the option Allow once has an id with control characters; decide it in the Cloudfield dashboard\n" +
-		"  cloudfield answer r1 req-1 reject-1    # Reject"
+		named("  cloudfield answer r1 req-1 reject-1    # Reject")
 	if got := strings.Join(needLines(it, true), "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}
@@ -345,9 +345,9 @@ func TestAnswerAnswersASessionsQuestion(t *testing.T) {
 		"r1 ask q-1: Merge #12 now?",
 		"  the session picks merge (Merge now): checks are green",
 		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
-		"  cloudfield answer r1 q-1 wait    # Wait for the review",
-		"  cloudfield answer r1 q-1 merge    # Merge now",
-		`  cloudfield answer r1 q-1 "<answer>"`,
+		named("  cloudfield answer r1 q-1 wait    # Wait for the review"),
+		named("  cloudfield answer r1 q-1 merge    # Merge now"),
+		named(`  cloudfield answer r1 q-1 "<answer>"`),
 	}
 	if got := needLines(item, true); !slices.Equal(got, want) {
 		t.Fatalf("need lines = %q, want %q", got, want)

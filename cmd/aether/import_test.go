@@ -70,7 +70,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	done := "preference 1   added, turned off                  \"Use British spelling in docs\"\n" +
 		"preference 2   skipped: already saved             \"Always open pull requests as drafts\"\n" +
 		"preference 3   left out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         added to \"backend\"                 convention (scope member): \"Use bun in web/.\\u001b[2J \\u202egnp.\" files \"web/package.json\" \"web/bun.lock\"; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
+		named("note 1         added to \"backend\"                 convention (scope member): \"Use bun in web/.\\u001b[2J \\u202egnp.\" files \"web/package.json\" \"web/bun.lock\"; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n") +
 		"left alone     \"recipe\": this server does not read this section\n"
 	if out != preview+done || len(calls) != 3 || !calls[1] || calls[2] {
 		t.Fatalf("output =\n%s\nwant\n%s\ncalls %v", out, preview+done, calls)
@@ -176,7 +176,7 @@ func TestImportPreviewShowsTheRecipe(t *testing.T) {
 	if want := "recipe         would write                        ~/.aether/environment.sh (1204 bytes); not run\n"; out != want || adds != 1 {
 		t.Fatalf("preview =\n%s\nwant\n%s", out, want)
 	}
-	if out, _ = renderImport(res, false, nil); out != "recipe         wrote                              ~/.aether/environment.sh; read it, then run it in cloudfield terminal and cloudfield env save\n" {
+	if out, _ = renderImport(res, false, nil); out != named("recipe         wrote                              ~/.aether/environment.sh; read it, then run it in cloudfield terminal and cloudfield env save\n") {
 		t.Fatalf("result =\n%s", out)
 	}
 	res.Items[0].Replaces = "ab12"
@@ -266,7 +266,7 @@ func TestImportTakesTheFileAnywhere(t *testing.T) {
 			t.Errorf("import %q = %v, %d writes; want one write", args, err, writes-before)
 		}
 	}
-	if err := runImport([]string{"--only", "notes", file, file, "--yes"}); err == nil || err.Error() != "usage: "+importUsage {
+	if err := runImport([]string{"--only", "notes", file, file, "--yes"}); err == nil || err.Error() != named("usage: "+importUsage) {
 		t.Errorf("import with two files = %v, want the usage line", err)
 	}
 }

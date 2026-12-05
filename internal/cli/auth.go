@@ -135,7 +135,7 @@ func (a *Auth) report(head string) error {
 		return errors.New(b.String())
 	}
 	if a.explicit {
-		b.WriteString("\nunlock it with ssh-add <private-key>, choose another with --key <private-key>, or return to automatic discovery with cloudfield link <addr> --key auto")
+		b.WriteString("\nunlock it with ssh-add <private-key>, choose another with --key <private-key>, or return to automatic discovery with " + SelfCommand() + " link <addr> --key auto")
 	} else {
 		b.WriteString("\nunlock a key with ssh-add <private-key>, or choose one with --key <private-key>")
 	}

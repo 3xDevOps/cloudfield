@@ -90,7 +90,7 @@ func TestMemoryAddPrintsWarnings(t *testing.T) {
 	c, _ := memoryControl(t, protocol.MethodMemoryAdd, protocol.MemoryAddResult{Item: protocol.MemoryItem{ID: "note-new0000001"},
 		Warnings: []string{"Activity may not show that note-new0000001 was added: bus down"}})
 	got := runMemoryCall(t, c, "add", "--kind", "gotcha", "CI needs Docker.")
-	want := "added note-new0000001; searchable now, in briefs once pinned: cloudfield memory pin note-new0000001\n" +
+	want := named("added note-new0000001; searchable now, in briefs once pinned: cloudfield memory pin note-new0000001\n") +
 		"warning: Activity may not show that note-new0000001 was added: bus down\n"
 	if got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -129,7 +129,7 @@ func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "usage: cloudfield memory"},
+		{nil, named("usage: cloudfield memory")},
 		{[]string{"forget"}, `unknown memory command "forget"`},
 		{[]string{"add", "no kind"}, "--kind is required"},
 		{[]string{"add", "--kind", "gotcha"}, "the note text is required"},

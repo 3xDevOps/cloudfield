@@ -338,6 +338,23 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 	}
 }
 
+// A super admin runs the server update on this machine; anyone else hands it
+// to one, whose machine may have no cfd.
+func TestServerUpdateRefusalNamesTheCommandForWhoRunsIt(t *testing.T) {
+	if cli.SelfCommand() == "cloudfield" {
+		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	}
+	for role, want := range map[string]string{
+		"super_admin": cli.SelfCommand() + " server update",
+		"member":      "cloudfield server update",
+	} {
+		info := protocol.ServerInfoResult{ServerVersion: "v0.9.0", Member: protocol.Member{Role: role}, Features: []string{protocol.FeatureWorkspaceAccess}}
+		if err := requireLogins(info, "--as"); err == nil || !strings.HasSuffix(err.Error(), "; update the server with "+want) {
+			t.Errorf("requireLogins for a %s = %v; want it to end with %q", role, err, want)
+		}
+	}
+}
+
 func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 	agents := &fakeReply{result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", LoginCommand: "claude auth login", Installed: true}}}}
 	old := fakeControlMethods(t, map[string]*fakeReply{
@@ -681,17 +698,17 @@ func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"a task", "--agent", "claude", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
-		{[]string{"a task", "--agent", "claude", "--login", ""}, "--login needs a name: cloudfield agent logins lists yours"},
-		{[]string{"--template", "nightly", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
+		{[]string{"a task", "--agent", "claude", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
+		{[]string{"a task", "--agent", "claude", "--login", ""}, named("--login needs a name: cloudfield agent logins lists yours")},
+		{[]string{"--template", "nightly", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
 		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
 		{[]string{"a task", "--agent", "claude", "--permission-prompts", ""}, "--permission-prompts must be ask or allow"},
 		{[]string{"--template", "daily", "task", "--permission-prompts", "ask"}, templateOnly},
 		{[]string{"--template", "daily", "--permission-prompts="}, templateOnly},
 		{[]string{"--template", "nightly", "task", "--login", "work"},
-			`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`},
+			named(`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`)},
 		{[]string{"a task", "--agent", "claude", "--", "--login=work"},
-			`--login=work comes after "--", where cloudfield session reads no more flags, so it would be ignored; give it before "--"`},
+			named(`--login=work comes after "--", where cloudfield session reads no more flags, so it would be ignored; give it before "--"`)},
 	} {
 		if err := runRun(tc.args); err == nil || err.Error() != tc.want {
 			t.Errorf("cloudfield session %q = %v; want %q before any connection", tc.args, err, tc.want)

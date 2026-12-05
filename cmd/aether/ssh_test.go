@@ -41,7 +41,7 @@ func TestSSHArgvPutsTheRunOptionsAheadOfTheCallers(t *testing.T) {
 			t.Fatalf("argv for %s = %q %v", host, argv, err)
 		}
 	}
-	if _, err = sshArgv(nil); err == nil || !strings.Contains(err.Error(), sshUsage) {
+	if _, err = sshArgv(nil); err == nil || !strings.Contains(err.Error(), named(sshUsage)) {
 		t.Fatalf("no session = %v, want the usage", err)
 	}
 }

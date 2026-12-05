@@ -295,7 +295,7 @@ func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 	if len(f.EdgePath.Online) != 1 || f.EdgePath.Online[0].ID != other.id {
 		t.Fatalf("stale link: online %+v, want %s", f.EdgePath.Online, other.id)
 	}
-	if !strings.Contains(f.Message, "cloudfield link --from-edge <id>") {
+	if !strings.Contains(f.Message, cli.SelfCommand()+" link --from-edge <id>") {
 		t.Fatalf("stale link message %q names no relink", f.Message)
 	}
 	saved, err := cli.Load()

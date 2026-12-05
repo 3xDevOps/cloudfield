@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/collapsible'
 import { edgeHost } from '@/lib/format'
 import { isApprovalCode, shellQuote } from '@/lib/shell'
+import { useCommandName } from '@/store/hooks'
 import type { UnreachableKind } from '@/store/server'
 type ConnectionErrorProps = {
   kind: UnreachableKind | null
@@ -50,7 +51,7 @@ function Cmd({ children }: { children: string }) {
  * never be described as one they can, which is why `gateway` is the desktop
  * origin only.
  */
-function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: ConnectionErrorProps): ErrorCopy {
+function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: ConnectionErrorProps, cli: string): ErrorCopy {
   if (dead) {
     return {
       icon: KeyRound,
@@ -59,7 +60,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The dashboard token is no longer valid. Open a new link with{' '}
-          <Cmd>cloudfield gui</Cmd> and try again.
+          <Cmd>{`${cli} gui`}</Cmd> and try again.
         </>
       ),
       action: null,
@@ -140,7 +141,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           It refused the connection with the text under Technical details, which names its new address. Confirm that address with whoever
-          runs the edge, sign in there with <Cmd>cloudfield login --edge &lt;new address&gt;</Cmd>, and link your server
+          runs the edge, sign in there with <Cmd>{`${cli} login --edge <new address>`}</Cmd>, and link your server
           again.
         </>
       ),
@@ -180,7 +181,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
         <>
           The edge holds no valid sign-in for this computer: it signed out, or its sign-in was
           revoked on the edge&apos;s Devices page. Session{' '}
-          <Cmd>{edge ? `cloudfield login --edge ${edge}` : 'cloudfield login'}</Cmd>, then retry.
+          <Cmd>{edge ? `${cli} login --edge ${edge}` : `${cli} login`}</Cmd>, then retry.
         </>
       ),
       action: 'Retry connection',
@@ -279,7 +280,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The local dashboard gateway stopped answering. Restart the desktop app, or run{' '}
-          <Cmd>cloudfield gui</Cmd> again, then retry.
+          <Cmd>{`${cli} gui`}</Cmd> again, then retry.
         </>
       ),
       action: 'Retry connection',
@@ -302,7 +303,8 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
  * a toast tell the user nothing about what broke or what to do next.
  */
 export function ConnectionError({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }: ConnectionErrorProps) {
-  const content = copyFor({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry })
+  const cli = useCommandName()
+  const content = copyFor({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }, cli)
   const Icon = content.icon
 
   return (

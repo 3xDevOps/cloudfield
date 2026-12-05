@@ -22,7 +22,7 @@ func init() {
 
 func runPull(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: cloudfield pull <session>")
+		return errors.New(named("usage: cloudfield pull <session>"))
 	}
 	cfg, err := cli.Load()
 	if err != nil {
@@ -65,7 +65,7 @@ func runPull(args []string) error {
 		repo, repoErr := localops.RepoFor(cfg, pull.WorkspaceID)
 		if repo == "" {
 			missing := fmt.Errorf("no clone of workspace %s is linked; in your clone of it run: %s",
-				pull.WorkspaceID, linkRepoCommand("cloudfield", cfg, pull.WorkspaceID, "."))
+				pull.WorkspaceID, linkRepoCommand(cli.SelfCommand(), cfg, pull.WorkspaceID, "."))
 			if repoErr != nil {
 				missing = fmt.Errorf("%w; %w", repoErr, missing)
 			}

@@ -11,7 +11,7 @@ import { RepoStep } from '@/routes/onboarding/repo-step'
 import { OnboardingSourceOption } from '@/routes/onboarding/source-option'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
-import { useIsAdmin } from '@/store/hooks'
+import { useCommandName, useIsAdmin } from '@/store/hooks'
 
 type WorkspaceRepositoryProps = {
   client?: Api
@@ -28,6 +28,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
   const identity = useStore((state) => state.identityKey)
   const epoch = useStore((state) => state.connectionEpoch)
   const isAdmin = useIsAdmin()
+  const cli = useCommandName()
   const [local, setLocal] = useState(initialLocal)
   const canReadSource = caps.hasMethod('workspace.mirror.status')
   const context = JSON.stringify([identity, epoch, workspace.id, canReadSource, isAdmin])
@@ -74,7 +75,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
             <h4 className="text-ui font-medium text-text">Checkout origin</h4>
             <p className="break-words font-code text-ui-sm">{workspace.origin || 'Not configured; new session checkouts have no publishing remote.'}</p>
             <p className="text-ui-sm text-muted">The upstream URL a session checkout publishes to, not the read-only source. To change it, run this on your linked computer with the intended URL:</p>
-            <CodeBlock className="whitespace-pre-wrap break-words">{`cloudfield workspace origin --workspace ${shellQuote(workspace.id)} https://your-git-host/your-team/your-repository.git`}</CodeBlock>
+            <CodeBlock className="whitespace-pre-wrap break-words">{`${cli} workspace origin --workspace ${shellQuote(workspace.id)} https://your-git-host/your-team/your-repository.git`}</CodeBlock>
           </div>
           <p className="text-ui-sm text-muted">A read-only deploy key only lets the server fetch. To publish branches or pull requests, set up your own Git or gh credentials in your environment and get upstream permission.</p>
         </CollapsibleContent>

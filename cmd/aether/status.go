@@ -82,7 +82,7 @@ func runStatus(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: cloudfield status [--json]")
+		return errors.New(named("usage: cloudfield status [--json]"))
 	}
 	report, err := gatherStatus()
 	if !*jsonOut {
@@ -129,9 +129,9 @@ func gatherStatus() (statusReport, error) {
 	}
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
-		r.Next = "aether link --claim <code>, or cloudfield link <host:port>"
+		r.Next = "aether link --claim <code>, or " + cli.SelfCommand() + " link <host:port>"
 		if len(r.Edges) == 0 {
-			r.Next = "cloudfield login, then aether link --claim <code>; or cloudfield link <host:port>"
+			r.Next = cli.SelfCommand() + " login, then aether link --claim <code>; or " + cli.SelfCommand() + " link <host:port>"
 		}
 		return r, nil
 	}
@@ -175,7 +175,7 @@ func gatherStatus() (statusReport, error) {
 	}
 	r.Server = &info
 	if perr := cli.UpgradeRequired(info); perr != nil {
-		r.Next = protocol.UpdateCommand
+		r.Next = cli.SelfCommand() + " update"
 		return r, perr
 	}
 	if info.Member.Pending {
@@ -226,11 +226,11 @@ func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []proto
 		if !domain.Role(m.Role).Admin() {
 			return "an admin runs: cloudfield workspace import <path|url>"
 		}
-		return "cloudfield workspace import <path|url>"
+		return cli.SelfCommand() + " workspace import <path|url>"
 	}
 	installed := slices.DeleteFunc(slices.Clone(agents), func(a protocol.AgentInfo) bool { return !a.Installed })
 	if len(installed) == 0 {
-		return "cloudfield agent add <name>"
+		return cli.SelfCommand() + " agent add <name>"
 	}
 	if i := slices.IndexFunc(installed, func(a protocol.AgentInfo) bool { return a.LoginProblem != "" }); i >= 0 {
 		return signInStep(installed[i])
@@ -250,7 +250,7 @@ func signInStep(agent protocol.AgentInfo) string {
 	case agent.LoginKind != "device":
 		return "a human runs in a terminal: cloudfield agent login " + agent.Name
 	}
-	return "cloudfield agent login " + agent.Name
+	return cli.SelfCommand() + " agent login " + agent.Name
 }
 
 // seedClone is the linked clone of a workspace with no base yet, and the
@@ -276,9 +276,9 @@ func unseededClone(cfg cli.Config, workspaceID string) seedClone {
 func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]seedClone) string {
 	for _, ws := range workspaces {
 		admin := cmp.Or(ws.Role, self.Role) == string(domain.RoleAdmin)
-		who := "an admin runs: "
+		who := "an admin runs: cloudfield"
 		if admin {
-			who = ""
+			who = cli.SelfCommand()
 		}
 		m := mirrors[ws.ID]
 		clone, isUnseeded := unseeded[ws.ID]
@@ -286,15 +286,15 @@ func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors m
 		case isUnseeded && clone.path != "":
 			return fmt.Sprintf("git -C %s push %s %s", shellquote.Quote(clone.path), clone.remote, shellquote.Quote(ws.BaseBranch))
 		case isUnseeded:
-			return who + "cloudfield workspace import <path>"
+			return who + " workspace import <path>"
 		case !m.Enabled || m.AcceptedCommit != "":
 		case m.ObservedCommit != "":
 			if admin {
-				who = "a human runs: "
+				who = "a human runs: cloudfield"
 			}
-			return fmt.Sprintf("%scloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
+			return fmt.Sprintf("%s workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
 		default:
-			return who + "cloudfield workspace mirror refresh --workspace " + ws.ID
+			return who + " workspace mirror refresh --workspace " + ws.ID
 		}
 	}
 	return ""

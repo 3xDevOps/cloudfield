@@ -227,7 +227,7 @@ func TestACancelThatMeetsAStartedLaunchNamesTheSession(t *testing.T) {
 	}()
 	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "cloudfield session -- wait")
 	var ended *errWaitEnded
-	if !errors.As(err, &ended) || ended.code != 130 || !strings.Contains(err.Error(), "session run-w has started: cloudfield kill run-w") || strings.Contains(err.Error(), "may still be waiting") {
+	if !errors.As(err, &ended) || ended.code != 130 || !strings.Contains(err.Error(), named("session run-w has started: cloudfield kill run-w")) || strings.Contains(err.Error(), "may still be waiting") {
 		t.Fatalf("a cancel that met a started launch = %v, want the session and how to stop it", err)
 	}
 }

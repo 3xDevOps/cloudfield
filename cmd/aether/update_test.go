@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -111,8 +112,20 @@ func TestUpdatePackagedChecksButNeverApplies(t *testing.T) {
 func TestServerFirstRefusesWhenAnAdminCanUpdateTheServer(t *testing.T) {
 	var out bytes.Buffer
 	err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0", admin: true, capable: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "update the server first: cloudfield server update") {
+	if err == nil || !strings.HasPrefix(err.Error(), named("update the server first: cloudfield server update")) {
 		t.Fatalf("err = %v, want the server-first refusal", err)
+	}
+}
+
+// The super admin may be at a machine with no cfd.
+func TestServerFirstHandsTheServerUpdateToASuperAdmin(t *testing.T) {
+	if cli.SelfCommand() == "cloudfield" {
+		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	}
+	var out bytes.Buffer
+	if err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0"}); err != nil ||
+		out.String() != "the server runs v0.8.0; ask a super admin to run: cloudfield server update\n" {
+		t.Fatalf("serverFirst for a member = %q, %v; want the super admin's command naming cloudfield", out.String(), err)
 	}
 }
 
