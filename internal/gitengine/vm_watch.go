@@ -508,11 +508,18 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		return "", err
 	}
 	// The VM also leaves out the HEAD the store last staged, such as one the
-	// bound refused, which the store holds already.
+	// bound refused, which the store holds already, and what it shares with
+	// any branch or tag of the workspace, such as a base branch or a tagged
+	// release it merged.
 	haves := []string{meta.Base, have}
 	if validObjectID(last) {
 		haves = append(haves, last)
 	}
+	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/", "refs/tags/")
+	if err != nil {
+		return "", err
+	}
+	haves = append(haves, strings.Fields(shared)...)
 	// The copy into the session's store is bounded by what one copy may
 	// bring, not by the workspace's bound, so a HEAD that bound refuses is
 	// staged in the store, which a stopped VM's later publish reads.
