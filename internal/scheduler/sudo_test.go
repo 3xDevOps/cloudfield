@@ -86,7 +86,7 @@ func startSudo(t *testing.T, e *testEnv, ctx context.Context, run domain.RunID, 
 	done := make(chan sudoOutcome, 1)
 	go func() {
 		var out bytes.Buffer
-		code, err := e.sched.Sudo(ctx, run, p, []byte("piped input"), &out, io.Discard)
+		code, err := e.sched.Sudo(ctx, run, time.Now(), p, []byte("piped input"), &out, io.Discard)
 		done <- sudoOutcome{code, err, out.String()}
 	}()
 	var request domain.RunInputRequest
@@ -185,7 +185,7 @@ func TestSudoEndsWithoutRunningWhenDeniedUnansweredOrAbandoned(t *testing.T) {
 	}
 
 	p.NonInteractive = true
-	if _, err := e.sched.Sudo(t.Context(), run.ID, p, nil, io.Discard, io.Discard); refusal(t, err) != "a person must allow this command; -n cannot wait for one" {
+	if _, err := e.sched.Sudo(t.Context(), run.ID, time.Now(), p, nil, io.Discard, io.Discard); refusal(t, err) != "a person must allow this command; -n cannot wait for one" {
 		t.Fatalf("-n = %v", err)
 	}
 	if inputs := e.sched.PendingInputs(run.ID); len(inputs) != 0 {
@@ -204,7 +204,7 @@ func TestSudoRunsWithoutAskingWhileTheSetupScriptRuns(t *testing.T) {
 	e, rt, run := newSudoEnv(t)
 	rt.setup.Store(true)
 	var out bytes.Buffer
-	code, err := e.sched.Sudo(t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "update"}, Dir: "/", NonInteractive: true}, nil, &out, io.Discard)
+	code, err := e.sched.Sudo(t.Context(), run.ID, time.Now(), protocol.RunSudoParams{Argv: []string{"apt-get", "update"}, Dir: "/", NonInteractive: true}, nil, &out, io.Discard)
 	if err != nil || code != 7 || out.String() != "ran\n" || len(rt.ran()) != 1 {
 		t.Fatalf("Sudo = %d, %v, %q, execs %+v", code, err, out.String(), rt.ran())
 	}
@@ -217,7 +217,7 @@ func TestSudoRefusesAnIsolatedRun(t *testing.T) {
 	if err := e.db.CreateRun(t.Context(), isolated); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.sched.Sudo(t.Context(), isolated.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
+	_, err := e.sched.Sudo(t.Context(), isolated.ID, time.Now(), protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
 	if refusal(t, err) != "an isolated session cannot run commands as root" || len(rt.ran()) != 0 || len(e.sched.PendingInputs(isolated.ID)) != 0 {
 		t.Fatalf("Sudo = %v, execs %+v", err, rt.ran())
 	}
@@ -283,7 +283,8 @@ func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 // runs.
 type acpSudoRuntime struct {
 	*acpRuntime
-	ran atomic.Int32
+	ran   atomic.Int32
+	setup atomic.Bool
 	// asked, when set, runs as a sudo command arrives.
 	asked func()
 }
@@ -292,7 +293,7 @@ func (r *acpSudoRuntime) SettingUp(runtime.ID) bool {
 	if r.asked != nil {
 		r.asked()
 	}
-	return false
+	return r.setup.Load()
 }
 
 // holdSudo starts a sudo command of run that stops on its way in until
@@ -306,7 +307,7 @@ func holdSudo(t *testing.T, e *testEnv, rt *acpSudoRuntime, run domain.RunID) (r
 	}
 	out := make(chan sudoOutcome, 1)
 	go func() {
-		code, err := e.sched.Sudo(t.Context(), run, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
+		code, err := e.sched.Sudo(t.Context(), run, time.Now(), protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
 		out <- sudoOutcome{code: code, err: err}
 	}()
 	<-asked
@@ -393,17 +394,15 @@ func TestASudoRequestAcrossASleepIsRefused(t *testing.T) {
 		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 		release, done := holdSudo(t, e, rt, run.ID)
 		e.sleepRun(t, run.ID)
-		want := "session " + string(run.ID) + " is asleep or falling asleep, so its sudo request cannot be answered"
 		if woken {
 			if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
 				t.Fatal(err)
 			}
-			want = sudoRestarted
 		}
 		release()
 		got := sudoAfterHold(t, e, rt, run.ID, done)
-		if msg := refusal(t, got.err); msg != want || rt.ran.Load() != 0 {
-			t.Fatalf("woken %v: refusal = %q, %d commands ran; want %q and none", woken, msg, rt.ran.Load(), want)
+		if msg := refusal(t, got.err); msg != sudoRestarted || rt.ran.Load() != 0 {
+			t.Fatalf("woken %v: refusal = %q, %d commands ran; want %q and none", woken, msg, rt.ran.Load(), sudoRestarted)
 		}
 	}
 }
@@ -469,6 +468,91 @@ func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
 	got := sudoAfterHold(t, e.testEnv, rt, run.ID, done)
 	if msg := refusal(t, got.err); msg != sudoRestarted || rt.ran.Load() != 0 {
 		t.Fatalf("refusal = %q, %d commands ran; want %q and none", msg, rt.ran.Load(), sudoRestarted)
+	}
+}
+
+// A command whose connection was accepted before an account move replaced
+// the sandbox does not run in the replacement, not even while its setup
+// script runs without asking anyone. One from the replacement does.
+func TestASudoCommandFromBeforeAnAccountMoveDoesNotRun(t *testing.T) {
+	t.Parallel()
+	var rt *acpSudoRuntime
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = rt
+	})
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	accepted := time.Now()
+	limit, ok := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if !ok {
+		t.Fatal("the StopFailure hook was not mapped")
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	e.assertMovedToOwner(t, run.ID, notes)
+	rt.setup.Store(true)
+	p := protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}
+	_, err = e.sched.Sudo(t.Context(), run.ID, accepted, p, nil, io.Discard, io.Discard)
+	if err == nil || rt.ran.Load() != 0 {
+		t.Fatalf("the earlier sandbox's command: Sudo = %v, %d commands ran; want a refusal and none", err, rt.ran.Load())
+	}
+	if msg := refusal(t, err); msg != sudoRestarted {
+		t.Fatalf("refusal = %q, want %q", msg, sudoRestarted)
+	}
+	if _, err = e.sched.Sudo(t.Context(), run.ID, time.Now(), p, nil, io.Discard, io.Discard); err != nil || rt.ran.Load() != 1 {
+		t.Fatalf("the replacement's command: Sudo = %v, %d commands ran; want it run", err, rt.ran.Load())
+	}
+}
+
+// While a sleep probes whether the session is busy, and while a wake takes
+// up a sandbox whose processes kept running, nothing stopped: a process
+// there that asks is asked about as at any other time.
+func TestASudoRequestWhileTheSandboxKeepsRunningIsAsked(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"falling asleep", "waking"} {
+		e, rt, run := newSudoEnv(t)
+		e.sched.mu.Lock()
+		entry := e.sched.runs[run.ID]
+		if state == "falling asleep" {
+			entry.sleeping = true
+		} else {
+			entry.asleepSince = time.Now().UTC()
+		}
+		e.sched.mu.Unlock()
+		done := make(chan sudoOutcome, 1)
+		go func() {
+			code, err := e.sched.Sudo(t.Context(), run.ID, time.Now(), protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
+			done <- sudoOutcome{code: code, err: err}
+		}()
+		var request domain.RunInputRequest
+		waitFor(t, "the sudo command to ask or end", func() bool {
+			if inputs := e.sched.PendingInputs(run.ID); len(inputs) == 1 {
+				request = inputs[0]
+				return true
+			}
+			return len(done) != 0
+		})
+		if request.ID == "" {
+			t.Fatalf("%s: Sudo ended without asking anyone: %v", state, (<-done).err)
+		}
+		e.sched.mu.Lock()
+		entry.sleeping, entry.asleepSince = false, time.Time{}
+		e.sched.mu.Unlock()
+		if err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-done; got.err != nil || len(rt.ran()) != 1 {
+			t.Fatalf("%s: Sudo = %+v, %d commands ran; want it run", state, got, len(rt.ran()))
+		}
 	}
 }
 

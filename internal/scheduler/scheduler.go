@@ -526,9 +526,10 @@ type supervised struct {
 	// They are published with pendingInputs but never saved: each waits on
 	// a shim connection, which a restart ends.
 	sudo []*sudoRequest
-	// sandboxGen counts the times the sandbox started again or was
-	// replaced; a sudo request runs only in the generation it came from.
-	sandboxGen uint64
+	// sandboxFrom is when the sandbox's processes last ended, by a stop or a
+	// replacement; a sudo command runs only from a connection accepted
+	// after it. It keeps the monotonic clock reading, so never UTC().
+	sandboxFrom time.Time
 	// closing is set while closeLiveLocked runs, so DecideSudo refuses
 	// before the pause that freezes the agent a Relaunch can thaw.
 	closing bool

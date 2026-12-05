@@ -388,13 +388,13 @@ is the agent's: read it before you allow it.
   this command's request was withdrawn`. An account move that replaces the
   sandbox withdraws it with `sudo: the session moved to another account's
   sandbox, so this command's request was withdrawn`.
-- A request belongs to the sandbox that was running when it arrived. One
-  that arrives while the session is [asleep](failure-handling.md#idle-sleep)
-  or falling asleep is refused with `sudo: session <id> is asleep or falling
-  asleep, so its sudo request cannot be answered`. One whose sandbox
-  stopped, started again or was replaced before it ran is refused with
-  `sudo: the session's sandbox stopped since this command asked, so its
-  request was withdrawn`.
+- A request belongs to the sandbox whose processes asked. When an
+  [idle sleep](failure-handling.md#idle-sleep) stops the sandbox, when a
+  wake starts it again from its disk, or when an account move replaces it,
+  a command from before then neither waits nor runs, even during the
+  workspace setup script: `sudo: the session's sandbox stopped since this
+  command asked, so its request was withdrawn`. A sleep or wake that keeps
+  the sandbox's processes keeps their requests.
 - The shim accepts `sudo [-u user] [-E] [-H] [-n] [--] command [args...]`.
   `-E` and `-H` change nothing. `-n` fails instead of asking, with `sudo: a
   person must allow this command; -n cannot wait for one`. Any other flag

@@ -467,6 +467,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))
 	}
+	s.mu.Lock()
+	s.sandboxStoppedLocked(ctx, entry)
+	s.mu.Unlock()
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		return woke{}, fmt.Errorf("record the terminals the cold start ended: %w", err)
 	}
@@ -603,7 +606,6 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	entry.paused = false
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.sleepGen++
-	dropSudoLocked(entry, sudoRestarted)
 	entry.waitStarted = true
 	s.wg.Add(1)
 	s.mu.Unlock()

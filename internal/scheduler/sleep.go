@@ -544,6 +544,9 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 	if err = s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		return woke{}, fmt.Errorf("record the terminals the sleep ended: %w", err)
 	}
+	s.mu.Lock()
+	s.sandboxStoppedLocked(ctx, entry)
+	s.mu.Unlock()
 	if err := s.cfg.Runtime.Start(ctx, cid); err != nil {
 		return woke{}, err
 	}
@@ -1050,6 +1053,7 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 	stopErr := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace)
 	s.mu.Lock()
 	entry.agentExec, entry.agentKeeper = nil, nil
+	s.sandboxStoppedLocked(ctx, entry)
 	s.mu.Unlock()
 	s.endSleep(entry, true)
 	if stopErr != nil {

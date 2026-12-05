@@ -52,9 +52,11 @@ func sudoRefused(message string) error {
 }
 
 // Sudo runs a Default run's sudo command once a person allows it, or at once
-// while the workspace setup script runs, and reports its exit code. A
-// refusal is a *protocol.Error whose message the shim prints after "sudo: ".
-func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error) {
+// while the workspace setup script runs, and reports its exit code. from is
+// when the command's connection was accepted: one accepted before the
+// sandbox last stopped or was replaced is refused. A refusal is a
+// *protocol.Error whose message the shim prints after "sudo: ".
+func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, from time.Time, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	rt, ok := s.cfg.Runtime.(runtime.SudoRuntime)
 	if !ok {
 		return 0, errors.New("scheduler: this runtime cannot run a sudo command")
@@ -72,9 +74,8 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 	s.mu.Lock()
 	entry := s.runs[id]
 	var cid runtime.ID
-	var gen uint64
 	if entry != nil && !entry.status.Terminal() {
-		cid, gen = entry.containerID, entry.sandboxGen
+		cid = entry.containerID
 	}
 	s.mu.Unlock()
 	if cid == "" {
@@ -84,15 +85,15 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 		if p.NonInteractive {
 			return 0, sudoRefused("a person must allow this command; -n cannot wait for one")
 		}
-		if err = s.awaitSudo(ctx, entry, gen, p); err != nil {
+		if err = s.awaitSudo(ctx, entry, from, p); err != nil {
 			return 0, err
 		}
-		s.mu.Lock()
-		moved := entry.sandboxGen != gen
-		s.mu.Unlock()
-		if moved {
-			return 0, sudoRefused(sudoRestarted)
-		}
+	}
+	s.mu.Lock()
+	stale := !from.After(entry.sandboxFrom)
+	s.mu.Unlock()
+	if stale {
+		return 0, sudoRefused(sudoRestarted)
 	}
 	code, err := rt.ExecAttached(ctx, cid, runtime.AttachedExec{
 		Argv: p.Argv, WorkingDir: p.Dir, User: cmp.Or(p.User, "0:0"),
@@ -105,8 +106,8 @@ func (s *Scheduler) Sudo(ctx context.Context, id domain.RunID, p protocol.RunSud
 }
 
 // awaitSudo raises p as one of the run's pending requests and returns once a
-// person allows it. gen is the entry's sandboxGen when p arrived.
-func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, gen uint64, p protocol.RunSudoParams) error {
+// person allows it. from is when p's connection was accepted.
+func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, from time.Time, p protocol.RunSudoParams) error {
 	quoted := make([]string, len(p.Argv))
 	for i, arg := range p.Argv {
 		quoted[i] = shellquote.Quote(arg)
@@ -125,14 +126,9 @@ func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, gen uint64
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session %s", ErrNoLiveEnvironment, entry.runID)
 	}
-	if entry.sandboxGen != gen {
+	if !from.After(entry.sandboxFrom) {
 		s.mu.Unlock()
 		return sudoRefused(sudoRestarted)
-	}
-	// A sleep stops the sandbox once it found no request waiting.
-	if entry.sleeping || !entry.asleepSince.IsZero() {
-		s.mu.Unlock()
-		return sudoRefused(fmt.Sprintf("session %s is asleep or falling asleep, so its sudo request cannot be answered", entry.runID))
 	}
 	// Stamped where it joins the set, so the order and the ages agree.
 	req.opened = time.Now().UTC()
@@ -184,20 +180,32 @@ func (s *Scheduler) withdrawSudo(ctx context.Context, entry *supervised, req *su
 	return sudoDecision{}, false
 }
 
-// dropSudoLocked withdraws every sudo request of entry, whose sandbox
-// stopped and starts with new processes: a connection that outlived the
-// stop no longer stands for whoever asked. A request still on its way in
-// is refused by the generation it carries. The caller holds s.mu.
-func dropSudoLocked(entry *supervised, why string) {
-	entry.sandboxGen++
+// dropSudoLocked withdraws every sudo request of entry, whose sandbox's
+// processes ended: a connection that outlived them no longer stands for
+// whoever asked. A command from a connection accepted before now is
+// refused. It reports whether it withdrew any. The caller holds s.mu.
+func dropSudoLocked(entry *supervised, why string) bool {
+	entry.sandboxFrom = time.Now()
 	if len(entry.sudo) == 0 {
-		return
+		return false
 	}
 	for _, req := range entry.sudo {
 		req.decision <- sudoDecision{withdrawn: why}
 	}
 	entry.sudo = nil
 	entry.inputPublishPending = true
+	return true
+}
+
+// sandboxStoppedLocked withdraws the sudo requests of entry, whose sandbox
+// stopped, and publishes the emptied set. The caller holds s.mu.
+func (s *Scheduler) sandboxStoppedLocked(ctx context.Context, entry *supervised) {
+	if !dropSudoLocked(entry, sudoRestarted) {
+		return
+	}
+	if err := s.sudoChangedLocked(ctx, entry); err != nil {
+		slog.Warn("scheduler: publish the sudo requests a stopped sandbox withdrew", "run", entry.runID, "error", err)
+	}
 }
 
 // DecideSudo answers run's sudo request for member; the first decision wins.
