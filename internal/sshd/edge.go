@@ -675,10 +675,11 @@ func displayNameOf(a edgeproto.Account) string {
 // match an admin's open link from member.identity.link, which it then
 // consumes: an admin who joined by key or tailnet links the account
 // first, then claims. A code the machine's administrator issued for an
-// existing admin binds the account to that admin instead (recoverAdmin).
-// Anything else is refused with edgeproto.RefusalClaimed. It runs under
-// registerMu, which member.role and member.remove also hold, so the admin
-// checked here stays an admin until the claim is done.
+// existing admin binds the account to that admin instead. Anything else
+// is refused with edgeproto.RefusalClaimed. It runs under registerMu,
+// which member.role and member.remove also hold, so the admin checked
+// here stays an admin until the claim is done. What it writes is what
+// planClaim, which checkClaim also runs, decided.
 func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
 	if err != nil {
@@ -687,14 +688,30 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	account := grant.Account
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	var m *domain.Member
-	if admin != "" {
-		m, err = s.recoverAdmin(ctx, ids, admin, account)
-	} else {
-		m, err = s.claimMember(ctx, ids, account)
-	}
+	p, err := s.planClaim(ctx, ids, account, edgeproto.DeviceKeyLine(key), admin)
 	if err != nil {
 		return nil, err
+	}
+	m := p.member
+	switch {
+	case m == nil:
+		m = &domain.Member{DisplayName: displayNameOf(account), Color: attribution.NextColor(nil), Role: domain.RoleSuperAdmin}
+		if err = ids.ClaimMember(ctx, m, identityOf(account)); err != nil {
+			return nil, fmt.Errorf("sshd: claim: %w", err)
+		}
+	case p.invitation != nil:
+		if m, err = ids.AcceptInvitation(ctx, p.invitation.ID, identityOf(account), &domain.Member{}, time.Now()); err != nil {
+			return nil, fmt.Errorf("sshd: claim: %w", err)
+		}
+		s.accessChanged()
+	case !p.bound:
+		identity := identityOf(account)
+		identity.Member = m.ID
+		if err = ids.BindIdentity(ctx, identity); err != nil {
+			return nil, fmt.Errorf("sshd: claim: %w", err)
+		}
+		slog.Warn("sshd: console recovery bound an edge account to an admin", "member", m.ID,
+			"provider", account.Provider, "subject", account.Subject, "login", account.Login, "email", account.Email)
 	}
 	if !m.Role.Admin() {
 		return nil, edgeproto.RefusalClaimed
@@ -719,74 +736,83 @@ func (s *Server) checkClaim(ctx context.Context, grant edgeproto.Grant, key ssh.
 	}
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	member, err := s.claimTarget(ctx, ids, grant.Account, admin)
-	if err != nil {
-		return err
-	}
-	_, err = claimableDevice(ctx, ids, member, grant.Account, edgeproto.DeviceKeyLine(key))
+	_, err = s.planClaim(ctx, ids, grant.Account, edgeproto.DeviceKeyLine(key), admin)
 	return err
 }
 
-// claimTarget is the member claimServer would admit account as, empty for
-// the member a claim of a server without members creates, or its
-// refusal.
-func (s *Server) claimTarget(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, admin domain.MemberID) (domain.MemberID, error) {
+// claimPlan is what claimServer writes for a claim. member is the admin
+// the account is admitted as, nil for the super admin a claim of a server
+// without members creates; bound is set when the account is already its
+// identity; invitation is the admin's open link the claim consumes.
+type claimPlan struct {
+	member     *domain.Member
+	bound      bool
+	invitation *domain.Invitation
+}
+
+// planClaim reads, writing nothing, what claimServer writes for a claim
+// by account with the device key keyLine and the admin member a code from
+// `cloudfield-server edge claim-code --admin` names, empty for none, and
+// refuses with its refusals, the store's included.
+func (s *Server) planClaim(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, keyLine string, admin domain.MemberID) (claimPlan, error) {
+	var p claimPlan
 	if admin != "" {
-		m, _, err := s.recoveryAdmin(ctx, ids, admin, account)
+		m, bound, err := s.recoveryAdmin(ctx, ids, admin, account)
 		if err != nil {
-			return "", err
+			return p, err
 		}
-		return m.ID, nil
+		p.member, p.bound = m, bound
+	} else {
+		m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
+		switch {
+		case err == nil && !m.Role.Admin():
+			return p, edgeproto.RefusalClaimed
+		case err == nil:
+			p.member, p.bound = m, true
+		case !errors.Is(err, store.ErrNotFound):
+			return p, fmt.Errorf("sshd: claim: %w", err)
+		default:
+			members, err := s.cfg.Store.ListMembers(ctx)
+			if err != nil {
+				return p, fmt.Errorf("sshd: claim: %w", err)
+			}
+			if len(members) > 0 {
+				inv, linked, err := s.linkedAdmin(ctx, ids, account)
+				switch {
+				case err != nil:
+					return p, err
+				case inv == nil:
+					return p, edgeproto.RefusalClaimed
+				}
+				p.member, p.invitation = linked, inv
+			}
+		}
 	}
-	m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
+	var member domain.MemberID
+	if p.member != nil {
+		member = p.member.ID
+	}
+	dev, err := ids.GetDeviceByCredential(ctx, keyLine)
 	switch {
-	case err == nil && !m.Role.Admin():
-		return "", edgeproto.RefusalClaimed
-	case err == nil:
-		return m.ID, nil
-	case !errors.Is(err, store.ErrNotFound):
-		return "", fmt.Errorf("sshd: claim: %w", err)
-	}
-	members, err := s.cfg.Store.ListMembers(ctx)
-	if err != nil {
-		return "", fmt.Errorf("sshd: claim: %w", err)
-	}
-	if len(members) == 0 {
-		return "", nil
-	}
-	_, linked, err := s.linkedAdmin(ctx, ids, account)
-	switch {
+	case err == nil && p.invitation != nil && dev.Member == "" && dev.Invitation == p.invitation.ID:
+		// AcceptInvitation deletes the devices waiting on the invitation
+		// it consumes, so claimDevice registers the key afresh.
+	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
-		return "", err
-	case linked == nil:
-		return "", edgeproto.RefusalClaimed
+		return p, fmt.Errorf("sshd: claim: %w", err)
+	default:
+		return p, refuseClaimDevice(dev, member, account)
 	}
-	return linked.ID, nil
+	if err := ids.DeviceKeyFree(ctx, keyLine); err != nil {
+		return p, fmt.Errorf("sshd: claim: register device: %w", err)
+	}
+	return p, nil
 }
 
-// recoverAdmin binds account to admin, the existing admin member a claim
-// code from `aether-server edge claim-code --admin` names: the machine's
-// administrator restores an admin who can no longer reach the server. It
-// creates no member and changes no role. An account bound to another
-// member is refused.
-func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, error) {
-	m, bound, err := s.recoveryAdmin(ctx, ids, admin, account)
-	if err != nil || bound {
-		return m, err
-	}
-	identity := identityOf(account)
-	identity.Member = m.ID
-	if err := ids.BindIdentity(ctx, identity); err != nil {
-		return nil, fmt.Errorf("sshd: claim: %w", err)
-	}
-	slog.Warn("sshd: console recovery bound an edge account to an admin", "member", m.ID,
-		"provider", account.Provider, "subject", account.Subject, "login", account.Login, "email", account.Email)
-	return m, nil
-}
-
-// recoveryAdmin returns admin, which must be an admin member, for
-// recoverAdmin, and whether account is bound to it already. An account
-// bound to another member is refused.
+// recoveryAdmin returns admin, which must be an admin member, for a claim
+// code from `cloudfield-server edge claim-code --admin`, and whether
+// account is bound to it already. An account bound to another member is
+// refused.
 func (s *Server) recoveryAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, bool, error) {
 	m, err := s.cfg.Store.GetMember(ctx, admin)
 	if errors.Is(err, store.ErrNotFound) {
@@ -812,31 +838,6 @@ func (s *Server) recoveryAdmin(ctx context.Context, ids store.IdentityStore, adm
 		return nil, false, fmt.Errorf("sshd: claim: %w", err)
 	}
 	return m, false, nil
-}
-
-func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, account edgeproto.Account) (*domain.Member, error) {
-	m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
-	if !errors.Is(err, store.ErrNotFound) {
-		return m, err
-	}
-	owner := &domain.Member{DisplayName: displayNameOf(account), Color: attribution.NextColor(nil), Role: domain.RoleSuperAdmin}
-	err = ids.ClaimMember(ctx, owner, identityOf(account))
-	if !errors.Is(err, store.ErrConflict) {
-		return owner, err
-	}
-	inv, _, err := s.linkedAdmin(ctx, ids, account)
-	if err != nil {
-		return nil, err
-	}
-	if inv == nil {
-		return nil, edgeproto.RefusalClaimed
-	}
-	m, err = ids.AcceptInvitation(ctx, inv.ID, identityOf(account), owner, time.Now())
-	if err != nil {
-		return nil, fmt.Errorf("sshd: claim: %w", err)
-	}
-	s.accessChanged()
-	return m, nil
 }
 
 // linkedAdmin returns the first open link from member.identity.link that
@@ -904,14 +905,24 @@ func claimableDevice(ctx context.Context, ids store.IdentityStore, member domain
 	if err != nil {
 		return nil, fmt.Errorf("sshd: claim: %w", err)
 	}
-	if dev.Member != member || dev.Provider != account.Provider || dev.Subject != account.Subject {
-		return nil, errKeyOfAnotherAccount
-	}
-	if dev.Status == domain.DeviceRevoked {
-		return nil, refusal(errors.New("sshd: claim: device revoked"),
-			&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
+	if err := refuseClaimDevice(dev, member, account); err != nil {
+		return nil, err
 	}
 	return dev, nil
+}
+
+// refuseClaimDevice refuses dev, the device registered with the claiming
+// key, when it is registered through another identity than account's of
+// member, or revoked.
+func refuseClaimDevice(dev *domain.Device, member domain.MemberID, account edgeproto.Account) error {
+	if dev.Member != member || dev.Provider != account.Provider || dev.Subject != account.Subject {
+		return errKeyOfAnotherAccount
+	}
+	if dev.Status == domain.DeviceRevoked {
+		return refusal(errors.New("sshd: claim: device revoked"),
+			&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
+	}
+	return nil
 }
 
 // EdgeAccountDeleted handles the edge's notice that the account provider,

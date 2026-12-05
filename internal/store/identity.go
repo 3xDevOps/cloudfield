@@ -90,6 +90,9 @@ type IdentityStore interface {
 	MoveInvitationDevice(ctx context.Context, id domain.DeviceID, invitation domain.InvitationID, now time.Time) (*domain.Device, error)
 	GetDevice(ctx context.Context, id domain.DeviceID) (*domain.Device, error)
 	GetDeviceByCredential(ctx context.Context, credential string) (*domain.Device, error)
+	// DeviceKeyFree refuses credential with ErrKeyHeld, writing nothing,
+	// when registering it as a new device would be refused so.
+	DeviceKeyFree(ctx context.Context, credential string) error
 	// GetDeviceByApprovalCode finds the device awaiting approval with
 	// code, as a person typed it (any case, with or without the dash). A
 	// code naming more than one such device is ErrConflict. It and

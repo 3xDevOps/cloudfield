@@ -97,9 +97,9 @@ func keyFree(own, param string) string {
 }
 
 // refuseKeyHeld returns ErrKeyHeld when keyFree does not hold for key.
-func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
+func refuseKeyHeld(ctx context.Context, q queryRower, own, key string) error {
 	var free bool
-	if err := tx.QueryRowContext(ctx, `SELECT `+keyFree(own, "?1"), key).Scan(&free); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT `+keyFree(own, "?1"), key).Scan(&free); err != nil {
 		return fmt.Errorf("store: look for the key elsewhere: %w", err)
 	}
 	if !free {

@@ -238,11 +238,7 @@ func (d *DB) MoveInvitationDevice(ctx context.Context, id domain.DeviceID, invit
 // insertDevice inserts dev when the condition cond, with args, holds, and
 // returns ErrNotFound when it does not.
 func insertDevice(ctx context.Context, q *sql.Tx, dev *domain.Device, cond string, args ...any) error {
-	key := dev.Credential
-	if canonical, err := normalizePublicKey(key); err == nil {
-		key = canonical
-	}
-	if err := refuseKeyHeld(ctx, q, "member_devices", key); err != nil {
+	if err := deviceKeyFree(ctx, q, dev.Credential); err != nil {
 		return fmt.Errorf("store: register device: %w", err)
 	}
 	id, ts, err := prepareCreate("dev", dev.CreatedAt)
@@ -315,6 +311,19 @@ func (d *DB) GetDevice(ctx context.Context, id domain.DeviceID) (*domain.Device,
 
 func (d *DB) GetDeviceByCredential(ctx context.Context, credential string) (*domain.Device, error) {
 	return d.getDevice(ctx, "get device by credential", `credential = ?`, credential)
+}
+
+func (d *DB) DeviceKeyFree(ctx context.Context, credential string) error {
+	return deviceKeyFree(ctx, d.db, credential)
+}
+
+// deviceKeyFree returns ErrKeyHeld when a host holds credential, the key
+// of a device about to be registered.
+func deviceKeyFree(ctx context.Context, q queryRower, credential string) error {
+	if canonical, err := normalizePublicKey(credential); err == nil {
+		credential = canonical
+	}
+	return refuseKeyHeld(ctx, q, "member_devices", credential)
 }
 
 func (d *DB) GetDeviceByApprovalCode(ctx context.Context, code string) (*domain.Device, error) {
