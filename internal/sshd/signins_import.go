@@ -25,11 +25,18 @@ func init() {
 // added under, since an import never writes a login file in the home.
 const importedDefaultName = "imported"
 
-// signInAgainHere is how each agent whose sign-in an import leaves out is
-// signed in again here.
-var signInAgainHere = map[string]string{
-	signinfile.Codex:  "sign in again here: run cloudfield agent login codex",
-	signinfile.GitHub: "sign in again here: run cloudfield github connect",
+// signInAgainHere is how a Codex or GitHub sign-in an import leaves out is
+// signed in again here; cloudfield agent login codex signs in with ChatGPT
+// only.
+func signInAgainHere(it protocol.MemberSignInImport) string {
+	switch {
+	case it.Agent == signinfile.GitHub:
+		return "sign in again here: run cloudfield github connect"
+	case it.Kind == "API key":
+		return "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"
+	default:
+		return "sign in again here: run cloudfield agent login codex"
+	}
 }
 
 // linearReason is why a Linear key of the file is left out.
@@ -139,27 +146,46 @@ func signInLabel(in signinfile.SignIn) protocol.MemberSignInImport {
 }
 
 // planSignIns is what an import would do with each sign-in, and the agents
-// to sign in again here, in the file's order.
+// to sign in again here, in the file's order. A login planned to be added
+// takes its name and account from those after it, as adding it would.
 func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn) (out []protocol.MemberSignInImport, again []string) {
 	out = make([]protocol.MemberSignInImport, 0, len(ins))
+	planned := map[string]memberhome.LoginIdentity{}
 	for _, in := range ins {
 		it := signInLabel(in)
 		it.Outcome = protocol.SignInSkip
 		switch in.Agent {
 		case signinfile.Claude:
-			it.Outcome = protocol.SignInAdd
-			if reason := s.addedSignInRefusal(ctx, member, it.Login, in); reason != "" {
-				it.Outcome, it.Reason = protocol.SignInSkip, reason
+			if it.Reason = plannedRefusal(planned, it.Login, recordedAccount(in.Account)); it.Reason == "" {
+				it.Reason = s.addedSignInRefusal(ctx, member, it.Login, in)
+			}
+			if it.Reason == "" {
+				it.Outcome = protocol.SignInAdd
+				planned[it.Login] = recordedAccount(in.Account)
 			}
 		case signinfile.Linear:
 			it.Reason = linearReason
 		default:
-			it.Reason = signInAgainHere[in.Agent]
+			it.Reason = signInAgainHere(it)
 			again = append(again, in.Agent)
 		}
 		out = append(out, it)
 	}
 	return out, again
+}
+
+// plannedRefusal is why a login of the file would not be added as name
+// after the logins planned before it; empty when it would.
+func plannedRefusal(planned map[string]memberhome.LoginIdentity, name string, account memberhome.LoginIdentity) string {
+	if _, taken := planned[name]; taken {
+		return fmt.Sprintf("the file's login named %q comes before this one", name)
+	}
+	for other, recorded := range planned {
+		if account.SameAccount(recorded) {
+			return fmt.Sprintf("the file's login %q is the account the file says this one is", other)
+		}
+	}
+	return ""
 }
 
 // addedSignInRefusal is why a Claude Code login of the file would not be

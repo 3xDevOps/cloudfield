@@ -26,7 +26,7 @@ func sealSignIns(t *testing.T, ins ...signinfile.SignIn) []byte {
 }
 
 var (
-	importedCodex  = signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"OPENAI_API_KEY": json.RawMessage(`"made-up-imported-key"`)}}
+	importedCodex  = signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"auth_mode": json.RawMessage(`"chatgpt"`), "tokens": json.RawMessage(`{"refresh_token":"made-up-imported"}`)}}
 	importedWork   = signinfile.SignIn{Agent: signinfile.Claude, Slot: "work", Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-work"}`)}}
 	importedClaude = signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}}
 )
@@ -95,7 +95,8 @@ func TestSignInsImportRechecksTheMemberBeforeAdding(t *testing.T) {
 }
 
 // A member with no home here gets the file's Claude Code logins added and
-// no home made; Codex is left out to be signed in again.
+// no home made; a Codex ChatGPT sign-in is left out to be signed in again
+// with cloudfield agent login codex.
 func TestSignInsImportNeedsNoHome(t *testing.T) {
 	t.Parallel()
 	e := newImportEnv(t)
@@ -109,7 +110,7 @@ func TestSignInsImportNeedsNoHome(t *testing.T) {
 	if err := bobC.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: sealed, Passphrase: importPass, Plan: preview.Plan}, &res); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := signInOutcomes(res), []string{"claude imported add ", "codex default skip " + signInAgainHere[signinfile.Codex]}; !slices.Equal(got, want) || !slices.Equal(res.SignInAgain, []string{signinfile.Codex}) {
+	if got, want := signInOutcomes(res), []string{"claude imported add ", "codex default skip " + "sign in again here: run cloudfield agent login codex"}; !slices.Equal(got, want) || !slices.Equal(res.SignInAgain, []string{signinfile.Codex}) {
 		t.Fatalf("an import with no home = %q, again %q; want %q", got, res.SignInAgain, want)
 	}
 	if len(e.seam.added) != 1 || e.seam.added[0].name != importedDefaultName {
@@ -117,5 +118,37 @@ func TestSignInsImportNeedsNoHome(t *testing.T) {
 	}
 	if has, err := e.homes.HasHome(bob.ID); err != nil || has {
 		t.Fatalf("Bob's home was made: %v, %v", has, err)
+	}
+}
+
+// The plan reserves each added login's name and account in file order: a
+// later sign-in under a name or of an account an earlier one takes
+// previews as a skip, so the write does what the preview showed.
+func TestSignInsImportPlanReservesNamesAndAccounts(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	account := func(email string) signinfile.Account {
+		return signinfile.Account{Email: email, OrganizationID: "org-test", OrganizationName: "Test Org"}
+	}
+	def, named, same := importedClaude, importedWork, importedWork
+	def.Account = account("ada@example.com")
+	named.Slot, named.Account = importedDefaultName, account("bea@example.com")
+	same.Slot, same.Account = "again", account("ada@example.com")
+	sealed := sealSignIns(t, def, named, same)
+	preview := e.preview(t, sealed)
+	want := []string{
+		"claude imported add ",
+		`claude imported skip the file's login named "imported" comes before this one`,
+		`claude again skip the file's login "imported" is the account the file says this one is`,
+	}
+	if got := signInOutcomes(preview); !slices.Equal(got, want) {
+		t.Fatalf("preview = %q, want %q", got, want)
+	}
+	res, err := e.confirm(sealed, preview.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := signInOutcomes(res); !slices.Equal(got, want) || len(e.seam.added) != 1 || e.seam.added[0].name != importedDefaultName {
+		t.Fatalf("import = %q, added %+v; want %q", got, e.seam.added, want)
 	}
 }

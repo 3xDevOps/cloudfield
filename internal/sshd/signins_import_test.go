@@ -169,8 +169,8 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	want := []string{
 		"claude imported add ",
 		"claude work add ",
-		"codex default skip " + signInAgainHere[signinfile.Codex],
-		"github octo-test skip " + signInAgainHere[signinfile.GitHub],
+		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
+		"github octo-test skip " + "sign in again here: run cloudfield github connect",
 		"linear default skip " + linearReason,
 	}
 	if got := signInOutcomes(preview); !slices.Equal(got, want) || preview.SHA256 != exported.SHA256 || len(preview.Plan) != 64 ||
@@ -238,8 +238,8 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	if want := []string{
 		`claude imported skip you have a login named "imported": ` + scheduler.ErrLoginKept.Error(),
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
-		"codex default skip " + signInAgainHere[signinfile.Codex],
-		"github octo-test skip " + signInAgainHere[signinfile.GitHub],
+		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
+		"github octo-test skip " + "sign in again here: run cloudfield github connect",
 		"linear default skip " + linearReason,
 	}; !slices.Equal(again, want) {
 		t.Fatalf("the same file again = %q, want %q", again, want)

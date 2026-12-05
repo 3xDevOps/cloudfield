@@ -1024,7 +1024,7 @@ Passphrase (input hidden):
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
 claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
-codex    default    API key  would skip: sign in again here: run cloudfield agent login codex
+codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
 github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
 linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear
 sign in again here: codex, github
@@ -1054,20 +1054,33 @@ What happens to each sign-in:
   subscription, it records the account the file says, it is off for shares
   and last in the order, and the audit history records `agent.login.added`
   with its id. The file's default login is added as `imported`; an added
-  login keeps its name. A login you have with that name, or of the email
-  and organisation the file gives it, keeps it out (`you have a login named
-  "imported": ...`); rename yours with `cloudfield agent logins rename` and
-  import again. No home is needed.
-- **Codex and GitHub** are left out, to be signed in again here:
-  `cloudfield agent login codex` and `cloudfield github connect`.
+  login keeps its name. A login you have with that name keeps it out
+  (`you have a login named "imported": ...`): rename an added login of
+  yours with `cloudfield agent logins rename` and import again (the
+  default login cannot be renamed). A login you have of the email and
+  organisation the file gives it keeps it out too (`your login "work" is
+  the account the file says this one is: ...`): that account is already
+  here, so use the login you have. Within the file, the first sign-in
+  takes a name and an account, and a later one under that name or of that
+  account previews as a skip. No home is needed.
+- **Codex and GitHub** are left out, to be signed in again here: a Codex
+  ChatGPT sign-in with `cloudfield agent login codex`, a Codex API key with
+  `codex login --with-api-key` in `cloudfield terminal`
+  ([harnesses.md](harnesses.md#codex)), and GitHub with
+  `cloudfield github connect`.
 - **Linear**: the file carries your Linear key, but an import does not
   write it yet (`Linear keys are not imported yet; connect it in Settings,
   Connections, Linear`).
 
 An added login is never your default login, the one in your home. To have
-your sessions start on an imported one, put it first in your order, naming
-every login once, as in `cloudfield agent logins order imported default
-work` ([agents.md](agents.md#manage-logins)). To move the default login
+it tried first, put it first in your order, naming every login once, as in
+`cloudfield agent logins order imported default work`
+([agents.md](agents.md#manage-logins)); a launch then starts on it when it
+can serve that launch, while a workspace or server variable, or
+`~/.claude/settings.json`, that signs Claude Code in starts it on the
+default login
+([Which login a session starts on](agents.md#which-login-a-session-starts-on)).
+To move the default login
 itself to that account, sign it in again with `cloudfield agent login
 claude` ([agents.md](agents.md#switch-the-default-logins-account)).
 
