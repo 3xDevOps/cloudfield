@@ -403,11 +403,14 @@ The owner's **Remove** on the Servers page
 server is offline; `servers remove` is in [Operator
 commands](#operator-commands).
 
-`edge leave` reads the edge's answer from how it closes the connection. The
-edge removed the server when it closes with status 1000 and any reason except
-`replaced by a newer connection of this server` (the server connected again
-while the leave waited) or one that starts `relay: forget server` (the edge
-could not delete its record). It had already removed the server when it closes
+`edge leave` reads the edge's answer from how it closes the connection. It
+counts the server as removed when the edge closes with status 1000 and any
+reason except `replaced by a newer connection of this server` (the server
+connected again while the leave waited) or one that starts `relay: forget
+server` (the edge could not delete its record). An edge that shuts down while
+the leave waits also closes with 1000 (`edge is shutting down`) and may keep
+the server; the edge's Servers page shows whether it is still listed. The edge
+had already removed the server when it closes
 with status 1008 and `server is no longer enrolled at this edge`. In both cases
 `edge leave` forgets the owner, empties `edge-url` and prints `left <url>;
 members keep direct and tailnet access`, followed in the second by `the edge no
