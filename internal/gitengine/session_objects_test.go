@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"hash/crc32"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -634,4 +635,173 @@ func TestARetriedRemovalCountsOnlyTheHistorysOwnObjects(t *testing.T) {
 	if held, readErr := exec.Command("git", "--git-dir", store, "cat-file", "-p", id).Output(); readErr == nil || strings.Contains(string(held), marker) {
 		t.Fatalf("the history reads %s (%v)", id, readErr)
 	}
+}
+
+// putDamagedUnder puts into the objects folder at objects a pack whose
+// index lists id for a made-up blob whose compressed data is damaged, with
+// a checksum that matches the damaged data, so git copies it as it is.
+func putDamagedUnder(t *testing.T, objects, id string) {
+	t.Helper()
+	other := t.TempDir()
+	runCheckoutGit(t, other, "init", "-q")
+	putFile(t, filepath.Join(other, "other.txt"), "made-up damaged content\n")
+	blob := runCheckoutGit(t, other, "hash-object", "-w", "other.txt")
+	pack := exec.Command("git", "-C", other, "pack-objects", "-q", filepath.Join(other, "one"))
+	pack.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	pack.Stdin = strings.NewReader(blob + "\n")
+	out, err := pack.Output()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v", err)
+	}
+	name := strings.TrimSpace(string(out))
+	data, err := os.ReadFile(filepath.Join(other, "one-"+name+".pack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := os.ReadFile(filepath.Join(other, "one-"+name+".idx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := len(data) - 20
+	data[end-1] ^= 0xff
+	raw, err := hex.DecodeString(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 256 {
+		var count uint32
+		if i >= int(raw[0]) {
+			count = 1
+		}
+		binary.BigEndian.PutUint32(index[8+4*i:], count)
+	}
+	copy(index[8+4*256:], raw)
+	binary.BigEndian.PutUint32(index[8+4*256+len(raw):], crc32.ChecksumIEEE(data[12:end]))
+	for ext, content := range map[string][]byte{".pack": data, ".idx": index} {
+		if err = os.WriteFile(filepath.Join(objects, "pack", "pack-"+name+ext), content, 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// heldOnlyByTheRepository writes a made-up blob into repo alone and returns
+// its id and content.
+func heldOnlyByTheRepository(t *testing.T, repo string) (id, content string) {
+	t.Helper()
+	content = "made-up held only by the workspace repository " + rand.Text() + "\n"
+	hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
+	hash.Stdin = strings.NewReader(content)
+	out, err := hash.Output()
+	if err != nil {
+		t.Fatalf("git hash-object: %v", err)
+	}
+	return strings.TrimSpace(string(out)), content
+}
+
+// readsNot fails t when the store reads id, or reads content anywhere.
+func readsNot(t *testing.T, store, id, content string) {
+	t.Helper()
+	cmd := exec.Command("git", "--git-dir", store, "cat-file", "-p", id)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := cmd.Output(); err == nil || strings.Contains(string(out), content) {
+		t.Fatalf("the history reads %s (%v)", id, err)
+	}
+}
+
+// TestAHistoryWithADamagedObjectEndsUnborrowed gives a shared history a
+// damaged pack entry listed under the id of a blob only the workspace
+// repository holds, and a ref that reaches that id, as an earlier server's
+// share could leave it. The check at start, and a retried removal, each
+// leave the history borrowing nothing, marked, and not reading that blob.
+func TestAHistoryWithADamagedObjectEndsUnborrowed(t *testing.T) {
+	for _, step := range []string{"check", "removal"} {
+		t.Run(step, func(t *testing.T) {
+			e, checkout := writeCheckout(t, "ws-damaged", "run-damaged")
+			repo, err := e.repoPath("ws-damaged")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			putFile(t, filepath.Join(checkout, "new.txt"), "made-up new\n")
+			if _, err = e.writeWatchSnapshot(ctx, "run-damaged", checkout, "", func(string) error { return nil }); err != nil {
+				t.Fatalf("snapshot: %v", err)
+			}
+			if err = e.detachSnapshotStore(ctx, "run-damaged", checkout); err != nil {
+				t.Fatalf("detach: %v", err)
+			}
+			if step == "check" {
+				if err = e.RemoveRunCheckout(ctx, "run-damaged"); err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+			}
+			store, err := e.snapshotStorePath("run-damaged")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, content := heldOnlyByTheRepository(t, repo)
+			putDamagedUnder(t, filepath.Join(store, "objects"), id)
+			mktree := exec.Command("git", "--git-dir", store, "mktree", "--missing")
+			mktree.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+			mktree.Stdin = strings.NewReader("100644 blob " + id + "\theld.txt\n")
+			tree, err := mktree.Output()
+			if err != nil {
+				t.Fatalf("git mktree: %v", err)
+			}
+			runCheckoutGit(t, store, "--git-dir", store, "update-ref", "refs/aether/made-up", strings.TrimSpace(string(tree)))
+			if err = os.Remove(filepath.Join(store, sharedChecked)); err != nil {
+				t.Fatal(err)
+			}
+			if step == "check" {
+				err = e.CheckSharedHistory(ctx)
+			} else {
+				err = e.RemoveRunCheckout(ctx, "run-damaged")
+			}
+			t.Logf("%s: %v", step, err)
+			if step == "removal" && err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+			if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != "" {
+				t.Fatalf("the history borrows %q (%v)", borrowed, borrowErr)
+			}
+			if _, err = os.Stat(filepath.Join(store, sharedChecked)); step == "check" && err != nil {
+				t.Fatalf("the history is not marked: %v", err)
+			}
+			readsNot(t, store, id, content)
+		})
+	}
+}
+
+// TestRemovingACheckoutWithADamagedObjectFinishes snapshots a checkout
+// whose index names a blob only the workspace repository holds, with a
+// damaged pack entry under its id in the checkout, then removes the
+// checkout: the removal finishes, and the history borrows nothing and does
+// not read that blob.
+func TestRemovingACheckoutWithADamagedObjectFinishes(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-broken", "run-broken")
+	repo, err := e.repoPath("ws-broken")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	id, content := heldOnlyByTheRepository(t, repo)
+	putDamagedUnder(t, filepath.Join(checkout, ".git", "objects"), id)
+	runCheckoutGit(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
+	runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "held.txt")
+	putFile(t, filepath.Join(checkout, "new.txt"), "made-up new\n")
+	_, err = e.writeWatchSnapshot(ctx, "run-broken", checkout, "", func(string) error { return nil })
+	t.Logf("snapshot: %v", err)
+	if err = e.RemoveRunCheckout(ctx, "run-broken"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err = os.Stat(checkout); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the checkout is still there: %v", err)
+	}
+	store, err := e.snapshotStorePath("run-broken")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != "" {
+		t.Fatalf("the history borrows %q (%v)", borrowed, borrowErr)
+	}
+	readsNot(t, store, id, content)
 }

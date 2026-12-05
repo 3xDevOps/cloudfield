@@ -349,46 +349,61 @@ func (e *Engine) workTreeHolds(ctx context.Context, checkout, work, index string
 }
 
 // sessionHolds reports which of ids run holds under their own content: in
-// its store's own object folder, which only the server's git writes, or in
-// checkout's objects, when there is one, with content that hashes to the
-// id. Neither reads a folder the store borrows.
+// its store's own object files or in checkout's, when there is one, with
+// content that hashes to the id. Neither reads a folder the store borrows.
 func (e *Engine) sessionHolds(ctx context.Context, run domain.RunID, store, checkout string, ids []string) (map[string]bool, error) {
 	held := make(map[string]bool)
 	if len(ids) == 0 {
 		return held, nil
 	}
-	if err := ownObjects(ctx, e.cfg.GitPath, filepath.Join(store, "objects"), ids, held); err != nil {
-		return nil, err
-	}
-	var rest []string
-	for _, id := range ids {
-		if !held[id] {
-			rest = append(rest, id)
-		}
-	}
-	if len(rest) == 0 {
-		return held, nil
-	}
-	if checkout == "" {
-		return held, nil
-	}
-	gitDir, objects, err := e.openCheckoutDirs(checkout)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
-	scratch, err := e.scratchBeside(run, "held")
+	scratch, err := e.ownObjectsScratch(ctx, run, store, checkout, len(ids[0]))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
-		return nil, err
+	return held, e.hashObjects(ctx, scratch, ids, held)
+}
+
+// ownObjectsScratch is a new scratch repository, which the caller removes,
+// of the object files of store and of checkout, when there is one, linked
+// in without what either borrows, for ids of idLength hex digits.
+func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store, checkout string, idLength int) (string, error) {
+	scratch, err := e.scratchBeside(run, "held")
+	if err != nil {
+		return "", err
 	}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(scratch, "objects"), &objectCopies{}); err != nil {
-		return nil, err
+	format := "sha1"
+	if idLength == 64 {
+		format = "sha256"
 	}
-	return held, e.hashObjects(ctx, scratch, rest, held)
+	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, scratch); err == nil {
+		err = e.linkOwnObjects(ctx, store, checkout, filepath.Join(scratch, "objects"))
+	}
+	if err != nil {
+		_ = os.RemoveAll(scratch)
+		return "", err
+	}
+	return scratch, nil
+}
+
+func (e *Engine) linkOwnObjects(ctx context.Context, store, checkout, dst string) error {
+	stored, err := os.OpenRoot(filepath.Join(store, "objects"))
+	if err == nil {
+		err = linkCheckoutObjects(ctx, stored, dst, &objectCopies{})
+		_ = stored.Close()
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: link the history's objects: %w", err)
+	}
+	if checkout == "" {
+		return nil
+	}
+	gitDir, objects, err := e.openCheckoutDirs(checkout)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
+	return linkCheckoutObjects(ctx, objects, dst, &objectCopies{})
 }
 
 // ownObjects marks in held the ids found in objects itself, as loose files
@@ -445,33 +460,48 @@ func packHolds(ctx context.Context, gitPath, index, format string, wanted, held 
 }
 
 // hashObjects marks in held the ids whose content in repo hashes to them.
+// One git cannot read, as a damaged pack entry, is not held, and the rest
+// are read after it.
 func (e *Engine) hashObjects(ctx context.Context, repo string, ids []string, held map[string]bool) error {
+	for len(ids) > 0 {
+		answered, err := e.hashBatch(ctx, repo, ids, held)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		ids = ids[min(answered+1, len(ids)):]
+	}
+	return nil
+}
+
+// hashBatch is one cat-file --batch over ids for hashObjects; answered
+// counts the ids it read to the end.
+func (e *Engine) hashBatch(ctx context.Context, repo string, ids []string, held map[string]bool) (answered int, err error) {
 	cmd, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "cat-file", "--batch")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cmd.Env = append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1")
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("gitengine: read objects: %w", err)
+		return 0, fmt.Errorf("gitengine: read objects: %w", err)
 	}
-	readErr := readHashes(bufio.NewReader(stdout), held)
+	readErr := readHashes(bufio.NewReader(stdout), held, &answered)
 	if readErr != nil {
 		_ = cmd.Process.Kill()
 	}
 	if err = errors.Join(readErr, cmd.Wait()); err != nil {
-		return fmt.Errorf("gitengine: read objects: %w", err)
+		return answered, fmt.Errorf("gitengine: read objects: %w", err)
 	}
-	return nil
+	return answered, nil
 }
 
-// readHashes reads cat-file --batch output and marks each object whose
-// content hashes to its id.
-func readHashes(out *bufio.Reader, held map[string]bool) error {
+// readHashes reads cat-file --batch output, marks each object whose
+// content hashes to its id and counts in answered the objects read.
+func readHashes(out *bufio.Reader, held map[string]bool, answered *int) error {
 	for {
 		header, err := out.ReadString('\n')
 		if errors.Is(err, io.EOF) && header == "" {
@@ -482,6 +512,7 @@ func readHashes(out *bufio.Reader, held map[string]bool) error {
 		}
 		fields := strings.Fields(header)
 		if len(fields) == 2 && fields[1] == "missing" {
+			*answered++
 			continue
 		}
 		if len(fields) != 3 {
@@ -502,6 +533,7 @@ func readHashes(out *bufio.Reader, held map[string]bool) error {
 		if _, err = out.Discard(1); err != nil {
 			return err
 		}
+		*answered++
 		if hex.EncodeToString(h.Sum(nil)) == fields[0] {
 			held[fields[0]] = true
 		}
@@ -560,8 +592,9 @@ func (e *Engine) CheckSharedHistory(ctx context.Context) error {
 // checkSharedStore checks the store of key when its checkout is gone, it
 // borrows a workspace repository's objects and it is not marked checked:
 // every object its refs reach beyond the fork-point tree must be in its own
-// objects (unheld). When one is not, shareHistory gives the store its own
-// copy of what it holds and of the fork-point tree, and it borrows nothing.
+// objects (unheld). When one is not, or the check fails, shareHistory
+// gives the store its own copy of what it holds and of the fork-point tree,
+// and it borrows nothing; when that fails too, keepOwnHistory does.
 // The store is then marked checked. A store whose checkout is still there
 // is shared again when the checkout is removed.
 func (e *Engine) checkSharedStore(ctx context.Context, key domain.RunID) (checked, borrows bool, err error) {
@@ -603,13 +636,16 @@ func (e *Engine) checkSharedStore(ctx context.Context, key domain.RunID) (checke
 	}
 	if err != nil || len(rest) > 0 {
 		release, reserveErr := e.reserveShare(ctx, store, "")
-		if reserveErr != nil {
-			return false, false, reserveErr
+		err = reserveErr
+		if err == nil {
+			err = e.shareHistory(ctx, key, store, repo, true)
+			release()
 		}
-		err = e.shareHistory(ctx, key, store, repo, true)
-		release()
+		if ctx.Err() != nil {
+			return false, false, ctx.Err()
+		}
 		if err != nil {
-			return false, false, err
+			e.keepOwnHistory(ctx, key, store, "", repo, err)
 		}
 		if repo, err = e.borrowedRepo(store); err != nil {
 			return false, false, err

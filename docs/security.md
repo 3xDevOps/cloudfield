@@ -313,7 +313,10 @@ When a checkout is removed, its history borrows the workspace
 repository's objects for the fork point only if its own pack, indexed by
 content, holds every object its snapshots reach that the workspace
 repository does not list from the fork-point tree; otherwise it keeps all
-of its own and borrows nothing. From then on a read of the checkout
+of its own and borrows nothing. Only objects its own files, or the
+checkout's, hold with content that hashes to their ids count. When that
+repack fails, as on a damaged object, the history keeps what it holds
+intact, borrows nothing, and the removal goes on. From then on a read of the checkout
 through that history, as when its removal failed halfway, is refused.
 Once it has recovered its sessions, the server checks, in the background
 and one at a time, each history whose checkout is gone, that already
