@@ -284,8 +284,8 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenAKillCannotWakeTheSavedVM(t
 			t.Parallel()
 			const want = "queued behind the turn of a killed VM"
 			// An agent that cannot restore its conversation in a new process
-			// does not start from its disk, so the wake fails; the failed
-			// restore dropped the saved state, so the kill ends the VM.
+			// does not start from its disk, so the wake fails; its saved
+			// state is gone, so the kill ends the VM.
 			e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) { cfg.sleepAnyAgent = false })
 			capture := newSchedulerEvidenceCapture(e.ws.ID)
 			e.sched.UseEvidence(capture)
@@ -297,7 +297,7 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenAKillCannotWakeTheSavedVM(t
 			}
 			mr.setAvailable(wakeMemory)
 			mr.saveMu.Lock()
-			mr.restoreErr, mr.restoreLoses = errors.New("restore: monitor exited"), true
+			mr.restoreErr, mr.restoreGone = errors.New("restore: monitor exited"), true
 			mr.saveMu.Unlock()
 			if evidenceFails {
 				capture.mu.Lock()

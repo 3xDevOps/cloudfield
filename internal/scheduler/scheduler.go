@@ -735,12 +735,12 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
-	// wakingSince is when the wake in flight began and wakeBy when it gives
-	// up, zero until it has measured the saved memory it loads. loadErr is
-	// the boot error of a sleeping VM whose saved memory a wake could not
-	// load while the runtime kept it: a close that acknowledges it discards
-	// the save. The sidecar keeps loadErr; a save, a sleep or a wake that
-	// succeeds clears it.
+	// wakingSince is when the wake in flight, or the first wake waiting for
+	// a sleep's save, began, and wakeBy when it gives up, zero until it has
+	// measured the saved memory it loads. loadErr is the boot error of a
+	// sleeping VM whose last wake failed while the runtime kept its state:
+	// a close that acknowledges it discards that state. The sidecar keeps
+	// loadErr; a save, a sleep or the start of the next wake clears it.
 	wakingSince time.Time
 	wakeBy      time.Time
 	loadErr     string

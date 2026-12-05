@@ -88,8 +88,8 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 		return SleepState{}
 	}
 	since := entry.asleepSince
-	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil}
-	if waking := entry.wakingSince; entry.waking != nil {
+	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits}
+	if waking := entry.wakingSince; state.Waking {
 		state.WakingSince = &waking
 	}
 	if entry.wakeErr != nil {
@@ -234,6 +234,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 	if ctx.Value(autoWake{}) != nil {
 		timed = context.WithValue(timed, autoWake{}, true)
 	}
+	waited := false
 	for {
 		s.mu.Lock()
 		switch {
@@ -242,7 +243,11 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			return fmt.Errorf("%w: the session ended while it was asleep", ErrNoLiveEnvironment)
 		case entry.sleeping:
 			done := entry.sleepDone
-			entry.wakeWaits = true
+			// The wait for the save is the wake's first step.
+			if !entry.wakeWaits {
+				entry.wakingSince = time.Now().UTC()
+			}
+			entry.wakeWaits, waited = true, true
 			// A shutdown lets a save finish, so the VM survives it.
 			if entry.abortSleep != nil && s.superCtx.Err() == nil {
 				entry.abortSleep()
@@ -283,10 +288,16 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			failed, at := entry.wakeErr, entry.wakeRetryAt
 			s.mu.Unlock()
 			return fmt.Errorf("the session's last wake failed, and Cloudfield does not wake it on its own again before %s: %w", at.Format("15:04:05 MST"), failed)
+		case entry.wakeErr != nil && ctx.Value(endWake{}) != nil && time.Now().Before(entry.wakeRetryAt):
+			failed := entry.wakeErr
+			s.mu.Unlock()
+			return failed
 		}
 		done := make(chan struct{})
 		entry.waking = done
-		entry.wakingSince = time.Now().UTC()
+		if !waited || entry.wakingSince.IsZero() {
+			entry.wakingSince = time.Now().UTC()
+		}
 		entry.wakeTries++
 		cid, try := entry.containerID, entry.wakeTries
 		s.mu.Unlock()
@@ -314,9 +325,6 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
 		entry.waking, entry.wakingSince, entry.wakeBy = nil, time.Time{}, time.Time{}
-		if load := new(saveLoadFailure); errors.As(err, &load) {
-			entry.loadErr = load.bootError()
-		}
 		// A wake a shutdown cut short has not failed, and leaves the failure
 		// before it standing: the next server wakes the session.
 		if err == nil || s.superCtx.Err() == nil {
@@ -395,8 +403,8 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 // wakeLive starts or restores an open session's container and takes up its
 // agent again, as Relaunch reopens a closed one. A failure puts the run back
 // to sleep, with nothing half started.
-func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, error) {
-	if err := entry.lockLifecycle(ctx); err != nil {
+func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, err error) {
+	if err = entry.lockLifecycle(ctx); err != nil {
 		return woke{}, err
 	}
 	defer entry.lifecycleMu.Unlock()
@@ -406,16 +414,30 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 		return woke{}, fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
 	}
 	cid := entry.containerID
+	// The boot error a close may acknowledge is the one of the wake that
+	// ran last: an older one could name a state this wake replaces.
+	if loadErr := entry.loadErr; loadErr != "" {
+		entry.loadErr = ""
+		if err = s.writeSidecar(entry.sidecar()); err != nil {
+			entry.loadErr = loadErr
+			s.mu.Unlock()
+			return woke{}, fmt.Errorf("record the wake: %w", err)
+		}
+	}
 	s.mu.Unlock()
-	if err := s.checkWakeLogin(ctx, entry); err != nil {
+	defer func() {
+		if err != nil {
+			s.noteKeptSave(ctx, entry, err)
+		}
+	}()
+	if err = s.checkWakeLogin(ctx, entry); err != nil {
 		return woke{}, err
 	}
 	s.mu.Lock()
 	held := entry.asleepHeld
 	s.mu.Unlock()
 	if held {
-		err := s.wakeHeld(ctx, entry)
-		if err == nil {
+		if err = s.wakeHeld(ctx, entry); err == nil {
 			return woke{held: true}, nil
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
@@ -436,7 +458,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 		return woke{}, err
 	}
 	runtime.Step(ctx, "admission")
-	how, err := s.startAsleep(ctx, entry)
+	how, err = s.startAsleep(ctx, entry)
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
 			// As for any container that disappears under a session.

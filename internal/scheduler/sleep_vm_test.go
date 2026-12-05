@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,9 +42,12 @@ type saveRuntime struct {
 	// restoreLate fails a restore only after it deleted the saved state
 	// and started the guest, as a failed clock set does.
 	restoreLate bool
-	// restoreLoses fails a restore that drops the saved state, as the VM
-	// runtime does once the guest wrote its disks.
-	restoreLoses bool
+	// restoreLoses fails a restore that drops the saved state, wrapping
+	// runtime.ErrNotSaved, as the VM runtime does once the guest wrote its
+	// disks. restoreGone fails one whose saved state is gone with
+	// restoreErr alone, as the VM runtime does when the saved state's
+	// directory is missing.
+	restoreLoses, restoreGone bool
 	// restoreHang holds a restore until its ctx ends, keeping the saved
 	// state, as a restore that never gets an answer from its VM does.
 	restoreHang bool
@@ -164,13 +168,16 @@ func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
 		return ctx.Err()
 	}
 	err, late, saved := r.restoreErr, r.restoreLate, r.saved[id]
-	if err == nil || late || r.restoreLoses {
+	if err == nil || late || r.restoreLoses || r.restoreGone {
 		delete(r.saved, id)
 	}
+	loses := r.restoreLoses
 	r.saveMu.Unlock()
 	switch {
 	case err != nil && late:
 		return errors.Join(err, r.restart(ctx, id, saved))
+	case err != nil && loses:
+		return fmt.Errorf("%w; its guest wrote its disks, so its saved state is dropped: %w", err, runtime.ErrNotSaved)
 	case err != nil:
 		return err
 	case saved == "":
@@ -658,8 +665,9 @@ func TestKillingOrClosingASleepingVMWakesItFirst(t *testing.T) {
 	}
 }
 
-// A kill whose wake fails, and whose saved state the failed restore
-// dropped, still ends the run.
+// A kill whose restore dropped the saved state, as the VM runtime does once
+// the guest wrote its disks, starts the session again from its disk, with
+// no boot error to acknowledge, and ends it.
 func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -671,6 +679,9 @@ func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	sr.saveMu.Unlock()
 	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Kill of a VM that cannot wake: %v", err)
+	}
+	if sr.command(e.cid(t, run.ID)) == nil {
+		t.Fatal("the kill did not start the session again from its disk")
 	}
 	waitFor(t, "the session ended", func() bool {
 		got, _ := e.db.GetRun(t.Context(), run.ID)

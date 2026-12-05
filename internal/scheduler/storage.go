@@ -113,8 +113,12 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	if live && entry.closesOverBootError() {
 		info.BootError = info.CleanupError
 	}
-	if live && entry.loadErr != "" && !entry.asleepSince.IsZero() && !entry.retained {
+	switch {
+	case live && entry.loadErr != "" && !entry.asleepSince.IsZero() && !entry.retained:
 		info.BootError = entry.loadErr
+	// A sleeping session recovery has yet to adopt: a close adopts it.
+	case !live && !run.Status.Terminal() && sc.AsleepSince != nil:
+		info.BootError = sc.LoadError
 	}
 	// A reopened row can precede clearing its old sidecar. Its stale deadline
 	// must not appear as an expiry of active work.

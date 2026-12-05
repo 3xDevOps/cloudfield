@@ -454,7 +454,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			return woke{}, fmt.Errorf("restore the saved session: %w; and whether it can start again from its disk is unknown: %w", restoreErr, err)
 		}
 		if reason != "" {
-			return woke{}, &saveLoadFailure{load: restoreErr, err: fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)}
+			err = fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
+			if errors.Is(restoreErr, runtime.ErrNotLoaded) {
+				return woke{}, err
+			}
+			return woke{}, &saveLoadFailure{load: restoreErr, err: err}
 		}
 	}
 	// A closed session has no saved state by design; an open one without it

@@ -256,8 +256,8 @@ func TestEndingAVMThatCannotWakeBootsItToCommit(t *testing.T) {
 }
 
 // endAVMThatCannotWake ends, by how, a sleeping session whose restore
-// failed and dropped its saved state, as the VM runtime drops one whose
-// guest wrote its disks: nothing is left to keep.
+// failed with its saved state gone, as the VM runtime's does when the saved
+// state's directory is missing: nothing is left to keep.
 func endAVMThatCannotWake(t *testing.T, how string) {
 	e, vr, _, capture := newVMEnv(t, nil)
 	run := e.launchACP(t, "say pong")
@@ -265,7 +265,7 @@ func endAVMThatCannotWake(t *testing.T, how string) {
 	e.sleepRun(t, run.ID)
 	c := e.container(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	if err := e.end(t, run.ID, how); err != nil {
 		t.Fatalf("%s of a VM that cannot wake: %v", how, err)
@@ -361,7 +361,7 @@ func TestDeletingAStoppedVMCommitsItsWorkFirst(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")
@@ -400,7 +400,7 @@ func TestFailingCaptureBootsKeepTheCheckoutUntilTheVMIsGone(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")

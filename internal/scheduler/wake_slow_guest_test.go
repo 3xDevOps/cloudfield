@@ -136,9 +136,9 @@ func TestASessionAsleepAgainCountsItsFailedWakesAnew(t *testing.T) {
 	if err := e.sched.WakeRun(t.Context(), run.ID, ""); err == nil {
 		t.Fatal("the wake in a slow guest succeeded")
 	}
-	// The VM runtime drops a saved state whose guest wrote its disks; with
-	// none left, the close ends the session asleep inside the wake's
-	// backoff, and no wake got through.
+	// With its saved state gone, as when the saved state's directory is
+	// missing, the close ends the session asleep inside the wake's backoff,
+	// and no wake got through.
 	guest.saveMu.Lock()
 	delete(guest.saved, e.cid(t, run.ID))
 	guest.saveMu.Unlock()

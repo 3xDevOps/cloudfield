@@ -34,7 +34,7 @@ func closeAVMThatCannotBoot(t *testing.T) (*testEnv, *checkoutVMs, *schedulerEvi
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreLoses = errors.New("restore: monitor exited"), true
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("vm runtime: helper of VM " + string(run.ID) + " did not answer: guest: info: " + bootFailure + consoleTail)

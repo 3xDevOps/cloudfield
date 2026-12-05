@@ -2456,40 +2456,45 @@ When the wake fails, what happens next depends on what the VM runtime
 still holds, read from its own record rather than from the error, so a
 server restart changes nothing:
 
-- **The saved memory, or the VM in memory, is still there.** The close or
-  kill fails with `scheduler: wake session <id> to end it: <the wake's
-  error>; its saved state is kept, and a close wakes it again` and the
-  session stays asleep with the error shown as `wake_error`. This is the
-  case for a wake that admission refused for want of host memory or disk,
-  and for a restore that loaded the memory but whose agent could not be
-  reattached, which saves the VM again. After a wake that started the VM
-  and failed, a close or kill before the wake's backoff (30 seconds,
-  doubling up to 10 minutes) does not wake it again; the error then ends
-  with `a close after <time> wakes it again`.
-- **The saved memory is still there but could not be loaded.** A restore
-  that failed and left the saved state in place, for an agent that cannot
-  start again from its disk without losing its conversation, records the
-  session's boot error, on its sidecar too: `the saved memory of this
-  session cannot be loaded and will be discarded; work not committed in it
-  is lost. The load failed: <the first line of the restore's error>`. A
-  close or kill without it fails with `scheduler: session <id>: <that
+- **The saved memory, or the VM in memory, is still there.** The session
+  stays asleep with it, and the failure becomes the session's boot error,
+  on its sidecar too. When the restore could not load the saved memory,
+  for an agent that cannot start again from its disk without losing its
+  conversation, it reads `the saved memory of this session cannot be
+  loaded and will be discarded; work not committed in it is lost. The load
+  failed: <the first line of the restore's error>`. Any other failure,
+  such as admission refusing the wake for want of host memory or disk, the
+  host network failing before the load, or an agent that could not be
+  reattached after the restore, which saves the VM again, reads `the saved
+  memory of this session could not be woken and will be discarded; work
+  not committed in it is lost. The wake failed: <the first line of the
+  wake's error>`. A close or kill without it wakes the session again and,
+  when that fails too, fails with `scheduler: session <id>: <the boot
   error>; close it acknowledging this to end it without its saved memory`.
-  The next close's `cleanup_pending` warning shows it as `detail` and
-  `boot_error`, so `cloudfield close` (a `y` answer or `--force`) and
-  **Close session…** send it back as the acknowledgement. Such a close
-  discards the saved memory and goes on as for a VM with no saved state,
-  below. A wake that later works, or a new save, clears the error. A kill,
-  and so a Delete of a live session, has no acknowledgement: close it
-  first.
-- **Nothing is left**, as when the VM runtime dropped a saved state whose
-  disks the guest had written since. The close or kill goes on: the VM is
+  After a wake that started the VM and failed, a close or kill inside the
+  wake's backoff (30 seconds, doubling up to 10 minutes) does not wake it
+  again. The next close's `cleanup_pending` warning shows the boot error
+  as `detail` and `boot_error`, so `cloudfield close` (a `y` answer or
+  `--force`) and **Close session…** send it back as the acknowledgement.
+  Such a close discards the saved state and boots the VM from its disks to
+  commit its work, as below. Each wake replaces the boot error with its
+  own, so a close acknowledging an older one ends nothing; a wake that
+  works, or a new save, clears it. A kill, and so a Delete of a live
+  session, has no acknowledgement: close it first.
+- **The VM runtime dropped the saved memory**, as it does once the guest
+  wrote its disks after the save. The wake starts the session again from
+  its disk, its agent included, and the close or kill goes on in that VM.
+- **Nothing is left otherwise**, as when the saved state's files are gone
+  or the start from the disk failed. The close or kill goes on: the VM is
   booted from its disks to commit its work
   ([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)),
   and only that boot's failure is a boot error to acknowledge.
 
 A close that arrives while the server saves the session, for its sleep or
-for the memory guard, waits for that save and then restores the VM before
-it ends the session.
+for the memory guard, wakes it once the save is done; the 20-second answer
+counts that wait as part of the wake. A wake that ran past the time it
+gives up while it puts the VM back to sleep is answered with `it gave up
+at <time> and is putting the VM back to sleep`.
 
 ### Relaunching a closed session
 
