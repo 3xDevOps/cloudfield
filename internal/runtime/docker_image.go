@@ -8,9 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/distribution/reference"
@@ -50,9 +52,13 @@ func (a ImageAlias) LegacyAtDigest() (string, error) {
 	return reference.TrimNamed(named).String() + "@" + a.Digest, nil
 }
 
+// ReasonTailRunes is how many runes at the end of a long session failure
+// reason the scheduler keeps; a scheduler test holds it to that.
+const ReasonTailRunes = 149
+
 // BothFailed is the error when a.Name failed with cause and the twin at the
-// digest with err. A session's reason keeps only the start and the end of a
-// long error, so the end repeats both in short, in the registry's own words.
+// digest with err. Its end, sized to the kept end of a session's reason,
+// repeats the new ref, the old repository and why the new name failed.
 func (a ImageAlias) BothFailed(cause, err error) error {
 	paths := []string{a.Name, a.Legacy}
 	for i, ref := range paths {
@@ -60,13 +66,20 @@ func (a ImageAlias) BothFailed(cause, err error) error {
 			paths[i] = reference.Path(named)
 		}
 	}
-	first, second := ownWords(cause, paths), ownWords(err, paths)
-	legacy := paths[1] + "@" + a.Digest[:min(len(a.Digest), len("sha256:")+12)]
-	short := a.Name + ": " + first + "; " + legacy + ": " + second
-	if first == second {
-		short = a.Name + " and " + legacy + ": " + first
+	short := "in short: " + keepEnd(a.Name, 46) + ", old " + keepEnd(path.Base(paths[1]), 20) +
+		"@" + a.Digest[:min(len(a.Digest), len("sha256:")+12)] + "; new: "
+	first := []rune(ownWords(cause, paths))
+	if room := ReasonTailRunes - utf8.RuneCountInString(short); len(first) > room {
+		first = append(first[:room-1], '…')
 	}
-	return fmt.Errorf("%w; the old name at the same digest failed too: %w; in short: %s", cause, err, short)
+	return fmt.Errorf("%w; the old name at the same digest failed too: %w; %s", cause, err, short+string(first))
+}
+
+func keepEnd(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return "…" + string(r[len(r)-n+1:])
+	}
+	return s
 }
 
 // ownWords is err without the parts that are wrappers or name the image.
