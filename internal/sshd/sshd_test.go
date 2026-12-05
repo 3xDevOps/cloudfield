@@ -376,6 +376,8 @@ type fakeRuns struct {
 	terminalAddr    string
 	terminalAddrErr error
 	terminalStopErr error
+	// terminalRunning is what TerminalStatus says of every terminal.
+	terminalRunning bool
 	interruptAnswer func() error
 	calls           []string
 	// revokes lists each RevokeAccount as owner:grantee.
@@ -1013,7 +1015,17 @@ func (f *fakeRuns) TerminalStatus(_ context.Context, member domain.MemberID) (do
 	if err := f.record(fmt.Sprintf("terminal-status:%s", member)); err != nil {
 		return domain.TerminalStatus{}, err
 	}
-	return domain.TerminalStatus{}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return domain.TerminalStatus{Running: f.terminalRunning}, nil
+}
+
+func (f *fakeRuns) WithTerminalStatus(ctx context.Context, member domain.MemberID, fn func(domain.TerminalStatus) error) error {
+	status, err := f.TerminalStatus(ctx, member)
+	if err != nil {
+		return err
+	}
+	return fn(status)
 }
 
 func (f *fakeRuns) ExecTerminal(_ context.Context, member domain.MemberID, command string) (int, string, string, error) {
@@ -1191,6 +1203,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // buildTestEnv builds a server on a fresh store. Unless scoped, the server
 // sees it through storetest.Unscoped, so tests written before workspace
 // access existed keep every member reaching every workspace.
+// testSealing is the one turn every test server shares to encrypt or open
+// a sign-ins file: each takes 256 MiB, which the race detector multiplies,
+// so tests in parallel ran out of memory under -race.
+var testSealing = make(chan struct{}, 1)
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1265,6 +1282,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	srv.sealing = testSealing
 	e.srv = srv
 	serveCtx, cancel := context.WithCancel(context.Background())
 	e.serveCancel = cancel

@@ -23,14 +23,13 @@ type MemberSignInsImportParams struct {
 }
 
 // What a sign-ins import does with a sign-in: write it at its place in
-// the home, add it as a new Claude Code login, connect it to Linear,
-// skip it, or, after a write was tried, fail.
+// the home, add it as a new Claude Code login, skip it, or, after a write
+// was tried, fail.
 const (
-	SignInWrite   = "write"
-	SignInAdd     = "add"
-	SignInConnect = "connect"
-	SignInSkip    = "skip"
-	SignInFailed  = "failed"
+	SignInWrite  = "write"
+	SignInAdd    = "add"
+	SignInSkip   = "skip"
+	SignInFailed = "failed"
 )
 
 // MemberSignInImport is one sign-in of the file and what the import does
@@ -59,6 +58,9 @@ type MemberSignInsImportResult struct {
 	// NoHome counts the sign-ins skipped because the member has no home on
 	// this server yet.
 	NoHome int `json:"no_home,omitempty"`
+	// Shared counts the sign-ins skipped because the member's account is
+	// shared with teammates.
+	Shared int `json:"shared,omitempty"`
 }
 
 // MethodMemberSignInsExport builds the caller's sign-ins file, encrypted

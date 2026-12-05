@@ -238,6 +238,9 @@ type RunController interface {
 	// or merged into another.
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
+	// WithTerminalStatus runs fn with TerminalStatus while no terminal of
+	// member's can start.
+	WithTerminalStatus(ctx context.Context, member domain.MemberID, fn func(domain.TerminalStatus) error) error
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
 	// DropSpares removes the spare sessions kept ready for member's next
 	// launches and for their teammates' on member's account, which no

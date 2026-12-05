@@ -1023,9 +1023,9 @@ claude   default    subscription; the file says max, ada@example.com  would writ
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
 codex    default    API key  would skip: you are signed in here; to import this one, sign out of it there first
 github   octo-test  gh token  would write the github.com entry of ~/.config/gh/hosts.yml
-linear   default    API key  would connect, after Linear accepts the key
+linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear
 Import only a file you made: a sign-in from someone else runs your sessions on their account.
-Import 4 sign-ins? [y/N]: 
+Import 3 sign-ins? [y/N]: 
 ```
 
 `--dry-run` stops after the preview and `--yes` skips the question;
@@ -1055,37 +1055,46 @@ Where each sign-in goes:
   alone, with the reason. The import never makes your home: with none here
   yet, made when you first start a session or your environment terminal,
   these are left out (`you have no home on this server yet; ...`).
+- **Your default Claude Code login is not written while your account is
+  shared** with any teammate: their sessions on it mount that file, so a
+  write would hand them the imported sign-in. It is left out with `your
+  account is shared with <n> teammates, whose sessions on it can use your
+  default Claude Code login; ...`, and counted at the end. Turn **Share my
+  account** off on their rows in **Members**, or run `cloudfield account
+  revoke <member-id>`, then import again.
+- **No home login is written while your environment terminal runs**, since
+  a sign-in in it, typed or started by **Agents** > **Sign in**, could write
+  the same file: `your environment terminal is running, ...; stop it with
+  cloudfield terminal stop, then import again`.
 - **An added Claude Code login** is only ever added, as a sign-in adds one:
   its kind is read from its bytes and must be a subscription, it records
   the account the file says, it is off for shares and last in the order,
   and the audit history records `agent.login.added` with its id. A login
   you have with its name, or of the email and organisation the file gives
   it, keeps it out.
-- **Linear** goes the way of `linear.connect`: Linear must accept the key
-  before it is saved. The key is saved after Linear answers, once the
-  server has checked again that you may launch sessions, so a member made
-  a viewer or removed meanwhile gets none, and only while you have no key
-  saved. Every save and removal of your Linear key, from Settings, this
-  import, or the removal or merge of your account, takes one lock of yours,
-  so a key you connect in Settings meanwhile is kept and this sign-in fails
-  (`this sign-in here changed since the preview, ...`).
+- **Linear**: the file carries your Linear key, but an import does not
+  write it yet (`Linear keys are not imported yet; connect it in Settings,
+  Connections, Linear`).
 
 A sign-in already here is always kept: a non-empty login file, a
-`github.com` entry with a token for any of its users, active or not, or a
-saved Linear key. An empty file, such as the placeholder a teammate's
-shared account is mounted over, is no sign-in. To import over one, sign out
-of it here first, then import again:
+`github.com` entry with a token for any of its users, active or not. An
+empty file, such as the placeholder a teammate's shared account is mounted
+over, is no sign-in. A Claude Code credentials file with no sign-in in it,
+such as one holding only MCP tokens, is kept too (`~/.claude/.credentials.json
+here is not empty, and an import keeps it`). To import over a sign-in, sign
+out of it here first, then import again:
 
 | Sign-in | Reason | Sign out |
 | --- | --- | --- |
 | Claude Code, Codex | `you are signed in here; to import this one, sign out of it there first` | `claude auth logout` or `codex logout` in `cloudfield terminal`; each POSTs the refresh token here to the vendor's revoke endpoint ([Security](security.md)), so when it is the one the file holds, the file's copy stops working too |
 | gh | `you are signed in here; to import this one, run gh auth logout in cloudfield terminal first` | `gh auth logout` in `cloudfield terminal` |
-| Linear | `you connected Linear here; to import the key, Disconnect it in Settings, Connections, Linear first` | **Settings**, **Connections**, **Linear**, **Disconnect** |
 
-Under the lock of each home login file, the write checks again that you
-are not signed in there, and leaves a file signed in since the preview as
-it is (`this sign-in here changed since the preview, so it was left as it
-is; run the import again`).
+Under the lock of each home login file, the write checks again that the
+file is still absent or empty, and leaves one signed in since the preview
+as it is (`this sign-in here changed since the preview, so it was left as
+it is; run the import again`). It also checks again, while no environment
+terminal can start, that your account is shared with nobody and your
+terminal is not running.
 
 The import does what its preview showed: the confirming call carries the
 preview's plan, which holds the file's SHA-256, what would be done with
@@ -1105,12 +1114,14 @@ you no longer may it writes nothing, and that refusal is in the audit
 history too, after the security entry. Then each sign-in succeeds or
 fails alone, and a failure undoes none before it; a place signed in or out
 since the plan is left as it is (`this sign-in here changed since the
-preview, ...`), as is one that came into use. `cloudfield import --logins`
+preview, ...`). `cloudfield import --logins`
 prints each, the logins that move it wrote (`moved here: ...`, stop using
 them on the old server), and fails naming how many failed, were written
 and were skipped. A sign-in left out because you have no home here is also
 counted at the end (`skipped N sign-ins: you have no home on this server
-yet; ...`). For a commit signing key on this server, run
+yet; ...`), and so is your default Claude Code login left out because
+your account is shared (`skipped 1 sign-in: your account is shared; ...`).
+For a commit signing key on this server, run
 `cloudfield github connect`; the old server's key stays on your GitHub
 account until you remove it there.
 

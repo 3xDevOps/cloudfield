@@ -1,10 +1,12 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -73,5 +75,43 @@ func TestAnImportedLoginIsOnlyAdded(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(e.home, ".claude", ".credentials.json")); string(data) != defaultLoginFile {
 		t.Fatalf("the default login was touched: %q", data)
+	}
+}
+
+// WithTerminalStatus holds terminal starts until it returns, so a sign-ins
+// import that saw no terminal writes before one can start.
+func TestWithTerminalStatusHoldsTerminalStarts(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	started := make(chan error, 1)
+	err := e.sched.WithTerminalStatus(ctx, e.member.ID, func(status domain.TerminalStatus) error {
+		if status.Running {
+			t.Error("a terminal ran before any started")
+		}
+		go func() {
+			_, startErr := e.sched.EnsureTerminal(ctx, e.member.ID)
+			started <- startErr
+		}()
+		select {
+		case startErr := <-started:
+			t.Errorf("a terminal started while the status was held: %v", startErr)
+		case <-time.After(200 * time.Millisecond):
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-started; err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.WithTerminalStatus(ctx, e.member.ID, func(status domain.TerminalStatus) error {
+		if !status.Running {
+			t.Error("the terminal started after the hold does not run")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

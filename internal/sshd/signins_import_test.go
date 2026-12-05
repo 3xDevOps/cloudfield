@@ -3,16 +3,14 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,8 +53,8 @@ func (f *importSeam) ImportLogin(_ context.Context, _ domain.MemberID, _, name s
 	return domain.AgentLogin{ID: domain.LoginID("lgn-" + name), Name: name}, nil
 }
 
-// importEnv is a server with homes, added logins, Linear behind a
-// stand-in API that accepts any key, and notices, for one member.
+// importEnv is a server with homes, added logins, Linear keys and
+// notices, for one member.
 type importEnv struct {
 	*testEnv
 	homes   *memberhome.Manager
@@ -66,8 +64,6 @@ type importEnv struct {
 	member  *domain.Member
 	home    string
 	c       *protocol.Client
-	// linearCheck runs while Linear checks a key.
-	linearCheck atomic.Pointer[func()]
 }
 
 func newImportEnv(t *testing.T) *importEnv {
@@ -81,19 +77,11 @@ func newImportEnv(t *testing.T) *importEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &importEnv{}
-	linearAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if hook := env.linearCheck.Load(); hook != nil {
-			(*hook)()
-		}
-		_, _ = w.Write([]byte(`{"data":{"viewer":{"name":"Alice L","organization":{"name":"Acme","urlKey":"acme"},"assignedIssues":{"nodes":[]}}}}`))
-	}))
-	t.Cleanup(linearAPI.Close)
 	keys := api.NewKeys(filepath.Join(data, "linear"))
 	notices, seam := &informPush{}, &importSeam{kept: map[string]bool{}}
 	e := newTestEnv(t, func(c *Config) {
 		c.Homes, c.Logins, c.LoginSignIns = homes, logins, seam
-		c.Services.Linear = &api.Service{Keys: keys, Client: &api.Client{URL: linearAPI.URL, HTTP: linearAPI.Client()}}
+		c.Services.Linear = &api.Service{Keys: keys}
 		c.Services.Push = notices
 	})
 	key, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
@@ -101,8 +89,7 @@ func newImportEnv(t *testing.T) *importEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	*env = importEnv{testEnv: e, homes: homes, keys: keys, notices: notices, seam: seam, member: alice, home: home, c: controlAs(t, e, key)}
-	return env
+	return &importEnv{testEnv: e, homes: homes, keys: keys, notices: notices, seam: seam, member: alice, home: home, c: controlAs(t, e, key)}
 }
 
 // preview is the server's preview of importing content.
@@ -134,7 +121,8 @@ func signInOutcomes(res protocol.MemberSignInsImportResult) []string {
 
 // A file cloudfield export --logins made on one server imports on another:
 // each home login is written at its place, an added Claude Code login is
-// only added, Linear is connected, and a sign-in already there is kept.
+// only added, a Linear key is left out, and a sign-in already there is
+// kept.
 // Nothing is written before the confirmed call, which carries the
 // preview's plan; the member is told, and the import audited as a security
 // entry by the file's SHA-256, before anything is written.
@@ -183,7 +171,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		"claude work add ",
 		"codex default skip you are signed in here; to import this one, sign out of it there first",
 		"github octo-test write ",
-		"linear default connect ",
+		"linear default skip " + linearReason,
 	}
 	if got := signInOutcomes(preview); !slices.Equal(got, want) || preview.SHA256 != exported.SHA256 || len(preview.Plan) != 64 ||
 		preview.SignIns[1].Account != "team, alice@example.com, Work Org" || !preview.SignIns[0].Moves || preview.SignIns[2].Moves {
@@ -214,8 +202,8 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	if err != nil || !strings.Contains(string(hosts), "made-up-gh") || !strings.Contains(string(hosts), "made-up-ghe") {
 		t.Fatalf("hosts.yml = %s, %v; want github.com set and the other host kept", hosts, err)
 	}
-	if key, keyErr := to.keys.Get(to.member.ID); keyErr != nil || key != "made-up-linear" {
-		t.Fatalf("Linear key = %q, %v", key, keyErr)
+	if key, keyErr := to.keys.Get(to.member.ID); !errors.Is(keyErr, api.ErrNotConnected) {
+		t.Fatalf("Linear key = %q, %v; want none imported", key, keyErr)
 	}
 	if len(to.seam.added) != 1 || to.seam.added[0].name != "work" || !strings.Contains(to.seam.added[0].credentials, "made-up-work-refresh") ||
 		to.seam.added[0].recorded != (memberhome.LoginIdentity{Email: work.Email, OrganizationID: work.OrganizationID, OrganizationName: work.OrganizationName}) {
@@ -252,7 +240,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
 		"codex default skip you are signed in here; to import this one, sign out of it there first",
 		"github octo-test skip you are signed in here; to import this one, run gh auth logout in cloudfield terminal first",
-		"linear default skip you connected Linear here; to import the key, Disconnect it in Settings, Connections, Linear first",
+		"linear default skip " + linearReason,
 	}; !slices.Equal(again, want) {
 		t.Fatalf("the same file again = %q, want %q", again, want)
 	}
@@ -312,21 +300,16 @@ func TestSignInsImportRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e := newImportEnv(t)
-	sealed, err := signinfile.Seal(signinfile.Payload{Format: signinfile.Format, ExportedAt: time.Now(), SignIns: []signinfile.SignIn{
-		{Agent: signinfile.Linear, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"api_key": json.RawMessage(`"made-up-linear"`)}},
-		{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up","gatewayUrl":"made-up-url"}`)}},
-	}}, importPass)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealed := sealSignIns(t, signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up","gatewayUrl":"made-up-url"}`)}})
+	var err error
 	for _, dry := range []bool{true, false} {
 		err = e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: sealed, Passphrase: importPass, DryRun: dry, Plan: "made-up-plan"}, nil)
 		if rpcCode(err) != protocol.CodeInvalidParams || !strings.Contains(err.Error(), `field "claudeAiOauth.gatewayUrl"`) || strings.Contains(err.Error(), "made-up") {
 			t.Fatalf("a file with a gateway URL (dry run %v) = %v, want refused by the field's name", dry, err)
 		}
 	}
-	if _, err = e.keys.Get(e.member.ID); err == nil || len(e.notices.notices()) != 0 {
-		t.Fatal("a refused file connected Linear or told the member")
+	if len(e.notices.notices()) != 0 {
+		t.Fatal("a refused file told the member")
 	}
 	if err = e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: make([]byte, signinfile.MaxFile+1), Passphrase: importPass, DryRun: true}, nil); rpcCode(err) != protocol.CodeInvalidParams ||
 		!strings.Contains(err.Error(), "over the 1048576-byte limit") {

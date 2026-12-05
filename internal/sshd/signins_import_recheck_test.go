@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,8 @@ import (
 
 func sealSignIns(t *testing.T, ins ...signinfile.SignIn) []byte {
 	t.Helper()
+	testSealing <- struct{}{}
+	defer func() { <-testSealing }()
 	sealed, err := signinfile.Seal(signinfile.Payload{Format: signinfile.Format, ExportedAt: time.Now(), SignIns: ins}, importPass)
 	if err != nil {
 		t.Fatal(err)
@@ -27,9 +30,9 @@ func sealSignIns(t *testing.T, ins ...signinfile.SignIn) []byte {
 }
 
 var (
-	importedCodex = signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"OPENAI_API_KEY": json.RawMessage(`"made-up-imported-key"`)}}
-	importedWork  = signinfile.SignIn{Agent: signinfile.Claude, Slot: "work", Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-work"}`)}}
-	importedLin   = signinfile.SignIn{Agent: signinfile.Linear, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"api_key": json.RawMessage(`"made-up-linear"`)}}
+	importedCodex  = signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"OPENAI_API_KEY": json.RawMessage(`"made-up-imported-key"`)}}
+	importedWork   = signinfile.SignIn{Agent: signinfile.Claude, Slot: "work", Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-work"}`)}}
+	importedClaude = signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}}
 )
 
 // The plan holds the file and each outcome: another file with the same
@@ -88,13 +91,13 @@ func TestHomeSignInWriteRefusesAChangedPlace(t *testing.T) {
 
 // Under the lock a role change and a removal take, the write checks the
 // member may still launch sessions: a member made a viewer while being
-// told gets nothing written, added or connected. A member made a viewer or
-// removed while Linear checks the key gets no key.
+// told gets nothing written or added (-32001), and so does a member
+// removed meanwhile (-32000).
 func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e := newImportEnv(t)
-	sealed := sealSignIns(t, importedCodex, importedWork, importedLin)
+	sealed := sealSignIns(t, importedCodex, importedWork)
 	preview := e.preview(t, sealed)
 	e.notices.then = func() {
 		if _, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleViewer, ""); err != nil {
@@ -107,58 +110,138 @@ func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.home, signinfile.CodexFile)); !os.IsNotExist(err) || len(e.seam.added) != 0 {
 		t.Fatalf("a refused import wrote: %v, added %+v", err, e.seam.added)
 	}
-	if _, err := e.keys.Get(e.member.ID); err == nil {
-		t.Fatal("a refused import connected Linear")
-	}
 	entries, auditErr := e.db.ListAudit(ctx, store.AuditQuery{Member: e.member.ID, Limit: 2})
 	if auditErr != nil || len(entries) != 2 || entries[0].Code != protocol.CodeDenied || entries[0].Security || !entries[1].Security || entries[1].Method != protocol.MethodMemberSignInsImport {
 		t.Fatalf("audit = %+v, %v; want the refusal after the security entry", entries, auditErr)
 	}
 
-	for name, c := range map[string]struct {
-		meanwhile func(e *importEnv) error
-		reason    string
-	}{
-		"made a viewer": {func(e *importEnv) error {
-			_, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleViewer, "")
-			return err
-		}, protocol.MethodMemberSignInsImport + ": "},
-		"removed": {func(e *importEnv) error { return e.db.DeleteMember(ctx, e.member.ID, "") }, "not found"},
-	} {
-		other := newImportEnv(t)
-		linear := sealSignIns(t, importedLin)
-		preview = other.preview(t, linear)
-		meanwhile := func() {
-			if err := c.meanwhile(other); err != nil {
-				t.Error(err)
-			}
-		}
-		other.linearCheck.Store(&meanwhile)
-		res, err := other.confirm(linear, preview.Plan)
-		if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || !strings.Contains(res.SignIns[0].Reason, c.reason) {
-			t.Fatalf("an import by a member %s while Linear checked = %+v, %v; want Linear failed: %s...", name, res.SignIns, err, c.reason)
-		}
-		if _, err = other.keys.Get(other.member.ID); err == nil {
-			t.Fatalf("a member %s while Linear checked the key got it", name)
-		}
-	}
-
-	// A key saved while Linear checked the imported one is kept.
-	there := newImportEnv(t)
-	linear := sealSignIns(t, importedLin)
-	preview = there.preview(t, linear)
-	connect := func() {
-		if err := there.keys.Put(there.member.ID, "made-up-there"); err != nil {
+	removed := newImportEnv(t)
+	preview = removed.preview(t, sealed)
+	removed.notices.then = func() {
+		if err := removed.db.DeleteMember(ctx, removed.member.ID, ""); err != nil {
 			t.Error(err)
 		}
 	}
-	there.linearCheck.Store(&connect)
-	res, err := there.confirm(linear, preview.Plan)
-	if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || res.SignIns[0].Reason != errSignInChanged.Error() {
-		t.Fatalf("an import over a key saved while Linear checked = %+v, %v; want Linear failed as changed", res.SignIns, err)
+	if _, err := removed.confirm(sealed, preview.Plan); rpcCode(err) != protocol.CodeNotFound {
+		t.Fatalf("an import by a member removed meanwhile = %v, want -32000", err)
 	}
-	if key, _ := there.keys.Get(there.member.ID); key != "made-up-there" {
-		t.Fatalf("the key saved meanwhile became %q; want it kept", key)
+	if _, err := os.Stat(filepath.Join(removed.home, signinfile.CodexFile)); !os.IsNotExist(err) || len(removed.seam.added) != 0 {
+		t.Fatalf("an import by a removed member wrote: %v, added %+v", err, removed.seam.added)
+	}
+}
+
+// A member whose account is shared gets no default Claude Code login
+// written, since their teammates' sessions on it mount that file: the
+// preview counts it, the file stays empty, and a share made after the
+// preview fails the write. Their other sign-ins are written.
+func TestSignInsImportKeepsASharedDefaultLogin(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newImportEnv(t)
+	_, bob := addMember(t, e.testEnv, "Bob", domain.RoleCollaborator, false)
+	writeFixture(t, e.home, signinfile.ClaudeFile, "")
+	// Bob's session on Alice's account mounts this file as this holds it.
+	mount, err := os.Open(filepath.Join(e.home, signinfile.ClaudeFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mount.Close() }()
+	mounted := func() string {
+		data, readErr := io.ReadAll(io.NewSectionReader(mount, 0, 1<<20))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return string(data)
+	}
+	if _, err = e.db.ShareAccount(ctx, e.member.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	sealed := sealSignIns(t, importedClaude, importedCodex)
+	reason := "your account is shared with 1 teammate, whose sessions on it can use your default Claude Code login; an import must not hand them a new sign-in, so stop sharing it (Share my account in Members, or cloudfield account revoke <member-id>), then import again"
+	preview := e.preview(t, sealed)
+	res, err := e.confirm(sealed, preview.Plan)
+	if want := []string{"claude default skip " + reason, "codex default write "}; err != nil || !slices.Equal(signInOutcomes(res), want) || preview.Shared != 1 || res.Shared != 1 {
+		t.Fatalf("an import with a shared account = %q (shared %d, %d), %v; want %q, one shared", signInOutcomes(res), preview.Shared, res.Shared, err, want)
+	}
+	if got := mounted(); got != "" {
+		t.Fatalf("a teammate's mount of the default login reads %q; want it empty", got)
+	}
+
+	if _, err = e.db.RevokeAccountShare(ctx, e.member.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	claudeOnly := sealSignIns(t, importedClaude)
+	preview = e.preview(t, claudeOnly)
+	e.notices.then = func() {
+		if _, shareErr := e.db.ShareAccount(ctx, e.member.ID, bob.ID); shareErr != nil {
+			t.Error(shareErr)
+		}
+	}
+	res, err = e.confirm(claudeOnly, preview.Plan)
+	if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || res.SignIns[0].Reason != reason {
+		t.Fatalf("an import after a share made since the preview = %+v, %v; want the default login failed as shared", res.SignIns, err)
+	}
+	if got := mounted(); got != "" {
+		t.Fatalf("a teammate's mount of the default login reads %q after a share made since the preview; want it empty", got)
+	}
+}
+
+// No home login is written while the member's environment terminal runs,
+// where a sign-in could write the same file: the preview skips it, and a
+// terminal started after the preview fails the write.
+func TestSignInsImportWaitsForTheEnvironmentTerminal(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	codex := filepath.Join(e.home, signinfile.CodexFile)
+	running := func(on bool) {
+		e.runs.mu.Lock()
+		e.runs.terminalRunning = on
+		e.runs.mu.Unlock()
+	}
+	sealed := sealSignIns(t, importedCodex)
+	running(true)
+	preview := e.preview(t, sealed)
+	if got := signInOutcomes(preview); !slices.Equal(got, []string{"codex default skip " + terminalReason}) {
+		t.Fatalf("an import while the terminal runs = %q", got)
+	}
+	running(false)
+	preview = e.preview(t, sealed)
+	e.notices.then = func() { running(true) }
+	res, err := e.confirm(sealed, preview.Plan)
+	if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || res.SignIns[0].Reason != terminalReason {
+		t.Fatalf("an import after the terminal started = %+v, %v; want it failed", res.SignIns, err)
+	}
+	if _, err = os.Stat(codex); !os.IsNotExist(err) {
+		t.Fatalf("~/%s was written while the terminal ran: %v", signinfile.CodexFile, err)
+	}
+	e.notices.then = nil
+	running(false)
+	preview = e.preview(t, sealed)
+	if _, err = e.confirm(sealed, preview.Plan); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(codex); !strings.Contains(string(data), "made-up-imported-key") {
+		t.Fatalf("~/%s = %s once the terminal stopped", signinfile.CodexFile, data)
+	}
+}
+
+// A Claude Code credentials file that holds no sign-in, such as one with
+// only MCP tokens, is kept without being called a sign-in.
+func TestSignInsImportKeepsANonEmptyClaudeFile(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	mcp := `{"mcpOAuth":{"srv":"made-up-mcp"}}`
+	writeFixture(t, e.home, signinfile.ClaudeFile, mcp)
+	sealed := sealSignIns(t, importedClaude)
+	preview := e.preview(t, sealed)
+	if got := signInOutcomes(preview); !slices.Equal(got, []string{"claude default skip ~/.claude/.credentials.json here is not empty, and an import keeps it"}) {
+		t.Fatalf("an import over a file of MCP tokens = %q", got)
+	}
+	if _, err := e.confirm(sealed, preview.Plan); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(e.home, signinfile.ClaudeFile)); string(data) != mcp {
+		t.Fatalf("~/%s = %s; want it kept", signinfile.ClaudeFile, data)
 	}
 }
 

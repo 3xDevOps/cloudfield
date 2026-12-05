@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -32,8 +31,8 @@ var homeSignInFiles = map[string]string{
 }
 
 // memberSignInsImport opens the caller's sign-ins file and writes each
-// sign-in to their own login places: a home login in place, an added
-// Claude Code login only as a new one, Linear through Linear. Every call
+// sign-in to their own login places: a home login in place, and an added
+// Claude Code login only as a new one; a Linear key is left out. Every call
 // plans each sign-in as a preview; a write carries the plan of the preview
 // it follows and is refused when the plan has changed. Before anything is
 // written the member is told, and the security entry recorded. Each
@@ -66,9 +65,16 @@ func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID
 	if out.SignIns, err = s.planSignIns(ctx, member, payload.SignIns); err != nil {
 		return nil, rpcError(err)
 	}
+	shared, err := s.sharedDefaultReason(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	for _, it := range out.SignIns {
-		if it.Reason == noHomeReason {
+		switch {
+		case it.Reason == noHomeReason:
 			out.NoHome++
+		case shared != "" && it.Reason == shared:
+			out.Shared++
 		}
 	}
 	plan, err := json.Marshal(struct {
@@ -145,11 +151,23 @@ func signInLabel(in signinfile.SignIn) protocol.MemberSignInImport {
 // here; import never makes one.
 const noHomeReason = "you have no home on this server yet; it is made when you first start a session or your environment terminal here"
 
+// linearReason is why a Linear key of the file is left out.
+const linearReason = "Linear keys are not imported yet; connect it in Settings, Connections, Linear"
+
 // planSignIns is what an import would do with each sign-in. A sign-in
-// already at a home login place or in Linear is kept.
+// already at a home login place is kept, and none is written while
+// sharedDefaultReason or terminalReason says why not.
 func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn) ([]protocol.MemberSignInImport, error) {
 	out := make([]protocol.MemberSignInImport, 0, len(ins))
 	hasHome, err := s.cfg.Homes.HasHome(member)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := s.sharedDefaultReason(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	status, err := s.cfg.Runs.TerminalStatus(ctx, member)
 	if err != nil {
 		return nil, err
 	}
@@ -168,46 +186,84 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 				skip(noHomeReason)
 				break
 			}
-			switch present, readErr := s.homeSignInPresent(member, file); {
-			case readErr != nil:
-				skip(readErr.Error())
-			case present:
-				skip(signedInReason(in.Agent))
-			}
-		case in.Agent == signinfile.Linear:
-			it.Outcome = protocol.SignInConnect
-			svc := s.cfg.Services.Linear
-			if svc == nil {
-				skip("this server has no Linear integration")
+			if in.Agent == signinfile.Claude && shared != "" {
+				skip(shared)
 				break
 			}
-			switch connected, keyErr := linearConnected(svc, member); {
-			case keyErr != nil:
-				skip(keyErr.Error())
-			case connected:
-				skip("you connected Linear here; to import the key, Disconnect it in Settings, Connections, Linear first")
+			data, readErr := s.cfg.Homes.ReadExistingCredential(member, file, signInFileLimit)
+			if readErr == nil {
+				var kept string
+				if kept, readErr = keptReason(in.Agent, data); kept != "" {
+					skip(kept)
+					break
+				}
 			}
+			switch {
+			case readErr != nil:
+				skip(readErr.Error())
+			case status.Running:
+				skip(terminalReason)
+			}
+		case in.Agent == signinfile.Linear:
+			skip(linearReason)
 		}
 		out = append(out, it)
 	}
 	return out, nil
 }
 
-// signedInReason is why a home sign-in of agent is kept.
-func signedInReason(agent string) string {
-	if agent == signinfile.GitHub {
-		return "you are signed in here; to import this one, run gh auth logout in cloudfield terminal first"
+// keptReason is why the import keeps what a home login file holds: a
+// sign-in, or for Claude Code other content such as MCP tokens; empty for
+// an absent or empty file, such as the placeholder a teammate's shared
+// account is mounted over, or a hosts.yml with no github.com token.
+func keptReason(agent string, data []byte) (string, error) {
+	switch {
+	case agent == signinfile.GitHub:
+		signedIn, err := githubSignedIn(data)
+		if err != nil || !signedIn {
+			return "", err
+		}
+		return "you are signed in here; to import this one, run gh auth logout in cloudfield terminal first", nil
+	case len(data) == 0:
+		return "", nil
+	case agent == signinfile.Claude && !claudeSignedIn(data):
+		return "~/" + signinfile.ClaudeFile + " here is not empty, and an import keeps it", nil
 	}
-	return "you are signed in here; to import this one, sign out of it there first"
+	return "you are signed in here; to import this one, sign out of it there first", nil
 }
 
-func linearConnected(svc LinearService, member domain.MemberID) (bool, error) {
-	_, err := svc.Key(member)
-	if errors.Is(err, api.ErrNotConnected) {
-		return false, nil
+// claudeSignedIn reports whether a Claude Code credentials file holds a
+// claudeAiOauth sign-in; one that is not JSON counts as one.
+func claudeSignedIn(data []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return true
 	}
-	return err == nil, err
+	_, ok := fields["claudeAiOauth"]
+	return ok
 }
+
+// sharedDefaultReason is why the member's default Claude Code login is not
+// written: their account is shared with teammates, whose sessions on it
+// mount that file, so a write would hand them the imported sign-in. Empty
+// when it is shared with nobody.
+func (s *Server) sharedDefaultReason(ctx context.Context, member domain.MemberID) (string, error) {
+	grantees, err := s.cfg.Store.ListAccountGrantees(ctx, member)
+	if err != nil || len(grantees) == 0 {
+		return "", err
+	}
+	teammates := "1 teammate"
+	if len(grantees) > 1 {
+		teammates = fmt.Sprintf("%d teammates", len(grantees))
+	}
+	return "your account is shared with " + teammates + ", whose sessions on it can use your default Claude Code login; an import must not hand them a new sign-in, so stop sharing it (Share my account in Members, or cloudfield account revoke <member-id>), then import again", nil
+}
+
+// terminalReason is why no home login is written while the member's
+// environment terminal runs: a sign-in in it, typed or started by Agents,
+// Sign in, could write the same file. The container of a sign-in of a new
+// login mounts that login over the default one, so it writes none of them.
+const terminalReason = "your environment terminal is running, and a sign-in in it could write this file; stop it with cloudfield terminal stop, then import again"
 
 // addedSignInRefusal is why an added Claude Code login of the file would
 // not be added; empty when it would.
@@ -226,20 +282,6 @@ func recordedAccount(a signinfile.Account) memberhome.LoginIdentity {
 	return memberhome.LoginIdentity{Email: a.Email, OrganizationID: a.OrganizationID, OrganizationName: a.OrganizationName}
 }
 
-// homeSignInPresent reports whether member's home holds a sign-in at file:
-// a non-empty login file, or for gh a github.com entry with a token of any
-// user. An empty placeholder is no login.
-func (s *Server) homeSignInPresent(member domain.MemberID, file string) (bool, error) {
-	if file != signinfile.GitHubFile {
-		return s.cfg.Homes.LoginPresent(member, []string{file})
-	}
-	data, err := s.cfg.Homes.ReadExistingCredential(member, file, signInFileLimit)
-	if err != nil {
-		return false, err
-	}
-	return githubSignedIn(data)
-}
-
 func githubSignedIn(data []byte) (bool, error) {
 	signedIn, err := signinfile.GitHubSignedIn(data)
 	if err != nil {
@@ -253,97 +295,81 @@ func githubSignedIn(data []byte) (bool, error) {
 var errSignInChanged = errors.New("this sign-in here changed since the preview, so it was left as it is; run the import again")
 
 // writeSignIns writes each sign-in planned to be written, and marks one
-// that fails. Under the launch authorization lock, which a role change and
-// a removal take, it checks the member may still launch sessions, then
-// writes home logins and adds logins. Linear is connected after, outside it
-// while Linear checks the key.
+// that fails. It holds the launch authorization lock, which a role change,
+// a removal and a share take, and checks the member may still launch
+// sessions. It writes home logins while the member's account is shared
+// with nobody and their environment terminal is not running, holding the
+// terminal lock so none starts meanwhile, then adds logins.
 func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, out []protocol.MemberSignInImport) *protocol.Error {
 	const method = protocol.MethodMemberSignInsImport
 	fail := func(i int, err error) { out[i].Outcome, out[i].Reason = protocol.SignInFailed, err.Error() }
-	if perr := func() *protocol.Error {
-		s.authorizationMu.Lock()
-		defer s.authorizationMu.Unlock()
-		if perr := s.requireIn(ctx, member, permissions.Launch, "", method); perr != nil {
-			perr.Message += "; nothing was imported"
-			return perr
-		}
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if perr := s.requireIn(ctx, member, permissions.Launch, "", method); perr != nil {
+		perr.Message += "; nothing was imported"
+		return perr
+	}
+	shared, sharedErr := s.sharedDefaultReason(ctx, member)
+	statusErr := s.cfg.Runs.WithTerminalStatus(ctx, member, func(status domain.TerminalStatus) error {
 		for i, in := range ins {
-			switch out[i].Outcome {
-			case protocol.SignInWrite:
+			switch {
+			case out[i].Outcome != protocol.SignInWrite:
+			case in.Agent == signinfile.Claude && (sharedErr != nil || shared != ""):
+				fail(i, orReason(sharedErr, shared))
+			case status.Running:
+				fail(i, errors.New(terminalReason))
+			default:
 				file := homeSignInFiles[in.Agent]
 				if err := s.cfg.Homes.WriteCredential(member, file, signInFileLimit, homeSignInWrite(in, file)); err != nil {
-					fail(i, err)
-				}
-			case protocol.SignInAdd:
-				credentials, err := signinfile.LoginFile(signinfile.ClaudeFile, nil, in.Fields)
-				if err == nil {
-					var login domain.AgentLogin
-					login, err = s.cfg.LoginSignIns.ImportLogin(ctx, member, signinfile.Claude, in.Slot, credentials, recordedAccount(in.Account), false)
-					if err == nil {
-						via, _, _ := auditVia(ctx)
-						s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
-					}
-				}
-				if err != nil {
 					fail(i, err)
 				}
 			}
 		}
 		return nil
-	}(); perr != nil {
-		return perr
-	}
+	})
 	for i, in := range ins {
-		if out[i].Outcome != protocol.SignInConnect {
-			continue
-		}
-		var key string
-		_ = json.Unmarshal(in.Fields["api_key"], &key)
-		if err := s.connectImportedLinear(ctx, member, key); err != nil {
-			fail(i, err)
+		switch {
+		case out[i].Outcome == protocol.SignInWrite && statusErr != nil:
+			fail(i, statusErr)
+		case out[i].Outcome == protocol.SignInAdd:
+			credentials, err := signinfile.LoginFile(signinfile.ClaudeFile, nil, in.Fields)
+			if err == nil {
+				var login domain.AgentLogin
+				login, err = s.cfg.LoginSignIns.ImportLogin(ctx, member, signinfile.Claude, in.Slot, credentials, recordedAccount(in.Account), false)
+				if err == nil {
+					via, _, _ := auditVia(ctx)
+					s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
+				}
+			}
+			if err != nil {
+				fail(i, err)
+			}
 		}
 	}
 	return nil
 }
 
-// connectImportedLinear saves key once Linear accepts it, as linear.connect
-// does. It saves under the launch authorization lock, not held while Linear
-// checks, after checking again that member may launch sessions, so a member
-// made a viewer or removed meanwhile gets no key, and only while no key is
-// saved.
-func (s *Server) connectImportedLinear(ctx context.Context, member domain.MemberID, key string) error {
-	svc := s.cfg.Services.Linear
-	if _, err := svc.Check(ctx, key); err != nil {
+// orReason is err, or reason as an error when err is nil.
+func orReason(err error, reason string) error {
+	if err != nil {
 		return err
 	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	if perr := s.requireIn(ctx, member, permissions.Launch, "", protocol.MethodMemberSignInsImport); perr != nil {
-		return perr
-	}
-	err := svc.SaveNew(member, key)
-	if errors.Is(err, api.ErrConnected) {
-		return errSignInChanged
-	}
-	return err
+	return errors.New(reason)
 }
 
 // homeSignInWrite is what a home sign-in writes into the file's current
-// content, refused when that holds a sign-in.
+// content, refused when keptReason would keep it.
 func homeSignInWrite(in signinfile.SignIn, file string) func(current []byte) ([]byte, error) {
 	return func(current []byte) ([]byte, error) {
-		if file == signinfile.GitHubFile {
-			signedIn, err := githubSignedIn(current)
-			if err != nil {
-				return nil, err
-			}
-			if signedIn {
-				return nil, errSignInChanged
-			}
-			return signinfile.GitHubHosts(current, in.Fields)
+		kept, err := keptReason(in.Agent, current)
+		if err != nil {
+			return nil, err
 		}
-		if len(current) > 0 {
+		if kept != "" {
 			return nil, errSignInChanged
+		}
+		if file == signinfile.GitHubFile {
+			return signinfile.GitHubHosts(current, in.Fields)
 		}
 		return signinfile.LoginFile(file, current, in.Fields)
 	}

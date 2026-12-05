@@ -19,11 +19,6 @@ import (
 type LinearService interface {
 	Status(ctx context.Context, member domain.MemberID) (api.Status, error)
 	Connect(ctx context.Context, member domain.MemberID, key string) (api.Status, error)
-	// Check and SaveNew are the sign-ins import's split of Connect: it
-	// checks outside every lock and saves under the launch authorization
-	// lock only while no key is saved.
-	Check(ctx context.Context, key string) (api.Status, error)
-	SaveNew(member domain.MemberID, key string) error
 	Disconnect(member domain.MemberID) error
 	Teams(ctx context.Context, member domain.MemberID) ([]api.Team, error)
 	Issues(ctx context.Context, member domain.MemberID, f api.IssuesFilter) ([]api.Issue, error)
@@ -51,8 +46,17 @@ func init() {
 		if perr != nil {
 			return out, perr
 		}
-		if err := s.linearKeyStillMembers(ctx, member, protocol.MethodLinearConnect); err != nil {
-			return nil, rpcError(err)
+		// member.remove can finish while Linear validates the key, after
+		// its own key deletion. The key is saved by now, so this check
+		// sees the removal or the removal deletes the key.
+		if _, err := s.cfg.Store.GetMember(ctx, member); err != nil {
+			if delErr := s.disconnectLinear(member); delErr != nil {
+				err = errors.Join(err, delErr)
+			}
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, rpcError(fmt.Errorf("linear.connect: member no longer exists: %w", err))
+			}
+			return nil, rpcError(fmt.Errorf("linear.connect: could not confirm the member still exists: %w", err))
 		}
 		return out, nil
 	})
@@ -83,24 +87,6 @@ func init() {
 		issue, err := svc.Issue(ctx, m, identifier)
 		return protocolLinearIssue(issue), err
 	}))
-}
-
-// linearKeyStillMembers deletes the Linear key just saved for member when
-// member is no longer one. member.remove can finish while Linear validates
-// the key, after its own key deletion. The key is saved by now, so this
-// check sees the removal or the removal deletes the key.
-func (s *Server) linearKeyStillMembers(ctx context.Context, member domain.MemberID, method string) error {
-	_, err := s.cfg.Store.GetMember(ctx, member)
-	if err == nil {
-		return nil
-	}
-	if delErr := s.disconnectLinear(member); delErr != nil {
-		err = errors.Join(err, delErr)
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("%s: member no longer exists: %w", method, err)
-	}
-	return fmt.Errorf("%s: could not confirm the member still exists: %w", method, err)
 }
 
 func protocolLinearStatus(s api.Status) protocol.LinearStatusResult {

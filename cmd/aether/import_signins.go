@@ -68,6 +68,7 @@ func importSignIns(c *protocol.Client, content []byte, dryRun, yes bool, in io.R
 		b.WriteString("  none\n")
 	}
 	b.WriteString(noHomeLine(preview.NoHome))
+	b.WriteString(sharedLine(preview.Shared))
 	b.WriteString("Import only a file you made: a sign-in from someone else runs your sessions on their account.\n")
 	if writes == 0 || dryRun {
 		b.WriteString("nothing was imported\n")
@@ -123,6 +124,7 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 			"the old server's signing key stays on your GitHub account until you remove it there\n")
 	}
 	b.WriteString(noHomeLine(res.NoHome))
+	b.WriteString(sharedLine(res.Shared))
 	if res.SlackError != "" {
 		b.WriteString("slack notice failed: " + visible(res.SlackError) + "\n")
 	}
@@ -144,6 +146,15 @@ func noHomeLine(n int) string {
 	return fmt.Sprintf("skipped %s: you have no home on this server yet; start a session or cloudfield terminal here, then import again\n", counted(n, "sign-in"))
 }
 
+// sharedLine says what to do when n sign-ins were skipped because the
+// member's account is shared, and is empty when n is 0.
+func sharedLine(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("skipped %s: your account is shared; stop sharing it (cloudfield account revoke <member-id>), then import again\n", counted(n, "sign-in"))
+}
+
 // signInLine is one sign-in of a sign-ins file and what an import would do
 // or did with it.
 func signInLine(s protocol.MemberSignInImport, preview bool) string {
@@ -160,8 +171,6 @@ func signInLine(s protocol.MemberSignInImport, preview bool) string {
 		}
 	case protocol.SignInAdd:
 		action = fmt.Sprintf("added as login %s, not shared", quoted(s.Login))
-	case protocol.SignInConnect:
-		action = "connected, after Linear accepted the key"
 	case protocol.SignInSkip:
 		action = "skipped: " + escapeInvisible(s.Reason)
 	default:
@@ -169,10 +178,9 @@ func signInLine(s protocol.MemberSignInImport, preview bool) string {
 	}
 	if preview {
 		action = map[string]string{
-			protocol.SignInWrite:   "would write" + strings.TrimPrefix(action, "wrote"),
-			protocol.SignInAdd:     "would add" + strings.TrimPrefix(action, "added"),
-			protocol.SignInConnect: "would connect, after Linear accepts the key",
-			protocol.SignInSkip:    "would skip: " + escapeInvisible(s.Reason),
+			protocol.SignInWrite: "would write" + strings.TrimPrefix(action, "wrote"),
+			protocol.SignInAdd:   "would add" + strings.TrimPrefix(action, "added"),
+			protocol.SignInSkip:  "would skip: " + escapeInvisible(s.Reason),
 		}[s.Outcome]
 	}
 	if s.Moves && s.Outcome != protocol.SignInSkip && s.Outcome != protocol.SignInFailed {
