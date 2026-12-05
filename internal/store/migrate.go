@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	sqlite "modernc.org/sqlite"
@@ -3198,6 +3199,90 @@ ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
 `,
+	// v138: when and by whom a person last set a workspace's questions,
+	// read back from the timeline note the setting writes. A workspace
+	// nobody set it in gets questions on, as a new workspace does.
+	`
+ALTER TABLE workspaces ADD COLUMN questions_set_at INTEGER;
+ALTER TABLE workspaces ADD COLUMN questions_set_by TEXT;
+WITH notes AS (
+	SELECT workspace_id, ts, actor_id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY seq DESC) AS latest
+	FROM events WHERE type = 'workspace.timeline' AND json_extract(payload, '$.kind') = 'note'
+		AND json_extract(payload, '$.message') IN ('workspace settings: questions set to on', 'workspace settings: questions set to off')
+)
+UPDATE workspaces SET (questions_set_at, questions_set_by) =
+	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
+UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
+`,
+	// v139: context packs and their deliveries. A delivery is one pack
+	// given to a session, in id order per session; seq is the session's
+	// context version. Its lines name every item version and session the
+	// pack shows, in order, and outlive the pack: deleting a version, or a
+	// session, deletes every pack that names it, since its text is in the
+	// pack, and keeps the text-free delivery and lines. AUTOINCREMENT keeps
+	// a deleted session's delivery id from naming another's. attempt names
+	// the launch or open that gave the pack, so its retries find it.
+	// knowledge_resolves marks a session whose context must be resolved
+	// again: generation counts marks, resolved is the newest one a recorded
+	// pack covers, recorded the newest generation that recorded a pack,
+	// error the last failed resolve's. A purged line names a version or
+	// session already gone when the pack was rendered, and shows no text.
+	`
+CREATE TABLE knowledge_deliveries (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	seq          INTEGER NOT NULL CHECK (seq > 0),
+	hash         TEXT NOT NULL,
+	event        TEXT NOT NULL CHECK (event IN ('launch', 'open', 'update')),
+	channel      TEXT NOT NULL,
+	attempt      TEXT NOT NULL DEFAULT '',
+	file_state   TEXT NOT NULL CHECK (file_state IN ('pending', 'written', 'failed', 'superseded')),
+	file_error   TEXT NOT NULL DEFAULT '',
+	notice_state TEXT NOT NULL CHECK (notice_state IN ('none', 'owed', 'sent', 'retired')),
+	notice_key   TEXT NOT NULL DEFAULT '',
+	notice_error TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL,
+	written_at   INTEGER,
+	noticed_at   INTEGER
+);
+CREATE INDEX idx_knowledge_deliveries_run ON knowledge_deliveries(run_id, id);
+CREATE INDEX idx_knowledge_deliveries_attempt ON knowledge_deliveries(run_id, attempt) WHERE attempt <> '';
+CREATE TABLE knowledge_resolves (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	resolved   INTEGER NOT NULL DEFAULT 0,
+	recorded   INTEGER NOT NULL DEFAULT 0,
+	cause      TEXT NOT NULL,
+	error      TEXT NOT NULL DEFAULT '',
+	marked_at  INTEGER NOT NULL
+);
+CREATE TABLE knowledge_packs (
+	delivery_id INTEGER PRIMARY KEY REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	body        TEXT NOT NULL
+);
+CREATE TABLE knowledge_delivery_items (
+	delivery_id INTEGER NOT NULL REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	position    INTEGER NOT NULL,
+	item_id     TEXT NOT NULL DEFAULT '',
+	version     INTEGER NOT NULL DEFAULT 0,
+	run_id      TEXT NOT NULL DEFAULT '',
+	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
+	why         TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (delivery_id, position),
+	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
+);
+CREATE INDEX idx_knowledge_delivery_items_version ON knowledge_delivery_items(item_id, version);
+CREATE INDEX idx_knowledge_delivery_items_run ON knowledge_delivery_items(run_id);
+CREATE TRIGGER knowledge_packs_version_purge AFTER DELETE ON knowledge_versions BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = old.item_id AND version = old.version);
+END;
+CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -3386,8 +3471,28 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 		}
 		return current, nil
 	}
+	var questionsOff, questionsAlreadyOn []namedWorkspace
+	if version == questionsOnMigration {
+		off, offErr := workspacesWithQuestions(tx, false)
+		if offErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, offErr)
+		}
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsOff, questionsAlreadyOn = off, on
+	}
 	if _, err := tx.Exec(migrations[version-1]); err != nil {
 		return 0, fmt.Errorf("store: apply migration %d: %w", version, err)
+	}
+	var questionsTurnedOn []namedWorkspace
+	if version == questionsOnMigration {
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsTurnedOn = intersectWorkspaces(questionsOff, on)
 	}
 	if version == 1 {
 		if _, err := tx.Exec(newDatabaseMarker); err != nil {
@@ -3407,7 +3512,61 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: commit migration %d: %w", version, err)
 	}
+	if version == questionsOnMigration && len(questionsOff)+len(questionsAlreadyOn) > 0 {
+		reportQuestionsTurnedOn(questionsTurnedOn)
+	}
 	return version, nil
+}
+
+// questionsOnMigration is the migration that turns questions on in every
+// workspace where no person set it.
+const questionsOnMigration = 138
+
+// questionsOnListed is the most workspaces reportQuestionsTurnedOn names
+// one per line; above it, the count line alone.
+const questionsOnListed = 20
+
+type namedWorkspace struct{ id, name string }
+
+func workspacesWithQuestions(tx *sql.Tx, on bool) ([]namedWorkspace, error) {
+	rows, err := tx.Query(`SELECT id, name FROM workspaces WHERE questions = ? ORDER BY name, id`, on)
+	if err != nil {
+		return nil, fmt.Errorf("read workspaces' questions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []namedWorkspace
+	for rows.Next() {
+		var w namedWorkspace
+		if err := rows.Scan(&w.id, &w.name); err != nil {
+			return nil, fmt.Errorf("read workspaces' questions: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+func intersectWorkspaces(before, after []namedWorkspace) []namedWorkspace {
+	was := make(map[string]bool, len(before))
+	for _, w := range before {
+		was[w.id] = true
+	}
+	var both []namedWorkspace
+	for _, w := range after {
+		if was[w.id] {
+			both = append(both, w)
+		}
+	}
+	return both
+}
+
+func reportQuestionsTurnedOn(turned []namedWorkspace) {
+	slog.Info(fmt.Sprintf("store: migration %d turned questions on in %d workspaces where no person had set it", questionsOnMigration, len(turned)))
+	if len(turned) > questionsOnListed {
+		return
+	}
+	for _, w := range turned {
+		slog.Info(fmt.Sprintf("store: questions turned on in workspace %q (%s)", w.name, w.id))
+	}
 }
 
 func checkForeignKeys(tx *sql.Tx) error {

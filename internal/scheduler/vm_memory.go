@@ -160,20 +160,33 @@ func (s *Scheduler) memoryStall(now time.Time) (float64, bool) {
 	return *stall, now.Sub(s.vmMemoryStallSince) >= memoryStallFor
 }
 
-// saveIdleVMs is admission's one pass when memory refused it, with need
-// the bytes the admission must find above the floor. It saves session VMs
-// nobody is using, the longest idle first, until twice the floor and need
-// are free or none is left, and none when all of them together hold too
-// little to admit it. It reports whether it saved any, or left a save
-// going, which ends the pass as it ends a guard check. It holds
-// vmMemoryMu, so concurrent admissions and the guard each measure what the
-// others' saves freed.
-func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+// reserveWithSaves is admission's one pass for claim when memory refused
+// it: it saves session VMs nobody is using and tries once more. It holds
+// vmMemoryMu from its own measure to the admission, so each of a burst of
+// starts counts the room the saves before it freed and what the starts
+// admitted before it have yet to take. refused is what it returns when no
+// VM can be saved.
+func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, refused error) (func(), error) {
 	if _, ok := s.cfg.Runtime.(runtime.SaveRuntime); !ok {
-		return false
+		return nil, refused
 	}
 	s.vmMemoryMu.Lock()
 	defer s.vmMemoryMu.Unlock()
+	release, err := s.tryReserveCapacity(ctx, claim)
+	var short *memoryShortage
+	if !errors.As(err, &short) || !s.saveIdleVMs(ctx, short.need+short.claimed) {
+		return release, err
+	}
+	return s.tryReserveCapacity(ctx, claim)
+}
+
+// saveIdleVMs saves session VMs nobody is using, the longest idle first,
+// until twice the floor and need, the bytes an admission must find above
+// the floor, are free or none is left, and none when all of them together
+// hold too little to admit it. It reports whether it saved any, or left a
+// save going, which ends the pass as it ends a guard check. Caller holds
+// vmMemoryMu.
+func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {

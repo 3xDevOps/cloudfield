@@ -40,3 +40,20 @@ func TestKnowledgeProposeSendsWhatItWasGiven(t *testing.T) {
 		t.Fatalf("propose --expires 0s sent %+v; want an expires_at for the server to refuse", got)
 	}
 }
+
+// search --sessions asks for session outcomes only.
+func TestKnowledgeSearchSendsSessions(t *testing.T) {
+	var got protocol.KnowledgeSearchParams
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		if err := json.Unmarshal(req.Params, &got); err != nil {
+			t.Error(err)
+		}
+		return memoryResult(t, protocol.KnowledgeListResult{})
+	})
+	var out, errOut bytes.Buffer
+	code, err := Run(t.Context(), []string{"knowledge", "search", "--sessions", "parser"},
+		Config{Socket: s.path, In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
+	if err != nil || code != ExitOK || !got.Sessions || got.Words != "parser" {
+		t.Fatalf("search --sessions = %d, %v, sent %+v; want sessions with the words", code, err, got)
+	}
+}

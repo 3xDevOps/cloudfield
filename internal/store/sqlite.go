@@ -252,8 +252,8 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	// another process, such as aether-server member role, cannot land
 	// between a caller's check and the workspace it creates.
 	res, err := d.db.ExecContext(ctx,
-		`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id)
-		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+		`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions)
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1
 		 WHERE ?8 = '' OR EXISTS (SELECT 1 FROM members
 		 	WHERE id = ?8 AND role IN ('admin', 'super_admin') AND pending = 0 AND merged_into = '')`,
 		id, w.Name, createdAt, string(environment), baseBranch, w.SteerOthers, w.Origin, w.OwnerID,
@@ -266,7 +266,7 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	} else if n == 0 {
 		return fmt.Errorf("store: create workspace: %w: %s is not an approved admin or super admin", ErrConflict, w.OwnerID)
 	}
-	w.ID, w.CreatedAt, w.Environment, w.BaseBranch = domain.WorkspaceID(id), ts, envDef, baseBranch
+	w.ID, w.CreatedAt, w.Environment, w.BaseBranch, w.Questions = domain.WorkspaceID(id), ts, envDef, baseBranch, true
 	return nil
 }
 
@@ -339,9 +339,11 @@ func (d *DB) UpdateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	return err
 }
 
-// SetWorkspaceQuestions turns the workspace's questions on or off.
-func (d *DB) SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET questions = ? WHERE id = ?`, on, id))
+// SetWorkspaceQuestions turns the workspace's questions on or off and
+// records that by chose it.
+func (d *DB) SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool, by domain.MemberID) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET questions = ?, questions_set_at = ?, questions_set_by = ? WHERE id = ?`,
+		on, time.Now().UnixNano(), by, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: set workspace questions: %w", err)
 	}

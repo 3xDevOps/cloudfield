@@ -385,13 +385,13 @@ func TestAnEarlierReadsResponseMarksOnlyItsOwnRead(t *testing.T) {
 	// A pipe has no buffer, so each response's write waits for its reader.
 	server1, client1 := net.Pipe()
 	t.Cleanup(func() { _ = client1.Close() })
-	go h.svc.serve(server1, b)
+	go h.svc.serve(server1, b, time.Now())
 	if _, err := client1.Write(inbox); err != nil {
 		t.Fatal(err)
 	}
 	first := recorded(nil)
 	server2, client2 := net.Pipe()
-	go h.svc.serve(server2, b)
+	go h.svc.serve(server2, b, time.Now())
 	if _, err := client2.Write(inbox); err != nil {
 		t.Fatal(err)
 	}

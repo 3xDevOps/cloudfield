@@ -711,7 +711,7 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 	return err
 }
 
-// publishRunBranch fetches the run's branch from its checkout into the
+// publishRunBranch brings the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
 // is known from the watch registry.
@@ -734,31 +734,67 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-
-	staged, ref, err := publishRefs(run, meta)
+	_, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "", false)
+}
+
+// publishCheckout publishes the HEAD of run's checkout on the server's disk
+// into repo, moving the branch only if it is still at before. A want other
+// than "" is the HEAD the caller checked, and the publish fails if the
+// checkout has moved from it since. With fastForward the branch moves only
+// to a HEAD that descends from before.
+func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string, fastForward bool) (string, error) {
+	staged, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
 	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
+	if want != "" && head != want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD moved from %s to %s", run, want, head)
 	}
-	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
+	if head == before {
+		e.forgetRefusal(run)
+		return head, nil
+	}
+	bound, err := e.publishBound(ctx, run, repo, head)
 	if err != nil {
 		return "", err
 	}
-	if after != head {
-		return "", fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound, fastForward)
+	if err != nil {
+		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
+	}
+	e.forgetRefusal(run)
+	// Cleanup may later rewrite the branch from this tip, which the session
+	// itself published, as when it amended a commit after the publish. A
+	// later publish's tip, which the branch went on to, is not this one's.
+	if after == head {
+		if _, err = e.git(ctx, scratch, "update-ref", publishedTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
+		}
 	}
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
 	return after, nil
 }
+
+// publishedTipRef, in a session's store, names the last tip a publish of
+// the session moved its branch to. Members cannot write the store. It is
+// outside refs/aether/, which the diff history owns: the snapshots and the
+// retention of that history must not read or pack the commit it names.
+const publishedTipRef = "refs/cloudfield/published-tip"
+
+// publishingTipRef, beside it, names the tip the session's last publish set
+// out to move its branch to.
+const publishingTipRef = "refs/cloudfield/publishing-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's
@@ -770,6 +806,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	}
 	meta, err := e.runMetaPath(run)
 	if err != nil {
+		return err
+	}
+	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
 	e.stopDiffWatch(run, true)

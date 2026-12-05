@@ -201,6 +201,12 @@ function Explain({ warning, run, onLeave, acknowledges }: { warning: CloseWarnin
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'
       return `${warning.detail}.`
     case 'cleanup_pending':
+      // A sleeping session's saved memory that a wake could not use: its detail is the boot error itself.
+      if (warning.boot_error && warning.detail === warning.boot_error) {
+        return acknowledges
+          ? `${warning.detail}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`
+          : `${warning.detail}.`
+      }
       return acknowledges && warning.boot_error
         ? `${warning.detail}. Closing anyway does not capture the work in its VM; the VM and its disk stay until a later try captures it or the session is deleted.`
         : `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`

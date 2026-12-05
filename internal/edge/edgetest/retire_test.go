@@ -96,7 +96,8 @@ func TestRetiringPair(t *testing.T) {
 	}
 
 	// Unset again, the edge sends a server that sends no notice nonce what
-	// it sent before notices existed, and one that does a signed empty list.
+	// it sent before notices existed, with the request for signed control
+	// messages, and one that does a signed empty list.
 	h.stopEdge()
 	h.retiring = nil
 	h.startEdge()
@@ -110,7 +111,8 @@ func TestRetiringPair(t *testing.T) {
 	})
 	for _, origin := range []string{relayA, relayB} {
 		raw, ready := rawReady(t, origin, nil)
-		old, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: ready.ServerID, State: ready.State, EdgeKey: ready.EdgeKey, RelayOrigins: ready.RelayOrigins, ConfirmsClaims: ready.ConfirmsClaims})
+		old, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: ready.ServerID, State: ready.State, EdgeKey: ready.EdgeKey, RelayOrigins: ready.RelayOrigins, ConfirmsClaims: ready.ConfirmsClaims,
+			SignFrames: true})
 		if err != nil {
 			t.Fatal(err)
 		}

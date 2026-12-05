@@ -572,7 +572,7 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 	}}
 	if rec.Net != offline {
 		if err = e.ensureNetwork(ctx); err != nil {
-			return err
+			return fmt.Errorf("vm runtime: restore VM %s: %w: %w", key, runtime.ErrNotLoaded, err)
 		}
 	}
 	runtime.Step(ctx, "network")

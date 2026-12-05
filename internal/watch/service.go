@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -93,6 +94,9 @@ type Config struct {
 	WaitPoll time.Duration
 	// Now replaces time.Now, for tests.
 	Now func() time.Time
+	// Grants decides the relays of the Assistant's watches; nil keeps no
+	// grants.
+	Grants *grant.Decider
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
 	// left. Until then a run's open requests are not known yet, and its
@@ -113,6 +117,7 @@ type Service struct {
 	now      func() time.Time
 	pr       PRSource
 	notifier RunNotifier
+	grants   *grant.Decider
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -157,7 +162,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{},
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants,
 	}, nil
 }
 

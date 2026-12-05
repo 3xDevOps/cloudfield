@@ -11,6 +11,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -40,13 +41,16 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	cid := e.cid(t, spare)
 	agents := agentsIn(rt, cid)
 	agent := e.agentOf(t, rt.all(), spare)
+	// Read under the server that sent the task: a restart drops a title
+	// lookup that is still due.
+	want := e.agentOf(t, rt.all(), first.ID).settled(t, strings.NewReplacer(string(first.ID), "RUN"))
 	sub := e.subscribe(t)
 	e.sched = e.restartACP(t)
 	withCoordination(t, e)
 	if !rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 0 {
 		t.Fatalf("the restart left the spare's VM halted %v after %d unhalts, want it halted and never run", rt.Halted(t.Context(), cid), rt.halts.unhalts.Load())
 	}
-	if waiting := agent.heard(t); len(waiting) != 1 || !strings.HasPrefix(waiting[0], acp.AgentMethodInitialize+" ") {
+	if waiting := agent.heard(t, strings.NewReplacer()); len(waiting) != 1 || !strings.HasPrefix(waiting[0], acp.AgentMethodInitialize+" ") {
 		t.Fatalf("the kept spare's agent heard %q, want the last server's initialize alone", waiting)
 	}
 	if kept := e.spare(); kept != spare {
@@ -62,7 +66,7 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 		t.Fatalf("the launch after the restart made %s in VM %s, want the spare %s in VM %s", claimed.ID, e.cid(t, claimed.ID), spare, cid)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
-	if want, got := e.agentOf(t, rt.all(), first.ID).heard(t, first.ID), agent.heard(t, spare); !slices.Equal(got, want) {
+	if got := agent.settled(t, strings.NewReplacer(string(spare), "RUN")); !slices.Equal(got, want) {
 		t.Fatalf("the kept spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 || agentsIn(rt, cid) != agents {
@@ -173,21 +177,61 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 	}
 }
 
-// A lead's spare is kept as that lead's: its next subsession is reserved
-// under the spare's session ID and claims it from the next server.
-func TestARestartKeepsALeadsSpareForItsNextSubsession(t *testing.T) {
+// A restart keeps a member's pool. The spares for subsessions wait for the
+// next server under no lead, in the order they were made, and count toward
+// the pool's depth, so none is made beside them. The subsession of a lead
+// that had started none claims the first from that lead's commit, which the
+// claim switches the spare's checkout to, and the pool is filled again.
+func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 	t.Parallel()
-	e, _ := newSpareEnv(t)
-	parent, spare := leadWithSpare(t, e)
-	vm := e.cid(t, spare)
-	e.sched = e.restartACP(t)
-	e.reserve(t, parent, spare)
-	second, err := e.subsession(t, parent, "second", spare, testBaseCommit)
+	e, _ := newSpareEnv(t, withSparePool)
+	one := e.launchClaude(t, "lead one", domain.LaunchOptions{})
+	e.opened(t, one.ID)
+	cold, err := e.subsession(t, one, "cold", "", testBaseCommit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.ID != spare || e.cid(t, spare) != vm {
-		t.Fatalf("the subsession is %s in VM %s, want its spare %s in VM %s", second.ID, e.cid(t, spare), spare, vm)
+	e.opened(t, cold.ID)
+	two := e.launchClaude(t, "lead two", domain.LaunchOptions{})
+	e.opened(t, two.ID)
+	pool := e.subsessionSpares(t)
+	made, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+	if err != nil || len(pool) != spareDepth {
+		t.Fatalf("the member keeps %d spares for subsessions, %v; want %d", len(pool), err, spareDepth)
+	}
+	vm := e.cid(t, pool[0])
+	e.sched = e.restartACP(t)
+	withCoordination(t, e)
+	if kept := e.subsessionSpares(t); !slices.Equal(kept, pool) {
+		t.Fatalf("the next server keeps %q for subsessions, want the pool %q as it was made", kept, pool)
+	}
+	now, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+	if err != nil || !slices.Equal(runIDsOf(now), runIDsOf(made)) {
+		t.Fatalf("the next server has the spares %q, %v; want those the last one left, %q", runIDsOf(now), err, runIDsOf(made))
+	}
+	if got := e.reserveFor(t, two, e.child(two, "", "", movedBaseCommit)); got != pool[0] {
+		t.Fatalf("reserved %q for the second lead's subsession, want the spare made first, %s", got, pool[0])
+	}
+	claimed, err := e.subsession(t, two, "claimed", pool[0], movedBaseCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.ID != pool[0] || e.cid(t, pool[0]) != vm || claimed.ParentRunID != two.ID || claimed.BaseCommit != movedBaseCommit || claimed.BaseBranch != two.Branch {
+		t.Fatalf("the subsession is %s of %s from %s on %q in VM %s; want the spare %s of %s from %s on the lead's branch %q in VM %s",
+			claimed.ID, claimed.ParentRunID, claimed.BaseCommit, claimed.BaseBranch, e.cid(t, pool[0]), pool[0], two.ID, movedBaseCommit, two.Branch, vm)
+	}
+	e.git.mu.Lock()
+	switched := slices.Clone(e.git.switched)
+	e.git.mu.Unlock()
+	if want := []string{string(pool[0]) + " to " + movedBaseCommit + " on " + two.Branch}; !slices.Equal(switched, want) {
+		t.Fatalf("switched %v, want %v", switched, want)
+	}
+	if env := e.container(t, pool[0]).spec.Env; env[coordtransport.SubsessionEnv] != "1" {
+		t.Fatalf("the claimed subsession's sandbox has %s=%q, want 1", coordtransport.SubsessionEnv, env[coordtransport.SubsessionEnv])
+	}
+	e.opened(t, claimed.ID)
+	if after := e.subsessionSpares(t); len(after) != spareDepth || after[0] != pool[1] {
+		t.Fatalf("after the claim the member keeps %q for subsessions, want %d with %s in front", after, spareDepth, pool[1])
 	}
 }
 
@@ -203,6 +247,16 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 		"nothing changed while no server ran": {kept: true, down: func(*testing.T, *testEnv, *domain.Member, domain.RunID) {}},
 		"the share of its account was revoked while no server ran": {down: func(t *testing.T, e *testEnv, grace *domain.Member, _ domain.RunID) {
 			if _, err := e.db.RevokeAccountShare(t.Context(), grace.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a server that kept one spare for each lead made it for a lead": {down: func(t *testing.T, e *testEnv, _ *domain.Member, spare domain.RunID) {
+			sc, err := e.sched.readSidecar(spare)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc.Spare.Parent = "run-lead"
+			if err = e.sched.writeSidecar(sc); err != nil {
 				t.Fatal(err)
 			}
 		}},

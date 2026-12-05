@@ -2,14 +2,21 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -18,9 +25,27 @@ import (
 type haltRuntime struct {
 	*memoryRuntime
 	unhalts atomic.Int32
+	// beforeHalt, when set, runs in each Halt before the VM stops, and
+	// its error fails the Halt with the VM still running.
+	beforeHalt func() error
+	// recovered counts the RecoverExec calls by exec ID.
+	recovered sync.Map
 }
 
-func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error { return r.Pause(ctx, id) }
+func (r *haltRuntime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	n, _ := r.recovered.LoadOrStore(identity.ExecID, new(atomic.Int32))
+	n.(*atomic.Int32).Add(1)
+	return r.memoryRuntime.RecoverExec(ctx, identity)
+}
+
+func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error {
+	if r.beforeHalt != nil {
+		if err := r.beforeHalt(); err != nil {
+			return err
+		}
+	}
+	return r.Pause(ctx, id)
+}
 
 func (r *haltRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
 	r.unhalts.Add(1)
@@ -154,21 +179,236 @@ func TestALaunchShortOfMemorySavesTheVMHaltedLongest(t *testing.T) {
 	waitItems(t, e.sched, e.runOf(t, newer), "a turn after the halt", turnEnded("end_turn", 2))
 }
 
-func TestAHaltedVMStaysInMemoryAcrossARestartAndItsWakeReattaches(t *testing.T) {
+// takenUp waits until s holds run's halted VM as the server that halted it
+// does, and returns the agent's session it then holds.
+func takenUp(t *testing.T, s *Scheduler, run domain.RunID) *acphost.Session {
+	t.Helper()
+	waitFor(t, "the halted VM taken up", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.runs[run].asleepHeld
+	})
+	return s.acp.session(run)
+}
+
+// A wake after a restart must cost what it cost before the restart: the
+// next server reattaches to the agent of a halted VM behind its recovery,
+// and the person sees nothing of it.
+func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	t.Parallel()
 	e, hr := newHaltEnv(t, time.Hour)
 	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	e.sleepRun(t, run)
+	since := e.sched.Sleep(run).AsleepSince
+	sub := e.subscribe(t)
+	before, err := e.sched.ACPHistory(run, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A diff watch started on a guest that halts next can find it halted,
+	// and then retries on a delay that outlasts the wake.
+	var watches, watchesHalted atomic.Int32
+	e.git.watchHook = func(domain.RunID) {
+		watches.Add(1)
+		if hr.Halted(context.Background(), cid) {
+			watchesHalted.Add(1)
+		}
+	}
 	s2 := e.restartACP(t)
-	if state := s2.Sleep(run); !state.InMemory || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
-		t.Fatalf("the restart left the halted VM %+v, saved %v", state, hr.isSaved(cid))
+	agent := takenUp(t, s2, run)
+	if watches.Load() != 0 {
+		t.Fatalf("the take-up started the diff watch %d times on a guest it halts next; want it left to the wake", watches.Load())
 	}
+	if page, err := s2.ACPHistory(run, 0, 0); err != nil || len(page.Items) != len(before.Items) {
+		t.Fatalf("the take-up left %d items in the conversation, %d before it (%v); want nothing added", len(page.Items), len(before.Items), err)
+	}
+	state := s2.Sleep(run)
+	if !state.InMemory || !state.AsleepSince.Equal(*since) || state.Waking || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("taken up, the session is %+v (asleep since %s before), saved %v, halted %v; want it asleep in memory as it was", state, since, hr.isSaved(cid), hr.Halted(t.Context(), cid))
+	}
+	if agent == nil || !adopted(hr.acpRuntime) || hr.restores != 0 {
+		t.Fatalf("the take-up holds agent session %v of %d agents after %d restore calls; want the one agent adopted", agent, len(hr.all()), hr.restores)
+	}
+	for {
+		select {
+		case ev := <-sub.Events():
+			if ev.RunID == run {
+				t.Fatalf("the take-up published %T %+v about the session", ev.Payload, ev.Payload)
+			}
+			continue
+		default:
+		}
+		break
+	}
+
+	unhalts := hr.unhalts.Load()
 	e.prompt(t, s2, run, "after the restart")
-	if hr.restores != 1 || hr.Halted(t.Context(), cid) || !adopted(hr.acpRuntime) {
-		t.Fatalf("the wake after a restart did not take up the halted VM's agent: %d restore calls, halted %v", hr.restores, hr.Halted(t.Context(), cid))
+	if s2.acp.session(run) != agent || hr.restores != 0 || hr.unhalts.Load() != unhalts+1 || hr.Halted(t.Context(), cid) {
+		t.Fatalf("the wake after the take-up reattached or restored: %d restore calls, %d unhalts, halted %v", hr.restores, hr.unhalts.Load()-unhalts, hr.Halted(t.Context(), cid))
 	}
-	waitItems(t, s2, run, "a turn after the restart", turnEnded("end_turn", 2))
+	if watches.Load() != 1 || watchesHalted.Load() != 0 {
+		t.Fatalf("the wake after the take-up started the diff watch %d times, %d of them with the guest halted; want once, with the guest running", watches.Load(), watchesHalted.Load())
+	}
+	items := waitItems(t, s2, run, "a turn after the restart", turnEnded("end_turn", 2))
+	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) || hasNotice("Woke from sleep")(items) {
+		t.Fatalf("the take-up or the wake restarted the agent or noted a wake that lost nothing: %d agents", len(hr.all()))
+	}
+}
+
+func TestAWakeDuringTheTakeUpOfAHaltedVMWaitsForItAndOnlyRunsTheVMAgain(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reattached, halt := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hr.beforeHalt = func() error {
+		once.Do(func() {
+			close(reattached)
+			<-halt
+		})
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	<-reattached
+	agent := s2.acp.session(run)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := s2.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "during the take-up"}, false, nil)
+		sent <- err
+	}()
+	waitFor(t, "the wake waiting for the take-up", func() bool { return s2.Sleep(run).Waking })
+	close(halt)
+	if err := <-sent; err != nil {
+		t.Fatalf("a prompt during the take-up: %v", err)
+	}
+	if agent == nil || s2.acp.session(run) != agent || hr.restores != 0 || hr.Halted(t.Context(), cid) {
+		t.Fatalf("the wake did not use the take-up's agent session: %d restore calls, halted %v", hr.restores, hr.Halted(t.Context(), cid))
+	}
+	items := waitItems(t, s2, run, "a turn after the take-up", turnEnded("end_turn", 2))
+	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) {
+		t.Fatalf("the wake during the take-up restarted the agent: %d agents", len(hr.all()))
+	}
+}
+
+// The session stays asleep to everything but the take-up while its guest
+// runs: a shells panel that lists its terminals then takes none up in the
+// guest, which is halted again and would hold every later listing until it
+// times out.
+func TestAListingDuringTheTakeUpOfAHaltedVMTakesUpNoTerminal(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shell := runtime.ExecIdentity{ContainerID: cid, ExecID: "shell-exec", CreationKey: "shell-key", ClaimToken: "shell-claim"}
+	registry, err := json.Marshal(runTerminalSet{Version: 1, RunID: run, ContainerID: cid, Terminals: map[string]*runTerminal{
+		"server": {ID: "server", Incarnation: "one", Identity: shell, State: runtime.ExecState{Running: true}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(e.sched.runTerminalsPath(run)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(e.sched.runTerminalsPath(run), registry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reattached, halt := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hr.beforeHalt = func() error {
+		once.Do(func() {
+			close(reattached)
+			<-halt
+		})
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	<-reattached
+	listed, err := terminalTestCall(t, s2, run, control.Principal{Kind: control.PrincipalRunAgent, RunID: run}, protocol.MethodDevTerminalList, protocol.DevTerminalListParams{})
+	close(halt)
+	if err != nil {
+		t.Fatalf("listing the terminals during the take-up: %v", err)
+	}
+	if got := listed.(protocol.DevTerminalListResult).Terminals; len(got) != 1 {
+		t.Fatalf("the listing during the take-up shows %+v; want the session's one terminal", got)
+	}
+	if n, ok := hr.recovered.Load(shell.ExecID); ok {
+		t.Fatalf("the listing took the terminal up in the running guest by %d calls; want it left for the wake", n.(*atomic.Int32).Load())
+	}
+	if agent := takenUp(t, s2, run); agent == nil || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("the take-up holds agent session %v, halted %v", agent, hr.Halted(t.Context(), cid))
+	}
+}
+
+// A take-up that cannot reach the agent starts none: the VM stays halted as
+// recovery left it, and the wake restores the conversation as it always did.
+func TestATakeUpThatFindsNoAgentLeavesTheHaltedVMToItsWake(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hr.dropAdapters(t)
+	halted := make(chan struct{})
+	var once sync.Once
+	hr.beforeHalt = func() error {
+		once.Do(func() { close(halted) })
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	<-halted
+	waitFor(t, "the VM halted again", func() bool { return hr.Halted(t.Context(), cid) })
+	page, err := s2.ACPHistory(run, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := s2.Sleep(run); !state.InMemory || len(hr.all()) != 1 || hasNotice("Agent restarted")(page.Items) {
+		t.Fatalf("the failed take-up left the session %+v with %d agents; want it asleep in memory and no agent started", state, len(hr.all()))
+	}
+	e.prompt(t, s2, run, "after the failed take-up")
+	waitItems(t, s2, run, "the wake's notice and the turn", func(items []acphost.Item) bool {
+		return hasNotice("Agent restarted")(items) && turnEnded("end_turn", 2)(items)
+	})
+}
+
+// A take-up whose VM does not halt again lets go of the agent it reattached
+// to: a wake that found its session open would stop the agent to open it.
+func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var failed atomic.Bool
+	hr.beforeHalt = func() error {
+		if failed.CompareAndSwap(false, true) {
+			return errors.New("halt: the monitor did not answer")
+		}
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	waitFor(t, "the take-up's halt", failed.Load)
+	e.prompt(t, s2, run, "after the failed take-up")
+	items := waitItems(t, s2, run, "a turn after the failed take-up", turnEnded("end_turn", 2))
+	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) {
+		t.Fatalf("the wake after a take-up that could not halt the VM restarted the agent: %d agents", len(hr.all()))
+	}
 }
 
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {

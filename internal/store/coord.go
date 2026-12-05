@@ -956,7 +956,7 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 		}
 		var outcome OutcomeNote
 		if note != nil {
-			if outcome, err = upsertReportMemory(ctx, tx, note); err != nil {
+			if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
 				return false, err
 			}
 		}
