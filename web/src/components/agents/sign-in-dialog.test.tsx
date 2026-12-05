@@ -794,3 +794,137 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     })
   }
 })
+
+describe('sign-in dialog: switching the default login', () => {
+  const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true })
+  const refusal = 'agent.login.check: your default login is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it'
+
+  async function signInWith(client: Api, kind: string, after: AgentLogin) {
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
+    await user.click(await within(dialog).findByRole('radio', { name: kind }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    accept(tabSockets()[0]!)
+    vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [after] }))
+    act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
+    await within(dialog).findByRole('button', { name: 'Done' })
+    return dialog
+  }
+
+  it("refuses in the server's words while sessions use the default login, opens no terminal, and starts once Retry passes", async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
+    expect(client.agentLoginCheck).toHaveBeenCalledWith('claude')
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
+    expect(tabSockets()).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks again on Start sign-in, as a session may have started since the dialog opened, and opens the terminal only once that passes', async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
+    await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+    expect(tabSockets()).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(4)
+    accept(tabSockets()[0]!)
+    expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
+  })
+
+  it('checks nothing for a sign-in that is not switching, and runs on a server without agent.login.check', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>(async () => { throw new ApiError(200, 'unknown method agent.login.check', -32601) }) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).not.toHaveBeenCalled()
+    act(() => closeSignIn())
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    dialog = await screen.findByRole('dialog', { name: 'Switch Claude Code account' })
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
+  it('says which file still signs the default login in when the kind read back is not the one chosen', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
+    expect(within(dialog).getByRole('alert').textContent).toBe('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json). Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+  })
+
+  for (const [kind, words] of [
+    ['console', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code in a session uses that profile unless ANTHROPIC_PROFILE names another or a variable or setting Anthropic ranks above it signs Claude Code in.'],
+    ['api_key', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code in a session uses that key unless CI is set or a variable or setting Anthropic ranks above it signs Claude Code in.'],
+  ] as const) {
+    it(`says what Cloudfield found, then what Claude Code uses, when a subscription sign-in reads back as ${kind}`, async () => {
+      const client = show({ agentList: vi.fn(async () => [claude]) })
+      act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+      const dialog = await signInWith(client, 'Claude subscription', { ...fallback, kind, plan: undefined, per_use: true })
+      expect(within(dialog).getByRole('alert').textContent).toBe(words)
+    })
+  }
+
+  it('says the default login did not change, and offers Start again, when it reads back as it was listed at Start', async () => {
+    const user = userEvent.setup()
+    const ada = { ...fallback, email: 'ada@example.test' }
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [ada, work] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Claude subscription', ada)
+    expect(within(dialog).getByRole('alert').textContent).toBe('Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max · ada@example.test')
+    await user.click(within(dialog).getByRole('button', { name: 'Start again' }))
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not call the login unchanged when the same email reads back in another organization', async () => {
+    const ada = { ...fallback, email: 'ada@example.test', organization_id: 'org-personal' }
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [ada, work] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Claude subscription', { ...ada, organization_id: 'org-team' })
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+  })
+
+  it('does not call the login unchanged when neither read recorded an account to compare', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Claude subscription', fallback)
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+  })
+
+  it('says both that the kind is not the one chosen and that the login did not change, when a Console sign-in left the subscription as it was', async () => {
+    const ada = { ...fallback, email: 'ada@example.test', organization_id: 'org-test0001', organization_name: 'Test Org' }
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [ada, work] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', ada)
+    const alert = within(dialog).getByRole('alert').textContent
+    expect(alert).toContain('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console.')
+    expect(alert).toContain('Your default login did not change')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+    expect(within(dialog).getByRole('button', { name: 'Start again' })).toBeDefined()
+  })
+
+  it('shows a plain success when the kind read back is the one chosen', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, kind: 'console', plan: undefined, per_use: true, email: 'ivy@example.test' })
+    expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).getByRole('status').textContent).toContain('Console · ivy@example.test')
+  })
+})

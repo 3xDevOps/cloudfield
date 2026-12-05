@@ -29,6 +29,7 @@ export function AgentList({
   onRun,
   onRemove,
   onSignIn,
+  switchAccount,
   extra,
   below,
   logins,
@@ -42,6 +43,8 @@ export function AgentList({
   onRemove?: (agent: AgentInfo) => void
   /** Signs the agent's default login in, where it has a login command. */
   onSignIn?: (agent: AgentInfo) => void
+  /** Signs a signed-in default login in again to change its account, for the agents that offer it here. */
+  switchAccount?: (agent: AgentInfo) => (() => void) | undefined
   extra?: (agent: AgentInfo) => ReactNode
   /** Full-width content under the row, such as Claude Code's logins. */
   below?: (agent: AgentInfo) => ReactNode
@@ -67,6 +70,7 @@ export function AgentList({
         const removable = onRemove && (agent.source === 'member' || agent.installed === true)
         const signIn = onSignIn && agent.installed === true && agent.login_command ? onSignIn : undefined
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
+        const switching = runnable ? switchAccount?.(agent) : undefined
         const action = runnable ? 'Run' : signIn ? signInWords : agent.installed === true ? 'Log in' : 'Set up'
         return (
           <InsetListItem key={agent.name} className="flex-wrap gap-y-2">
@@ -88,6 +92,7 @@ export function AgentList({
               {runnable && signIn && agent.login_problem && (
                 <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
               )}
+              {switching && <Button size="sm" variant="secondary" aria-label={`Switch the account of ${name}`} onClick={switching}>Switch account</Button>}
               {(runnable || signIn || onSetUp) && (
                 <Button
                   size="sm"
