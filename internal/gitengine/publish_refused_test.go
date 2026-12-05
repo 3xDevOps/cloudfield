@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,5 +240,38 @@ func TestARetryChecksTheFastForwardInTheWorkspaceRepository(t *testing.T) {
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
 		t.Fatalf("%s = %s after the retry, want the member's push %s", refusal.Branch, tip, member)
+	}
+}
+
+// A retry after a server restart with the HEAD, the bound and the branch
+// tip unchanged since the refusal packs nothing.
+func TestARetryWithNothingChangedPacksNothing(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs := filepath.Join(dir, "packs")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) echo >> '" + packs + "' ;; esac\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	refusal := refusedPublish(t, e, repo)
+	restarted, err := New(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if err = os.Remove(packs); err != nil {
+		t.Fatal(err)
+	}
+	found := PublishRefusals(restarted.RetryRefusedPublish(t.Context(), refusal, "ws1"))
+	if len(found) != 1 || found[0].Outcome != domain.PublishRefused {
+		t.Fatalf("retry with nothing changed = %+v, want the refusal", found)
+	}
+	if _, statErr := os.Stat(packs); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("a retry with nothing changed ran pack-objects (%v)", statErr)
 	}
 }
