@@ -445,6 +445,41 @@ pressure](failure-handling.md#recover-from-disk-pressure) and [Recover from
 memory pressure](failure-handling.md#recover-from-memory-pressure) have the
 thresholds and what to do.
 
+### Live sessions per member
+
+`max_live_sessions_per_member` is checked when a member starts or reopens a
+session: it refuses one that would give them more live sessions than the
+limit. Live means queued, provisioning, running or needing attention,
+subsessions included, in every workspace, paused or asleep or not. A
+handoff is not checked: it moves a session and adds no load, so it can take
+the member who receives it over the limit. A finished session,
+one that only keeps its sandbox, and a
+[spare session](enhanced-sessions.md#spare-sessions) do not count. It is
+`0`, no limit, on a new server and after an upgrade. Lowering it stops
+nothing that runs: a member over it is refused with
+`<member> has 9 live sessions, more than the limit of 8; close 2 or ask a
+super admin`: the number to close leaves them one under the limit.
+
+A super admin sets it in **Settings → Server → Live sessions per member**,
+which calls `server.live_session_limit`. The row suggests the most live
+sessions any member owns now; at that value a member who has that many can
+start no more until one closes. No
+role, launch option, preference or grant raises it for one member; a super
+admin's own sessions count too.
+
+At the limit, a launch, and a relaunch of a closed session, is refused with
+`-32002`:
+
+```text
+Ada has 8 live sessions, the limit; close one or ask a super admin
+```
+
+A launch that asked to wait for room is refused all the same. A subsession
+waits instead, as it does for room
+([coordination.md](coordination.md#subsessions)): it starts once the member
+is under the limit. The count and the new session are written in one
+transaction, so two launches at one below the limit never both start.
+
 ## Sessions in virtual machines
 
 `--session-runtime` (config key `session-runtime`) defaults to `docker`. With

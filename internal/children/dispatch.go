@@ -45,6 +45,25 @@ func (s *Service) dispatch(ctx context.Context) error {
 		}
 		for free := limits.MaxLive - counts.Busy; free > 0 && len(list) > 0; free-- {
 			c := list[0]
+			// A waiting subsession whose owner is still at their live
+			// session limit is not tried, and takes no server-wide retry
+			// that another member's subsession waits for; it shows the
+			// limit as what it waits on. Once its wait has run out it is
+			// tried, to be refused.
+			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+				var limit *store.LiveSessionLimitError
+				if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
+					if limit.Error() != c.Error {
+						if err = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, limit.Error(), domain.ChildQueued); err != nil && !errors.Is(err, store.ErrConflict) {
+							return err
+						}
+						s.publish(ctx, c.ParentRunID, "")
+					}
+					break
+				} else if err != nil {
+					return err
+				}
+			}
 			// The launch that queued it again has yet to end, or it waits
 			// for room and its attempt is not due. A younger one of its
 			// parent does not start ahead of it.
@@ -230,9 +249,15 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 		return ctx.Err() == nil
 	}
 	if err != nil && !created {
+		// A member at their live session limit waits as for room, with
+		// the limit's own words.
+		var limit *store.LiveSessionLimitError
+		if errors.As(err, &limit) {
+			err = limit
+		}
 		// Queued again before the lock goes, so a cancel behind it finds
 		// the subsession in the queue.
-		waits = s.cfg.Runs.CapacityRefused(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
+		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
 		unlock()
 		if waits {
 			s.toldWaiting(ctx, c, err.Error())

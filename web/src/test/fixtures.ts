@@ -952,6 +952,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     hostWorkspaceSet: vi.fn<Api['hostWorkspaceSet']>(async () => needsOverride('hostWorkspaceSet')),
     hostMemberSet: vi.fn<Api['hostMemberSet']>(async () => needsOverride('hostMemberSet')),
     serverRunLimits: vi.fn<Api['serverRunLimits']>(async () => ({ limits: {}, default: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 }, effective: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 } })),
+    serverLiveSessionLimit: vi.fn<Api['serverLiveSessionLimit']>(async () => ({ max_live_sessions_per_member: 0, most_live: 0 })),
     serverReleaseChannelSet: vi.fn<Api['serverReleaseChannelSet']>(async (channel) => ({
       channel,
       previous: 'beta' as const,
