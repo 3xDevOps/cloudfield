@@ -215,7 +215,7 @@ func TestWorkspaceSettingsRechecksAdminAfterDemotion(t *testing.T) {
 	ctx := context.Background()
 	_, _ = addMember(t, e, "Second admin", domain.RoleAdmin, false)
 	params, err := json.Marshal(protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +270,7 @@ func TestSteerOthersAdminsOnly(t *testing.T) {
 	admin := controlClient(t, e)
 	var sr protocol.WorkspaceSettingsResult
 	if err := admin.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	}, &sr); err != nil {
 		t.Fatalf("workspace.settings: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestSteerOthersAdminsOnly(t *testing.T) {
 
 	// workspace.settings itself is admin-only.
 	wantDenied(t, cc.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: "",
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(""),
 	}, nil), "collaborator workspace.settings")
 }
 

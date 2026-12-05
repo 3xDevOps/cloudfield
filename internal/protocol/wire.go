@@ -884,16 +884,17 @@ type RunSeenParams struct {
 }
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
-// "admins_only". Questions, when set, turns the workspace's questions on
-// or off; a request that sets it and has no steer_others key changes
-// only questions. Knowledge works the same way for the knowledge switch,
-// which no help text or dashboard control names until Release 1 of the
-// knowledge layer is on (docs/knowledge.md).
+// "admins_only"; nil leaves the key out. Questions, when set, turns the
+// workspace's questions on or off; a request that sets it and has no
+// steer_others key changes only questions. Knowledge works the same way
+// for the knowledge switch, which no help text or dashboard control names
+// until Release 1 of the knowledge layer is on (docs/knowledge.md). A
+// request with none of the three keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
-	WorkspaceID string `json:"workspace_id"`
-	SteerOthers string `json:"steer_others"`
-	Questions   *bool  `json:"questions,omitempty"`
-	Knowledge   *bool  `json:"knowledge,omitempty"`
+	WorkspaceID string  `json:"workspace_id"`
+	SteerOthers *string `json:"steer_others,omitempty"`
+	Questions   *bool   `json:"questions,omitempty"`
+	Knowledge   *bool   `json:"knowledge,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {

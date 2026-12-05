@@ -550,11 +550,6 @@ func (s *Service) KnowledgeRestore(ctx context.Context, member domain.MemberID, 
 // handleKnowledge answers run's agent: it reads as its owner, sees only
 // its own proposals, and every rule it writes is a proposal.
 func (s *Service) handleKnowledge(ctx context.Context, run *domain.Run, method string, params json.RawMessage) (any, error) {
-	if ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID); err != nil {
-		return nil, fail(method, err)
-	} else if !ws.Knowledge {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": knowledge is not switched on in this workspace"}
-	}
 	workspace := string(run.WorkspaceID)
 	switch method {
 	case protocol.MethodKnowledgeList:

@@ -519,6 +519,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result any
 		rpcErr *protocol.Error
 	)
+	if isKnowledgeMethod(req.Method) && s.cfg.Memory != nil {
+		if resp.Error = s.refuseKnowledgeOff(ctx, run, req.Method); resp.Error != nil {
+			return resp
+		}
+	}
 	if leavesRun(req.Method) {
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp

@@ -511,8 +511,8 @@ func TestWorkspaceSettingsQuestions(t *testing.T) {
 }
 
 // A workspace admin turns the knowledge switch on through workspace.settings
-// without naming steer_others or questions, which stay as they were; a
-// collaborator is refused.
+// without naming steer_others or questions, which stay as they were, also
+// from a typed request; a collaborator is refused.
 func TestWorkspaceSettingsKnowledge(t *testing.T) {
 	e := newTestEnv(t, nil)
 	if err := e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
@@ -522,7 +522,7 @@ func TestWorkspaceSettingsKnowledge(t *testing.T) {
 		t.Fatal(err)
 	}
 	collab, _ := addMember(t, e, "Cody", domain.RoleCollaborator, false)
-	on := map[string]any{"workspace_id": string(e.ws.ID), "knowledge": true}
+	on := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Knowledge: new(true)}
 
 	wantDenied(t, controlAs(t, e, collab).Call(protocol.MethodWorkspaceSettings, on, nil), "collaborator turning knowledge on")
 	if ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID); err != nil || ws.Knowledge {

@@ -33,7 +33,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if p.WorkspaceID == "" {
 		return nil, invalidParams("workspace_id is required")
 	}
-	if !domain.ValidSteerOthers(p.SteerOthers) {
+	policy := ""
+	if p.SteerOthers != nil {
+		policy = *p.SteerOthers
+	}
+	if !domain.ValidSteerOthers(policy) {
 		return nil, invalidParams(`steer_others must be "" or "admins_only"`)
 	}
 	s.authorizationMu.Lock()
@@ -60,7 +64,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 			return nil, rpcError(listErr)
 		}
 	}
-	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, p.SteerOthers) }
+	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, policy) }
 	if s.cfg.Control == nil {
 		if updateErr := update(); updateErr != nil {
 			return nil, rpcError(updateErr)
@@ -102,7 +106,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	setting := p.SteerOthers
+	setting := policy
 	if setting == "" {
 		setting = "default"
 	}

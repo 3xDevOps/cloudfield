@@ -147,10 +147,15 @@ func TestIsolatedRunCannotWriteWhereOtherRunsRead(t *testing.T) {
 	if _, err := h.svc.Provision(t.Context(), isolated.ID, nil); err != nil {
 		t.Fatal(err)
 	}
+	client := h.dial(t, isolated.ID)
+	// With the knowledge switch off, that refusal comes before isolation's.
+	for _, method := range []string{protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose} {
+		err := client.Call(method, protocol.KnowledgeWriteParams{Type: "rule", Text: "Planted rule."}, nil)
+		wantRPCError(t, err, protocol.CodeInvalidState, method+": knowledge is not switched on in this workspace")
+	}
 	if err := h.db.SetWorkspaceKnowledge(t.Context(), h.workspace, true); err != nil {
 		t.Fatal(err)
 	}
-	client := h.dial(t, isolated.ID)
 	err := client.Call(protocol.MethodCoordSend, sendParams(h.run(0), "hello"), nil)
 	wantRPCError(t, err, protocol.CodeDenied, "coord.send: an isolated session cannot message other sessions or write team memory")
 	err = client.Call(protocol.MethodMemoryAdd, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Planted note."}, nil)
