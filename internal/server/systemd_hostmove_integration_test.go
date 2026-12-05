@@ -47,6 +47,7 @@ var systemdCases = []systemdCase{
 	{name: "guard-a-plain-host-new-data-dir", run: caseGuardAPlainHostNewDataDir},
 	{name: "guard-a-after-rmdir", run: caseGuardAAfterRmdir},
 	{name: "guard-e-key-set-aside", run: caseGuardEKeySetAside},
+	{name: "guard-key-under-other-name", run: caseGuardKeyUnderOtherName},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -571,12 +572,33 @@ systemctl daemon-reload`)
 	}
 }
 
+// placeRefusal is the end of every refusal of guards (a) and (e): the
+// docs/install.md section it sends the operator to.
+const placeRefusal = `. See "Data under the other name or set aside" in docs/install.md`
+
+// placeKey is what the same refusals say where a start would make a host key.
+const placeKey = ", and every member's client would report a host key change"
+
+// guideCopyBack is the copy-back line of docs/install.md, "A restore without
+// the host key", less its sudo; the set-aside directory and data-dir follow.
+const guideCopyBack = `sh -c 'for d in ssh edge push slack; do if [ -d "$1/$d" ] && [ ! -e "$2/$d" ]; then cp -a "$1/$d" "$2/"; fi; done; if [ ! -e "$2/ssh/host_ed25519_key" ]; then cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"; fi' sh `
+
+// requireRefusal waits for the refusal in aether-server's journal that
+// starts with prefix and requires that it ends with suffix.
+func (h *systemdHost) requireRefusal(prefix, suffix string) {
+	h.t.Helper()
+	if line := h.journalLine("aether-server", prefix); !strings.HasSuffix(line, suffix) {
+		h.t.Fatalf("refusal %q, want it to end %q", line, suffix)
+	}
+}
+
 // caseGuardAPlainHostNewDataDir: the release's plain host, its real
 // /var/lib/aether holding the database and host key, with data-dir set to
 // /var/lib/cloudfield and the server built from this tree as aether-server.
-// Guard (a) refuses: the start makes no /var/lib/cloudfield and leaves
-// /var/lib/aether a real directory holding what it held. With data-dir set
-// back by the command the refusal prints, the same server serves the pinned
+// Guard (a) refuses and names what /var/lib/aether holds: the start makes
+// no /var/lib/cloudfield and leaves /var/lib/aether a real directory
+// holding what it held. With data-dir set back as docs/install.md, "The
+// data stayed in /var/lib/aether", says, the same server serves the pinned
 // client on the original key. The release would make a new database and
 // host key in /var/lib/cloudfield.
 func caseGuardAPlainHostNewDataDir(t *testing.T, h *systemdHost, bin systemdBinaries) {
@@ -593,17 +615,13 @@ mv /usr/local/bin/aether-server.new /usr/local/bin/aether-server`)
 	const listing = "find /var/lib/aether -printf '%p %y %l %s %T@\\n' | sort"
 	before := h.must(listing)
 	h.startFails("aether-server", 1)
-	refusal := h.journalLine("aether-server", "refusing to start: data-dir /var/lib/cloudfield has no database, and /var/lib/aether holds /var/lib/aether/aether.db (modified ")
-	const fix = "; a start would make a new database and host key. To serve that database, set data-dir to it: sudo cloudfield-server config set data-dir /var/lib/aether --config /etc/aether/server.conf"
-	if !strings.HasSuffix(refusal, fix) {
-		t.Fatalf("refusal %q, want it to end %q", refusal, fix)
-	}
+	h.requireRefusal("refusing to start: a start would make a new, empty database and a new host key in /var/lib/cloudfield"+placeKey+
+		". Found: data-dir /var/lib/cloudfield does not exist; /var/lib/aether holds aether.db (modified ", ") and ssh/host_ed25519_key"+placeRefusal)
 	h.must("test ! -e /var/lib/cloudfield")
 	if after := h.must(listing); after != before {
 		t.Fatalf("the refused start changed /var/lib/aether:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
-	_, setBack, _ := strings.Cut(refusal, "set data-dir to it: sudo ")
-	h.must("systemctl stop aether-server\n" + setBack + " >/dev/null\n" + startAfterReset)
+	h.must("systemctl stop aether-server\ncloudfield-server config set data-dir /var/lib/aether >/dev/null\n" + startAfterReset)
 	h.waitServing("aether-server")
 	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
 		t.Fatalf("the pinned client after data-dir is set back: %v %q", err, out)
@@ -618,13 +636,17 @@ mv /usr/local/bin/aether-server.new /usr/local/bin/aether-server`)
 // /var/lib/cloudfield and nothing at /var/lib/aether, as the by-hand move
 // leaves a host after its rmdir line, and the server built from this tree
 // as aether-server with data-dir /var/lib/aether. systemd makes an empty
-// /var/lib/aether for StateDirectory=aether; guard (a) refuses, makes no
-// database or host key in it and leaves /var/lib/cloudfield as it was. The
-// release would make both.
+// /var/lib/aether for StateDirectory=aether; guard (a) refuses, names what
+// /var/lib/cloudfield holds, makes no database or host key and leaves
+// /var/lib/cloudfield as it was. The undo docs/install.md, "The data was
+// moved to /var/lib/cloudfield", gives brings the original key and rows
+// back. The release would make both.
 func caseGuardAAfterRmdir(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	if bin.tree == "" {
 		t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
 	}
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
 	h.copyIn(bin.tree, "/root/aether-server.tree")
 	h.must(`systemctl stop aether-server
 cp /root/aether-server.tree /usr/local/bin/aether-server
@@ -632,42 +654,59 @@ mv /var/lib/aether /var/lib/cloudfield`)
 	const listing = "find /var/lib/cloudfield -printf '%p %y %l %s %T@\\n' | sort"
 	before := h.must(listing)
 	h.startFails("aether-server", 1)
-	h.journalLine("aether-server", "refusing to start: data-dir /var/lib/aether has no database, and /var/lib/cloudfield holds /var/lib/cloudfield/aether.db (modified ")
+	h.requireRefusal("refusing to start: a start would make a new, empty database and a new host key in /var/lib/aether"+placeKey+
+		". Found: data-dir /var/lib/aether holds neither a database nor ssh/host_ed25519_key; /var/lib/cloudfield holds aether.db (modified ", ") and ssh/host_ed25519_key"+placeRefusal)
 	h.must(`test -d /var/lib/aether && test ! -L /var/lib/aether && test -z "$(ls -A /var/lib/aether)"`)
 	if after := h.must(listing); after != before {
 		t.Fatalf("the refused start changed /var/lib/cloudfield:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	h.must(`systemctl stop aether-server
+rmdir /var/lib/aether
+mv /var/lib/cloudfield /var/lib/aether
+` + startAfterReset)
+	h.waitServing("aether-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client after the undo: %v %q", err, out)
+	}
+	if got := h.hostKey("/var/lib/aether"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
 	}
 }
 
 // caseGuardEKeySetAside: on layout H, the live data set aside as each of
 // the restore steps does, whole at /var/lib/cloudfield.before-restore and
 // inside the directory at /var/lib/cloudfield/.before-restore, and a
-// restored tree without ssh/. Guard (e) refuses the start of the server
-// built from this tree and makes no host key; the copy-back line the
-// refusal prints, run as printed, brings the set-aside key back, and the
-// server serves the pinned client on the original key. The release would
-// make a new host key.
+// restored tree without ssh/; then both set-aside directories holding a key
+// and a restored ssh/ without its key. Guard (e) refuses the start of the
+// server built from this tree, lists the set-aside directories and makes
+// no host key; the copy-back line of docs/install.md, "A restore without
+// the host key", from the directory just set aside into data-dir, brings
+// the key back, and the server serves the pinned client on the original
+// key. The release would make a new host key.
 func caseGuardEKeySetAside(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")
 	h.putTree(bin)
-	for _, step := range []struct{ aside, setAside string }{
+	for _, step := range []struct{ aside, setAside, found string }{
 		{"/var/lib/cloudfield.before-restore", `mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
 cp -a /var/lib/cloudfield.before-restore /var/lib/cloudfield
-rm -r /var/lib/cloudfield/ssh`},
+rm -r /var/lib/cloudfield/ssh`, "/var/lib/cloudfield.before-restore holds cloudfield.db (modified "},
 		{"/var/lib/cloudfield/.before-restore", `rm -r /var/lib/cloudfield.before-restore
 mkdir /var/lib/cloudfield/.before-restore
-mv /var/lib/cloudfield/ssh /var/lib/cloudfield/.before-restore/`},
+mv /var/lib/cloudfield/ssh /var/lib/cloudfield/.before-restore/`, "/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
+		{"/var/lib/cloudfield/.before-restore", `cp -a /var/lib/cloudfield/.before-restore /var/lib/cloudfield.before-restore
+rm /var/lib/cloudfield/ssh/host_ed25519_key`, "/var/lib/cloudfield.before-restore holds ssh/host_ed25519_key and no database, set aside by a restore; " +
+			"/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
 	} {
 		h.must("systemctl stop aether-server\n" + step.setAside)
 		h.startFails("cloudfield-server", 1)
-		refusal := h.journalLine("cloudfield-server", "refusing to start: /var/lib/aether/ssh/host_ed25519_key does not exist, and "+step.aside+"/ssh/host_ed25519_key holds the host key set aside before a restore; ")
-		h.must("test ! -e /var/lib/cloudfield/ssh")
-		_, copyBack, ok := strings.Cut(refusal, "then start again: sudo ")
-		if !ok {
-			t.Fatalf("refusal %q names no copy-back line", refusal)
+		refusal := h.journalLine("cloudfield-server", "refusing to start: a start would make a new host key in /var/lib/aether"+placeKey+
+			". Found: data-dir /var/lib/aether holds cloudfield.db (modified ")
+		if !strings.Contains(refusal, ") and no ssh/host_ed25519_key; "+step.found) || !strings.HasSuffix(refusal, ", set aside by a restore"+placeRefusal) {
+			t.Fatalf("refusal %q, want it to list %q", refusal, step.found)
 		}
-		h.must("systemctl stop aether-server\n" + copyBack + "\n" + startAfterReset)
+		h.must("test ! -e /var/lib/cloudfield/ssh/host_ed25519_key")
+		h.must("systemctl stop aether-server\n" + guideCopyBack + step.aside + " /var/lib/aether\n" + startAfterReset)
 		h.waitServing("cloudfield-server")
 		if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
 			t.Fatalf("the pinned client after the copy-back from %s: %v %q", step.aside, err, out)
@@ -675,6 +714,52 @@ mv /var/lib/cloudfield/ssh /var/lib/cloudfield/.before-restore/`},
 		if got := h.hostKey("/var/lib/cloudfield"); got != key {
 			t.Fatalf("host key after the copy-back from %s is %s, want %s", step.aside, got, key)
 		}
+	}
+}
+
+// caseGuardKeyUnderOtherName: the release's plain host, its database
+// backed up alone, as v0.10.0's documented list did, and restored into
+// /var/lib/cloudfield while /var/lib/aether keeps the host key and loses
+// the database, with the server built from this tree as aether-server.
+// The start refuses and says a start on /var/lib/cloudfield would make a
+// new host key; with data-dir then pointed at the restored database it
+// refuses again and makes no key there. The steps of docs/install.md, "A
+// database and its host key under different names", serve the backup on
+// the original key. The tree's server before this case would start on
+// /var/lib/cloudfield and make a new key.
+func caseGuardKeyUnderOtherName(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.tree == "" {
+		t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
+	}
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.copyIn(bin.tree, "/root/aether-server.tree")
+	h.must(`systemctl stop aether-server
+cp /root/aether-server.tree /usr/local/bin/aether-server
+cd / && tar czf /root/db.tgz var/lib/aether/aether.db
+mkdir -m 700 /var/lib/cloudfield
+tar xzf /root/db.tgz -C /var/lib/cloudfield --strip-components=3
+rm /var/lib/aether/aether.db`)
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new, empty database in /var/lib/aether. Found: "+
+		"data-dir /var/lib/aether holds ssh/host_ed25519_key and no database; /var/lib/cloudfield holds aether.db (modified ",
+		") and no ssh/host_ed25519_key. A start on /var/lib/cloudfield would make a new host key"+placeKey+placeRefusal)
+	h.must("systemctl stop aether-server\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null")
+	h.startFails("aether-server", 1)
+	h.requireRefusal("refusing to start: a start would make a new host key in /var/lib/cloudfield"+placeKey+
+		". Found: data-dir /var/lib/cloudfield holds aether.db (modified ", ") and no ssh/host_ed25519_key; /var/lib/aether holds ssh/host_ed25519_key and no database"+placeRefusal)
+	h.must("test ! -e /var/lib/cloudfield/ssh && test ! -e /var/lib/aether/aether.db")
+	h.must(`systemctl stop aether-server
+cloudfield-server config set data-dir /var/lib/aether >/dev/null
+mv /var/lib/cloudfield /var/lib/cloudfield.misplaced
+tar xzf /root/db.tgz -C /
+` + startAfterReset)
+	h.waitServing("aether-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client on the backup: %v %q", err, out)
+	}
+	if got := h.hostKey("/var/lib/aether"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
 	}
 }
 

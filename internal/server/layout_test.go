@@ -1,11 +1,15 @@
 package server
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+const modified = "2026-12-05T15:58:32Z"
 
 func mkLayout(t *testing.T, root string, paths ...string) {
 	t.Helper()
@@ -40,12 +44,28 @@ func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 	const ownDisk = "refusing to start: ROOT/var/lib/aether is a link to ROOT/srv/disk, and ROOT/var/lib/aether/aether.db does not exist; " +
 		"a start would make a new database and host key. Check that the data disk is mounted: findmnt ROOT/srv/disk. " +
 		"To start a new server in ROOT/srv/disk on purpose, set data-dir to it: sudo cloudfield-server config set data-dir ROOT/srv/disk --config /etc/aether/server.conf"
-	const setAsideWhole = "refusing to start: ROOT/var/lib/cloudfield/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
-		"a start would make a new one. Copy back what the restored backup lacks, then start again: " +
-		"sudo sh -c 'for d in ssh edge push slack; do if [ -d ROOT/var/lib/cloudfield.before-restore/$d ] && [ ! -e ROOT/var/lib/aether/$d ]; then cp -a ROOT/var/lib/cloudfield.before-restore/$d ROOT/var/lib/aether/; fi; done'"
-	const setAsideMount = "refusing to start: ROOT/var/lib/aether/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
-		"a start would make a new one. Copy back what the restored backup lacks, then start again: " +
-		"sudo sh -c 'for d in ssh edge push slack; do if [ -d ROOT/var/lib/cloudfield/.before-restore/$d ] && [ ! -e ROOT/var/lib/cloudfield/$d ]; then cp -a ROOT/var/lib/cloudfield/.before-restore/$d ROOT/var/lib/cloudfield/; fi; done'"
+	const see = `. See "Data under the other name or set aside" in docs/install.md`
+	const newKey = ", and every member's client would report a host key change. Found: "
+	const setAsideWhole = "refusing to start: a start would make a new host key in ROOT/var/lib/cloudfield" + newKey +
+		"data-dir ROOT/var/lib/cloudfield holds cloudfield.db (modified " + modified + ") and no ssh/host_ed25519_key; " +
+		"ROOT/var/lib/cloudfield.before-restore holds cloudfield.db (modified " + modified + ") and ssh/host_ed25519_key, set aside by a restore" + see
+	const setAsideMount = "refusing to start: a start would make a new host key in ROOT/var/lib/aether" + newKey +
+		"data-dir ROOT/var/lib/aether holds aether.db (modified " + modified + ") and no ssh/host_ed25519_key; " +
+		"ROOT/var/lib/cloudfield/.before-restore holds cloudfield.db (modified " + modified + ") and ssh/host_ed25519_key, set aside by a restore" + see
+	const otherName = "refusing to start: a start would make a new, empty database and a new host key in ROOT/var/lib/cloudfield" + newKey +
+		"data-dir ROOT/var/lib/cloudfield holds neither a database nor ssh/host_ed25519_key; " +
+		"ROOT/var/lib/aether holds aether.db (modified " + modified + ") and ssh/host_ed25519_key" + see
+	const keyLeftBehind = "refusing to start: a start would make a new, empty database in ROOT/var/lib/aether. Found: " +
+		"data-dir ROOT/var/lib/aether holds ssh/host_ed25519_key and no database; " +
+		"ROOT/var/lib/cloudfield holds aether.db (modified " + modified + ") and no ssh/host_ed25519_key. " +
+		"A start on ROOT/var/lib/cloudfield would make a new host key, and every member's client would report a host key change" + see
+	const keyUnderOtherName = "refusing to start: a start would make a new host key in ROOT/var/lib/cloudfield" + newKey +
+		"data-dir ROOT/var/lib/cloudfield holds aether.db (modified " + modified + ") and no ssh/host_ed25519_key; " +
+		"ROOT/var/lib/aether holds ssh/host_ed25519_key and no database" + see
+	const preMoveArchive = "refusing to start: a start would make a new, empty database and a new host key in ROOT/var/lib/cloudfield" + newKey +
+		"data-dir ROOT/var/lib/cloudfield holds neither a database nor ssh/host_ed25519_key; " +
+		"ROOT/var/lib/aether holds aether.db (modified " + modified + ") and ssh/host_ed25519_key; " +
+		"ROOT/var/lib/cloudfield.before-restore holds cloudfield.db (modified " + modified + ") and ssh/host_ed25519_key, set aside by a restore" + see
 	for _, tc := range []struct {
 		name    string
 		dataDir string
@@ -61,21 +81,36 @@ func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 		}, ""},
 		{"plain host, data-dir by the new name", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield/")
-		}, "data-dir ROOT/var/lib/cloudfield has no database, and ROOT/var/lib/aether holds ROOT/var/lib/aether/aether.db (modified "},
+		}, "data-dir ROOT/var/lib/cloudfield holds neither a database nor ssh/host_ed25519_key; ROOT/var/lib/aether holds aether.db (modified " + modified + ") and no ssh/host_ed25519_key"},
 		{"plain host, data-dir by the new name not made yet", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key)
-		}, "); a start would make a new database and host key. " +
-			"To serve that database, set data-dir to it: sudo cloudfield-server config set data-dir ROOT/var/lib/aether --config /etc/aether/server.conf"},
+		}, "Found: data-dir ROOT/var/lib/cloudfield does not exist; ROOT/var/lib/aether holds aether.db"},
+		{"plain host, data-dir by the new name made empty", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield/")
+		}, otherName},
 		{"new name holds the database, empty old directory", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/aether/", "var/lib/cloudfield/cloudfield.db")
-		}, "data-dir ROOT/var/lib/aether has no database, and ROOT/var/lib/cloudfield holds ROOT/var/lib/cloudfield/cloudfield.db"},
-		{"new name holds the database, old directory has a host key", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/", "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield/"+key)
+		}, "data-dir ROOT/var/lib/aether holds neither a database nor ssh/host_ed25519_key; ROOT/var/lib/cloudfield holds cloudfield.db (modified " + modified + ") and ssh/host_ed25519_key" + see},
+		{"database under the new name without its key, the key under the old", "/var/lib/aether", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/aether.db")
-		}, "a start would make a new database. To serve"},
+		}, keyLeftBehind},
+		{"data-dir set to that database, the key under the other name", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/aether.db")
+		}, keyUnderOtherName},
+		{"database by the old name without its key, the key under the new", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield/"+key)
+		}, "a start would make a new host key in ROOT/var/lib/aether"},
+		{"pre-move archive restored whole, data-dir by the new name", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield/",
+				"var/lib/cloudfield.before-restore/cloudfield.db", "var/lib/cloudfield.before-restore/"+key)
+		}, preMoveArchive},
 		{"database a dangling link, other name holds one", "/var/lib/aether", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/", "var/lib/cloudfield/cloudfield.db")
 			linkLayout(t, root, "gone.db", "var/lib/aether/aether.db")
-		}, "data-dir ROOT/var/lib/aether has no database"},
+		}, "data-dir ROOT/var/lib/aether holds neither a database"},
+		{"data-dir a file, other name holds a database", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield")
+		}, "check data-dir: stat ROOT/var/lib/cloudfield/cloudfield.db: not a directory"},
 		{"other name holds only a host key", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/")
 		}, ""},
@@ -83,16 +118,23 @@ func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 			mkLayout(t, root, "var/lib/aether/aether.db/", "var/lib/cloudfield/")
 		}, ""},
 		{"restore without the host key, data set aside whole", "/var/lib/cloudfield", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield.before-restore/"+key)
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield.before-restore/cloudfield.db", "var/lib/cloudfield.before-restore/"+key)
 			linkLayout(t, root, "cloudfield", "var/lib/aether")
 		}, setAsideWhole},
 		{"restore without the host key, data set aside in the mount", "/var/lib/aether", func(t *testing.T, root string) {
-			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield/.before-restore/"+key)
+			mkLayout(t, root, "var/lib/cloudfield/aether.db", "var/lib/cloudfield/ssh/",
+				"var/lib/cloudfield/.before-restore/cloudfield.db", "var/lib/cloudfield/.before-restore/"+key)
 			linkLayout(t, root, "cloudfield", "var/lib/aether")
 		}, setAsideMount},
+		{"restore without the host key, both places hold one", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield.before-restore/"+key,
+				"var/lib/cloudfield/.before-restore/cloudfield.db", "var/lib/cloudfield/.before-restore/"+key)
+			linkLayout(t, root, "cloudfield", "var/lib/aether")
+		}, "; ROOT/var/lib/cloudfield.before-restore holds ssh/host_ed25519_key and no database, set aside by a restore; " +
+			"ROOT/var/lib/cloudfield/.before-restore holds cloudfield.db (modified " + modified + ") and ssh/host_ed25519_key, set aside by a restore" + see},
 		{"set-aside host key on a plain host", "/var/lib/aether", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield.before-restore/"+key)
-		}, "ROOT/var/lib/aether/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield.before-restore/ssh/host_ed25519_key holds"},
+		}, "a start would make a new host key in ROOT/var/lib/aether"},
 		{"restore with the host key copied back", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield/"+key,
 				"var/lib/cloudfield.before-restore/"+key, "var/lib/cloudfield/.before-restore/"+key)
@@ -131,7 +173,7 @@ func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 		{"data-dir new, data behind an operator's link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "srv/disk/aether.db", "srv/disk/"+key, "var/lib/cloudfield/")
 			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
-		}, "data-dir ROOT/var/lib/cloudfield has no database, and ROOT/var/lib/aether holds ROOT/var/lib/aether/aether.db"},
+		}, "data-dir ROOT/var/lib/cloudfield holds neither a database nor ssh/host_ed25519_key; ROOT/var/lib/aether holds aether.db"},
 		{"data-dir new, only a host key behind an operator's link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "srv/disk/"+key, "var/lib/cloudfield/")
 			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
@@ -172,7 +214,19 @@ func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			tc.setup(t, root)
-			err := CheckDataDir(root, filepath.Join(root, tc.dataDir), "/etc/aether/server.conf")
+			at, err := time.Parse(time.RFC3339, modified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || !d.Type().IsRegular() {
+					return err
+				}
+				return os.Chtimes(path, at, at)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err = CheckDataDir(root, filepath.Join(root, tc.dataDir), "/etc/aether/server.conf")
 			if tc.refusal == "" {
 				if err != nil {
 					t.Fatalf("refused: %v", err)
