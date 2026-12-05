@@ -36,7 +36,7 @@ const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent', 'home',
+  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent', 'home', 'grant',
 ])
 // Of `cloudfield agent`, only the sign-in subcommands: the others register or remove agents.
 const allowedAgentCommands = new Set(['login', 'logins'])
