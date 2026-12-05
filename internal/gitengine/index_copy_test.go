@@ -76,7 +76,7 @@ func freshInode(t *testing.T, checkout, index string) bool {
 }
 
 // wrapGit puts a git in front of the engine's. It keeps the index every
-// `add` starts from as dir/seeded-<pid>, and fails it while dir/fail-add
+// `add` starts from as a new dir/seeded-*, and fails it while dir/fail-add
 // exists. While dir/hold exists the next `diff` takes it, creates
 // dir/started and waits for dir/release.
 func wrapGit(t *testing.T, e *Engine) string {
@@ -85,7 +85,7 @@ func wrapGit(t *testing.T, e *Engine) string {
 	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`d=%q
 for a in "$@"; do
 	case "$a" in
-	add) PATH=/usr/bin:/bin cp "$GIT_INDEX_FILE" "$d/seeded-$$" 2>/dev/null
+	add) PATH=/usr/bin:/bin cp "$GIT_INDEX_FILE" "$(PATH=/usr/bin:/bin mktemp "$d/seeded-XXXXXX")" 2>/dev/null
 		[ -e "$d/fail-add" ] && exit 1 ;;
 	diff) if PATH=/usr/bin:/bin mv "$d/hold" "$d/held" 2>/dev/null; then
 		PATH=/usr/bin:/bin touch "$d/started"

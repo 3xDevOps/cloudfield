@@ -13,21 +13,33 @@ import (
 // claimAttempt checks a claim code the client of the claim connection
 // grant opened presented inside SSH. The grant names the account; the
 // code, which only this server can check and the edge never sees,
-// authorizes it. Once claim succeeds the agent reports the owner on the
-// live control connection, which may have replaced the one that opened
-// the claim, and only then records it and destroys the code: a claim the
-// edge never heard of would leave the edge unclaimed, and the server
-// would forget the owner at its next enrollment.
-func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func(admin string) error) error {
-	return func(code string, claim func(admin string) error) error {
+// authorizes it. claim calls admit right before it admits the account;
+// admit refuses unless a control connection, which may have replaced the
+// one that opened the claim, is live both before it destroys an admin
+// code and after, as its last step. Once claim succeeds the agent
+// reports the owner on that connection, and only then destroys the code
+// and records the owner: a claim the edge never heard of would leave the
+// edge unclaimed, and the server would forget the owner at its next
+// enrollment.
+func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func(admin string, admit func() error) error) error {
+	return func(code string, claim func(admin string, admit func() error) error) error {
 		var reports uint64
-		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin string) error {
-			if err := claim(admin); err != nil {
-				return err
-			}
+		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin string, spend func() error) error {
 			var s *session
-			var err error
-			if s, reports, err = a.liveSession(); err != nil {
+			if err := claim(admin, func() error {
+				if _, _, err := a.liveSession(); err != nil {
+					return err
+				}
+				if err := spend(); err != nil {
+					return err
+				}
+				var err error
+				s, reports, err = a.liveSession()
+				if err != nil && admin != "" {
+					return fmt.Errorf("%w; this code is used, so get a new one with `sudo cloudfield-server edge claim-code --admin %s`", err, admin)
+				}
+				return err
+			}); err != nil {
 				return err
 			}
 			return s.send(edgeproto.Claimed{ConnID: grant.ConnID, Owner: edgeproto.AccountPrincipal(grant.Account)})
@@ -64,7 +76,8 @@ func (a *Agent) liveSession() (*session, uint64, error) {
 // server that has no owner, which only a claim code from this host gives
 // one, and keeps the previous owner unless the edge answers that it
 // recorded the new one.
-func (a *Agent) TransferOwner(owner edgeproto.Account) error {
+func (a *Agent) TransferOwner(owner edgeproto.Account) (err error) {
+	defer cleanErr(&err)
 	s, _, err := a.liveSession()
 	if err != nil {
 		return err

@@ -63,3 +63,4 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Team memory](memory.md): add, search and pin notes in Memory and with `cloudfield memory`.
 - [Agent sign-in](agent-sign-in.md): add a Claude Code login with `cloudfield agent login claude --as <name>` against a stand-in `claude`; the four endings and cancel.
 - [Export and import](export-and-import.md): Settings → Memory's Export… and Import… dialogs, `cloudfield export`, `cloudfield import`, onto the same and a second run.
+- [Assistant grants and Pause](assistant-grants.md): `cloudfield grant show`, `set`, `revoke`, `ceiling`, `pause` and `resume`.

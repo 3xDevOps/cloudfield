@@ -108,7 +108,7 @@ func (a *Agent) measure(ctx context.Context, key ed25519.PublicKey, relays []str
 		wg.Go(func() {
 			times[i] = Timing{Origin: origin}
 			if took, err := secondAnswer(ctx, url, check); err != nil {
-				times[i].Error = printableText(err.Error(), maxDialMessage)
+				times[i].Error = truncate(err.Error(), maxDialMessage)
 			} else {
 				times[i].Took = took
 			}
@@ -186,7 +186,7 @@ func (s *session) excludeRegional(relay string, cause error) error {
 	defer s.homeMu.Unlock()
 	s.mu.Lock()
 	if !slices.ContainsFunc(s.excluded, func(t Timing) bool { return t.Origin == relay }) {
-		s.excluded = append(s.excluded, Timing{Origin: relay, Error: printableText("no connection could be attached there: "+cause.Error(), maxDialMessage)})
+		s.excluded = append(s.excluded, Timing{Origin: relay, Error: truncate("no connection could be attached there: "+cause.Error(), maxDialMessage)})
 	}
 	last := s.regional
 	s.mu.Unlock()

@@ -142,7 +142,7 @@ func TestKnowledgeMethodsStayOffTheDashboardAPI(t *testing.T) {
 	}
 	defer func() { _ = g.Close() }()
 
-	for _, method := range []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate} {
+	for _, method := range []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeContext} {
 		rec := post(g, "/api/v1/"+method, `{"workspace_id":"w1","type":"rule","text":"Hold merges"}`)
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "method not found: "+method) {
 			t.Errorf("%s over the dashboard API = %d %s; want 404 method not found", method, rec.Code, rec.Body)
@@ -178,9 +178,34 @@ func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
 	}
 }
 
-// member.import shares config.import's two admission slots, held through
-// the backend call: the server dashboard reaches the server in-process,
-// past the SSH large-frame slots.
+// A sign-ins import carrying a 1 MiB file in base64, over the ordinary
+// cap, reaches the server; a larger body does not.
+func TestSignInsImportAPIFitsTheLargestFile(t *testing.T) {
+	var calls atomic.Int32
+	backend := &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		calls.Add(1)
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, time.Second, time.Minute)
+	largest := `{"content_base64":"` + base64.StdEncoding.EncodeToString(make([]byte, 1<<20)) + `","passphrase":"` + strings.Repeat("p", 1024) + `","plan":"` + strings.Repeat("f", 64) + `"}`
+	if len(largest) <= MaxRequestBody {
+		t.Fatalf("the largest request is %d bytes, within the ordinary cap", len(largest))
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberSignInsImport, largest); status != http.StatusOK {
+		t.Fatalf("1 MiB sign-ins file = %d", status)
+	}
+	over := `{"content_base64":"` + strings.Repeat("A", maxSignInsImportRequestBody) + `"}`
+	if status := importTestPost(t, server, protocol.MethodMemberSignInsImport, over); status != http.StatusBadRequest {
+		t.Fatalf("body over the sign-ins import cap = %d, want 400", status)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("calls = %d, want only the 1 MiB file", n)
+	}
+}
+
+// member.import and member.signins.import share config.import's two
+// admission slots, held through the backend call: the server dashboard
+// reaches the server in-process, past the SSH large-frame slots.
 func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{}, 2)
@@ -222,6 +247,9 @@ func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 	}
 	if status := importTestPost(t, server, protocol.MethodConfigImport, "{}"); status != http.StatusServiceUnavailable {
 		t.Fatalf("config.import while two member imports run = %d, want 503", status)
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberSignInsImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("member.signins.import while two member imports run = %d, want 503", status)
 	}
 	release <- struct{}{}
 	release <- struct{}{}

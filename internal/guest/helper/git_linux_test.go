@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,6 +50,8 @@ type gitPair struct {
 	stop     func()
 	// down makes the VM read as not running.
 	down atomic.Bool
+	// told is what the server told the session, by idempotency key.
+	told sync.Map
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -122,6 +125,10 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 			}
 			return client, nil
 		}},
+		TellRun: func(_ context.Context, _ domain.RunID, body, key string) error {
+			p.told.LoadOrStore(key, body)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -304,6 +311,10 @@ type lyingGit struct {
 	// prefixCall: objects, stage or patch.
 	prefix     []*guestpb.CountedOut
 	prefixCall string
+	// headSeq is one past the sequence number of the last HEAD the guest
+	// reported on its watch, and headAcked whether the server answered it.
+	headSeq   atomic.Uint64
+	headAcked atomic.Bool
 }
 
 func (l *lyingGit) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
@@ -353,6 +364,9 @@ func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 	if err == nil && w.l.hideMissing.Load() {
 		ack.Missing = nil
 	}
+	if err == nil && w.l.headSeq.Load() == ack.GetSeq()+1 {
+		w.l.headAcked.Store(true)
+	}
 	if err == nil && ack.GetError() != "" {
 		select {
 		case w.l.refused <- ack.GetError():
@@ -363,6 +377,9 @@ func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 }
 
 func (w lyingWatch) Send(ev *guestpb.WatchEvent) error {
+	if _, head := ev.GetKind().(*guestpb.WatchEvent_Head); head {
+		w.l.headSeq.Store(ev.GetSeq() + 1)
+	}
 	if ev.GetHeld() != nil {
 		w.l.heldSent.Add(1)
 		if ev.GetHeld().GetStart() {

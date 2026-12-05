@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -82,8 +83,9 @@ export function SlackSection({ client }: { client: Api }) {
     work.catch((err: unknown) => setError(errorSentence(err))).finally(() => setBusy(false))
   }
   const link = () => act(client.slackLink().then(setCode))
-  const unlink = () => act(client.slackUnlink().then(() => {
+  const unlink = () => act(client.slackUnlink().then((r) => {
     setCode(null)
+    if (r.last_message_error) toast.warning(r.last_message_error)
     return read()
   }))
 
