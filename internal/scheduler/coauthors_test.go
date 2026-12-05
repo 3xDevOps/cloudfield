@@ -103,8 +103,8 @@ func TestSteeringByTypingIsRecordedOnce(t *testing.T) {
 	}
 }
 
-// A run handed back to a member who already steered it, or a handoff
-// replayed, stamps no second co-author entry.
+// A run handed back to a member who already steered it stamps no second
+// co-author entry.
 func TestHandoffBackStampsTheCoAuthorOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
