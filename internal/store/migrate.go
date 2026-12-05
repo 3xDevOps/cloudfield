@@ -3361,7 +3361,7 @@ CREATE TABLE member_events (
 	UNIQUE (member_id, need_key)
 );
 `,
-	// v145: each member's wake batches (store/wake_batch.go), and the
+	// v146: each member's wake batches (store/wake_batch.go), and the
 	// watches a grant keeps from expiring (store/watch_hold.go).
 	`
 CREATE TABLE wake_batches (
