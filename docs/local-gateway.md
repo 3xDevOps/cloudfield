@@ -862,8 +862,8 @@ repository with `branch`, `outcome` (`refused`, `branch-moved` or
 `branch-deleted`), `head`, `size` (a lower bound unless `whole`), `bound`,
 `command`, which raises the bound enough, for a refusal, and `note`, the
 words of [Teams](teams.md). A `workspace.timeline` note starting
-`Cloudfield did not publish branch ` or `Cloudfield published branch `
-marks a change to it.
+`Cloudfield did not publish branch `, `Cloudfield published branch ` or
+`Cloudfield no longer tries to publish branch ` marks a change to it.
 
 #### Independent execution and input state
 

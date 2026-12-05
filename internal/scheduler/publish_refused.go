@@ -76,7 +76,7 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 	}
 	if len(refusals) == 0 {
 		for _, row := range held {
-			s.dropPublishRefusalLocked(ctx, workspace, row)
+			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
 		}
 		return
 	}
@@ -103,18 +103,23 @@ func (s *Scheduler) setPublishRefusalLocked(ctx context.Context, workspace domai
 	}
 }
 
-// dropPublishRefusalLocked removes row once its branch holds the session's
-// commits. The caller holds publishRefusedMu.
-func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace domain.WorkspaceID, row domain.PublishRefusal) {
+// dropPublishRefusalLocked removes row and notes why on the session's
+// timeline: note, given the branch, says so. The caller holds
+// publishRefusedMu.
+func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace domain.WorkspaceID, row domain.PublishRefusal, note string) {
 	if err := s.cfg.Store.DeletePublishRefusal(ctx, row.Run, row.Key); err != nil {
 		slog.Warn("scheduler: drop a refused publish", "run", row.Run, "repo", row.Key, "error", err)
 		return
 	}
-	s.publishTimeline(ctx, workspace, row.Run, "", events.TimelineNote, fmt.Sprintf(publishedNote, row.Branch))
+	s.publishTimeline(ctx, workspace, row.Run, "", events.TimelineNote, fmt.Sprintf(note, row.Branch))
 }
 
-// publishedNote is the timeline's note once a refused branch is published.
-const publishedNote = "Cloudfield published branch %s, which it did not publish when the session ended."
+// publishedNote is the timeline's note once a refused branch is published,
+// and goneNote once nothing of the session is kept to publish it from.
+const (
+	publishedNote = "Cloudfield published branch %s, which it did not publish when the session ended."
+	goneNote      = "Cloudfield no longer tries to publish branch %s: the session's checkout or its workspace repository is gone."
+)
 
 // goRetryRefusedPublishes retries, off the supervisor's loop, the refused
 // publishes of ended sessions, one retry at a time, unless a pass is still
@@ -172,7 +177,9 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 		s.publishRefusedMu.Lock()
 		switch {
 		case err == nil:
-			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row)
+			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, publishedNote)
+		case errors.Is(err, gitengine.ErrNothingToPublish):
+			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, goneNote)
 		case len(found) == 1 && found[0].Key == row.Key:
 			if found[0].Outcome != row.Outcome && found[0].Outcome != domain.PublishRefused {
 				slog.Info("scheduler: a member moved or deleted the branch of a refused publish; it stays unpublished",

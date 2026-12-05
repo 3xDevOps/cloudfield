@@ -457,7 +457,10 @@ bound packs nothing; each change of the bound packs once, even to a bound
 still below the size, and so does the first try after a server restart. A
 try has no deadline: like any publish, it fails once its pack stops
 arriving for 2 minutes. Once the branch holds the HEAD, the box goes and
-the session's timeline notes the publish. When a member deleted the
+the session's timeline notes the publish. When the session's checkout or
+its workspace repository is gone, the box goes and the timeline says
+`Cloudfield no longer tries to publish branch <branch>: the session's
+checkout or its workspace repository is gone.` When a member deleted the
 branch, or moved it to a commit that does not hold the HEAD, the try writes
 nothing and the box says so instead:
 
