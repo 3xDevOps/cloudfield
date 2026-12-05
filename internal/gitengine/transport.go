@@ -37,7 +37,10 @@ func (e *Engine) UploadPack(ctx context.Context, ws domain.WorkspaceID, stdin io
 // branch whose tip changed.
 func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error) {
 	before := e.watchedBranchTips(ctx, ws)
-	finish := e.startPush(ws)
+	finish, err := e.startPush(ctx, ws)
+	if err != nil {
+		return -1, err
+	}
 	code, err := e.servePack(ctx, ws, "receive-pack", stdin, stdout, stderr)
 	finish()
 	if err == nil && code == 0 {
@@ -54,46 +57,71 @@ func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin i
 	return code, err
 }
 
-type pushesInFlight struct {
-	n    int
-	done chan struct{}
+// pushGate is, under e.mu, a workspace's member pushes in flight and its
+// running evidence gc: never both at once.
+type pushGate struct {
+	pushes int
+	// idle closes when pushes drops to zero.
+	idle chan struct{}
+	// gc is non-nil while the gc runs and closes when it ends.
+	gc chan struct{}
 }
 
 // startPush counts a push into ws as in flight until the returned func
-// runs. It waits for an evidence gc running in ws, whose prune deletes a
-// push's quarantine and every object no ref reaches yet; the gc in turn
-// starts only once no push is counted (pruneEvidence).
-func (e *Engine) startPush(ws domain.WorkspaceID) func() {
-	lock := e.repoLock(ws)
-	lock.RLock()
-	defer lock.RUnlock()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	p := e.pushes[ws]
-	if p == nil {
-		p = &pushesInFlight{done: make(chan struct{})}
-		e.pushes[ws] = p
-	}
-	p.n++
-	return func() {
+// runs. It first waits for an evidence gc running in ws, whose prune
+// deletes a push's quarantine and every object no ref reaches yet; a gc
+// waiting for the workspace's locks does not hold it back (startGC).
+func (e *Engine) startPush(ctx context.Context, ws domain.WorkspaceID) (func(), error) {
+	for {
 		e.mu.Lock()
-		defer e.mu.Unlock()
-		if p.n--; p.n == 0 {
-			close(p.done)
-			delete(e.pushes, ws)
+		g := e.pushGates[ws]
+		if g == nil {
+			g = &pushGate{}
+			e.pushGates[ws] = g
+		}
+		if g.gc == nil {
+			if g.pushes == 0 {
+				g.idle = make(chan struct{})
+			}
+			g.pushes++
+			e.mu.Unlock()
+			return func() {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				if g.pushes--; g.pushes == 0 {
+					close(g.idle)
+					delete(e.pushGates, ws)
+				}
+			}, nil
+		}
+		gc := g.gc
+		e.mu.Unlock()
+		select {
+		case <-gc:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("gitengine: wait for the evidence gc in %s: %w", ws, ctx.Err())
 		}
 	}
 }
 
-// pushesDone is nil when no push into ws is in flight, and otherwise closes
-// once none is.
-func (e *Engine) pushesDone(ws domain.WorkspaceID) <-chan struct{} {
+// startGC marks the evidence gc in ws running, holding back the pushes that
+// start until end runs, when no push is in flight. Otherwise it marks
+// nothing and returns a channel that closes once none is.
+func (e *Engine) startGC(ws domain.WorkspaceID) (pushed <-chan struct{}, end func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if p := e.pushes[ws]; p != nil {
-		return p.done
+	g := e.pushGates[ws]
+	if g != nil && g.pushes > 0 {
+		return g.idle, nil
 	}
-	return nil
+	g = &pushGate{gc: make(chan struct{})}
+	e.pushGates[ws] = g
+	return nil, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		close(g.gc)
+		delete(e.pushGates, ws)
+	}
 }
 
 func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {

@@ -158,17 +158,17 @@ type Engine struct {
 	// repository, which links or copies each object file it lists, and a
 	// session's publish, whose objects no ref reaches until it moves the
 	// branch (publishPack), hold it shared; the evidence gc, which deletes
-	// object files, holds it alone. A member's push holds it shared only to
-	// be counted in pushes, which the gc then waits for holding nothing.
+	// object files, holds it alone. A member's push does not take it; the
+	// gc and a push keep apart through pushGates.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
-	// mu, and nothing holding it waits for fileWriteMu or repoMaintenanceMu:
-	// the gc only tries it under the engine locks (pruneEvidence). A push
-	// takes mu while holding it shared, briefly, to be counted. mu guards
-	// the map.
+	// mu, and nothing holding it waits for those: the gc only tries it under
+	// the engine locks (pruneEvidence). mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
-	// pushes counts, under mu, each workspace's member pushes in flight, so
-	// one that stalls on its client holds back no clone or other push.
-	pushes map[domain.WorkspaceID]*pushesInFlight
+	// pushGates holds, under mu, each workspace's member pushes in flight
+	// and its running evidence gc. A push waits only for a gc that runs,
+	// and the gc waits for the pushes holding none of its locks, so one
+	// push that stalls on its client holds back no clone or other push.
+	pushGates map[domain.WorkspaceID]*pushGate
 	// repoFences holds, under mu, one fence per workspace repository by
 	// directory name: its evidence prune, and the pins and removals of held
 	// content in it, take it in turn, after repoMaintenanceMu when they take
@@ -270,7 +270,7 @@ func New(cfg Config) (*Engine, error) {
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
 		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
-		pushes:             make(map[domain.WorkspaceID]*pushesInFlight),
+		pushGates:          make(map[domain.WorkspaceID]*pushGate),
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		heldPins:           make(map[domain.RunID]map[string]bool),

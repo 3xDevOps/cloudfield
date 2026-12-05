@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -204,7 +205,7 @@ func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
 		_, pushErr := e.ReceivePack(ctx, "ws1", stdin, &stdout, io.Discard)
 		pushed <- pushErr
 	}()
-	if _, err := io.WriteString(client, input[:len(input)/2]); err != nil {
+	if err := receiveWithin(t, writeAsync(client, input[:len(input)/2]), "the first half of the push"); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); len(incomingLeft(t, repo)) == 0; time.Sleep(20 * time.Millisecond) {
@@ -214,8 +215,10 @@ func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
 	}
 	pruned := make(chan error, 1)
 	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	pruneDone := false
 	select {
 	case pruneErr := <-pruned:
+		pruneDone = true
 		t.Errorf("the evidence gc ran while a push was in flight: %v", pruneErr)
 	case <-time.After(time.Second):
 	}
@@ -234,11 +237,11 @@ func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Error("the other push waited for the stalled one")
 	}
-	if _, err := io.WriteString(client, input[len(input)/2:]); err != nil {
+	if err := receiveWithin(t, writeAsync(client, input[len(input)/2:]), "the second half of the push"); err != nil {
 		t.Fatal(err)
 	}
 	_ = client.Close()
-	if err := <-pushed; err != nil {
+	if err := receiveWithin(t, pushed, "the push"); err != nil {
 		t.Fatalf("ReceivePack: %v", err)
 	}
 	if !strings.Contains(stdout.String(), "ok refs/heads/member") {
@@ -247,10 +250,142 @@ func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
 	if got := runCheckoutGit(t, repo, "rev-parse", "refs/heads/member"); got != head {
 		t.Fatalf("refs/heads/member = %s, want %s", got, head)
 	}
-	if err := <-pruned; err != nil {
-		t.Fatalf("pruneEvidence: %v", err)
+	if !pruneDone {
+		if err := receiveWithin(t, pruned, "the evidence gc"); err != nil {
+			t.Fatalf("pruneEvidence: %v", err)
+		}
 	}
 	runCheckoutGit(t, repo, "fsck", "--connectivity-only", "--no-dangling")
+}
+
+// A push does not wait for an evidence gc that waits for the workspace's
+// lock. A session's publish holds that lock shared for as long as its
+// receive takes, and a gc queued for it holds back the readers that follow.
+func TestAPushDoesNotWaitForAQueuedEvidenceGC(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	ctx := t.Context()
+	clone := filepath.Join(t.TempDir(), "clone")
+	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
+	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
+	head := commitRandom(t, clone, "member.bin", 100)
+	input := pushInput(t, clone, before, head, "refs/heads/member")
+	lock := e.repoLock("ws1")
+	lock.RLock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	// TryRLock fails once a writer waits for the lock.
+	waitFor(t, func() bool {
+		if lock.TryRLock() {
+			lock.RUnlock()
+			return false
+		}
+		return true
+	})
+	var stdout strings.Builder
+	pushed := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", strings.NewReader(input), &stdout, io.Discard)
+		pushed <- pushErr
+	}()
+	pushDone := false
+	select {
+	case err := <-pushed:
+		pushDone = true
+		if err != nil || !strings.Contains(stdout.String(), "ok refs/heads/member") {
+			t.Errorf("the push failed: %v\n%s", err, stdout.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the push waited behind the gc queued for the workspace's lock")
+	}
+	lock.RUnlock()
+	if err := receiveWithin(t, pruned, "the evidence gc"); err != nil {
+		t.Fatalf("pruneEvidence: %v", err)
+	}
+	if !pushDone {
+		_ = receiveWithin(t, pushed, "the push")
+	}
+}
+
+// A push that starts while the evidence gc runs waits for it, and gives up
+// when its context ends.
+func TestAPushWaitsForARunningEvidenceGC(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	ctx := t.Context()
+	clone := filepath.Join(t.TempDir(), "clone")
+	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
+	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
+	head := commitRandom(t, clone, "member.bin", 100)
+	input := pushInput(t, clone, before, head, "refs/heads/member")
+	// The gc marks itself running before it takes the repository's fence.
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	waitFor(t, func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		g := e.pushGates["ws1"]
+		return g != nil && g.gc != nil
+	})
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	gaveUp := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(cancelled, "ws1", strings.NewReader(input), io.Discard, io.Discard)
+		gaveUp <- pushErr
+	}()
+	if err = receiveWithin(t, gaveUp, "the cancelled push"); err == nil || !strings.Contains(err.Error(), "wait for the evidence gc") {
+		t.Errorf("a cancelled push during the gc returned %v, want its wait's error", err)
+	}
+	var stdout strings.Builder
+	pushed := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", strings.NewReader(input), &stdout, io.Discard)
+		pushed <- pushErr
+	}()
+	pushDone := false
+	select {
+	case err = <-pushed:
+		pushDone = true
+		t.Error("the push ran while the evidence gc ran")
+	case <-time.After(time.Second):
+	}
+	release()
+	if !pushDone {
+		err = receiveWithin(t, pushed, "the push")
+	}
+	if pruneErr := receiveWithin(t, pruned, "the evidence gc"); pruneErr != nil {
+		t.Fatalf("pruneEvidence: %v", pruneErr)
+	}
+	if err != nil || !strings.Contains(stdout.String(), "ok refs/heads/member") {
+		t.Fatalf("the push failed: %v\n%s", err, stdout.String())
+	}
+}
+
+// receiveWithin is what ch delivers, failing the test when nothing comes
+// within a minute.
+func receiveWithin[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(time.Minute):
+		t.Fatalf("%s did not finish within a minute", what)
+	}
+	var zero T
+	return zero
+}
+
+// writeAsync writes s to w and delivers the write's error.
+func writeAsync(w io.Writer, s string) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(w, s)
+		done <- err
+	}()
+	return done
 }
 
 // A server started with a relative data directory prints the command with

@@ -389,9 +389,10 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	// stream of launches leaves the engine locks to try, and a busy engine
 	// lock leaves the moments the workspace has no clone running.
 	// Once it holds them all, it waits for the pushes in flight holding
-	// nothing: a push is counted only while the gc holds the workspace's
-	// lock not at all (startPush).
+	// nothing; a push takes none of these locks, and waits only for a gc
+	// that holds them all and counted no push (startGC).
 	lock := e.repoLock(ws)
+	var end func()
 	for {
 		for {
 			lock.Lock()
@@ -413,8 +414,8 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 				return ctxErr
 			}
 		}
-		pushed := e.pushesDone(ws)
-		if pushed == nil {
+		var pushed <-chan struct{}
+		if pushed, end = e.startGC(ws); end != nil {
 			break
 		}
 		e.repoMaintenanceMu.Unlock()
@@ -426,6 +427,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 			return fmt.Errorf("gitengine: wait for the pushes into %s: %w", ws, ctx.Err())
 		}
 	}
+	defer end()
 	defer e.fileWriteMu.Unlock()
 	defer e.repoMaintenanceMu.Unlock()
 	defer lock.Unlock()
