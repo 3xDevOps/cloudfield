@@ -268,17 +268,23 @@ describe('knowledge page, Rules tab', () => {
   })
 
   it('reads again when a directive expires and when the tab comes back into view', async () => {
-    seed(alice, 'admin')
-    const soon = { ...hold, expires_at: new Date(Date.now() + 50).toISOString() }
-    const api = client({}, { active: [soon], proposed: [] })
-    render(<KnowledgeRoute params={{}} client={api} />)
-    await screen.findByRole('list', { name: 'Directives' })
-    const reads = vi.mocked(api.knowledgeRules).mock.calls.length
-    await waitFor(() => expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      seed(alice, 'admin')
+      const soon = { ...hold, expires_at: new Date(Date.now() + 60_000).toISOString() }
+      const api = client({}, { active: [soon], proposed: [] })
+      render(<KnowledgeRoute params={{}} client={api} />)
+      await screen.findByRole('list', { name: 'Directives' })
+      const reads = vi.mocked(api.knowledgeRules).mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(62_000) })
+      expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBe(reads + 2)
 
-    const now = vi.mocked(api.knowledgeRules).mock.calls.length
-    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
-    await waitFor(() => expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBeGreaterThan(now))
+      act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBe(reads + 4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('proposes a session rule when the page cannot tell the session is yours, and writes it once run.get says so', async () => {
     seed(bob, 'collaborator')

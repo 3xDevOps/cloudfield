@@ -135,9 +135,10 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
   await hold.getByRole('button', { name: 'Send a go' }).click()
   await hold.getByRole('textbox', { name: 'Go' }).fill('Go: merges to main are open again.')
   await hold.getByRole('button', { name: 'Send a go' }).click()
+  // The open hold row holds the typed go in its textarea, so wait for the row itself to go.
+  await expect(hold).toHaveCount(0)
   await expect(page.getByRole('list', { name: 'Directives' }).getByRole('article')).toHaveText([/Go: merges to main are open again\./])
-  const superseded = await alice.api.rpc<{ items: { body: string }[] }>('knowledge.list', { workspace_id: ws, type: 'rule', state: 'superseded' })
-  expect(superseded.items.map((i) => i.body)).toEqual(['Hold merges to main.'])
+  await expect.poll(async () => (await alice.api.rpc<{ items: { body: string }[] }>('knowledge.list', { workspace_id: ws, type: 'rule', state: 'superseded' })).items.map((i) => i.body)).toEqual(['Hold merges to main.'])
 
   await written.getByRole('button', { name: 'Edit' }).click()
   await written.getByRole('textbox', { name: 'Rule text' }).fill('Run make lint before you push.')
