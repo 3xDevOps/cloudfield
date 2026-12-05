@@ -367,11 +367,11 @@ type Scheduler struct {
 	evidenceUnavailable map[domain.RunID]string
 	// publishRefused holds what the bound refused of the last publish of a
 	// run that has not ended, for the run's rows once it ends: none when
-	// that publish succeeded. publishRetrying marks the ended runs whose
-	// refused publish is being retried. Both are guarded by
-	// publishRefusedMu, which may be taken under mu.
+	// that publish succeeded. publishRetrying is whether a pass is retrying
+	// ended runs' refused publishes. Both are guarded by publishRefusedMu,
+	// which may be taken under mu.
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
-	publishRetrying  map[domain.RunID]bool
+	publishRetrying  bool
 	publishRefusedMu sync.Mutex
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
@@ -1006,7 +1006,6 @@ func New(cfg Config) (*Scheduler, error) {
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
-		publishRetrying:      make(map[domain.RunID]bool),
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {

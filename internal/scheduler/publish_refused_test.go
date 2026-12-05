@@ -385,3 +385,51 @@ func TestARefusedPublishRetryHasNoDeadlineAndEndsAtShutdown(t *testing.T) {
 		t.Fatalf("rows after a retry cut by shutdown = %+v, want the refusal kept", rows)
 	}
 }
+
+// countingRetryGit counts the retries in flight, holding each a moment.
+type countingRetryGit struct {
+	GitEngine
+	running, most atomic.Int32
+}
+
+func (g *countingRetryGit) RetryRefusedPublish(context.Context, domain.PublishRefusal, domain.WorkspaceID) error {
+	now := g.running.Add(1)
+	for {
+		most := g.most.Load()
+		if now <= most || g.most.CompareAndSwap(most, now) {
+			break
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	g.running.Add(-1)
+	return nil
+}
+
+// The retries of several ended sessions' refused publishes run one at a
+// time.
+func TestRefusedPublishRetriesRunOneAtATime(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var runs []*domain.Run
+	for _, task := range []string{"x", "y", "z"} {
+		run, _ := e.launchFake(t, task)
+		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+			t.Fatal(err)
+		}
+		e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+		if err := e.db.SetPublishRefusal(t.Context(), refusalOf(run).PublishRefusal); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, run)
+	}
+	g := &countingRetryGit{GitEngine: e.sched.cfg.Git}
+	e.sched.cfg.Git = g
+	e.sched.goRetryRefusedPublishes(t.Context())
+	e.sched.goRetryRefusedPublishes(t.Context())
+	for _, run := range runs {
+		waitFor(t, "the retry of "+string(run.ID), func() bool { return len(e.refusals(t, run.ID)) == 0 })
+	}
+	if most := g.most.Load(); most != 1 {
+		t.Fatalf("%d retries ran at once, want one at a time", most)
+	}
+}

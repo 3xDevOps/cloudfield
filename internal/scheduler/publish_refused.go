@@ -117,37 +117,36 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 const publishedNote = "Cloudfield published branch %s, which it did not publish when the session ended."
 
 // goRetryRefusedPublishes retries, off the supervisor's loop, the refused
-// publishes of ended sessions, one retry at a time per session. Shutdown
-// cancels them.
+// publishes of ended sessions, one retry at a time, unless a pass is still
+// retrying them. Shutdown cancels it.
 func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 	rows, err := s.cfg.Store.ListPublishRefusals(ctx, "")
 	if err != nil {
 		slog.Warn("scheduler: list refused publishes", "error", err)
 		return
 	}
-	for len(rows) > 0 {
-		n := 1
-		for n < len(rows) && rows[n].Run == rows[0].Run {
-			n++
-		}
-		run, mine := rows[0].Run, rows[:n:n]
-		rows = rows[n:]
-		s.publishRefusedMu.Lock()
-		busy := s.publishRetrying[run]
-		s.publishRetrying[run] = true
-		s.publishRefusedMu.Unlock()
-		if busy {
-			continue
-		}
-		s.wg.Go(func() {
-			defer func() {
-				s.publishRefusedMu.Lock()
-				delete(s.publishRetrying, run)
-				s.publishRefusedMu.Unlock()
-			}()
-			s.retryRefusedPublish(s.superCtx, run, mine)
-		})
+	s.publishRefusedMu.Lock()
+	busy := s.publishRetrying
+	s.publishRetrying = len(rows) > 0 || busy
+	s.publishRefusedMu.Unlock()
+	if busy || len(rows) == 0 {
+		return
 	}
+	s.wg.Go(func() {
+		defer func() {
+			s.publishRefusedMu.Lock()
+			s.publishRetrying = false
+			s.publishRefusedMu.Unlock()
+		}()
+		for len(rows) > 0 && s.superCtx.Err() == nil {
+			n := 1
+			for n < len(rows) && rows[n].Run == rows[0].Run {
+				n++
+			}
+			s.retryRefusedPublish(s.superCtx, rows[0].Run, rows[:n:n])
+			rows = rows[n:]
+		}
+	})
 }
 
 // retryRefusedPublish publishes again each of rows, the refused branches
