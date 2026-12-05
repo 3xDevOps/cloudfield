@@ -113,16 +113,19 @@ func TestNewWorkspaceHasQuestionsOnUntilAPersonChooses(t *testing.T) {
 }
 
 // The upgrade logs a count and each workspace it turned questions on in,
-// and only the count when there are more than questionsOnListed. Not
-// parallel: it swaps the default logger.
+// and only the count when there are more than questionsOnListed, whatever
+// build created the database. Not parallel: it swaps the default logger.
 func TestQuestionsOnMigrationReportsTheWorkspacesItTurnedOn(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		unset  int
 		listed bool
+		marker bool
 	}{
-		{"named", 2, true},
-		{"many", questionsOnListed + 1, false},
+		{"named", 2, true, false},
+		{"many", questionsOnListed + 1, false, false},
+		{"named on a database a build since the birth marker created", 2, true, true},
+		{"none to turn on", 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "aether.db")
@@ -142,6 +145,11 @@ func TestQuestionsOnMigrationReportsTheWorkspacesItTurnedOn(t *testing.T) {
 					('e2', 20, 'ws-on', '', 'm1', 'workspace.timeline', '{"kind":"note","message":"workspace settings: questions set to on"}');
 			`); err != nil {
 				t.Fatal(err)
+			}
+			if tc.marker {
+				if _, err := raw.Exec(newDatabaseMarker); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := raw.Close(); err != nil {
 				t.Fatal(err)
@@ -168,5 +176,22 @@ func TestQuestionsOnMigrationReportsTheWorkspacesItTurnedOn(t *testing.T) {
 				t.Fatalf("log %q names a workspace a person set", log)
 			}
 		})
+	}
+}
+
+// A new database has no workspace when migration 138 runs, so it logs
+// nothing. Not parallel: it swaps the default logger.
+func TestQuestionsOnMigrationIsQuietOnANewDatabase(t *testing.T) {
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	db, err := Open(filepath.Join(t.TempDir(), "aether.db"))
+	slog.SetDefault(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if strings.Contains(buf.String(), "turned questions on") {
+		t.Fatalf("a new database logged %q", buf.String())
 	}
 }

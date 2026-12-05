@@ -3402,13 +3402,17 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 		}
 		return current, nil
 	}
-	var questionsOff []namedWorkspace
+	var questionsOff, questionsAlreadyOn []namedWorkspace
 	if version == questionsOnMigration {
 		off, offErr := workspacesWithQuestions(tx, false)
 		if offErr != nil {
 			return 0, fmt.Errorf("store: migration %d: %w", version, offErr)
 		}
-		questionsOff = off
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsOff, questionsAlreadyOn = off, on
 	}
 	if _, err := tx.Exec(migrations[version-1]); err != nil {
 		return 0, fmt.Errorf("store: apply migration %d: %w", version, err)
@@ -3439,7 +3443,7 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: commit migration %d: %w", version, err)
 	}
-	if version == questionsOnMigration && existing {
+	if version == questionsOnMigration && len(questionsOff)+len(questionsAlreadyOn) > 0 {
 		reportQuestionsTurnedOn(questionsTurnedOn)
 	}
 	return version, nil
