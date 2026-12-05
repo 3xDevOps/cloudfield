@@ -326,8 +326,8 @@ sent nothing for 3 s. A claim that switches the
 checkout waits for the switch. On a quiet host that was about 0.1 s for a
 checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
 diverged branch, also after a restart, or one with a changed
-`.gitattributes`, where every file is checked out again) and 0.5 s (487 to
-579 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+`.gitattributes`, where every file is checked out again) and 0.5 to 0.6 s (487
+to 615 ms) for one of 20,000 files to a commit in which 10,005 differ; while
 other builds ran on the host, up to 275 ms and 748 ms.
 
 What the launch does not wait for is the agent's own: opening the
