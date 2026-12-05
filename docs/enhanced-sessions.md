@@ -804,8 +804,9 @@ between turns.
   (`_meta["opencode/child-session-updates"]` in `initialize`), so the session
   stays `waiting-agents` until the subagent completes, fails or is interrupted,
   and the turn OpenCode starts on its result shows as an autonomous turn. OpenCode
-  reports no result for that turn, so it ends after two minutes of quiet, or at
-  once when you send a message: the message is sent as a new prompt instead of
+  reports no result for that turn, so it ends as Claude Code's does (two minutes
+  of quiet, or 15 with a tool call still open), or at once when you send a
+  message: the message is sent as a new prompt instead of
   queued, and a subagent still running keeps holding the session. A
   subagent's tool calls show in the timeline while the prompt that started it
   runs, as `<subagent title>: <tool>` calls of the main agent; after that they
