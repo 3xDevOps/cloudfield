@@ -4,6 +4,7 @@ package home
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,11 +14,13 @@ import (
 )
 
 // An Isolated session serves the member home read-only and lays a writable
-// overlay, backed by the VM disk, over it, as the helper's overlay does. A
-// rename of a directory that holds a login copies the directory up to the
-// overlay and leaves the real home untouched, so the pin the login share keeps
-// on the host is never moved. It needs root for the FUSE and overlay mounts,
-// so it runs in make test-kvm.
+// overlay, backed by the VM disk, over it, as the helper's overlay does
+// (same mount options, no redirect_dir). A rename of a directory that holds a
+// login must leave the real home untouched, so the pin the login share keeps
+// on the host is never moved. Overlayfs without redirect_dir either copies the
+// directory up or rejects the rename with EXDEV depending on the kernel; both
+// keep the real home intact, so the test accepts either outcome. It needs root
+// for the FUSE and overlay mounts, so it runs in make test-kvm.
 func TestKVMIsolatedHomeDirectoryCopiesUp(t *testing.T) {
 	dir := t.TempDir()
 	home, mnt, socket := filepath.Join(dir, "home"), filepath.Join(dir, "mnt"), filepath.Join(dir, "home.sock")
@@ -51,16 +54,26 @@ func TestKVMIsolatedHomeDirectoryCopiesUp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = unix.Unmount(merged, unix.MNT_DETACH) })
 
-	if err = os.Rename(filepath.Join(merged, "dir"), filepath.Join(merged, "dir-old")); err != nil {
-		t.Fatalf("rename a directory in the overlaid home: %v", err)
+	// Without redirect_dir, overlayfs may copy the directory up or reject the
+	// rename with EXDEV; the security invariant below holds either way.
+	renameErr := os.Rename(filepath.Join(merged, "dir"), filepath.Join(merged, "dir-old"))
+	if renameErr != nil && !errors.Is(renameErr, unix.EXDEV) {
+		t.Fatalf("rename a directory in the overlaid home: %v", renameErr)
 	}
+
+	// The invariant: the real lower home and its login file are untouched.
 	if data, err := os.ReadFile(filepath.Join(home, "dir/login.json")); err != nil || string(data) != "token-1" {
 		t.Errorf("the real home was changed through an isolated session: %q, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "dir-old")); !os.IsNotExist(err) {
 		t.Errorf("the rename reached the real home: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(merged, "dir-old/login.json")); err != nil || string(data) != "token-1" {
-		t.Errorf("the overlay did not copy the directory up: %q, %v", data, err)
+
+	// When the rename copies up instead of failing with EXDEV, the copy must
+	// carry the login through the overlay, not the real home.
+	if renameErr == nil {
+		if data, err := os.ReadFile(filepath.Join(merged, "dir-old/login.json")); err != nil || string(data) != "token-1" {
+			t.Errorf("the overlay did not copy the directory up: %q, %v", data, err)
+		}
 	}
 }
