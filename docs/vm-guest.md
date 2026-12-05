@@ -389,10 +389,22 @@ mounted. It is package `internal/guest/home`, API
   - A repeat naming this run of the service, and not yet reported
     finished, runs: its first attempt has run nowhere, as when a dropped
     link loses a call just sent. A first attempt that arrives late is
-    answered from the repeat's run, or refused if that result is gone: the
-    service runs no call read from a connection older than the newest one
-    the guest has called on, since the guest dials again only after its
-    connection failed.
+    answered from the repeat's run, or refused as the repeat was.
+  - Each attempt also carries done-below (`cloudfield-op-done-below`):
+    the lowest operation number the helper still has in flight. While an
+    operation is in flight, every done-below the helper sends is at most
+    its number, so an attempt numbered below a done-below its boot sent
+    earlier is one the helper gave up on, as after the 2-minute limit.
+    The service refuses such an attempt with gRPC `DataLoss`, which nobody
+    reads, and it changes nothing, a lock and the lease included. It
+    compares with the highest done-below of the lock boot, and of any
+    other boot since a call of another boot last came in between. A
+    `Release` is the exception and still runs: the kernel sends it once
+    nothing uses the file and handle ids are never reused within a
+    boot, so it closes a handle the helper let go or finds it closed,
+    where a refusal would leave it open. Nor does the service run a call read from a connection
+    older than the newest one the guest has called on, since the guest
+    dials again only after its connection failed.
   - Any other repeat may have run on an earlier run of the service, since
     a restore starts a new monitor, so it runs only if a second run leaves
     what one run leaves:
@@ -536,8 +548,10 @@ mounted. It is package `internal/guest/home`, API
   repeat under the current stamp is decided as that of a call that never
   reached the service. Unstamped
   calls, the reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`,
-  `Statfs`) and the lock calls never meet this check, whatever they carry:
-  a late lock call is ordered by `lock_seq` and `lock_gen`. The service
+  `Statfs`) and the lock calls never meet this check, whatever they carry.
+  `lock_seq` orders only the lock calls whose answer the guest reads, so
+  an attempt the guest gave up on must not run: the rules on repeats
+  above refuse it. The service
   checks only stamped calls, so the check keeps a guest's own stale calls
   from changing a file; a caller that sends no stamp is not checked.
 - A stamped call that passed the check holds off a lapse until it returns,
