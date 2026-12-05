@@ -42,9 +42,14 @@ import (
 func TestLockCallWriteBackStress(t *testing.T) {
 	first, seeds := stressSeeds(t)
 	var n wbStats
+	// A seed of its own per subtest, so that its mount is closed after it.
 	for seed := first; seed < first+seeds; seed++ {
-		if err := writeBackRun(t, seed, &n); err != nil {
-			t.Fatal(err)
+		if !t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+			if err := writeBackRun(t, seed, &n); err != nil {
+				t.Fatal(err)
+			}
+		}) {
+			break
 		}
 	}
 	t.Logf("%d seeds from %d: %+v", seeds, first, n)
