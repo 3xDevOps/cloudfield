@@ -161,8 +161,10 @@ type Engine struct {
 	// object files, holds it alone. A member's push holds it shared only to
 	// be counted in pushes, which the gc then waits for holding nothing.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
-	// mu, and nothing holding it waits for those: the gc only tries it under
-	// the engine locks (pruneEvidence). mu guards the map.
+	// mu, and nothing holding it waits for fileWriteMu or repoMaintenanceMu:
+	// the gc only tries it under the engine locks (pruneEvidence). A push
+	// takes mu while holding it shared, briefly, to be counted. mu guards
+	// the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// pushes counts, under mu, each workspace's member pushes in flight, so
 	// one that stalls on its client holds back no clone or other push.
