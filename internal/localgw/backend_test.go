@@ -215,6 +215,12 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		wantCalls int32
 		wantError bool
 	}{
+		{name: "knowledge_write_no_replay", method: protocol.MethodKnowledgeWrite, wantCalls: 1, wantError: true},
+		{name: "knowledge_propose_no_replay", method: protocol.MethodKnowledgePropose, wantCalls: 1, wantError: true},
+		{name: "knowledge_activate_no_replay", method: protocol.MethodKnowledgeActivate, wantCalls: 1, wantError: true},
+		{name: "knowledge_supersede_no_replay", method: protocol.MethodKnowledgeSupersede, wantCalls: 1, wantError: true},
+		{name: "knowledge_invalidate_no_replay", method: protocol.MethodKnowledgeInvalidate, wantCalls: 1, wantError: true},
+		{name: "knowledge_restore_no_replay", method: protocol.MethodKnowledgeRestore, wantCalls: 1, wantError: true},
 		{name: "config_import_no_replay", method: protocol.MethodConfigImport, wantCalls: 1, wantError: true},
 		{name: "workspace_import_no_replay", method: protocol.MethodWorkspaceImport, wantCalls: 1, wantError: true},
 		{name: "member_import_no_replay", method: protocol.MethodMemberImport, wantCalls: 1, wantError: true},

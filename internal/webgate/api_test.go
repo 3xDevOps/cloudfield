@@ -132,27 +132,57 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 }
 
-// The dashboard API refuses every knowledge method, reads and writes alike,
-// before it reaches the server, until the knowledge layer is switched on.
-func TestKnowledgeMethodsStayOffTheDashboardAPI(t *testing.T) {
-	backend := &stubBackend{}
+// switchBackend answers workspace.get with the knowledge switch on for
+// workspace "on" only, and records every call.
+type switchBackend struct{ stubBackend }
+
+func (b *switchBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method != protocol.MethodWorkspaceGet {
+		return b.stubBackend.Call(ctx, method, params)
+	}
+	b.calls = append(b.calls, method)
+	var p protocol.WorkspaceGetParams
+	_ = json.Unmarshal(params, &p)
+	raw, _ := json.Marshal(protocol.WorkspaceGetResult{Workspace: protocol.Workspace{ID: p.WorkspaceID, Knowledge: p.WorkspaceID == "on"}})
+	return raw, nil
+}
+
+// The dashboard API passes the Rules tab's knowledge methods to the server
+// for a workspace with the switch on, and refuses the rest before the
+// server sees them.
+func TestDashboardKnowledgeIsTheRulesTabOnASwitchedOnWorkspace(t *testing.T) {
+	backend := &switchBackend{}
 	g, err := New(Config{Authorize: admitAll(backend)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = g.Close() }()
 
-	for _, method := range []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeContext} {
-		rec := post(g, "/api/v1/"+method, `{"workspace_id":"w1","type":"rule","text":"Hold merges"}`)
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "method not found: "+method) {
+	served := []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeShow, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose,
+		protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeSupersede, protocol.MethodKnowledgeInvalidate}
+	var want []string
+	for _, method := range served {
+		if rec := post(g, "/api/v1/"+method, `{"workspace_id":"on","type":"rule","text":"Hold merges"}`); rec.Code != http.StatusOK {
+			t.Errorf("%s on a switched-on workspace = %d %s; want it passed to the server", method, rec.Code, rec.Body)
+		}
+		want = append(want, protocol.MethodWorkspaceGet, method)
+	}
+	if !slices.Equal(backend.calls, want) {
+		t.Fatalf("calls = %+v, want %+v", backend.calls, want)
+	}
+
+	backend.calls = nil
+	rec := post(g, "/api/v1/"+protocol.MethodKnowledgeWrite, `{"workspace_id":"off","type":"rule","text":"Hold merges"}`)
+	if rec.Code != StatusFor(protocol.CodeInvalidState) || !strings.Contains(rec.Body.String(), "knowledge.write: knowledge is not switched on in this workspace") {
+		t.Errorf("knowledge.write on a switched-off workspace = %d %s; want the switch refusal", rec.Code, rec.Body)
+	}
+	for _, method := range []string{protocol.MethodKnowledgeContext, protocol.MethodKnowledgeRestore, protocol.MethodKnowledgeSearch} {
+		if rec := post(g, "/api/v1/"+method, `{"workspace_id":"on","run_id":"r1","id":"kn-1"}`); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "method not found: "+method) {
 			t.Errorf("%s over the dashboard API = %d %s; want 404 method not found", method, rec.Code, rec.Body)
 		}
 	}
-	if rec := post(g, "/api/v1/"+protocol.MethodMemorySearch, `{"words":"bun"}`); rec.Code != http.StatusOK {
-		t.Errorf("memory.search over the dashboard API = %d %s; want it served as today", rec.Code, rec.Body)
-	}
-	if len(backend.calls) != 1 || backend.calls[0] != protocol.MethodMemorySearch {
-		t.Fatalf("calls = %+v, want only memory.search", backend.calls)
+	if !slices.Equal(backend.calls, []string{protocol.MethodWorkspaceGet}) {
+		t.Fatalf("calls = %+v, want only the switch read", backend.calls)
 	}
 }
 

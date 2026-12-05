@@ -152,7 +152,9 @@ const workspaceAccessFeature = 'workspace-access'
 export function useCapability(): Capability {
   const caps = useStore((s) => s.capabilities)
   const linearConnected = useStore((s) => s.linear?.connected === true)
-  return useMemo(() => ({ ...capability(caps), linearConnected }), [caps, linearConnected])
+  // A painted snapshot may be out of date about the switch; only live state offers the page.
+  const knowledgeOn = useStore((s) => s.hydrated && s.staleSince === null && Object.values(s.workspaces).some((w) => w.knowledge === true))
+  return useMemo(() => ({ ...capability(caps), linearConnected, knowledgeOn }), [caps, linearConnected, knowledgeOn])
 }
 
 /** Null before hydration. An admin affordance needs this as well as the

@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Linear,
   MonitorSmartphone,
+  ScrollText,
   Settings,
   SquareTerminal,
   Users,
@@ -41,6 +42,8 @@ export function surfaces(cap: Capability): Surface[] {
     list.push({ name: 'linear', label: 'Linear', Icon: Linear, place: 'nav', keywords: 'issues tickets assigned' })
   if (cap.hasMethod('memory.search'))
     list.push({ name: 'memory', label: 'Memory', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins' })
+  if (cap.hasMethod('knowledge.list') && cap.knowledgeOn)
+    list.push({ name: 'knowledge', label: 'Knowledge', Icon: ScrollText, place: 'nav', keywords: 'Rules directives proposals hold' })
   if (cap.hasMethod('files.tree') || cap.hasMethod('home.tree'))
     list.push({ name: 'files', label: 'Files', Icon: FolderTree, place: 'nav' })
   if (cap.hasWS('terminal'))
@@ -61,7 +64,7 @@ export function surfaces(cap: Capability): Surface[] {
   return list
 }
 
-const everything: Capability = { hasMethod: () => true, hasLocal: () => true, hasWS: () => true, linearConnected: true }
+const everything: Capability = { hasMethod: () => true, hasLocal: () => true, hasWS: () => true, linearConnected: true, knowledgeOn: true }
 
 export function pageOf(name: string): string {
   return surfaces(everything).find((surface) => surface.tabs?.includes(name))?.name ?? name
