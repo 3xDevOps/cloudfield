@@ -100,7 +100,7 @@ func TestImageUserFallsBackForAnApprovedNameOnly(t *testing.T) {
 		d, f := newImageDaemon(t, tc.aliases)
 		f.denied[tc.ref] = refused
 		_, err := d[0].ImageUser(t.Context(), tc.ref)
-		if err == nil || !strings.HasPrefix(err.Error(), "runtime: pull image "+tc.ref+": ") || !strings.Contains(err.Error(), refused) || strings.Contains(err.Error(), "did not pull either") {
+		if err == nil || !strings.HasPrefix(err.Error(), "runtime: pull image "+tc.ref+": ") || !strings.Contains(err.Error(), refused) || strings.Contains(err.Error(), "failed too") {
 			t.Fatalf("%s: ImageUser(%s) error = %v; want the refused pull alone", tc.name, tc.ref, err)
 		}
 		f.mu.Lock()

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -105,6 +106,41 @@ func TestPublicProvisioningReasonPreservesImageFailureClassification(t *testing.
 	got := publicRunStatusReason("provisioning: create container: no such image")
 	if !strings.Contains(got, "create container") || !strings.Contains(got, "no such image") {
 		t.Fatalf("reason = %q, want non-sensitive image classification", got)
+	}
+}
+
+// The errors are the ones a real Docker daemon and the VM image store
+// returned against a local registry refusing both approved names.
+func TestPublicProvisioningReasonKeepsWhyTheNewImageNameFailed(t *testing.T) {
+	t.Parallel()
+	const (
+		newRef = "127.0.0.1:43313/x/cloudfield-standard:v0"
+		digest = "sha256:c3162659681204b11b91e261a17e5f5a7d812b681f1b1868f041df53ba12518f"
+		daemon = `Error response from daemon: unknown: failed to resolve reference "%s": unexpected status from HEAD request to http://127.0.0.1:43313/v2/x/%s: 403 Forbidden`
+		store  = "vmimage: pull %s: GET http://127.0.0.1:43313/v2/x/%s: DENIED: requested access to the resource is denied"
+	)
+	a := runtime.ImageAlias{Name: newRef, Legacy: "127.0.0.1:43313/x/aether-standard:v0", Digest: digest}
+	atDigest := "127.0.0.1:43313/x/aether-standard@" + digest
+	for _, tc := range []struct{ prefix, refused, first, second string }{
+		{"scheduler: resolve environment user: ", "403 Forbidden",
+			"runtime: pull image " + newRef + ": " + fmt.Sprintf(daemon, newRef, "cloudfield-standard/manifests/v0"),
+			"runtime: pull image " + atDigest + ": " + fmt.Sprintf(daemon, atDigest, "aether-standard/manifests/"+digest)},
+		{"scheduler: resolve environment user: vm runtime: image " + newRef + ": ", "requested access to the resource is denied",
+			fmt.Sprintf(store, newRef, "cloudfield-standard/manifests/v0"),
+			fmt.Sprintf(store, atDigest, "aether-standard/manifests/"+digest)},
+	} {
+		err := a.BothFailed(errors.New(tc.first), errors.New(tc.second))
+		got := publicRunStatusReason("provisioning: " + tc.prefix + err.Error())
+		for _, want := range []string{newRef, tc.refused, "x/aether-standard"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("reason = %q; want it to keep %q", got, want)
+			}
+		}
+		for _, want := range []string{tc.first, tc.second} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q; want the full %q for the server log", err, want)
+			}
+		}
 	}
 }
 

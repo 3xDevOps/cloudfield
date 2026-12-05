@@ -176,7 +176,7 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 			id, served, err = s.fetch(ctx, legacy, ref)
 		}
 		if err != nil {
-			return fmt.Errorf("%w; the old name at the same digest failed too: %w", cause, err)
+			return a.BothFailed(cause, err)
 		}
 		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
 	} else if err != nil {

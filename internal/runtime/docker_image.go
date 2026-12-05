@@ -50,6 +50,40 @@ func (a ImageAlias) LegacyAtDigest() (string, error) {
 	return reference.TrimNamed(named).String() + "@" + a.Digest, nil
 }
 
+// BothFailed is the error when a.Name failed with cause and the twin at the
+// digest with err. A session's reason keeps only the start and the end of a
+// long error, so the end repeats both in short, in the registry's own words.
+func (a ImageAlias) BothFailed(cause, err error) error {
+	paths := []string{a.Name, a.Legacy}
+	for i, ref := range paths {
+		if named, perr := reference.ParseNormalizedNamed(ref); perr == nil {
+			paths[i] = reference.Path(named)
+		}
+	}
+	first, second := ownWords(cause, paths), ownWords(err, paths)
+	legacy := paths[1] + "@" + a.Digest[:min(len(a.Digest), len("sha256:")+12)]
+	short := a.Name + ": " + first + "; " + legacy + ": " + second
+	if first == second {
+		short = a.Name + " and " + legacy + ": " + first
+	}
+	return fmt.Errorf("%w; the old name at the same digest failed too: %w; in short: %s", cause, err, short)
+}
+
+// ownWords is err without the parts that are wrappers or name the image.
+func ownWords(err error, paths []string) string {
+	var kept []string
+	for part := range strings.SplitSeq(err.Error(), ": ") {
+		if !slices.Contains([]string{"runtime", "vmimage", "Error response from daemon"}, part) &&
+			!slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(part, p) }) {
+			kept = append(kept, part)
+		}
+	}
+	if len(kept) == 0 {
+		return err.Error()
+	}
+	return strings.Join(kept, ": ")
+}
+
 // pullLegacyAtDigest makes a.Name available from a.Legacy pulled at the
 // approved digest after the pull of a.Name failed with cause.
 func (d *Docker) pullLegacyAtDigest(ctx context.Context, a ImageAlias, cause error) error {
@@ -58,7 +92,7 @@ func (d *Docker) pullLegacyAtDigest(ctx context.Context, a ImageAlias, cause err
 		err = d.pullRef(ctx, legacy)
 	}
 	if err != nil {
-		return fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+		return a.BothFailed(cause, err)
 	}
 	if err = d.TagImage(ctx, legacy, a.Name); err != nil {
 		return fmt.Errorf("%w; the old name at the same digest pulled but was not tagged: %w", cause, err)
