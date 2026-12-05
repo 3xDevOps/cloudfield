@@ -177,8 +177,8 @@ func TestLaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("launch guard did not reach actor check")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before the guard's actor check: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
@@ -226,8 +226,8 @@ func TestLaunchAdmissionSerializesAccountRevoke(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach scheduler admission")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before scheduler admission: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
@@ -282,8 +282,8 @@ func TestAccountRevokeFencesAdmittedProvisioningRun(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach provisioning")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before provisioning: %+v", perr)
 	}
 	active, err := e.store.ListActiveRuns(ctx)
 	if err != nil {
@@ -408,23 +408,25 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch guard did not resolve its target")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before the guard resolved its target: %+v", perr)
 	}
-
-	revoked := make(chan *protocol.Error, 1)
-	go func() {
-		_, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams)
-		revoked <- perr
-	}()
-	select {
-	case perr := <-revoked:
-		if perr != nil {
-			t.Fatalf("account revoke: %+v", perr)
+	parked := true
+	defer func() {
+		if parked {
+			close(releaseLookup)
+			<-relaunchDone
 		}
-	case <-time.After(time.Second):
-		t.Fatal("account revoke did not complete before fresh relaunch check")
+	}()
+
+	if !e.srv.authorizationMu.TryLock() {
+		t.Fatal("relaunch holds the authorization lock before its fresh check")
 	}
+	e.srv.authorizationMu.Unlock()
+	if _, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams); perr != nil {
+		t.Fatalf("account revoke: %+v", perr)
+	}
+	parked = false
 	close(releaseLookup)
 
 	if perr := <-relaunchDone; perr == nil ||
@@ -520,8 +522,8 @@ func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch did not reach scheduler admission")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before scheduler admission: %+v", perr)
 	}
 
 	settingsParams, err := json.Marshal(protocol.WorkspaceSettingsParams{

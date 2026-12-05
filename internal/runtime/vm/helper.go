@@ -12,7 +12,7 @@ import (
 type helper interface {
 	Ping(context.Context) (guest.Info, error)
 	Redial()
-	Boot(context.Context, guest.BootSpec) ([]guest.BootStep, error)
+	Boot(context.Context, guest.BootSpec) ([]guest.Step, error)
 	Spawn(context.Context, guest.ProcessSpec) (process, error)
 	Process(id string) process
 	// Connect connects the helper to a Unix socket in the VM and returns

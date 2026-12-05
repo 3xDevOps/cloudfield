@@ -3300,6 +3300,12 @@ UPDATE runs SET adoption_needed = 1 WHERE id IN (
 	SELECT rc.run_id FROM run_children rc JOIN runs parent ON parent.id = rc.parent_run_id
 	WHERE rc.detached = 0 AND parent.adoption_needed = 1);
 `,
+	// v142: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
