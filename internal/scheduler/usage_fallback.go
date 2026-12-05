@@ -482,11 +482,11 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 		// the report is the replacement's: the move follows that limit once
 		// it is done. A revoke recheck that keeps the agent follows its limit
 		// once it lets go.
-		newSession := false
-		if entry.containerID == entry.moveFrom {
+		newSession, replacing := false, entry.replacing
+		if entry.containerID == entry.moveFrom && !replacing {
 			entry.usageHeld = &report
 		}
-		if entry.containerID != "" && entry.containerID != entry.moveFrom {
+		if replacing {
 			newSession = s.recordReportedSessionLocked(entry, report.SessionID)
 			s.setUsageLimitLocked(entry, report.Reason)
 		}
@@ -494,7 +494,11 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 		if newSession {
 			s.recordAgentSession(ctx, entry)
 		}
-		return true, nil
+		var err error
+		if replacing && len(report.InputUpdates) != 0 {
+			_, err = s.applyAgentReportIf(ctx, run, agentstatus.Report{InputUpdates: report.InputUpdates}, current)
+		}
+		return true, err
 	}
 	movable := entry != nil && s.usageMovableLocked(entry, true) && !entry.finalizing && !entry.exitObserved
 	newSession := movable && s.recordReportedSessionLocked(entry, report.SessionID)
@@ -943,6 +947,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	cid := entry.containerID
 	s.mu.Unlock()
 	failed := func(err error) (usageOutcome, string) {
+		s.mu.Lock()
+		entry.replacing = false
+		s.mu.Unlock()
 		if s.superCtx.Err() != nil {
 			// Recovery settles the move from its marker, which stays.
 			return usageShutdown, ""
@@ -1059,7 +1066,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	if !run.ACP {
 		entry.accountSwap = nil
 	}
-	entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+	entry.finalizing, entry.moving, entry.moveFrom, entry.replacing = false, false, "", false
 	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
 	again := entry.usageLimit
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
