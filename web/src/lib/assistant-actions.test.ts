@@ -94,6 +94,11 @@ describe('assistantView', () => {
     const namedMessage = { id: '1:t1', name: 'aether_message_session', status: 'failed' as const, input: { run_id: 'r1' } }
     const firstDeclined = new Map([['ev:9', record({ method: 'run.inject', outcome: 'declined', approval: undefined })]])
     expect(assistantView([block(cutMessage, namedMessage), notice(9, firstDeclined.get('ev:9')!)], [], { records: firstDeclined, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined', 'failed'])
+    // An acknowledged close refused for a boot error the session no longer holds never ran: the corrected retry owns the record.
+    const stale = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1', outcome: 'abandoned', acknowledge: true, boot_error: 'old' }, result: 'closing session r1 has warnings (cleanup_pending), listed under untrusted.warnings; its boot error is not the boot_error given, so nothing was closed; show them to the user, then retry with acknowledge true and boot_error, its cleanup_pending warning\'s boot_error word for word, to close anyway\n{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"not captured","boot_error":"new"}]}}' }
+    const corrected = { id: '1:t1', name: 'aether_stop_session', status: 'done' as const, input: { run_id: 'r1', outcome: 'abandoned', acknowledge: true, boot_error: 'new' } }
+    const closeRecords = new Map([['ev:9', record({ method: 'run.close', summary: 'Close r1' })], ['ev:10', record({ method: 'run.close', summary: 'Close r1', outcome: 'succeeded' })]])
+    expect(assistantView([block(stale, corrected), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records: closeRecords, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])

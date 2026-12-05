@@ -914,11 +914,16 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 	if acknowledged && shown == nil {
 		return nil
 	}
+	// An acknowledged close given no boot error goes ahead unread, as a
+	// plain close that the server never lets give a capture up.
 	// A kill says what it loses also when its warnings could not be read,
 	// since the caller may answer that error by acknowledging. A session
 	// that is not there or not the caller's, and a call that is malformed,
 	// fail as they are.
 	unread := func(err error) error {
+		if acknowledged && shown != nil && *shown == "" {
+			return nil
+		}
 		perr := &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 		errors.As(err, &perr)
 		if !kill || perr.Code == protocol.CodeNotFound || perr.Code == protocol.CodeDenied || perr.Code == protocol.CodeInvalidParams {
@@ -1171,6 +1176,9 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	doing, do := "closing", "close"
 	if in.Outcome == "" {
 		doing, do = "killing", "kill it"
+	}
+	if in.Outcome == "" && in.BootError != "" {
+		return "", nil, invalid("boot_error acknowledges a close, so it needs outcome; without one this stop is a kill")
 	}
 	var shown *string
 	if in.Outcome != "" {

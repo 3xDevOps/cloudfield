@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -1279,6 +1280,44 @@ func TestConnectorCloseRefusesABootErrorNotShown(t *testing.T) {
 			if call.scope != ScopeRead {
 				t.Fatalf("a close acknowledging %q made %+v", given, call)
 			}
+		}
+	}
+}
+
+// An acknowledged close given no boot error, whose warnings cannot be read,
+// is the plain close it was before boot_error existed; one given a boot
+// error is refused, since nothing shows the session still holds it.
+func TestConnectorCloseWithUnreadWarnings(t *testing.T) {
+	f, _ := bootErrorFake(t, testBootError)
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(errors.New("read a subsession: disk I/O error"))
+	cs := connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close with unread warnings called %+v, want run.close with %s", got, want)
+	}
+	f.calls = nil
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": testBootError}); !failed || !strings.Contains(text, "disk I/O error") {
+		t.Fatalf("a close acknowledging a boot error with unread warnings = %q, want the read error", text)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a close acknowledging a boot error with unread warnings made %+v", call)
+		}
+	}
+}
+
+// boot_error without outcome is a close's retry that lost its outcome; it
+// is refused, not run as an acknowledged kill.
+func TestConnectorStopRefusesABootErrorWithoutAnOutcome(t *testing.T) {
+	f, _ := bootErrorFake(t, testBootError)
+	f.answers[protocol.MethodRunKill] = returns(struct{}{})
+	cs := connectorSession(t, f, ScopeControl)
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true, "boot_error": testBootError}); !failed || !strings.Contains(text, "needs outcome") {
+		t.Fatalf("a stop with boot_error and no outcome = %q, want a refusal", text)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a stop with boot_error and no outcome made %+v", call)
 		}
 	}
 }

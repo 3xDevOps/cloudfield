@@ -904,9 +904,10 @@ A close with `acknowledge: true` reads the warnings again first, and when
 the session's boot error is not the `boot_error` given it is refused with
 `its boot error is not the boot_error given, so nothing was closed` and the
 warnings as they are now. A session that no longer holds a boot error closes
-as a plain close. When the warnings cannot be read, a call without
-`acknowledge`, or a close with it, fails with that error
-and ends nothing; a stop without `outcome` then still says what a kill loses,
+as a plain close. `boot_error` without `outcome` is refused: that stop would
+be a kill. When the warnings cannot be read, a call without `acknowledge`, or
+a close with `boot_error`, fails with that error and ends nothing, while an
+acknowledged close without `boot_error` goes ahead as a plain close; a stop without `outcome` then still says what a kill loses,
 unless the session is missing, not yours to see, or the call is malformed. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
