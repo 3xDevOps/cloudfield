@@ -518,7 +518,7 @@ func TestWorkspaceSettingsKnowledge(t *testing.T) {
 	if err := e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	collab, _ := addMember(t, e, "Cody", domain.RoleCollaborator, false)
