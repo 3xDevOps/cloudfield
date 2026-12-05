@@ -82,12 +82,12 @@ func TestWorkspaceBoundReadsOnlyTheWorkspaceRepository(t *testing.T) {
 		if c.set != "" {
 			runCheckoutGit(t, repo, "config", boundKey, c.set)
 		}
-		if got, err := e.workspaceBound(ctx, repo); err != nil || got != c.want {
+		if got, err := e.workspaceBound(ctx, repo, defaultPushBound); err != nil || got != c.want {
 			t.Fatalf("%s=%q: bound = %d, %v; want %d", boundKey, c.set, got, err, c.want)
 		}
 	}
 	runCheckoutGit(t, repo, "config", boundKey, "lots")
-	if _, err := e.workspaceBound(ctx, repo); err == nil {
+	if _, err := e.workspaceBound(ctx, repo, defaultPushBound); err == nil {
 		t.Fatal("an unreadable bound was taken")
 	}
 }
@@ -172,7 +172,7 @@ func TestTheBoundAnIncludedConfigSetsCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, repo, "config", "include.path", included)
-	if got, err := e.workspaceBound(t.Context(), repo); err != nil || got != 100<<20 {
+	if got, err := e.workspaceBound(t.Context(), repo, defaultPushBound); err != nil || got != 100<<20 {
 		t.Fatalf("bound = %d, %v; want the included 100m", got, err)
 	}
 }

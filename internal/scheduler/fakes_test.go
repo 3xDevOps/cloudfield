@@ -760,11 +760,13 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
-	// advanced is the spare checkouts brought to a later base, and
-	// advanceErr what that answers instead.
-	advanced   []string
-	advanceErr error
-	root       string
+	// switched is the spare checkouts moved to another base, and
+	// switchErr what that answers instead.
+	switched  []string
+	switchErr error
+	// onSwitch runs as a spare checkout is moved.
+	onSwitch func()
+	root     string
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -776,11 +778,13 @@ type fakeGit struct {
 	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
+	kept          map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
 	lastFile      map[domain.RunID]time.Time
 	baseCommits   map[domain.RunID]string
 	bases         map[domain.RunID]string
 	origins       map[domain.RunID]string
+	copied        map[domain.RunID]bool
 	createErr     error
 	publishErr    error
 	removeErr     error
@@ -790,6 +794,9 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
+	// commitBudget is the time the last CommitAll had left before its
+	// deadline.
+	commitBudget time.Duration
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -797,11 +804,13 @@ func newFakeGit(root string) *fakeGit {
 		root:        root,
 		commits:     make(map[domain.RunID][]string),
 		published:   make(map[domain.RunID]int),
+		kept:        make(map[domain.RunID]int),
 		watching:    make(map[domain.RunID]domain.WorkspaceID),
 		lastFile:    make(map[domain.RunID]time.Time),
 		baseCommits: make(map[domain.RunID]string),
 		bases:       make(map[domain.RunID]string),
 		origins:     make(map[domain.RunID]string),
+		copied:      make(map[domain.RunID]bool),
 		authors:     make(map[domain.RunID][]domain.GitIdentity),
 		signed:      make(map[domain.RunID][]bool),
 	}
@@ -811,11 +820,11 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 }
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin, false)
 }
 
-func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
 }
 
 func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
@@ -833,13 +842,16 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 
 // NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
-func (g *fakeGit) AdvanceSpareBase(_ context.Context, run domain.RunID, commit string) error {
+func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.advanceErr != nil {
-		return g.advanceErr
+	if g.switchErr != nil {
+		return g.switchErr
 	}
-	g.advanced = append(g.advanced, string(run)+" to "+commit)
+	if g.onSwitch != nil {
+		g.onSwitch()
+	}
+	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
 	return nil
 }
 
@@ -861,7 +873,7 @@ func (g *fakeGit) releasedSpares() []domain.RunID {
 	return slices.Clone(g.released)
 }
 
-func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
+func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string, copyObjects bool) (string, string, error) {
 	hook := g.createHook
 	if hook != nil {
 		hook(run)
@@ -877,6 +889,7 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	}
 	branch := "aether/run-" + string(run)
 	g.baseCommits[run] = baseCommit
+	g.copied[run] = copyObjects
 	g.bases[run] = baseBranch
 	g.origins[run] = origin
 	return path, branch, nil
@@ -904,12 +917,15 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
-func (g *fakeGit) CommitAll(_ context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if g.commitHook != nil {
 		g.commitHook(run, message)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.commitBudget = time.Until(deadline)
+	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
 	g.signed[run] = append(g.signed[run], len(signingKey) > 0)
@@ -930,6 +946,16 @@ func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string,
 	}
 	g.published[run]++
 	return "tip", nil
+}
+
+func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.publishErr != nil {
+		return g.publishErr
+	}
+	g.kept[run]++
+	return nil
 }
 
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
@@ -1287,4 +1313,16 @@ func (s *fakePTYSession) output() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.String()
+}
+
+func (g *fakeGit) keptCount(run domain.RunID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kept[run]
+}
+
+func (g *fakeGit) lastCommitBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.commitBudget
 }

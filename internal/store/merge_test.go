@@ -103,9 +103,15 @@ var memberRefs = map[string]bool{
 	"workspace_grants.member_id":               true,
 	"workspace_grants.granted_by":              false,
 	"workspaces.owner_member_id":               true,
+	"workspaces.questions_set_by":              false,
 	"host_members.member_id":                   false,
 	"host_workspaces.allowed_by":               false,
 	"hosts.enabled_by":                         false,
+	"delegate_grants.member_id":                false,
+	"delegate_grant_versions.written_by":       false,
+	"delegate_ceilings.written_by":             false,
+	"delegate_pauses.member_id":                false,
+	"delegate_pauses.paused_by":                false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

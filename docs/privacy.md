@@ -573,7 +573,7 @@ search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 
 Before a release migrates the schema, `cloudfield-server update` and **Update
-now** copy the database to `<data-dir>/server-update/aether.db.pre-update` and delete
+now** copy the database to `<data-dir>/server-update/cloudfield.db.pre-update` and delete
 that copy once the new release has started. A note deleted while the copy
 exists is still in it, and a rollback restores it.
 
@@ -603,7 +603,7 @@ written, the next server start still deletes the preference. The file gains
 one short line per forget or edit and is never compacted. Forgetting does
 not remove:
 
-- the `aether.db.pre-update` copy an update keeps until the new release
+- the `cloudfield.db.pre-update` copy an update keeps until the new release
   starts;
 - backups an operator made of the data directory;
 - sessions already launched with the text in their task;
@@ -642,8 +642,12 @@ name of the workspace it applies to (empty for all), and each live note you
 wrote yourself in a workspace you still reach: the workspace's name, the
 note's kind, text, cited files and scope, and whether you pinned it for
 yourself. It holds no ids, member names, sessions or commits, and never a
-note another member wrote, even one you pinned. A preference for a workspace
-you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
+note another member wrote, even one you pinned. Notes are read from the
+knowledge store ([knowledge.md](knowledge.md)): a rule is written as a
+`convention`, knowledge and a lesson as a `gotcha`. An item of yours the
+file cannot hold, a directive, a scope other than workspace or member, a
+member scope naming another member, or text over 1024 bytes, is left out and listed under `left_out` with why. A
+preference for a workspace you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
 `gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
 line:col it matched, never its text. `--only` with a comma-separated list
@@ -786,7 +790,14 @@ as above.
   `cloudfield memory pin --workspace <id> --me` command that pins it
   again. Everyone in its
   workspace can read it. A note whose text is already in the workspace,
-  ignoring case and spacing, is skipped. Adding one needs the right to push
+  as a note or as a knowledge item, ignoring case and spacing, is
+  skipped. So is one whose text matches, among what you can see in that
+  workspace, a removed note (`removed by <member> on <date>`), or any
+  version of a replaced item (`superseded on <date> by <member>`) or a
+  withdrawn one (`invalidated on <date> (<reason>)`). The member is named,
+  as the member a merge made them, only when it was recorded and you can
+  see them; otherwise the label ends at the date. A replaced note is dated
+  by when it was replaced. Adding one needs the right to push
   there, as `cloudfield memory add` does.
 - A workspace is matched by name among the workspaces you reach.
   `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
@@ -1062,6 +1073,18 @@ instead, the next server start deletes them. When a member removal or a
 merge fails to delete or move the files, it still succeeds: the server logs a
 warning, and the next server start deletes or moves them.
 None of these signs the login out at Anthropic.
+
+A default login's sign-in, from the **Agents** page or
+`cloudfield agent login <name>`, runs in a new tab of your Environment
+terminal named `login-<agent>-<6 characters>`. The server records every
+terminal tab in `<data-dir>/transcripts/terminal-<member-id>-<tab>.cast` and
+files beside it with the same name. For a tab whose name starts with
+`login-`, including one you named that way yourself, it deletes them, and
+drops the tab's last screen from memory, when the tab's process exits or the
+tab is stopped. A recording that cannot be deleted stays, with a warning in
+the server's log. Recordings of sign-in tabs that ended on a server without
+this behaviour, or while the server stopped without shutting down (killed or
+without power), stay until you delete them; the server does not look for them.
 
 ## Dictation
 

@@ -140,18 +140,22 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		}
 	}
 	snap := s.runSnapshot(run)
-	if snap.CleanupPending || snap.CleanupError != "" {
+	var bootError string
+	if s.cfg.Runs != nil {
+		if retention, err := s.cfg.Runs.Retention(run); err == nil {
+			bootError = retention.BootError
+		}
+	}
+	if snap.CleanupPending || snap.CleanupError != "" || bootError != "" {
 		detail := "Cleanup of its container and checkout is still pending"
-		if snap.CleanupError != "" {
+		switch {
+		case snap.CleanupError != "":
 			detail = "Cleanup failed: " + snap.CleanupError
+		case bootError != "":
+			// A sleeping session whose saved memory a wake could not load.
+			detail = bootError
 		}
-		w := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: detail}
-		if s.cfg.Runs != nil {
-			if retention, err := s.cfg.Runs.Retention(run); err == nil {
-				w.BootError = retention.BootError
-			}
-		}
-		out = append(out, w)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: detail, BootError: bootError})
 	}
 	return out, merged, nil
 }

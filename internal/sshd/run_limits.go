@@ -15,6 +15,7 @@ import (
 
 func init() {
 	registerMethod(protocol.MethodServerRunLimits, (*Server).serverRunLimits)
+	registerMethod(protocol.MethodServerLiveSessionLimit, (*Server).serverLiveSessionLimit)
 }
 
 // grantedLimits is what a launch that asked for limits of its own gets: at
@@ -129,4 +130,31 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 			Pids:        cmp.Or(limits.Pids, auto.Pids),
 		},
 	}, nil
+}
+
+func (s *Server) serverLiveSessionLimit(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.ServerLiveSessionLimitParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.requireSuperAdmin(ctx, member, protocol.MethodServerLiveSessionLimit); perr != nil {
+		return nil, perr
+	}
+	if p.MaxLiveSessionsPerMember != nil {
+		if *p.MaxLiveSessionsPerMember < 0 {
+			return nil, invalidParams(fmt.Sprintf("max_live_sessions_per_member must be 0 (no limit) or more, not %d", *p.MaxLiveSessionsPerMember))
+		}
+		if err := s.cfg.Store.SetMaxLiveSessionsPerMember(ctx, member, *p.MaxLiveSessionsPerMember); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	limit, err := s.cfg.Store.MaxLiveSessionsPerMember(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	most, err := s.cfg.Store.MostLiveSessionsOfAMember(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.ServerLiveSessionLimit{MaxLiveSessionsPerMember: limit, MostLive: most}, nil
 }

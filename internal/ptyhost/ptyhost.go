@@ -488,6 +488,13 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 		development:      development,
 		quiet:            quiet,
 	}
+	if key.signInTab() {
+		s.forget = func() {
+			if err := h.forgetSignInTab(key); err != nil {
+				slog.Warn("ptyhost: remove the recording of an ended sign-in tab", "session", key, "error", err)
+			}
+		}
+	}
 	if resume != nil {
 		// The output before position is not retained here.
 		s.ring.seed(nil, position)
@@ -560,6 +567,32 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 	if err := h.StopSession(ctx, key); err != nil && !errors.Is(err, ErrNoSession) {
 		return err
 	}
+	if err := h.removeTranscript(ctx, key); err != nil {
+		return err
+	}
+	// A login's sign-in runs once under its key, and its final screen shows
+	// the sign-in URL and code: nothing of it is kept.
+	if strings.HasPrefix(string(key), "login-signin:") {
+		h.mu.Lock()
+		delete(h.sessions, key)
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+// forgetSignInTab removes everything recorded of a sign-in tab that ended.
+// It runs before the session's end or stop completes, so a new process
+// under the same key cannot start until it returns.
+func (h *Host) forgetSignInTab(key SessionKey) error {
+	err := h.removeTranscript(context.Background(), key)
+	h.mu.Lock()
+	delete(h.sessions, key)
+	delete(h.snapshots, key)
+	h.mu.Unlock()
+	return err
+}
+
+func (h *Host) removeTranscript(ctx context.Context, key SessionKey) error {
 	transcript := h.transcriptPath(key)
 	lifecycle := acquireTranscriptLifecycle(transcript)
 	lifecycle.entry.mu.Lock()
@@ -578,11 +611,6 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 	}
 	h.mu.Lock()
 	delete(h.snapshots, key)
-	// A login's sign-in runs once under its key, and its final screen shows
-	// the sign-in URL and code: nothing of it is kept.
-	if strings.HasPrefix(string(key), "login-signin:") {
-		delete(h.sessions, key)
-	}
 	h.mu.Unlock()
 	return nil
 }

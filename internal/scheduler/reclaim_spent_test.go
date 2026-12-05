@@ -39,6 +39,13 @@ func TestRefusedWakesBelowTheReserveShareOneReclaimPass(t *testing.T) {
 
 	open := e.launchACP(t, "say pong").ID
 	waitItems(t, e.sched, open, "the open session's turn", turnEnded("end_turn", 1))
+	// Kept awake: a close of a sleeping session whose wake is refused for
+	// disk keeps it asleep with its saved memory.
+	awake, holdErr := e.sched.HoldRunAwake(t.Context(), open)
+	if holdErr != nil {
+		t.Fatal(holdErr)
+	}
+	defer awake()
 	var asleep []domain.RunID
 	for range 3 {
 		run := e.launchACP(t, "say pong").ID

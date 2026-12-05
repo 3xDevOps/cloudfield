@@ -30,7 +30,7 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 	run := domain.RunID(key)
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), run) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,10 +11,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -22,12 +22,12 @@ import (
 
 const (
 	// spareLife is how long after the last launch of its kind a spare is
-	// kept, which also bounds how old its agent session can be.
-	spareLife = 2 * time.Hour
+	// kept, which also bounds how long its agent has waited.
+	spareLife = 8 * time.Hour
 	// spareMemberLimit and spareHostLimit bound the spares one member and
 	// all members keep.
-	spareMemberLimit = 12
-	spareHostLimit   = 16
+	spareMemberLimit = 20
+	spareHostLimit   = 24
 	// spareMemoryBytes is the room above the memory guard's calm line a
 	// spare is made in. What its VM holds with the agent started is not
 	// measured.
@@ -54,9 +54,9 @@ type spareTarget struct {
 }
 
 // spare is a session made ahead of a launch: a hidden Enhanced run with no
-// task that a launch of its member claims. run, ready, paused, since and
-// reserved are guarded by Scheduler.mu; spec is written once before the
-// run's sandbox starts.
+// task that a launch of its member claims. run, ready, paused, detached,
+// since, reserved and spec are guarded by Scheduler.mu; spec is written once
+// before the run's sandbox starts.
 type spare struct {
 	member domain.MemberID
 	target spareTarget
@@ -65,16 +65,21 @@ type spare struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	run    domain.RunID
-	// ready is set once the spare's agent session is open, and paused
+	// ready is set once the spare's agent is initialized, and paused
 	// when its vCPUs were stopped then.
 	ready  bool
 	paused bool
-	since  time.Time
+	// detached is a spare the last server left, until this one attaches to
+	// its agent.
+	detached bool
+	since    time.Time
 	// reserved marks a spare a subsession was reserved under the session
 	// ID of: only that subsession's launch claims it.
 	reserved bool
-	// spec digests the sandbox the spare started in.
-	spec string
+	// spec digests the sandbox the spare started in, and guest is the
+	// guest protocol of the server that started it.
+	spec  string
+	guest int
 }
 
 // spareSlot is what the spares follow of one kind of launch of a member.
@@ -238,7 +243,7 @@ func (s *Scheduler) goSpares(member domain.MemberID) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.superCtx)
-	sp := &spare{member: member, target: target, base: next.base, cancel: cancel, done: make(chan struct{})}
+	sp := &spare{member: member, target: target, base: next.base, cancel: cancel, done: make(chan struct{}), guest: guest.Protocol}
 	next.spare = sp
 	s.sparesKept.Add(1)
 	s.wg.Add(1)
@@ -268,7 +273,9 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 	s.mu.Unlock()
 	if err == nil {
 		if err = s.acp.awaitOpening(ctx, run); err == nil {
-			_, err, _ = s.acp.liveNow(run)
+			if held, _ := s.acp.holds(run); held == nil {
+				err = cmp.Or(s.acp.openError(run), ErrACPNotRunning)
+			}
 		}
 	}
 	// Stopped before a launch can take the spare, which resumes it.
@@ -319,17 +326,6 @@ func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
 		return false
 	}
 	return true
-}
-
-// spareParent returns the session whose subsessions spare run serves: the
-// instructions its agent starts with name that parent.
-func (s *Scheduler) spareParent(run domain.RunID) domain.RunID {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil && entry.spare != nil {
-		return entry.spare.target.parent
-	}
-	return ""
 }
 
 // hideSpare records the run a spare was created as, before anything is
@@ -482,7 +478,7 @@ func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
 	sp.cancel()
 	s.mu.Lock()
 	if s.superCtx.Err() != nil {
-		// A server that stops leaves the spare for the next start to remove.
+		// A server that stops leaves the spare to the next start.
 		s.mu.Unlock()
 		close(removed)
 		return removed
@@ -516,18 +512,19 @@ func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
 // removeSpareRun deletes a spare's run with its sandbox, checkout and what
 // it holds in the workspace's repository. It outlives the caller: a spare half removed
 // would stay hidden and hold memory. A server that stops ends it, as
-// nothing finishes a run then, and leaves the spare for the next start to
-// remove. The run is supervised or ended, which recovery sees to for the
-// spares a stopped server left: deleting one nothing supervises would
-// leave its sandbox.
+// nothing finishes a run then, and leaves the spare to the next start. The
+// run is supervised or ended, which recovery sees to for the spares a
+// stopped server left: deleting one nothing supervises would leave its
+// sandbox.
 func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	if run == "" || s.superCtx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.superCtx, finalizeTimeout)
 	defer cancel()
-	// A spare whose vCPUs are stopped runs again first, so its agent ends
-	// as a running session's does.
+	// A spare whose vCPUs are stopped runs again first. The agent of one
+	// the last server left is not attached to: it goes with its VM, and a
+	// guest that does not answer must not hold the removal.
 	s.mu.Lock()
 	entry := s.runs[run]
 	paused := entry != nil && entry.spare != nil && entry.spare.paused
@@ -740,45 +737,6 @@ func (s *Scheduler) sweepSpares() {
 		go func() {
 			defer s.wg.Done()
 			s.removeSpareRun(run)
-		}()
-	}
-}
-
-// removeLeftoverSpares removes the spares a stopped server left, once
-// recovery supervises again those that still ran: a spare is never kept
-// across a restart, as the member's next launch may no longer match it.
-func (s *Scheduler) removeLeftoverSpares(ctx context.Context) {
-	hider, hides := s.cfg.Bus.(runHider)
-	spares, err := s.cfg.Store.ListSpareRuns(ctx)
-	if err != nil || !hides {
-		if err != nil {
-			slog.Warn("scheduler: recovery: list the spare sessions the last server left", "error", err)
-		}
-		return
-	}
-	s.mu.Lock()
-	for _, run := range spares {
-		hider.Hide(run.ID)
-		if entry := s.runs[run.ID]; entry != nil {
-			entry.spare = &spare{member: run.MemberID, run: run.ID}
-			// A destroy-pending entry with no container ends without a
-			// destroy, and one already ending has passed the point that
-			// closes the signal: either would leave it open.
-			if entry.containerID != "" && !entry.finalizing && !entry.status.Terminal() {
-				if s.spareVMs == nil {
-					s.spareVMs = make(map[*spare]chan struct{})
-				}
-				s.spareVMs[entry.spare] = make(chan struct{})
-			}
-		}
-	}
-	spares = slices.DeleteFunc(spares, elsewhere)
-	s.wg.Add(len(spares))
-	s.mu.Unlock()
-	for _, run := range spares {
-		go func() {
-			defer s.wg.Done()
-			s.removeSpareRun(run.ID)
 		}()
 	}
 }

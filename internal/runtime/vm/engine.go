@@ -800,10 +800,14 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	}
 	userDone := time.Now()
 	if len(rec.CheckoutDisks) > 0 {
-		g, gitErr := e.gitClient(rec.Key)
+		checkouts, gitErr := e.checkoutIdentities(rec)
+		var g *guest.Git
+		if gitErr == nil {
+			g, gitErr = e.gitClient(rec.Key)
+		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
-			gitErr = g.Setup(setupCtx, rec.checkoutIdentities())
+			gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
 		}
 		if gitErr != nil {

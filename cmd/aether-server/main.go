@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -422,7 +423,7 @@ func serve(args []string) error {
 		cancel()
 	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath,
+	configPath := fs.String("config", serversetup.ConfigFile(),
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
 	fs.Usage = func() {
@@ -433,7 +434,7 @@ func serve(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
+	_, from, configErr := applyConfigFile(fs, *configPath, optionalConfig(*configPath))
 	if configErr != nil {
 		return configErr
 	}
@@ -565,17 +566,51 @@ func serve(args []string) error {
 	_, _ = fmt.Fprintf(os.Stderr, "aether-server %s serving SSH on %s (data dir %s)%s\n",
 		version.String(), *o.addr, *o.dataDir, from)
 	go warnIfUnitOutdated()
-	err = srv.Run(ctx)
+	err = runWithStopBound(ctx, srv.Run, stopBound)
 	drainMu.Lock()
 	argv := drained
 	drainMu.Unlock()
 	if argv != nil {
+		if errors.Is(err, errStopCut) {
+			err = nil
+		}
 		return errors.Join(err, serverupdate.ExecAfterDrain(stateDir, host, argv))
 	}
 	if err != nil {
 		return trial.Fail(err)
 	}
 	return nil
+}
+
+// stopBound is how long the server may take to stop once it is told to,
+// by a signal or by its own update. It is below the unit's
+// TimeoutStopSec=90, so the stacks reach the journal before systemd kills
+// the process.
+const stopBound = 75 * time.Second
+
+var errStopCut = errors.New("the stop was cut short and the server exits as if killed")
+
+// runWithStopBound runs the server and returns what run returns, or
+// errStopCut when run is still stopping bound after ctx ended. It then
+// leaves run where it is and writes every goroutine's stack to stderr,
+// which names what the stop waited on. The next start recovers as after a
+// kill.
+func runWithStopBound(ctx context.Context, run func(context.Context) error, bound time.Duration) error {
+	ran := make(chan error, 1)
+	go func() { ran <- run(ctx) }()
+	select {
+	case err := <-ran:
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-ran:
+		return err
+	case <-time.After(bound):
+	}
+	slog.Error("stop: not finished in time; the stacks of what it waits on follow, and the server exits as if killed", "after", bound)
+	_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+	return fmt.Errorf("%w after %s", errStopCut, bound)
 }
 
 // commitWhenServing commits the start once the SSH listener is bound and
@@ -599,6 +634,12 @@ func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupd
 	if err := trial.Commit(ctx, srv.Store(), srv.Bus()); err != nil {
 		slog.Error("serverupdate: record the update outcome", "error", err)
 	}
+}
+
+// optionalConfig reports whether the config file at path may be missing:
+// it is the file read by default, or the one the shipped unit names.
+func optionalConfig(path string) bool {
+	return path == serversetup.ConfigFile() || path == serversetup.DefaultConfigPath
 }
 
 // applyConfigFile loads path and applies it to fs, which must already be

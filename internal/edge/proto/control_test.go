@@ -73,6 +73,7 @@ func validMessages(t *testing.T) []Message {
 		Carried{Conns: slices.Repeat([]CarriedConn{{ConnID: conn}}, MaxSSHConnsPerServer+1)},
 		Ping{},
 		Pong{},
+		Signing{},
 	}
 }
 
@@ -327,6 +328,9 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 			RegionalRelays: []string{"https://relay.example", "https://relay2.example:8443"}},
 		"ready_confirms_claims": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
 			ConfirmsClaims: true},
+		"ready_sign_frames": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
+			SignFrames: true},
+		"signing":  Signing{},
 		"unenroll": Unenroll{},
 	}
 	files, err := filepath.Glob("testdata/v1/*.json")

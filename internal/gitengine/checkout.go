@@ -135,26 +135,27 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: base branch %q has no commits: %w", baseBranch, err)
 	}
-	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin)
+	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin, false)
 }
 
 // CreateRunCheckoutAt clones the workspace bare repo into the run's
-// checkout (git clone --local: hard-linked objects, fully self-contained
-// .git that works identically inside the run container) and creates the run
-// branch from the exact baseCommit. Errors if baseCommit is not a full
-// commit id, if the commit is not present in the workspace repository, or if
-// the checkout already exists.
+// checkout (a fully self-contained .git that works identically inside the run
+// container). The clone hard-links the objects (git clone --local), or with
+// copyObjects copies them (--no-hardlinks) so the checkout holds its own object
+// files. It then creates the run branch from the exact baseCommit. Errors if
+// baseCommit is not a full commit id, if the commit is not present in the
+// workspace repository, or if the checkout already exists.
 //
 // A non-empty origin repoints the clone's `origin` remote at the workspace's
 // upstream, so a push or a pull request from inside the run reaches it. The
 // clone leaves origin pointing at the server-side bare repo path, which does
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
-func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, false)
+func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects, false)
 }
 
-func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, spare bool) (checkoutPath, branch string, err error) {
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -180,7 +181,11 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	objects := "--local"
+	if copyObjects {
+		objects = "--no-hardlinks"
+	}
+	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, objects, "--no-checkout", repo, checkoutPath); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
@@ -327,9 +332,10 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 // server-owned scratch repository that borrows only the workspace
 // repository, under the fork point's attributes as a diff snapshot is. The
 // checkout's own objects it needs come in through upload-pack from a
-// private scratch repository that reads the checkout's objects. A pack of the new objects, the
-// branch and the index are then written into the checkout's .git through
-// handles opened without following a link, with git's lock files.
+// private scratch repository holding links to the checkout's object files.
+// A pack of the new objects, the branch and the index are then written into
+// the checkout's .git through handles opened without following a link, with
+// git's lock files.
 func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
@@ -366,11 +372,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	// reader reads the checkout's objects and serves them through
+	// reader holds the checkout's objects and serves them through
 	// upload-pack; source receives them and borrows the workspace
 	// repository; work stages and commits on top of source.
 	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
-	borrows := map[string]string{reader: filepath.Join(checkout, ".git", "objects"), source: "", work: filepath.Join(source, "objects")}
+	borrows := map[string]string{reader: "", source: "", work: filepath.Join(source, "objects")}
 	if repo != "" {
 		borrows[source] = filepath.Join(repo, "objects")
 	}
@@ -414,6 +420,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	wanted := append([]string{head}, merges...)
 	if pick != "" {
 		wanted = append(wanted, pick)
+	}
+	// Taken after the index and the refs are read, so the objects they name,
+	// which git writes first, are there.
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
+		return "", err
 	}
 	commits, err := e.fetchCheckoutCommits(ctx, reader, source, wanted)
 	if err != nil {
@@ -473,13 +484,16 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	if err = e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents); err != nil {
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	if err = writeIndex(lock, index); err != nil {
 		return "", err
 	}
-	if err = e.writeCheckoutRef(checkout, ref, commit, head); err != nil {
+	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
+	if err = writeCheckoutRef(gitDir, ref, commit, head, same); err != nil {
 		return "", err
 	}
 	for _, name := range commitStateFiles {
@@ -697,7 +711,7 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 	return err
 }
 
-// publishRunBranch fetches the run's branch from its checkout into the
+// publishRunBranch brings the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
 // is known from the watch registry.
@@ -720,31 +734,67 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-
-	staged, ref, err := publishRefs(run, meta)
+	_, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "", false)
+}
+
+// publishCheckout publishes the HEAD of run's checkout on the server's disk
+// into repo, moving the branch only if it is still at before. A want other
+// than "" is the HEAD the caller checked, and the publish fails if the
+// checkout has moved from it since. With fastForward the branch moves only
+// to a HEAD that descends from before.
+func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string, fastForward bool) (string, error) {
+	staged, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
 	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
+	if want != "" && head != want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD moved from %s to %s", run, want, head)
 	}
-	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
+	if head == before {
+		e.forgetRefusal(run)
+		return head, nil
+	}
+	bound, err := e.publishBound(ctx, run, repo, head)
 	if err != nil {
 		return "", err
 	}
-	if after != head {
-		return "", fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound, fastForward)
+	if err != nil {
+		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
+	}
+	e.forgetRefusal(run)
+	// Cleanup may later rewrite the branch from this tip, which the session
+	// itself published, as when it amended a commit after the publish. A
+	// later publish's tip, which the branch went on to, is not this one's.
+	if after == head {
+		if _, err = e.git(ctx, scratch, "update-ref", publishedTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
+		}
 	}
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
 	return after, nil
 }
+
+// publishedTipRef, in a session's store, names the last tip a publish of
+// the session moved its branch to. Members cannot write the store. It is
+// outside refs/aether/, which the diff history owns: the snapshots and the
+// retention of that history must not read or pack the commit it names.
+const publishedTipRef = "refs/cloudfield/published-tip"
+
+// publishingTipRef, beside it, names the tip the session's last publish set
+// out to move its branch to.
+const publishingTipRef = "refs/cloudfield/publishing-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's
@@ -756,6 +806,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	}
 	meta, err := e.runMetaPath(run)
 	if err != nil {
+		return err
+	}
+	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
 	e.stopDiffWatch(run, true)

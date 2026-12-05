@@ -394,6 +394,37 @@ func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
 	}
 }
 
+// A sign-in of Claude Code's signed-in default login stops on the server's
+// refusal while sessions use it. A signed-out or missing default login,
+// another agent and a server without agent.login.check are not stopped.
+func TestDefaultSignInStopsOnTheServersCheck(t *testing.T) {
+	const refusal = "your default login is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it"
+	found, missing := true, false
+	healthy := protocol.AgentInfo{Name: "claude", LoginCommand: "claude auth login", Installed: true, LoginFound: &found}
+	refusing := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginCheck: {err: &protocol.Error{Code: protocol.CodeConflict, Message: refusal}},
+	})
+	if err := checkDefaultSignIn(refusing, healthy); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Errorf("checkDefaultSignIn with sessions on the default login = %v; want the server's words %q", err, refusal)
+	}
+	signedOut := healthy
+	signedOut.LoginProblem = "~/.claude/.credentials.json: the sign-in expired"
+	codex := protocol.AgentInfo{Name: "codex", LoginCommand: "codex login", Installed: true, LoginFound: &found}
+	for _, agent := range []protocol.AgentInfo{signedOut, {Name: "claude", LoginCommand: "claude auth login", Installed: true, LoginFound: &missing}, codex} {
+		if err := checkDefaultSignIn(refusing, agent); err != nil {
+			t.Errorf("checkDefaultSignIn(%+v) = %v; want no check", agent, err)
+		}
+	}
+	allowing := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginCheck: {result: struct{}{}}})
+	if err := checkDefaultSignIn(allowing, healthy); err != nil {
+		t.Errorf("checkDefaultSignIn with no session on the default login = %v", err)
+	}
+	older := fakeControlMethods(t, map[string]*fakeReply{})
+	if err := checkDefaultSignIn(older, healthy); err != nil {
+		t.Errorf("checkDefaultSignIn on a server without agent.login.check = %v; want no check", err)
+	}
+}
+
 func TestAddRefusedNamesTheRunningSignInsAttachLine(t *testing.T) {
 	const ends = "that sign-in ends by itself about 15 minutes after its terminal opened, or 10 minutes after it was started if none did; "
 	for _, tc := range []struct{ message, want string }{
@@ -970,11 +1001,10 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 	}
 }
 
-// On a terminal, the Console choice reaches the server and the terminal: an
-// added login's agent.login.add carries console, and the default login's
-// terminal gets the Console command, which a refused terminal prints to
-// paste. Only a sign-in without the Console says it signs in with a
-// subscription.
+// On a terminal, an added login's agent.login.add carries the Console
+// choice. Only a sign-in without the Console says it signs in with a
+// subscription. TestIntegrationAgentLoginDefaultOwnTab covers the default
+// login's Console command.
 func TestSignInOnTerminalRunsTheChosenSignIn(t *testing.T) {
 	refused := &protocol.Error{Code: protocol.CodeInvalidState, Message: "test: refused"}
 	add := &fakeReply{err: refused}
@@ -992,12 +1022,6 @@ func TestSignInOnTerminalRunsTheChosenSignIn(t *testing.T) {
 		}
 		if want := map[bool]string{false: note}[console]; out.String() != want {
 			t.Errorf("adding a login, console %v printed %q; want %q", console, out.String(), want)
-		}
-	}
-	for console, command := range map[bool]string{true: "claude auth login --console", false: "claude auth login"} {
-		var out bytes.Buffer
-		if err := signInOnTerminal(&out, claude, "", console); err == nil || !strings.HasSuffix(err.Error(), "then paste:\n"+command) {
-			t.Errorf("the default login, console %v = %v; want the terminal refused with %q to paste", console, err, command)
 		}
 	}
 }

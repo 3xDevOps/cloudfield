@@ -59,7 +59,7 @@ func newQuestionEnv(t *testing.T) (*testEnv, *coord.Service) {
 // a coordination service on e's store.
 func questionService(t *testing.T, e *testEnv) *coord.Service {
 	t.Helper()
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	dir, err := os.MkdirTemp("", "aq-")
@@ -119,14 +119,14 @@ func TestQuestionAnswerMailsTheSession(t *testing.T) {
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "rebase"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("answer with an unknown option = %v, want CodeInvalidParams", perr)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr == nil ||
 		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "has the questions setting off") {
 		t.Fatalf("answer with questions off = %v, want a refusal naming the setting", perr)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if state, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
@@ -507,5 +507,32 @@ func TestWorkspaceSettingsQuestions(t *testing.T) {
 	e.srv.authorizationMu.Unlock()
 	if err := <-done; err != nil {
 		t.Fatalf("workspace.settings after authorizationMu was released: %v", err)
+	}
+}
+
+// A workspace admin turns the knowledge switch on through workspace.settings
+// without naming steer_others or questions, which stay as they were, also
+// from a typed request; a collaborator is refused.
+func TestWorkspaceSettingsKnowledge(t *testing.T) {
+	e := newTestEnv(t, nil)
+	if err := e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	collab, _ := addMember(t, e, "Cody", domain.RoleCollaborator, false)
+	on := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Knowledge: new(true)}
+
+	wantDenied(t, controlAs(t, e, collab).Call(protocol.MethodWorkspaceSettings, on, nil), "collaborator turning knowledge on")
+	if ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID); err != nil || ws.Knowledge {
+		t.Fatalf("workspace after the refusal = %+v, %v; want knowledge off", ws, err)
+	}
+	if err := controlClient(t, e).Call(protocol.MethodWorkspaceSettings, on, nil); err != nil {
+		t.Fatalf("workspace.settings knowledge on: %v", err)
+	}
+	ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
+	if err != nil || !ws.Knowledge || !ws.Questions || ws.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("workspace = %+v, %v; want knowledge on, questions and steer_others kept", ws, err)
 	}
 }

@@ -368,7 +368,7 @@ func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta run
 }
 
 func (e *Engine) isAncestor(ctx context.Context, store, ancestor, commit string) bool {
-	_, _, err := e.gitBareBounded(ctx, store, 0, "merge-base", "--is-ancestor", ancestor, commit)
+	_, _, err := e.gitBareBounded(ctx, store, 0, "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "merge-base", "--is-ancestor", ancestor, commit)
 	return err == nil
 }
 
@@ -437,7 +437,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
 	// idle timeout bounds a stalled VM.
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
+	if err = e.fetchVMObjects(ctx, run, meta, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
 		return err
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {

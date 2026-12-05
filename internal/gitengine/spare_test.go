@@ -55,7 +55,7 @@ func newSpare(t *testing.T, e *Engine, run domain.RunID) (checkout, branch strin
 		t.Fatal(err)
 	}
 	base := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
-	checkout, branch, err = e.CreateSpareCheckoutAt(t.Context(), "ws1", run, base, "main", "")
+	checkout, branch, err = e.CreateSpareCheckoutAt(t.Context(), "ws1", run, base, "main", "", false)
 	if err != nil {
 		t.Fatalf("CreateSpareCheckoutAt: %v", err)
 	}

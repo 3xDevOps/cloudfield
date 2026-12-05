@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -525,6 +526,16 @@ type supervised struct {
 	// They are published with pendingInputs but never saved: each waits on
 	// a shim connection, which a restart ends.
 	sudo []*sudoRequest
+	// sandboxFrom is when the sandbox's processes last ended, by a stop or a
+	// replacement; a sudo command runs only from a connection accepted
+	// after it. It keeps the monotonic clock reading, so never UTC().
+	sandboxFrom time.Time
+	// closing is set while closeLiveLocked runs, so DecideSudo refuses
+	// before the pause that freezes the agent a Relaunch can thaw.
+	closing bool
+	// stopping is set while kill stops the run. Unlike killRequested, it
+	// does not outlive a kill that failed and left the session live.
+	stopping bool
 	// lastWorking is when the agent last said it was working. The hook leaves
 	// no other trace, so the stall detector counts it as activity.
 	lastWorking time.Time
@@ -735,6 +746,15 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
+	// wakingSince is when the wake in flight, or the first wake waiting for
+	// a sleep's save, began, and wakeBy when it gives up, zero until it has
+	// measured the saved memory it loads. loadErr is the boot error of a
+	// sleeping VM whose last wake failed while the runtime kept its state:
+	// a close that acknowledges it discards that state. The sidecar keeps
+	// loadErr; a save, a sleep or the start of the next wake clears it.
+	wakingSince time.Time
+	wakeBy      time.Time
+	loadErr     string
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -1036,7 +1056,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
-	s.removeLeftoverSpares(ctx)
+	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
@@ -1146,12 +1166,18 @@ func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	s.superCancel()
 	s.mu.Unlock()
-	s.closeGitHubOAuth()
-	s.wg.Wait()
-	s.acp.shutdown()
-	s.appServer.shutdown()
-	s.flushPendingRunTitles()
-	return s.DetachDevelopmentTerminals()
+	step := func(name, waitsOn string, fn func()) {
+		_ = stoplog.Step("scheduler: "+name, waitsOn, func() error {
+			fn()
+			return nil
+		})
+	}
+	step("github sign-ins", "GitHub sign-ins under way to end", s.closeGitHubOAuth)
+	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, and the start of an Enhanced session's agent", s.wg.Wait)
+	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
+	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
+	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
+	return stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals)
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

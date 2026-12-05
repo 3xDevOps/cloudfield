@@ -386,12 +386,16 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
-	// A finished child's checkout may be gone; its branch was published as
-	// it ended.
+	// A finished child's checkout may be gone, its branch published as it
+	// ended. One still kept may hold commits that publish refused, such as
+	// at the workspace's bound: those are published now, or the fetch fails
+	// saying why, rather than return the branch without them.
 	if !r.Status.Terminal() {
 		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
 		}
+	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the ended subsession's kept commits: %w", err))
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)

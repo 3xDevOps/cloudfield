@@ -148,7 +148,15 @@ func SignEnrollment(signer ssh.Signer, origin string, nonce []byte) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	return signWithHostKey(signer, "enrollment", msg)
+}
+
+// signWithHostKey signs msg, the message of what, with a host key of any
+// type and returns the SSH wire-format signature: RSA as rsa-sha2-256,
+// never ssh-rsa (SHA-1).
+func signWithHostKey(signer ssh.Signer, what string, msg []byte) ([]byte, error) {
 	var sig *ssh.Signature
+	var err error
 	if signer.PublicKey().Type() == ssh.KeyAlgoRSA {
 		algSigner, ok := signer.(ssh.AlgorithmSigner)
 		if !ok {
@@ -159,9 +167,22 @@ func SignEnrollment(signer ssh.Signer, origin string, nonce []byte) ([]byte, err
 		sig, err = signer.Sign(rand.Reader, msg)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("edgeproto: sign enrollment: %w", err)
+		return nil, fmt.Errorf("edgeproto: sign %s: %w", what, err)
 	}
 	return ssh.Marshal(sig), nil
+}
+
+// parseHostKeySignature parses signature, the SSH wire-format signature
+// of what, and refuses ssh-rsa (SHA-1).
+func parseHostKeySignature(what string, signature []byte) (*ssh.Signature, error) {
+	var sig ssh.Signature
+	if err := ssh.Unmarshal(signature, &sig); err != nil {
+		return nil, fmt.Errorf("edgeproto: parse %s signature: %w", what, err)
+	}
+	if sig.Format == ssh.KeyAlgoRSA {
+		return nil, fmt.Errorf("edgeproto: %s signature uses ssh-rsa (SHA-1), want rsa-sha2-256", what)
+	}
+	return &sig, nil
 }
 
 // ErrEnrollmentSignature is a hello whose signature does not verify for
@@ -180,14 +201,11 @@ func VerifyEnrollment(hostKey ssh.PublicKey, origin string, nonce, signature []b
 	if err != nil {
 		return "", err
 	}
-	var sig ssh.Signature
-	if err := ssh.Unmarshal(signature, &sig); err != nil {
-		return "", fmt.Errorf("edgeproto: parse enrollment signature: %w", err)
+	sig, err := parseHostKeySignature("enrollment", signature)
+	if err != nil {
+		return "", err
 	}
-	if sig.Format == ssh.KeyAlgoRSA {
-		return "", errors.New("edgeproto: enrollment signature uses ssh-rsa (SHA-1), want rsa-sha2-256")
-	}
-	if err := hostKey.Verify(msg, &sig); err != nil {
+	if err := hostKey.Verify(msg, sig); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrEnrollmentSignature, err)
 	}
 	return serverID, nil

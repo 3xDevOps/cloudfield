@@ -405,13 +405,13 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, e *testEnv) domain.WorkspaceID{
-		"the base moved to a commit its checkout cannot take": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
+		"the base moved and something wrote to its checkout": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
 			e.base.mu.Lock()
 			e.base.result.Commit = movedBaseCommit
 			e.base.mu.Unlock()
 			e.git.mu.Lock()
 			defer e.git.mu.Unlock()
-			e.git.advanceErr = errors.New("not ahead of the spare's base")
+			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
@@ -457,6 +457,11 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			}
 			if len(rt.published) != 0 {
 				t.Fatalf("published the cache of %v", rt.published)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if len(e.git.switched) != 0 {
+				t.Fatalf("switched %v, want the missed spare's checkout left as it was", e.git.switched)
 			}
 		})
 	}
@@ -507,7 +512,9 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	if _, err := rt.get(held); err != nil {
 		t.Fatalf("the launch returned after the cancelled spare's VM was gone: %v", err)
 	}
-	if run.Status != domain.RunRunning {
+	// The launch returns the row as it reads then, and the fake agent's turn
+	// can have ended by then.
+	if run.Status != domain.RunRunning && (run.Status != domain.RunNeedsAttention || run.Reason != turnEndedReason) {
 		t.Fatalf("the launch = %+v", run)
 	}
 	release()
@@ -774,41 +781,6 @@ func TestASpareThatCouldNotBeRemovedIsRemovedByTheNextSweep(t *testing.T) {
 	}
 }
 
-// A spare is never taken up again by the next server: its member's next
-// launch may no longer match it.
-func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
-	t.Parallel()
-	e, rt := newSpareEnv(t)
-	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
-	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
-	spare := e.waitSpare(t)
-	cid := e.cid(t, spare)
-	if !rt.Halted(t.Context(), cid) {
-		t.Fatal("the waiting spare's VM is not halted")
-	}
-	sub := e.subscribe(t)
-	next := e.restartACP(t)
-	// Before anything is asked of its guest, which answers nothing halted.
-	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 {
-		t.Fatalf("recovery left the spare's VM halted, after %d unhalts", rt.halts.unhalts.Load())
-	}
-	waitFor(t, "the leftover spare to go", func() bool {
-		spares, err := next.cfg.Store.ListSpareRuns(t.Context())
-		_, vmErr := rt.get(cid)
-		return err == nil && len(spares) == 0 && errors.Is(vmErr, runtime.ErrNotFound)
-	})
-	if released := e.git.releasedSpares(); !slices.Equal(released, []domain.RunID{spare}) {
-		t.Fatalf("released spares = %v, want %s", released, spare)
-	}
-	e.nothingPublished(t, spare)
-	for len(sub.Events()) > 0 {
-		if ev := <-sub.Events(); ev.RunID == spare {
-			t.Fatalf("the restart published %+v about the spare", ev)
-		}
-	}
-	waitFor(t, "the member's session adopted", func() bool { return next.acp.session(first.ID) != nil })
-}
-
 func TestASpareIsDroppedForItsMemberAndItsWorkspace(t *testing.T) {
 	t.Parallel()
 	t.Run("member", func(t *testing.T) {
@@ -906,14 +878,6 @@ func TestARestartInTheMiddleOfAClaimStillDeliversTheTask(t *testing.T) {
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	st := e.sched.cfg.Store
-	e.sched.mu.Lock()
-	entry := e.sched.runs[spare]
-	entry.agentSessionID = ""
-	err := e.sched.writeSidecar(entry.sidecar())
-	e.sched.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
 	row, err := st.GetRun(t.Context(), spare)
 	if err != nil {
 		t.Fatal(err)

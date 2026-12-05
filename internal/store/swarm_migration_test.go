@@ -141,7 +141,7 @@ func TestSwarmRemovalMigrationFromV98TurnsSwarmsIntoParentsWithChildren(t *testi
 	}
 
 	var leftover []string
-	trows, err := db.db.Query(`SELECT name FROM sqlite_master WHERE name LIKE '%mission%' OR sql LIKE '%mission\_%' ESCAPE '\' OR sql LIKE '%missions%'`)
+	trows, err := db.db.Query(`SELECT name FROM sqlite_master WHERE name LIKE '%mission%' OR replace(sql, 'permission', '') LIKE '%mission\_%' ESCAPE '\' OR replace(sql, 'permission', '') LIKE '%missions%'`)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -331,7 +331,7 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 		t.Fatal("workspace branch did not move")
 	}
 
-	checkout, _, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-at", first, "main", "captured base", "")
+	checkout, _, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-at", first, "main", "captured base", "", false)
 	if err != nil {
 		t.Fatalf("CreateRunCheckoutAt: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 	}
 
 	for _, invalid := range []string{first[:7], strings.Repeat("a", 40)} {
-		if _, _, err := e.CreateRunCheckoutAt(ctx, "ws1", domain.RunID("invalid-"+invalid[:4]), invalid, "main", "invalid", ""); err == nil {
+		if _, _, err := e.CreateRunCheckoutAt(ctx, "ws1", domain.RunID("invalid-"+invalid[:4]), invalid, "main", "invalid", "", false); err == nil {
 			t.Errorf("CreateRunCheckoutAt(%q) succeeded, want invalid commit error", invalid)
 		}
 	}
@@ -367,7 +367,7 @@ func TestHostCheckoutIsFalseUnlessTheServerHoldsTheCheckout(t *testing.T) {
 	}
 	seedBareMain(t, e, "ws1")
 	base := runCheckoutGit(t, repo, "rev-parse", "--verify", "refs/heads/main")
-	if _, _, err = e.CreateRunCheckoutAt(ctx, "ws1", "run-host", base, "main", "a task", ""); err != nil {
+	if _, _, err = e.CreateRunCheckoutAt(ctx, "ws1", "run-host", base, "main", "a task", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if !e.HostCheckout("run-host") {

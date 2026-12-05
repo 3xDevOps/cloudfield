@@ -1,52 +1,94 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const movedBaseCommit = "fedcba9876543210fedcba9876543210fedcba98"
 
-// The workspace's base moves on while a spare waits: the claim brings the
+// The workspace's base moves on while a spare waits: the claim switches the
 // spare's checkout to the launch's base before the task reaches the agent,
 // and the session records that base.
-func TestAClaimBringsTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
+func TestAClaimSwitchesTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	e, _ := newSpareEnv(t)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	e.base.mu.Lock()
 	e.base.result.Commit = movedBaseCommit
 	e.base.mu.Unlock()
-	var merged atomic.Bool
-	rt.mu.Lock()
-	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-		if slices.Contains(argv, "merge") && slices.Contains(argv, "--ff-only") && argv[len(argv)-1] == movedBaseCommit {
-			merged.Store(true)
-		}
-		return 0, "", nil
-	}
-	rt.mu.Unlock()
 	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
 	if run.ID != spare || run.BaseCommit != movedBaseCommit {
 		t.Fatalf("the launch made %s at %s, want the spare %s at the moved base", run.ID, run.BaseCommit, spare)
 	}
 	e.git.mu.Lock()
-	advanced := slices.Clone(e.git.advanced)
+	switched := slices.Clone(e.git.switched)
 	e.git.mu.Unlock()
-	if !slices.Equal(advanced, []string{string(spare) + " to " + movedBaseCommit}) || !merged.Load() {
-		t.Fatalf("advanced %v, checkout fast-forwarded = %v; want the spare brought to the moved base", advanced, merged.Load())
+	if !slices.Equal(switched, []string{string(spare) + " to " + movedBaseCommit + " on " + run.BaseBranch}) {
+		t.Fatalf("switched %v, want the spare moved to the launch's base", switched)
+	}
+}
+
+// A workspace's setup script runs in the checkout when a session starts. A
+// spare's ran at the spare's base, so a launch from another commit starts
+// cold, where it runs at the launch's.
+func TestALaunchFromAnotherCommitLeavesASpareWhoseSetupRan(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	e.git.mu.Lock()
+	switched := slices.Clone(e.git.switched)
+	e.git.mu.Unlock()
+	if run.ID == spare || len(switched) != 0 {
+		t.Fatalf("the launch made %s (the spare was %s) and switched %v, want a cold start and no switch", run.ID, spare, switched)
+	}
+}
+
+// A cold launch's agent opens its conversation in the checkout at the
+// launch's base, and what it reads of the repository then, such as
+// AGENTS.md, is that commit's. A spare's agent has opened none while it
+// waits, and the claim that switched the checkout opens the one it has
+// there, after the switch.
+func TestAClaimThatSwitchedTheCheckoutOpensTheAgentsConversationThere(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	agent := e.agentOf(t, rt.all(), spare)
+	before, atSwitch := agent.conversations(), -1
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	e.git.mu.Lock()
+	e.git.onSwitch = func() { atSwitch = agent.conversations() }
+	e.git.mu.Unlock()
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s", run.ID, spare)
+	}
+	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	if after := agent.conversations(); before != 0 || atSwitch != 0 || after != 1 {
+		t.Fatalf("the spare's agent had opened %d conversation(s) while it waited, %d when the claim switched its checkout and %d in all; want none, none and one", before, atSwitch, after)
 	}
 }
 
@@ -86,7 +128,8 @@ func TestAClaimSendsTheInstructionsAnAgentWithoutASystemPromptIsOwed(t *testing.
 	if err != nil || run.ID != spare {
 		t.Fatalf("the launch made %v, %v; want the spare %s", run, err, spare)
 	}
-	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}))
+	e.opened(t, spare)
+	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI}))
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
 		t.Fatalf("prompts %+v, want the task with the instructions", prompts)
 	}
@@ -174,17 +217,9 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	if vm.spec.Env[coordtransport.SubsessionEnv] != "1" {
 		t.Fatalf("%s is %q in the spare, want 1", coordtransport.SubsessionEnv, vm.spec.Env[coordtransport.SubsessionEnv])
 	}
-	// The spare's agent is the one whose instructions name the lead.
-	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
-	var agent *acpWire
-	for _, exec := range rt.all() {
-		meta, _ := exec.wire.sessionNew(t)
-		if system, _ := meta["systemPrompt"].(map[string]any); system["append"] == instructions {
-			agent = &exec.wire
-		}
-	}
-	if agent == nil {
-		t.Fatalf("no agent started with instructions that name the lead %s", parent.ID)
+	agent := e.agentOf(t, rt.all(), spare)
+	if opened := agent.conversations(); opened != 0 {
+		t.Fatalf("the waiting spare's agent was told of %d conversations, want none before a launch claims it", opened)
 	}
 	second, err := e.subsession(t, parent, "second", spare, movedBaseCommit)
 	if err != nil {
@@ -193,9 +228,38 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	if second.ID != spare || second.ParentRunID != parent.ID || second.BaseCommit != movedBaseCommit {
 		t.Fatalf("the subsession is %s of %s at %s, want the spare %s of %s at the lead's newer commit", second.ID, second.ParentRunID, second.BaseCommit, spare, parent.ID)
 	}
+	e.opened(t, spare)
+	// The conversation the claim opens is the subsession's: its
+	// instructions name the lead.
+	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI})
+	meta, _ := agent.sessionNew(t)
+	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.conversations() != 1 {
+		t.Fatalf("the claimed spare's agent opened its conversation with %v, want once with instructions that name the lead %s", meta, parent.ID)
+	}
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"review"}) {
 		t.Fatalf("prompts %+v, want the subsession's task", prompts)
 	}
+}
+
+// agentOf returns what the server wrote to the agent in run's sandbox.
+func (e *testEnv) agentOf(t *testing.T, agents []*acpExec, run domain.RunID) *acpWire {
+	t.Helper()
+	cid := e.cid(t, run)
+	for _, exec := range agents {
+		if exec.identity.ContainerID == cid {
+			return &exec.wire
+		}
+	}
+	t.Fatalf("no agent started in the sandbox of %s", run)
+	return nil
+}
+
+// conversations returns how many conversations the server had the agent
+// open.
+func (w *acpWire) conversations() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return bytes.Count(w.data.Bytes(), []byte(`"method":"`+acp.AgentMethodSessionNew+`"`))
 }
 
 // A subsession whose spare differs by its launch is told so at once, while

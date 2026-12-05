@@ -55,7 +55,7 @@ func TestControlledNeedsInputIsListedOnlyToItsController(t *testing.T) {
 	if asks, _ := asksOf(attentionResult(t, e, bob.ID).Items); asks[q.ID].Question == nil || !asks[q.ID].Question.Answers {
 		t.Fatalf("controller lists %+v, want the question, answerable", asks)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if off := attentionResult(t, e, e.member.ID); off.ReadAt != "" {
@@ -149,14 +149,14 @@ func TestPromptSupersedesTheNeedsInputQuestion(t *testing.T) {
 		t.Fatalf("after a prompt not sent the question is %s, want open", got)
 	}
 	rooms.postResult.Receipt = collab.ReceiptSent
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	inject("k2")
 	if got := state(); got != protocol.QuestionOpen {
 		t.Fatalf("questions off: after a prompt the question is %s, want open", got)
 	}
-	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	asked := &store.Question{RunID: run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:2", Text: "which schema?", Urgency: protocol.QuestionUrgencyBlocking}

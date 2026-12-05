@@ -65,7 +65,10 @@ func agentLogin(args []string) error {
 	if err := withControl(func(c *protocol.Client) error {
 		var err error
 		agent, found, err = loginAgent(c, name, added)
-		return err
+		if err != nil || !found || added != "" {
+			return err
+		}
+		return checkDefaultSignIn(c, agent)
 	}); err != nil {
 		return err
 	}
@@ -126,7 +129,57 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	if as != "" {
 		return addLogin(out, agent, as, console)
 	}
-	return typeInTerminal(loginCommand(agent, console))
+	again := "cloudfield agent login " + shellquote.Quote(agent.Name)
+	if console {
+		again += " --console"
+	}
+	return signInInTab(out, agent, loginCommand(agent, console), again)
+}
+
+// tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit.
+const tabLimitRefusal = "terminal: at most 6 tabs"
+
+// signInInTab runs command in a new terminal tab and attaches this terminal
+// to it until the tab closes. Typed into a tab already open, the command
+// would reach whatever program runs there.
+func signInInTab(out io.Writer, agent protocol.AgentInfo, command, again string) error {
+	tab := newLoginTab(agent.Name)
+	cfg, err := cli.Load()
+	if err != nil {
+		return err
+	}
+	conn, err := cli.Dial(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	cols, rows := termSize()
+	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
+	if err != nil && ack.Error == tabLimitRefusal {
+		return fmt.Errorf("%w\nthe sign-in runs in a terminal tab of its own, never in one already open. "+
+			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
+			"Then run %s again", err, again)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts, and the tab closes when it ends\n", command, tab); err != nil {
+		return err
+	}
+	// exec makes the sign-in the tab's own process, so the tab closes when it
+	// ends, Ctrl-C included; env runs a command that starts with VAR=value.
+	if _, err = io.WriteString(stream, "exec env "+command+"\n"); err != nil {
+		return err
+	}
+	// A member terminal records no steerer, so there is no replay to mute.
+	return describeTerminalEnd(copyRaw(stream, 0))
+}
+
+// newLoginTab names a new terminal tab for a sign-in of agent.
+func newLoginTab(agent string) string {
+	return "login-" + agent + "-" + strings.ToLower(rand.Text()[:6])
 }
 
 // subscriptionNote says, before a sign-in of an agent that offers the
@@ -166,11 +219,27 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 	return lookupAgent(c, name)
 }
 
+// checkDefaultSignIn stops a sign-in of Claude Code's signed-in default
+// login, with the server's words, while sessions use it. A login that is
+// signed out or missing is not checked, so a session waiting for its
+// sign-in does not hold it up; a server without agent.login.check checks
+// nothing.
+func checkDefaultSignIn(c *protocol.Client, agent protocol.AgentInfo) error {
+	if agent.Name != addedLoginsAgent || agent.LoginFound == nil || !*agent.LoginFound || agent.LoginProblem != "" {
+		return nil
+	}
+	err := c.Call(protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: agent.Name}, nil)
+	if rpcErr := (*protocol.Error)(nil); errors.As(err, &rpcErr) && rpcErr.Code == protocol.CodeMethodNotFound {
+		return nil
+	}
+	return err
+}
+
 // deviceLogin runs the sign-in in a new tab each time: a tab found by name
 // may end between the lookup and the attach, leaving a fresh shell that
 // would never start the sign-in.
 func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
-	tab := "login-" + agent.Name + "-" + strings.ToLower(rand.Text()[:6])
+	tab := newLoginTab(agent.Name)
 	cfg, err := cli.Load()
 	if err != nil {
 		return err

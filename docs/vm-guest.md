@@ -1460,7 +1460,7 @@ port
 
 | Call | What it does |
 | --- | --- |
-| `Setup` | Called before `Boot` on every boot and server restart. When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Then it starts the checkout's diff watch. |
+| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Then it starts the checkout's diff watch. |
 | `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
 | `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. |
 | `Objects` | Streams a pack of what `wants` reach and no `haves` do: a published HEAD's and the final commit's objects. |
@@ -1469,6 +1469,7 @@ port
 | `Head` | Returns the commit HEAD names. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index for the final commit, as the server stages a checkout on its disk, or, between a helper and a server one of which is older than `Counted`, within the evidence bound, counting every blob. |
 | `Install` | Indexes a pack the server sends into the checkout with `index-pack --strict`, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. |
+| `Switch` | Moves the checkout of a [spare session](enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `aether.base` to it, and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. |
 | `Tree`, `ReadFile`, `WriteFile`, `FileDiff` | The Files view on the checkout, including uploads; between a helper and a server that both have `Counted`, the Files diff goes through it. |
 | `Sync` | Serves a live overlay's endpoint (`cloudfield sync --live`) at the checkout. |
 
@@ -1497,20 +1498,28 @@ sent stays. The store then relies on the workspace repository for what was
 held, and that repository's `git gc` cannot see the store, so the server
 adds those blobs to the session's pin `refs/aether/held/<run-id>` there
 before it tells the guest they are held, and a snapshot tree the repository
-already had before it relies on it: a blob held only under
+already had before it relies on it. The guest also leaves out everything the
+fork point reaches, its ancestors' files too, so before each receive, of a
+snapshot, evidence, a commit or a published HEAD, the server makes the
+fork-point commit a further parent of a commit on that pin;
+a tree entry naming a commit would keep nothing through `git gc`. The fork
+point is the same for the whole session, so it is added once, and the pin
+gains no parent on later receives. A blob held only under
 a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects. A server before held pins recorded trees the repository
-already had without pinning them, so on each start the server adds every tree
-a borrowing store's refs name to that session's pin, in the background, one
+repository's objects or its checkout is removed. A server before held pins
+recorded trees the repository already had without pinning them, and one
+before fork-point pins left out what the fork point reaches, so on each start
+the server adds every tree a borrowing store's refs name, and the fork-point
+commit of a session in a VM, to that session's pin, in the background, one
 repository at a time under the same lock; a tree already pinned is not
 written again. An evidence prune that reaches a repository before that pass
 pins the repository's stores itself first, and does not prune if it cannot.
-A store whose checkout was removed holds its own copy beyond the fork point
-and gets no pin. The guest marks the first question of each count it
-asks over its diff watch; a count may ask about 4,194,304 ids, and the
+A store whose checkout was removed holds its own copy beyond the fork-point
+tree, which `refs/aether/sessions/<run-id>` keeps, so it has no held pin.
+The guest marks the first question of each count it asks over its diff watch; a count may ask about 4,194,304 ids, and the
 watch as a whole about that many per snapshot it may record, so a guest that
 marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree
 whose recursive expansion is enormous cannot burn a CPU core. The store

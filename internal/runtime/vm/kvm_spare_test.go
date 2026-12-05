@@ -19,7 +19,7 @@ import (
 // TestKVMAPausedSparesCheckoutAdvancesToALaterBase starts a spare session's
 // VM at a workspace's base and stops its vCPUs, as a waiting spare's are.
 // A commit lands on the base branch, and the test claims the spare as the
-// scheduler does: resume, bring the checkout to that commit, name its
+// scheduler does: resume, switch the checkout to that commit, name its
 // branch. The checkout is then on the named branch at the new commit, the
 // workspace's repository has the branch there, and the session's diff
 // counts from the new commit and shows only what the session changed.
@@ -30,7 +30,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	repo := filepath.Join(h.repos, string(ws)+".git")
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), key) })
-	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "")
+	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,10 +78,9 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumed := time.Since(began)
-	if err = h.git.AdvanceSpareBase(t.Context(), key, later); err != nil {
+	if err = h.git.SwitchSpareBase(t.Context(), key, later, "main"); err != nil {
 		t.Fatal(err)
 	}
-	h.sh(t, key, "git -c core.hooksPath=/dev/null merge --ff-only --quiet "+later)
 	advanced := time.Since(began) - resumed
 	branch, err := h.git.NameRunBranch(t.Context(), key, "a task")
 	if err != nil {

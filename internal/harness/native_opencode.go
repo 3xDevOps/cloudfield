@@ -24,7 +24,9 @@ set -eu
 coord_dir=$1
 shift
 version=$("$1" --version)
-case "$version" in
+# OpenCode 1 prints 1.19.6; OpenCode 2 prints opencode v2.4.5.
+number=${version##* }
+case "${number#v}" in
   1.*)
     OPENCODE_CONFIG_CONTENT=$(cat "$coord_dir/opencode-native-v1.json")
     export OPENCODE_CONFIG_CONTENT

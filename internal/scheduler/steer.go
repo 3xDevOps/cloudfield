@@ -53,9 +53,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	s.wakeBeforeEnd(ctx, entry, actor)
-
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
@@ -90,6 +88,12 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.dismissFinished(ctx, run, actor)
 	}
 	entry.killRequested = true
+	entry.stopping = true
+	defer func() {
+		s.mu.Lock()
+		entry.stopping = false
+		s.mu.Unlock()
+	}()
 	entry.killActor = actor
 	entry.killBy = by
 	workspace, cid := entry.workspaceID, entry.containerID
@@ -832,10 +836,11 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 }
 
 // CloseRunAnyway is CloseRun for a person shown bootError, the session's
-// cleanup error naming a failed boot of its stopped VM to commit its work.
-// While the session still holds that error, the close gives the capture up
-// without booting again (giveUpCapture) and goes ahead; otherwise it is
-// CloseRun.
+// cleanup error naming a failed boot of its stopped VM to commit its work,
+// or a sleeping session's loadErr. While the session still holds that
+// error, the close gives the capture up without booting again
+// (giveUpCapture), or discards the saved memory it could not load, and
+// goes ahead; otherwise it is CloseRun.
 func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
 	spec := humanClose(outcome, actor)
 	spec.acknowledged = bootError
@@ -974,8 +979,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
-	s.wakeBeforeEnd(ctx, entry, actor)
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
@@ -1109,6 +1113,14 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, status domain.RunStatus, workspace domain.WorkspaceID, cid runtime.ID, mode domain.LaunchMode, alreadyPaused bool, spec closeSpec) error {
 	run, outcome, actor := entry.runID, spec.outcome, spec.actor
 	closeReason := spec.retained
+	s.mu.Lock()
+	entry.closing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		entry.closing = false
+		s.mu.Unlock()
+	}()
 	if mode.Interactive() && !status.Terminal() {
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err

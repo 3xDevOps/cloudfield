@@ -2,6 +2,7 @@ package hostproc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -379,8 +380,13 @@ func TestMountIDAndStartTime(t *testing.T) {
 	if _, _, locks, _, err := readFdinfo(filepath.Join(h.proc, "self", "fdinfo", fmt.Sprint(h.file.Fd())), maxFdinfoFile); err != nil || len(locks) != 1 {
 		t.Fatalf("lock lines without ino = %+v, %v", locks, err)
 	}
-	if _, err := NewTarget(h.proc, h.file); err == nil {
-		t.Fatal("NewTarget without an inode succeeded")
+	var old *OldKernelError
+	if _, err := NewTarget(h.proc, h.file); !errors.As(err, &old) || old.Release != "" {
+		t.Fatalf("NewTarget without an inode or a release = %v, want an OldKernelError with no release", err)
+	}
+	h.write(filepath.Join("sys", "kernel", "osrelease"), "5.10.0-test\n")
+	if _, err := NewTarget(h.proc, h.file); !errors.As(err, &old) || old.Release != "5.10.0-test" {
+		t.Fatalf("NewTarget without an inode = %v, want an OldKernelError naming 5.10.0-test", err)
 	}
 }
 

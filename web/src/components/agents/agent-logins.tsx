@@ -350,7 +350,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onShare: (on: boolean) => void
   onRename: () => void
   onRemove: () => void
-  /** Opens its sign-in; absent where no sign-in can run. */
+  /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
   onSignIn?: () => void
   /** The id of the line saying why the server refuses added logins: an added login's Sign in again shows disabled, described by it. */
   signInRefusedBy?: string
@@ -410,9 +410,11 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
           {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
-          {onSignIn && (added || problem || login.kind === undefined) && (
+          {onSignIn && (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-              <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
+              {added || problem || login.kind === undefined
+                ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
+                : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
             </span>
           )}
         </div>
@@ -448,7 +450,8 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   client: LoginsClient
   /** Reads the list again, resolving true once a list read since is shown; a pending control waits for it, so it shows what the server keeps. */
   onChanged: () => Promise<boolean>
-  onSignIn?: (login: AgentLogin) => void
+  /** The sign-in a login's row offers; undefined where it offers none. */
+  onSignIn?: (login: AgentLogin) => (() => void) | undefined
   /** The id of the line saying why the server refuses added logins, when it does. */
   addedRefusedBy?: string
 }) {
@@ -504,7 +507,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
-            onSignIn={onSignIn && (() => onSignIn(login))}
+            onSignIn={onSignIn?.(login)}
             signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />

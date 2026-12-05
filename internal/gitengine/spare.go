@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -38,8 +39,8 @@ func publishRefs(run domain.RunID, meta runMeta) (staged, ref string, err error)
 // CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session, whose
 // task is not known yet: its checkout is on the branch a launch with no
 // task names, and the workspace's repository holds it under spareRefRoot.
-func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", origin, true)
+func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects, true)
 }
 
 // reserveRunRef reserves at base the ref run publishes to, and returns it
@@ -60,46 +61,92 @@ func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domai
 	return runBranch(prefix, "", shortID(run)), ref, nil
 }
 
-// AdvanceSpareBase brings the checkout of spare session run, which is in
-// its VM and still at its base, the commits up to commit, a descendant of
-// that base: it installs them there with origin/<base branch> at commit,
-// as a fetch leaves them, and moves the spare's hidden ref. The caller
-// fast-forwards the checkout. The spare's fork point stays its old base,
-// and its changes count from commit, as a session's do once it has merged
-// newer upstream work (effectiveBase).
-func (e *Engine) AdvanceSpareBase(ctx context.Context, run domain.RunID, commit string) error {
+// SwitchSpareBase makes spare session run, whose checkout is in its VM and
+// as it was made, the session a launch from commit on baseBranch would have
+// made: the VM gets the commit's objects and moves its checkout there, and
+// the spare's fork point, base branch, hidden ref, snapshot store and diff
+// watch start again from commit. It fails, with the spare to be removed,
+// for one something wrote to: its hooks committed, or its checkout holds a
+// file that is not its base's.
+func (e *Engine) SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) error {
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return err
 	}
-	if !meta.Spare || meta.Claim != "" || !meta.VM || meta.BaseBranch == "" {
-		return fmt.Errorf("gitengine: session %s is not a spare in a VM on a base branch", run)
+	if !meta.Spare || meta.Claim != "" || !meta.VM {
+		return fmt.Errorf("gitengine: session %s is not a spare in a VM", run)
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return err
 	}
-	if _, err = e.git(ctx, repo, "merge-base", "--is-ancestor", meta.Base, commit); err != nil {
-		return fmt.Errorf("gitengine: %s is not ahead of %s, the base of spare session %s: %w", commit, meta.Base, run, err)
+	if !validObjectID(commit) || e.objectType(ctx, repo, commit) != "commit" {
+		return fmt.Errorf("gitengine: %q is no commit of the repository of spare session %s", commit, run)
 	}
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
 		return err
 	}
+	e.mu.Lock()
+	info := e.registry[run]
+	_, watched := e.watches[run]
+	e.mu.Unlock()
+	// Before the checkout moves: a watch would record the move as the
+	// session's change, against the old fork point.
+	e.stopDiffWatch(run, false)
 	pack, writer := io.Pipe()
 	go func() {
 		_ = writer.CloseWithError(e.packObjects(ctx, repo, []string{commit}, []string{meta.Base}, writer))
 	}()
-	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "refs/remotes/origin/" + meta.BaseBranch, New: commit, Old: meta.Base}}, "claim: "+commit, "", pack)
+	err = g.Install(ctx, string(run), nil, "", "", pack)
 	_ = pack.CloseWithError(io.ErrClosedPipe)
-	if err != nil {
-		return fmt.Errorf("gitengine: advance spare session %s: %w", run, vmErr(err))
+	if err == nil {
+		err = g.Switch(ctx, guest.Checkout{Key: string(run), Branch: meta.Branch, Base: commit, BaseBranch: baseBranch}, meta.Base)
 	}
-	// Fails for a spare whose hooks committed: its history is not commit's.
-	if _, err = e.git(ctx, repo, "update-ref", spareRef(run), commit, meta.Base); err != nil {
-		return fmt.Errorf("gitengine: advance spare session %s: %w", run, err)
+	if err != nil {
+		return fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, vmErr(err))
+	}
+	if err = e.restartSpareHistory(ctx, run, repo, meta, commit, baseBranch); err != nil {
+		return fmt.Errorf("gitengine: switch spare session %s to %s: %w", run, commit, err)
+	}
+	if watched {
+		return e.startDiffWatch(ctx, info.workspace, run, false)
 	}
 	return nil
+}
+
+// restartSpareHistory removes what the server recorded of spare session run
+// at its old base, and records commit on baseBranch as its fork point.
+func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo string, meta runMeta, commit, baseBranch string) error {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	e.repoMaintenanceMu.Lock()
+	defer e.repoMaintenanceMu.Unlock()
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	defer lock.Unlock()
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err = e.unpinHistory(ctx, run, repo); err != nil {
+		return err
+	}
+	if err = os.RemoveAll(store); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	delete(e.captureIDs, run)
+	e.mu.Unlock()
+	// Fails for a spare whose hooks committed: it published another head.
+	if _, err = e.git(ctx, repo, "update-ref", spareRef(run), commit, meta.Base); err != nil {
+		return err
+	}
+	meta.Base, meta.BaseBranch = commit, baseBranch
+	return e.writeRunMeta(run, meta)
 }
 
 // NameRunBranch gives spare session run the branch a launch of task
