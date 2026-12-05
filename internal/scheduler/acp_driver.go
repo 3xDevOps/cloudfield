@@ -787,9 +787,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 					// The sign-in lookup can outlast a move's stop grace. A
 					// move claims the run before it stops this agent, and
 					// lets go only once its replacement is published; an
-					// agent that ended the run itself still says why.
+					// agent that ended the run itself still says why until
+					// a replacement is published.
 					d.mu.Lock()
-					ours := d.runs[entry.runID] == r && !r.stopping || r.ended
+					now := d.runs[entry.runID]
+					ours := now == r && !r.stopping || r.ended && (now == r || now == nil)
 					d.mu.Unlock()
 					d.s.mu.Lock()
 					if ours && !entry.moving {

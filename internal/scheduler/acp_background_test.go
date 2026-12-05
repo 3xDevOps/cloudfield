@@ -345,6 +345,38 @@ func TestBackgroundRefusalAfterTheAgentsOwnEndSaysHowToSignIn(t *testing.T) {
 	}
 }
 
+// An agent that ended the run itself, and that a move then replaced before
+// its refusal's callback had the reason, does not give the replacement's end
+// its refused sign-in.
+func TestBackgroundRefusalAfterItsOwnEndSkipsAReplacement(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	stopped := e.sched.acp.current(run.ID)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.acp.endOneShot(entry, stopped, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The move claims the run, stops the agent, publishes the replacement
+	// and lets go, before the end the agent asked for runs.
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	e.sched.acp.mu.Lock()
+	stopped.stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	e.sched.mu.Lock()
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	release()
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
 // A move that claimed the run before its agent's refusal had the reason
 // keeps the reason off the run.
 func TestBackgroundRefusalDuringAMoveSkipsTheRun(t *testing.T) {
