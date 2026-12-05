@@ -30,13 +30,6 @@ type VMSync interface {
 	ServeVMSync(ctx context.Context, run domain.RunID, stream io.ReadWriteCloser) error
 }
 
-// PublishRefusals says which branches of an ended session Cloudfield has
-// not published. A RunController that keeps no such record does not
-// implement it.
-type PublishRefusals interface {
-	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
-}
-
 // PTYAttacher is the SSH server's view of the PTY host (*ptyhost.Host).
 type PTYAttacher interface {
 	Attach(ctx context.Context, key ptyhost.SessionKey, client ptyhost.AttachClient, conn io.ReadWriter, resize <-chan [2]uint) error
@@ -227,6 +220,9 @@ type RunController interface {
 	// refreshes the co-author list its container reads. Called after the
 	// run row already names the new owner.
 	RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID)
+	// PublishRefusals says which branches of an ended session Cloudfield
+	// has not published.
+	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
 	// RefreshMemberCoAuthors rewrites the co-author list of every live run
 	// that credits member, after their git identity changed.
 	RefreshMemberCoAuthors(ctx context.Context, member domain.MemberID)
