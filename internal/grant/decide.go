@@ -239,6 +239,17 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if run.MemberID != c.Member || run.AdoptionNeeded {
 		return rules("session " + string(run.ID) + " is not the member's own, or they received it and have not adopted it"), nil
 	}
+	if run.ParentRunID != "" {
+		parent, perr := d.Store.GetRun(ctx, run.ParentRunID)
+		if perr != nil && !errors.Is(perr, store.ErrNotFound) {
+			return rules(""), fmt.Errorf("grant: read session %s: %w", run.ParentRunID, perr)
+		}
+		// A subsession started while its parent waited to be adopted is born
+		// unmarked; the parent's mark decides for it.
+		if perr != nil || parent.AdoptionNeeded {
+			return rules("session " + string(run.ID) + " is a subsession of " + string(run.ParentRunID) + ", which the member has not adopted"), nil
+		}
+	}
 	a, err := d.Store.DelegateAuthority(ctx, c.Member, run.WorkspaceID)
 	if errors.Is(err, store.ErrNotFound) {
 		return rules("workspace " + string(run.WorkspaceID) + " not found"), nil
