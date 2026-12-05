@@ -997,9 +997,10 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	// The order is authorizationMu, then the run's control, then a single
-	// try of its ownership, which a launch holds from reading the owner
-	// until its first delivery of the context pack and waits on nothing
-	// under: the handoff never lands between the two, and never waits.
+	// try of its ownership. A launch holds that from reading the owner
+	// until its first delivery of the context pack, waits for it before
+	// any other lock, and takes neither of these while it holds it: the
+	// handoff never lands between the two, and never waits.
 	transfer := func() error {
 		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
 		if !held {

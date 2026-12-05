@@ -48,18 +48,25 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 }
 
 // openBehindLaunch opens entry's first session without holding the launch,
-// and reports whether it did.
+// and reports whether it did. The launch's hold of the session's ownership
+// goes with the open, so the launch returning does not let go of it.
 func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) bool {
 	d.s.mu.Lock()
 	cid := entry.containerID
 	d.s.mu.Unlock()
-	return d.behindLaunch(entry, func() {
+	hold := d.s.takeLaunchHold(entry.runID)
+	opened := d.behindLaunch(entry, func() {
+		d.s.keepLaunchHold(entry.runID, hold)
 		timed := runtime.WithParts(ctx)
 		cpu := d.s.markCPU(timed, cid)
 		d.connectLocked(timed, entry, openNew)
 		runtime.Step(timed, "agent_start")
 		runtime.LogSteps(timed, "scheduler: agent start", append([]any{"run", entry.runID}, cpuAttrs(timed, cpu)...)...)
 	})
+	if !opened {
+		d.s.keepLaunchHold(entry.runID, hold)
+	}
+	return opened
 }
 
 // behindLaunch runs start, which opens entry's first session or sends a

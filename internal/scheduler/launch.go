@@ -532,6 +532,20 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if pinErr := s.pinLatestProfile(ctx, run); pinErr != nil {
 		return fmt.Errorf("pin profile: %w", pinErr)
 	}
+	// A launch that gives a pack gives its first delivery under the
+	// session's ownership, which it waits for before the member's cache
+	// lock so it never waits holding another lock.
+	s.mu.Lock()
+	packed := entry.packed
+	s.mu.Unlock()
+	if packed {
+		release, holdErr := s.holdForLaunch(ctx, run.ID)
+		if holdErr != nil {
+			return fmt.Errorf("wait for the session's ownership: %w", holdErr)
+		}
+		s.keepLaunchHold(run.ID, release)
+		defer s.dropLaunchHold(run.ID)
+	}
 	unlockCaches := sync.OnceFunc(s.lockRunCaches(run.HomeMember(), run.AccountMember()))
 	defer unlockCaches()
 	runtime.Step(ctx, "cache_lock")
@@ -703,32 +717,36 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		native.IdleWake = true
 		native.Env = map[string]string{coordtransport.ManagedHooksEnv: "1"}
 	}
-	// A Standard launch that gives its pack on its command resolves it for
-	// the owner the store has now and starts the agent, its first delivery,
-	// under the ownership a handoff takes.
+	// A launch that gives its pack holds the session's ownership from
+	// before the member's cache lock. A failed start let go of it before
+	// destroying its container, so the start from an older image tries it
+	// again: it is under the cache lock, so it never waits.
 	s.mu.Lock()
-	packed := entry.packed && entry.accountSwap == nil && !run.ACP
+	packed := entry.packed && entry.accountSwap == nil
 	s.mu.Unlock()
-	owned, release, held := run, func() {}, ctx
+	owned := run
 	if packed {
-		var cancelHold context.CancelFunc
-		held, cancelHold = context.WithTimeout(ctx, launchHoldTimeout)
-		defer cancelHold()
-		var ownerErr error
-		if release, ownerErr = s.holdForLaunch(held, run.ID); ownerErr != nil {
-			return nil, fmt.Errorf("wait for the session's ownership: %w", ownerErr)
+		release := s.takeLaunchHold(run.ID)
+		if release == nil {
+			var holdErr error
+			if release, holdErr = s.tryHoldOwnership(run.ID); holdErr != nil {
+				return nil, fmt.Errorf("hold the session's ownership: %w", holdErr)
+			}
 		}
-		defer release()
-		if owned, ownerErr = s.ownedRun(held, run); ownerErr != nil {
-			return nil, ownerErr
+		s.keepLaunchHold(run.ID, release)
+		if !run.ACP {
+			var ownerErr error
+			if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+				return nil, ownerErr
+			}
 		}
 	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
-	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(held, entry, owned, profile, native)
+	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native)
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(held, entry, owned, argv)
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -758,7 +776,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		if s.cfg.Egress == nil {
 			return nil, errors.New("workspace egress control needs the Docker runtime")
 		}
-		proxyEnv, err := s.cfg.Egress.Prepare(held)
+		proxyEnv, err := s.cfg.Egress.Prepare(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("prepare the egress proxy: %w", err)
 		}
@@ -767,22 +785,22 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	s.mu.Lock()
 	entry.appServer, entry.idleWake = appServer, native.IdleWake
 	s.mu.Unlock()
-	stored, err := s.cfg.Store.GetRun(held, run.ID)
+	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
 	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.subsession {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
-	limits, err := s.runLimits(held, run.Limits)
+	limits, err := s.runLimits(ctx, run.Limits)
 	if err != nil {
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
-	if err = s.spareVMBegins(held, entry); err != nil {
+	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
-	cid, err := s.createContainer(held, s.containerSpec(run, actor, argv, plan, limits))
+	cid, err := s.createContainer(ctx, s.containerSpec(run, actor, argv, plan, limits))
 	if err != nil {
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
@@ -798,7 +816,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
-	if serr := s.cfg.Runtime.Start(held, cid); serr != nil {
+	if serr := s.cfg.Runtime.Start(ctx, cid); serr != nil {
 		if entry.spare != nil {
 			// The launch that cancelled this spare waits on the member's
 			// cache lock, not on the VM's removal: the run's row still
@@ -807,7 +825,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
-	release()
+	if !run.ACP {
+		s.dropLaunchHold(run.ID)
+	}
 	driver := s.entryDriver(entry)
 	if driver == AgentDriver(s.acp) {
 		s.acp.startKeeperAhead(ctx, entry, cid)
@@ -842,8 +862,10 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 }
 
 // failContainer keeps a container whose destroy is uncertain as the run's
-// destroy-pending one.
+// destroy-pending one. A launch's hold of the session's ownership is let
+// go before the destroy, which no delivery follows.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
+	s.dropLaunchHold(entry.runID)
 	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
 	s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
 	s.spareVMEnded(entry.runID)

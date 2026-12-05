@@ -112,17 +112,51 @@ func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceI
 // holdForLaunch holds run's ownership for a launch, which reads the run's
 // owner and gives the first delivery of the pack resolved for that owner
 // under it, so a handoff never lands between the two. Only a launch waits
-// for the hold, and it takes no authorization or control lock while it
-// holds it; it fails with ctx's error when ctx ends first.
+// for the hold, before it takes any other lock, and it takes no
+// authorization or control lock while it holds it; a lock it takes then,
+// such as the member's cache lock, is never held by one waiting for the
+// hold. It waits at most launchOwnershipWait.
 func (s *Scheduler) holdForLaunch(ctx context.Context, run domain.RunID) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, launchOwnershipWait)
+	defer cancel()
 	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error { return mu.LockContext(ctx) })
 }
 
-// launchHoldTimeout bounds a Standard launch's hold, from reading the
-// owner through its container's start, and fails the launch past it. An
-// Enhanced launch holds it inside its open, which acpConnectTimeout
-// bounds.
-var launchHoldTimeout = 2 * time.Minute
+// launchOwnershipWait bounds a launch's wait for the hold, which a
+// handoff's transfer, or an open or first message that tried it, holds
+// for a bounded time. It bounds nothing the launch does once it holds it.
+var launchOwnershipWait = 2 * time.Minute
+
+// keepLaunchHold keeps release, a launch's hold of run, for whoever gives
+// the launch's first delivery to take.
+func (s *Scheduler) keepLaunchHold(run domain.RunID, release func()) {
+	if release == nil {
+		return
+	}
+	s.ownersMu.Lock()
+	defer s.ownersMu.Unlock()
+	if s.launchHolds == nil {
+		s.launchHolds = make(map[domain.RunID]func())
+	}
+	s.launchHolds[run] = release
+}
+
+// takeLaunchHold takes the release keepLaunchHold kept for run, nil when
+// none is kept.
+func (s *Scheduler) takeLaunchHold(run domain.RunID) func() {
+	s.ownersMu.Lock()
+	defer s.ownersMu.Unlock()
+	release := s.launchHolds[run]
+	delete(s.launchHolds, run)
+	return release
+}
+
+// dropLaunchHold lets go of the hold kept for run, if one is.
+func (s *Scheduler) dropLaunchHold(run domain.RunID) {
+	if release := s.takeLaunchHold(run); release != nil {
+		release()
+	}
+}
 
 // TryHoldOwnership holds run's ownership, for a handoff's transfer of the
 // run, and reports false at once while a launch's first delivery, or
@@ -205,8 +239,8 @@ type ownerLock struct {
 	freed []func()
 }
 
-// ownedRun is run with its owner as the store has it now, read under
-// holdForLaunch.
+// ownedRun is run with its owner as the store has it now, read under the
+// session's ownership.
 func (s *Scheduler) ownedRun(ctx context.Context, run *domain.Run) (*domain.Run, error) {
 	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
 	if err != nil {

@@ -280,11 +280,16 @@ new owner's pack.
 A launch holds the session's ownership from reading its owner until the
 agent has its first delivery, so the pack is always that of the member
 who owned the session when the agent got it. Only the launch waits for
-that hold. A Standard launch holds it at most 2 minutes, through its
-container's start, and fails past that; an Enhanced launch holds it
-inside its open, at most 1 minute (the open's connect timeout), once more
-when a claimed spare's agent has to be started again. A handoff then is
-refused, and nothing changes:
+that hold, at most 2 minutes, before it takes any other lock; a claimed
+spare's launch takes it without waiting. A Standard launch holds it
+through its container's create and start; an Enhanced launch holds it
+on through its open, which its connect timeout of 1 minute bounds, once
+more when a claimed spare's agent has to be started again. No timer
+bounds the create and start, with the switch on or off: a stuck start
+holds the hold until the runtime's call returns or the server stops.
+A launch that fails lets
+go of the hold before it removes its container. A handoff while the
+launch holds it is refused, and nothing changes:
 `the session is still giving its first context; hand it off again in a moment`.
 
 Everything else only tries the hold. An open other than the launch's

@@ -646,6 +646,17 @@ func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acp
 func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
 	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
 	defer cancel()
+	// A launch's open gives its first delivery under the hold of the
+	// session's ownership that the launch took.
+	var releaseOwner func()
+	if how == openNew {
+		releaseOwner = d.s.takeLaunchHold(entry.runID)
+	}
+	defer func() {
+		if releaseOwner != nil {
+			releaseOwner()
+		}
+	}()
 	ahead := d.takeKeeperAhead(entry.runID)
 	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	var held *acpRun
@@ -712,23 +723,15 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	// The first conversation is the pack's first delivery: it carries the
 	// pack of the owner the store has now, read and given under the
-	// ownership a handoff takes, held until this open returns. Only the
-	// launch's open, a claimed spare's included, waits for the hold; any
-	// other open tries it once and is connected again once it is let go.
-	owned, releaseOwner := run, func() {}
-	defer func() { releaseOwner() }()
+	// ownership a handoff takes. A launch's open has the launch's hold;
+	// any other open tries it once and is connected again once it is let
+	// go.
+	owned := run
 	if packed {
-		if how == openNew {
-			releaseOwner, err = d.s.holdForLaunch(ctx, entry.runID)
-		} else {
-			releaseOwner, err = d.s.tryHoldOwnership(entry.runID)
-		}
-		if err != nil {
-			releaseOwner = func() {}
-			if errors.Is(err, errHandoffInProgress) {
+		if releaseOwner == nil {
+			if releaseOwner, err = d.s.tryHoldOwnership(entry.runID); err != nil {
 				return err
 			}
-			return fmt.Errorf("wait for the session's ownership: %w", err)
 		}
 		if owned, err = d.s.ownedRun(ctx, run); err != nil {
 			return err
@@ -983,7 +986,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
 				slog.Warn("scheduler: stop the previous ACP server", "run", runID, "error", stopErr)
 			}
-			releaseOwner()
+			d.s.keepLaunchHold(entry.runID, releaseOwner)
+			releaseOwner = nil
 			return d.open(parent, entry, how)
 		}
 	} else {
@@ -1062,6 +1066,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// Before the watch starts, so its first turn state is not
 		// overwritten.
 		d.reconnected(entry)
+	}
+	if pending != nil && releaseOwner != nil {
+		// The first message carries the pack and holds the session's
+		// ownership itself, which a person's message right after the
+		// session is published must not find held.
+		releaseOwner()
+		releaseOwner = nil
 	}
 	d.mu.Lock()
 	r.held = false

@@ -6,65 +6,256 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	acp "github.com/coder/acp-go-sdk"
 )
 
-// hangingStart is a runtime whose container start never ends on its own.
-type hangingStart struct{ runtime.Runtime }
-
-func (hangingStart) Start(ctx context.Context, _ runtime.ID) error {
-	<-ctx.Done()
-	return ctx.Err()
+// slowStart is a runtime whose container start takes delay, or ends with
+// its context.
+type slowStart struct {
+	runtime.Runtime
+	delay time.Duration
 }
 
-// A Standard launch whose agent never starts lets go of the session's
-// ownership by launchHoldTimeout, failing the launch, and a handoff after
-// it takes the session.
-func TestKnowledgeALaunchsHoldEndsWithinItsBound(t *testing.T) {
-	bound := launchHoldTimeout
-	launchHoldTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { launchHoldTimeout = bound })
+func (r slowStart) Start(ctx context.Context, id runtime.ID) error {
+	select {
+	case <-time.After(r.delay):
+		return r.Runtime.Start(ctx, id)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// packedTUIEnv is a Standard launch's environment whose switch gives the
+// pack.
+func packedTUIEnv(t *testing.T, mutate func(*Config)) *testEnv {
+	t.Helper()
 	h := &hookedMemory{}
 	e := newTestEnv(t, func(cfg *Config) {
 		withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
 		withHookedMemory(t, h)(cfg)
-		cfg.Runtime = hangingStart{cfg.Runtime}
+		if mutate != nil {
+			mutate(cfg)
+		}
 	})
 	withCoordination(t, e)
 	seedKnowledge(t, e, h.Service, true)
-	to := grace(t, e)
-	var run domain.RunID
-	e.git.createHook = func(r domain.RunID) { run = r }
+	return e
+}
+
+// waitingForOwnership reports whether someone waits for run's ownership
+// while another holds it.
+func waitingForOwnership(s *Scheduler, run domain.RunID) bool {
+	s.ownersMu.Lock()
+	defer s.ownersMu.Unlock()
+	l := s.owners[run]
+	return l != nil && l.refs > 1
+}
+
+// A launch waits for the session's ownership at most launchOwnershipWait,
+// and fails past it.
+func TestKnowledgeALaunchsWaitForOwnershipIsBounded(t *testing.T) {
+	wait := launchOwnershipWait
+	launchOwnershipWait = 300 * time.Millisecond
+	t.Cleanup(func() { launchOwnershipWait = wait })
+	e := packedTUIEnv(t, nil)
+	e.git.createHook = func(r domain.RunID) {
+		release, _ := e.sched.TryHoldOwnership(r)
+		t.Cleanup(release)
+	}
 	launched := make(chan error, 1)
-	start := time.Now()
 	go func() {
 		_, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "claude", domain.LaunchTUI)
 		launched <- err
 	}()
 	select {
 	case err := <-launched:
-		if err == nil || !strings.Contains(err.Error(), "start container: context deadline exceeded") {
-			t.Fatalf("launch = %v; want it failed past its hold's bound", err)
+		if err == nil || !strings.Contains(err.Error(), "wait for the session's ownership: context deadline exceeded") {
+			t.Fatalf("launch = %v; want it failed past its wait for the session's ownership", err)
 		}
-	case <-time.After(launchHoldTimeout + 10*time.Second):
-		t.Fatal("the launch held the session's ownership past its bound")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the launch waited for the session's ownership past its bound")
 	}
-	if took := time.Since(start); took > launchHoldTimeout+5*time.Second {
-		t.Fatalf("the launch took %s, past its hold's bound %s", took, launchHoldTimeout)
+}
+
+// A container start slower than the launch's wait for the session's
+// ownership does not fail the launch: no timer of the hold's bounds it.
+func TestKnowledgeASlowContainerStartKeepsItsLaunch(t *testing.T) {
+	wait := launchOwnershipWait
+	launchOwnershipWait = 200 * time.Millisecond
+	t.Cleanup(func() { launchOwnershipWait = wait })
+	e := packedTUIEnv(t, func(cfg *Config) { cfg.Runtime = slowStart{cfg.Runtime, time.Second} })
+	if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "claude", domain.LaunchTUI); err != nil {
+		t.Fatalf("a launch whose container starts in a second: %v", err)
 	}
-	release, ok := e.sched.TryHoldOwnership(run)
-	if !ok {
-		t.Fatal("the failed launch kept the session's ownership")
+}
+
+// A launch waits for the session's ownership before it takes the member's
+// cache lock or, Enhanced, the session's op lock, so it never waits
+// holding another lock.
+func TestKnowledgeALaunchWaitsForOwnershipHoldingNoOtherLock(t *testing.T) {
+	for _, kind := range []struct {
+		name string
+		env  func(t *testing.T) *testEnv
+		mode domain.LaunchMode
+	}{
+		{"standard", func(t *testing.T) *testEnv { return packedTUIEnv(t, nil) }, domain.LaunchTUI},
+		{"enhanced", func(t *testing.T) *testEnv {
+			h := &hookedMemory{}
+			e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+			withCoordination(t, e)
+			seedKnowledge(t, e, h.Service, true)
+			return e
+		}, domain.LaunchACP},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			e := kind.env(t)
+			runs := make(chan domain.RunID, 1)
+			releases := make(chan func(), 1)
+			e.git.createHook = func(r domain.RunID) {
+				release, _ := e.sched.TryHoldOwnership(r)
+				runs <- r
+				releases <- release
+			}
+			launched := make(chan error, 1)
+			go func() {
+				_, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", kind.mode)
+				launched <- err
+			}()
+			run := <-runs
+			release := <-releases
+			waitFor(t, "the launch's wait for the session's ownership", func() bool { return waitingForOwnership(e.sched, run) })
+			unlock, free := e.sched.cfg.Homes.TryLockCaches(e.member.ID)
+			if free {
+				unlock()
+			}
+			e.sched.acp.mu.Lock()
+			opLocked := e.sched.acp.ops[run] != nil
+			e.sched.acp.mu.Unlock()
+			release()
+			if !free || opLocked {
+				t.Fatalf("while the launch waited for the session's ownership, the member's cache lock was free %v and the op lock taken %v; want it holding neither", free, opLocked)
+			}
+			if err := <-launched; err != nil {
+				t.Fatalf("the launch after the hold: %v", err)
+			}
+		})
 	}
-	defer release()
-	if err := e.db.TransferRun(t.Context(), run, to.ID); err != nil {
-		t.Fatalf("the handoff after the launch: %v", err)
+}
+
+// A launch whose container fails to start lets go of the session's
+// ownership before it removes the container.
+func TestKnowledgeAFailedLaunchLetsGoBeforeItsDestroy(t *testing.T) {
+	e := packedTUIEnv(t, nil)
+	e.rt.startErr = errors.New("the container would not start")
+	var run domain.RunID
+	e.git.createHook = func(r domain.RunID) { run = r }
+	took := make(chan bool, 1)
+	e.rt.destroyHook = func(runtime.ID) {
+		release, ok := e.sched.TryHoldOwnership(run)
+		if ok {
+			release()
+		}
+		select {
+		case took <- ok:
+		default:
+		}
 	}
+	if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "claude", domain.LaunchTUI); err == nil {
+		t.Fatal("a launch whose container would not start did not fail")
+	}
+	select {
+	case ok := <-took:
+		if !ok {
+			t.Fatal("the failed launch held the session's ownership while it removed its container")
+		}
+	default:
+		t.Fatal("the failed launch removed no container")
+	}
+}
+
+// A taskless session reopened after a restart lets go of the session's
+// ownership before it is published, so a person's message right after
+// that is sent, with the pack, rather than refused for a handoff that is
+// not happening.
+func TestKnowledgeAMessageRightAfterAReopenIsSent(t *testing.T) {
+	e := newHandoffEnv(t)
+	c, bin := withCoordination(t, e.testEnv)
+	e.launch(t)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := e.sched.readSidecar(e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.AgentSessionID = ""
+	if err = e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.SetRunAgentSession(t.Context(), e.run.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	noted, sent := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	cfg.Bus = gatedBus{Bus: e.cfg.Bus, gate: func(ev events.Event) {
+		if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == e.run.ID && strings.HasPrefix(p.Message, "session instructions:") {
+			once.Do(func() { close(noted) })
+			select {
+			case <-sent:
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.UseCoordination(c, bin)
+	startScheduler(t, s)
+	select {
+	case <-noted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reopen never published the session")
+	}
+	_, err = s.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	close(sent)
+	if err != nil {
+		t.Fatalf("a message right after the reopen published the session: %v", err)
+	}
+	reopened := func() []string {
+		execs := e.rt.all()
+		var got []string
+		for _, p := range execs[len(execs)-1].wire.prompts(t) {
+			got = append(got, strings.Join(textOf(p), ""))
+		}
+		return got
+	}
+	waitFor(t, "the message", func() bool { return len(reopened()) == 1 })
+	if got := reopened()[0]; !strings.Contains(got, e.seed.ruleText) {
+		t.Fatalf("the message %q; want it to carry the launcher's pack", got)
+	}
+}
+
+// gatedBus runs gate before it publishes each event.
+type gatedBus struct {
+	events.Bus
+	gate func(events.Event)
+}
+
+func (b gatedBus) Publish(ctx context.Context, e events.Event) (events.Event, error) {
+	b.gate(e)
+	return b.Bus.Publish(ctx, e)
 }
 
 // systemPrompts are the system prompts of every conversation the agents
@@ -249,33 +440,23 @@ func TestKnowledgeAnOpenThatFindsOwnershipHeldOpensOnceAfterIt(t *testing.T) {
 	})
 }
 
-// A wake that comes while a claimed spare's launch gives it its first
-// conversation is refused at once, so it holds no control while the
-// launch waits for the session's ownership, and is delivered after it.
-func TestKnowledgeAWakeDuringAClaimedSparesOpenIsRefusedAtOnce(t *testing.T) {
+// A claim takes its session's ownership with a try, under the session's
+// lifecycle lock, and never waits for it: a spare whose ownership is held
+// is missed and the launch starts cold.
+func TestKnowledgeAClaimNeverWaitsForOwnership(t *testing.T) {
 	h := &hookedMemory{}
 	e, _ := newSpareEnv(t, withHookedMemory(t, h))
 	seedKnowledge(t, e, h.Service, true)
 	e.launchClaude(t, "say pong", domain.LaunchOptions{})
 	spare := e.waitSpare(t)
 	release, _ := e.sched.TryHoldOwnership(spare)
-	claimed, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
-	if err != nil || claimed.ID != spare {
-		t.Fatalf("launch = %v, %v; want it to claim spare %s", claimed, err, spare)
-	}
-	waitFor(t, "the claim's open", func() bool { return e.sched.acp.starting(spare) })
+	defer release()
 	start := time.Now()
-	if err = e.sched.Wake(t.Context(), spare, "you have mail"); !errors.Is(err, errACPBusy) {
-		t.Fatalf("a wake during the claim's open = %v; want it refused as busy", err)
+	launched, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	if err != nil || launched.ID == spare {
+		t.Fatalf("launch = %v, %v; want a cold launch, not the claim of spare %s", launched, err, spare)
 	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("the wake took %s during the claim's open", took)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the launch took %s with the spare's ownership held", took)
 	}
-	release()
-	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
-	waitFor(t, "the claimed session to take a wake", func() bool { return e.sched.Wakeable(spare) })
-	if err = e.sched.Wake(t.Context(), spare, "you have mail"); err != nil {
-		t.Fatalf("the wake after the open: %v", err)
-	}
-	waitItems(t, e.sched, spare, "the wake's turn", turnEnded("end_turn", 2))
 }

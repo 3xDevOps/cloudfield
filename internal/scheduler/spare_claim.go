@@ -134,6 +134,19 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		miss("record the launch's permission prompts choice: " + err.Error())
 		return nil, nil
 	}
+	// The open that gives the claimed session its first conversation does
+	// so under the session's ownership. The claim takes it here, under the
+	// session's lifecycle lock, with a try that never waits: nothing holds
+	// the ownership of a spare not yet claimed.
+	if s.packsIn(ws) {
+		release, holdErr := s.tryHoldOwnership(run.ID)
+		if holdErr != nil {
+			miss("hold its ownership: " + holdErr.Error())
+			return nil, nil
+		}
+		s.keepLaunchHold(run.ID, release)
+		defer s.dropLaunchHold(run.ID)
+	}
 	// The branch is made last before the row is claimed with it: until
 	// then the workspace's repository shows nothing of the spare, and the
 	// removal of a spare whose claim stops here deletes the branch.
