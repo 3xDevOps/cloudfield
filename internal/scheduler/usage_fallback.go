@@ -220,7 +220,10 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
 		limit, entry.usageHeld = entry.usageHeld, nil
-		entry.usageReplay = limit
+		// A release that holds nothing leaves another release's replay.
+		if limit != nil {
+			entry.usageReplay = limit
+		}
 		// A reader that read the run during the claim held its needs back,
 		// and cleared them. A container that exited meanwhile stays held.
 		if !entry.exitYielded {

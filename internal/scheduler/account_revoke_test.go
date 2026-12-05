@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -697,4 +698,108 @@ func TestANoFallbackStopDuringARecheckIsFollowed(t *testing.T) {
 		return err == nil && row.Status == domain.RunNeedsAttention &&
 			row.Reason == "Usage limit reached on Ada's account; no other account is shared to fall back on"
 	})
+}
+
+// A turn sent to an Enhanced session while a released revoke recheck still
+// probes the container is newer than the limit the recheck held, which is
+// dropped: the new turn is not moved to Grace's account.
+func TestATurnDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
+	t.Parallel()
+	e, st := newRecheckEnv(t, true, enhancedClaude)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	old := entry.containerID
+	e.sched.mu.Unlock()
+
+	done := st.recheck(t, e.sched, entry)
+	if done == nil {
+		t.FailNow()
+	}
+	e.hitLimit(entry)
+	var injected error
+	var once sync.Once
+	e.rt.mu.Lock()
+	e.rt.waitHook = func() {
+		if calledFrom("releaseMoveClaim") {
+			once.Do(func() {
+				// Off the recheck's stack, whose run reads the store holds.
+				sent := make(chan struct{})
+				go func() {
+					defer close(sent)
+					_, injected = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil)
+				}()
+				<-sent
+				for deadline := time.Now().Add(waitTimeout); ; time.Sleep(time.Millisecond) {
+					e.sched.mu.Lock()
+					working := entry.agentReport.State == agentstatus.Working
+					e.sched.mu.Unlock()
+					if working {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("the new turn was not accepted")
+						break
+					}
+				}
+			})
+		}
+	}
+	e.rt.mu.Unlock()
+	done()
+	if injected != nil {
+		t.Fatal(injected)
+	}
+	e.sched.mu.Lock()
+	mark, cid := entry.usageLimit, entry.containerID
+	e.sched.mu.Unlock()
+	if mark != "" || cid != old {
+		t.Fatalf("usage limit %q, container %s; want no limit followed and container %s kept", mark, cid, old)
+	}
+}
+
+// A revoke recheck that claims and releases a Standard session with nothing
+// held, while another recheck's release still probes the container, leaves
+// that release's held limit to be followed: the session moves to Grace's
+// account.
+func TestARecheckWithNothingHeldKeepsAnotherReleasesLimit(t *testing.T) {
+	t.Parallel()
+	e, st := newRecheckEnv(t, true, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	old := entry.containerID
+	e.sched.mu.Unlock()
+
+	first := st.recheck(t, e.sched, entry)
+	if first == nil {
+		t.FailNow()
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, standardLimit(t)); err != nil {
+		t.Fatal(err)
+	}
+	// The second recheck's own release waits inside this hook too, so a
+	// sync.Once would block it on the first call.
+	var started atomic.Bool
+	e.rt.mu.Lock()
+	e.rt.waitHook = func() {
+		if calledFrom("releaseMoveClaim") && started.CompareAndSwap(false, true) {
+			if second := st.recheck(t, e.sched, entry); second != nil {
+				second()
+			}
+		}
+	}
+	e.rt.mu.Unlock()
+	first()
+	e.waitRunningOnGrace(t, run, old)
 }

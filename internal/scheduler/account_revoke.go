@@ -284,16 +284,20 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		finalized, limit := s.releaseMoveClaim(entry)
 		s.mu.Lock()
 		acp := entry.acp
-		if limit != nil && acp && !finalized {
+		// A report the run accepted since the release is newer.
+		replay := limit != nil && entry.usageReplay == limit
+		if replay && acp && !finalized {
+			entry.usageReplay = nil
 			s.setUsageLimitLocked(entry, limit.Reason)
 		}
 		s.mu.Unlock()
 		switch {
 		case finalized:
-		case limit != nil && acp:
+		case limit != nil && acp && replay:
 			s.resumeUsageMove(entry)
+		case limit != nil && acp:
+			s.clearUsageLimit(entry)
 		case limit != nil:
-			// A report the run accepted since the release is newer.
 			current := func(e *supervised) bool { return e.usageReplay == limit }
 			taken, rerr := s.continueTerminalRun(ctx, entry.runID, *limit, current)
 			if !taken && rerr == nil {
