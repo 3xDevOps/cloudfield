@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -72,8 +73,9 @@ func requestBodyLimit(method string) int64 {
 
 // handleAPI serves POST /api/v1/{method}: the path segment is the
 // control-channel method name and the body is its params. There is no
-// method allowlist: the backend carries the caller's own authority, and
-// every call still passes the server's capability checks.
+// method allowlist but the knowledge one: the backend carries the caller's
+// own authority, and every call still passes the server's capability
+// checks.
 //
 // The body must be declared application/json. A cross-site page can post
 // a text/plain body without a CORS preflight, and on the server gateway
@@ -163,6 +165,12 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
 		return
 	}
+	if strings.HasPrefix(method, "knowledge.") {
+		if perr := refuseKnowledge(r.Context(), backend, method, params); perr != nil {
+			writeError(w, StatusFor(perr.Code), perr)
+			return
+		}
+	}
 	result, perr := backend.Call(r.Context(), method, params)
 	if perr != nil {
 		writeError(w, StatusFor(perr.Code), perr)
@@ -173,6 +181,51 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResult(w, result)
+}
+
+// rulesTabKnowledge is the knowledge methods the dashboard's Rules tab
+// calls; the gateway serves no other.
+var rulesTabKnowledge = map[string]bool{
+	protocol.MethodKnowledgeList:       true,
+	protocol.MethodKnowledgeShow:       true,
+	protocol.MethodKnowledgeWrite:      true,
+	protocol.MethodKnowledgePropose:    true,
+	protocol.MethodKnowledgeActivate:   true,
+	protocol.MethodKnowledgeSupersede:  true,
+	protocol.MethodKnowledgeInvalidate: true,
+}
+
+// refuseKnowledge refuses a knowledge method the Rules tab does not call,
+// and any call on a workspace whose knowledge switch the server, asked
+// now, reports off. A member's SSH calls are not gated by the switch; the
+// dashboard's are, so nothing unfinished is reachable from it.
+func refuseKnowledge(ctx context.Context, backend Backend, method string, params json.RawMessage) *protocol.Error {
+	if !rulesTabKnowledge[method] {
+		return &protocol.Error{Code: protocol.CodeMethodNotFound,
+			Message: "method not found: " + method + "; the dashboard serves only the knowledge methods of its Rules tab (docs/knowledge.md)"}
+	}
+	var p protocol.WorkspaceGetParams
+	if params != nil {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": " + err.Error()}
+		}
+	}
+	if p.WorkspaceID == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": workspace_id is required"}
+	}
+	query, _ := json.Marshal(p)
+	raw, perr := backend.Call(ctx, protocol.MethodWorkspaceGet, query)
+	if perr != nil {
+		return perr
+	}
+	var got protocol.WorkspaceGetResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read workspace " + p.WorkspaceID + ": " + err.Error()}
+	}
+	if !got.Workspace.Knowledge {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": knowledge is not switched on in this workspace"}
+	}
+	return nil
 }
 
 // readImportBody uses socket/stream deadlines, not a detached body

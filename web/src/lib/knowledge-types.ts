@@ -31,6 +31,10 @@ export interface KnowledgeListResult {
   items: KnowledgeItem[]
 }
 
+export interface KnowledgeShowResult {
+  item: KnowledgeItem
+}
+
 export interface KnowledgeItemResult {
   item: KnowledgeItem
 }

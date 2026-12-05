@@ -117,23 +117,41 @@ same session, is refused with error code -32003 naming that rule.
 ## The Knowledge page
 
 The dashboard's **Knowledge** page sits beside **Memory** in the navigation
-while a workspace you reach has the knowledge switch on, and lists only
-those workspaces. It has one tab, **Rules**: the active directives, the
-active rules and the proposals, each in full with its scope, version,
-approver or proposer, expiry and id.
+while a workspace you reach has the knowledge switch on, and follows the
+switch as it changes. It acts on the workspace chosen at its top, the
+dashboard's active workspace; while that workspace has the switch off, the
+page says so and reads nothing. It has one tab, **Rules**: proposals, then
+the active directives and rules, each with its exact text, scope, version,
+approver or proposer, expiry and id. A collaborator sees proposals last.
 
 | Button | On | Calls |
 | --- | --- | --- |
-| **Write rule** | The page | `knowledge.write`, with a scope and, for a directive, an expiry 1 to 12 hours ahead |
-| **Edit** | A rule, directive or proposal | `knowledge.write` with `id` and the version shown |
-| **Withdraw** | A rule or directive | `knowledge.invalidate`, with an optional reason |
-| **Lift hold** | A directive | `knowledge.supersede` with the go you type, as a directive expiring when the hold would have |
+| **Write rule**, or **Propose rule** where the server keeps your rule as a proposal | The page | `knowledge.write`, with a scope and, for a directive, an expiry 1 to 12 hours ahead |
+| **Edit** | A rule or directive | `knowledge.write` with `id` and the version shown |
+| **Edit** | A proposal | `knowledge.propose` with `id` and the version shown, so it stays a proposal |
+| **Withdraw** | A rule or directive, or your own proposal | `knowledge.invalidate`, with an optional reason |
+| **Replace with a go** | A directive | `knowledge.supersede` with the go you type, as a directive expiring when the one it replaces would have |
 | **Approve** | A proposal | `knowledge.activate` at the version shown |
-| **Reject** | A proposal | `knowledge.invalidate`, with an optional reason |
+| **Reject** | Someone else's proposal | `knowledge.invalidate`, with an optional reason |
 
 A button shows only where [Who may do what](#who-may-do-what) lets you
-act; a refusal shows the server's error as it is. The page does not show
-how many sessions acknowledged a rule yet.
+act; a refusal shows the server's error as it is. **Withdraw**, **Reject**
+and **Replace with a go** first read the item again, and refuse with
+"changed since this page read it" if its state or version moved: the
+server's `knowledge.invalidate` and `knowledge.supersede` take no version,
+so a change in the moment between that read and the call is not caught.
+The page reads again when a directive expires and when its browser tab
+comes back into view.
+
+`knowledge.list` returns at most 100 items, newest first, and has no way
+to ask for older ones; the page says so when a list reaches 100. The page
+does not show how many sessions acknowledged a rule yet.
+
+The dashboard gateways serve only the knowledge methods the Rules tab
+calls (`knowledge.list`, `show`, `write`, `propose`, `activate`,
+`supersede` and `invalidate`), and refuse each one, with error code
+-32002, for a workspace whose switch is off. The `cloudfield gui` gateway
+does not resend a knowledge change whose answer was lost.
 
 ## Commands
 

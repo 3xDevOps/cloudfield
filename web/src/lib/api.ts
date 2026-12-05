@@ -247,7 +247,7 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
-import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
+import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
 const API_BASE = '/api/v1'
@@ -368,8 +368,9 @@ export function onUpgradeRequired(listener: (required: UpgradeRequired) => void)
 
 async function refusal(res: Response, label: string): Promise<ApiError> {
   const err = await failure(res)
-  // Server errors mostly open with their method already; a second label would misquote them.
-  const text = err.message.startsWith(`${label}: `) ? err.message : `${label}: ${err.message}`
+  // Server errors mostly open with their method already; a second label would misquote them. The Rules tab shows a
+  // knowledge refusal as the wire words it.
+  const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
   const required = upgradeRequired(refused)
   if (required) upgradeListener(required)
@@ -592,6 +593,8 @@ export const api = {
   knowledgeRules: (workspaceID: string, state: KnowledgeState) =>
     call<KnowledgeListResult>('knowledge.list', { workspace_id: workspaceID, type: 'rule', state }),
   knowledgeWrite: (params: KnowledgeWriteParams) => call<KnowledgeItemResult>('knowledge.write', params),
+  knowledgePropose: (params: KnowledgeWriteParams) => call<KnowledgeItemResult>('knowledge.propose', params),
+  knowledgeShow: (workspaceID: string, id: string) => call<KnowledgeShowResult>('knowledge.show', { workspace_id: workspaceID, id }),
   knowledgeActivate: (workspaceID: string, id: string, version: number) =>
     call<KnowledgeItemResult>('knowledge.activate', { workspace_id: workspaceID, id, version }),
   knowledgeSupersede: (params: KnowledgeSupersedeParams) =>

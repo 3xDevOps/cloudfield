@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -10,7 +9,9 @@ import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { KnowledgeScope } from '@/lib/knowledge-types'
-import { directiveHours } from '@/routes/knowledge/model'
+import type { Actor } from '@/lib/permissions'
+import { directiveHours, mayDecide } from '@/routes/knowledge/model'
+import { Refusal } from '@/routes/knowledge/row'
 
 const scopes: { value: KnowledgeScope; label: string; ref?: string }[] = [
   { value: 'workspace', label: 'Whole workspace' },
@@ -22,8 +23,11 @@ const scopes: { value: KnowledgeScope; label: string; ref?: string }[] = [
 
 /** knowledge.write: active at once for whoever may make the scope active, a
  * proposal for anyone else, as the server decides. */
-export function WriteRule({ workspaceID, client, onDone, onCancel }: {
+export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client, onDone, onCancel }: {
   workspaceID: string
+  workspaceName: string
+  actor: Actor
+  runOwner: (id: string) => string | undefined
   client: Api
   onDone: (notice: string) => void
   onCancel: () => void
@@ -36,6 +40,7 @@ export function WriteRule({ workspaceID, client, onDone, onCancel }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const refLabel = scopes.find((s) => s.value === scope)?.ref
+  const verb = mayDecide({ scope, scope_ref: ref }, actor, runOwner) ? 'Write rule' : 'Propose rule'
 
   const write = async () => {
     setBusy(true)
@@ -49,7 +54,7 @@ export function WriteRule({ workspaceID, client, onDone, onCancel }: {
         ...(refLabel ? { scope_ref: ref } : {}),
         ...(directive ? { directive: true, expires_at: new Date(Date.now() + Number(hours) * 3_600_000).toISOString() } : {}),
       })
-      onDone(item.state === 'proposed' ? `Proposed ${item.id}; it waits for a person who may make it active` : `Wrote ${item.id}`)
+      onDone(item.state === 'proposed' ? `Proposed ${item.id}; a person who may make it active approves it` : `Wrote ${item.id}`)
     } catch (err) {
       setError(message(err))
     } finally {
@@ -59,8 +64,9 @@ export function WriteRule({ workspaceID, client, onDone, onCancel }: {
 
   return (
     <section aria-label="Write a rule" className="flex shrink-0 flex-col gap-3 border-b border-seam px-4 py-3">
+      <p className="text-ui-sm text-muted">In workspace <span className="font-medium text-text">{workspaceName}</span></p>
       <FormField label="Rule">
-        <Textarea value={text} rows={4} disabled={busy} placeholder="What every session in this scope must or must not do." onChange={(e) => setText(e.target.value)} />
+        <Textarea className="font-code" aria-invalid={error ? true : undefined} value={text} rows={4} disabled={busy} placeholder="What every session in this scope must or must not do." onChange={(e) => setText(e.target.value)} />
       </FormField>
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
@@ -88,7 +94,7 @@ export function WriteRule({ workspaceID, client, onDone, onCancel }: {
       <div className="flex flex-wrap items-center gap-3">
         <Label className="flex items-center gap-2 font-normal">
           <Checkbox checked={directive} disabled={busy} onCheckedChange={(next) => setDirective(next === true)} />
-          Directive: expires
+          Make it a directive that expires
         </Label>
         <Select value={hours} onValueChange={setHours} disabled={busy || !directive}>
           <SelectTrigger aria-label="Expires in" className="w-28">
@@ -99,9 +105,9 @@ export function WriteRule({ workspaceID, client, onDone, onCancel }: {
           </SelectContent>
         </Select>
       </div>
-      {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      {error && <Refusal text={error} />}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || text.trim() === ''} onClick={write}>{busy ? 'Writing…' : 'Write rule'}</Button>
+        <Button disabled={busy || text.trim() === ''} onClick={write}>{busy ? 'Sending…' : verb}</Button>
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </section>
