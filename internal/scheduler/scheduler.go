@@ -717,10 +717,12 @@ type supervised struct {
 	// fails.
 	failReason string
 	// moving is set while a move holds the run's finalizing claim, and
-	// moveFrom is the container it replaces: once the entry has another, it
-	// is the replacement's.
-	moving   bool
-	moveFrom runtime.ID
+	// moveFrom is the container it replaces. replacing is set once the
+	// replacement is the entry's container, which on the VM runtime has the
+	// replaced one's id.
+	moving    bool
+	moveFrom  runtime.ID
+	replacing bool
 	// reclaimed is set once disk reclaim picks the retained container, and
 	// stays through a failed removal so the retry says why.
 	reclaimed bool
