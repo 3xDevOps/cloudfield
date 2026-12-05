@@ -259,7 +259,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 func TestRefuseServerDataDir(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"aether.db", "homes"} {
+	for _, name := range []string{"aether.db", "cloudfield.db", "homes"} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)

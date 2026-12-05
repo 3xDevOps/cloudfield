@@ -97,7 +97,7 @@ func ReadStatus(dataDir string) (Status, error) {
 // a host keeps no database and no homes, and must not share a server's
 // SSH key.
 func RefuseServerDataDir(dataDir string) error {
-	for _, name := range []string{"aether.db", "homes"} {
+	for _, name := range []string{"aether.db", "cloudfield.db", "homes"} {
 		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
 			return fmt.Errorf("%s holds %s: it is a Cloudfield server's data directory, and a host cannot use it; join from a machine that is not a server, or name another directory with --data-dir", dataDir, name)
 		} else if !errors.Is(err, fs.ErrNotExist) {

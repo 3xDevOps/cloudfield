@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
@@ -759,8 +760,48 @@ func (s *Server) serveWeb(ctx context.Context) {
 	}
 }
 
-// StorePath is the server's database under dataDir.
-func StorePath(dataDir string) string { return filepath.Join(dataDir, "aether.db") }
+// Database file names under a data directory: Cloudfield's, and the one
+// every release before it creates.
+const (
+	databaseName    = "cloudfield.db"
+	oldDatabaseName = "aether.db"
+)
+
+// StorePath is the server's database under dataDir: the file one of its two
+// names holds, through a link or not, or aether.db where neither does.
+// A link is resolved so the write-ahead log and an update's swap record
+// name the real file.
+func StorePath(dataDir string) string {
+	for _, name := range []string{databaseName, oldDatabaseName} {
+		if path, ok := databaseFile(filepath.Join(dataDir, name)); ok {
+			return path
+		}
+	}
+	return filepath.Join(dataDir, oldDatabaseName)
+}
+
+// databaseFile reports the regular file path names, resolved when path is
+// a link. A link that points at itself, which a move leaves between making
+// a link and exchanging it, or at nothing names nothing. A link that cannot
+// be followed for another reason names itself, so opening it fails with
+// that reason instead of creating an empty aether.db beside it.
+func databaseFile(path string) (string, bool) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if info, err = os.Stat(path); err != nil {
+			return path, !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP)
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return path, true
+		}
+		path = resolved
+	}
+	return path, info.Mode().IsRegular()
+}
 
 // openStore is a variable so the package's tests start a server on a copy of
 // a migrated database (docs/testing.md).

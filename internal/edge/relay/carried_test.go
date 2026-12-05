@@ -358,6 +358,17 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 	if e.carried() != 2 || e.r.Metrics().Splices != 1 {
 		t.Fatalf("after reports the edge ignores: %d carried, %d splices", e.carried(), e.r.Metrics().Splices)
 	}
+	for _, id := range []string{first.ConnID, own.ConnID} {
+		e.r.mu.Lock()
+		c := e.r.conns[id]
+		e.r.mu.Unlock()
+		if c == nil {
+			t.Fatalf("no record of connection %s after a report the edge ignores", id)
+		}
+		if err := context.Cause(c.ctx); err != nil {
+			t.Fatalf("connection %s cancelled by a report the edge ignores: %v", id, err)
+		}
+	}
 
 	send(t, a.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
 	send(t, a.ws, edgeproto.ConnClosed{ConnID: second.ConnID, Error: "dial failed"})

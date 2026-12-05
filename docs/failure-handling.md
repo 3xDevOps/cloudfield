@@ -761,9 +761,10 @@ the transaction to end, so a live update reaches the dashboard that much
 later.
 
 The rewrite frees pages and so stops the file growing; it does not shrink
-it. To see how many bytes of `aether.db` are free pages, with the server
+it. To see how many bytes of the database are free pages, with the server
 running (`sqlite3` is SQLite's command-line shell, from the package of that
-name):
+name; where `/var/lib/aether/cloudfield.db` exists, name that file in both
+commands):
 
 ```sh
 sudo sqlite3 -readonly /var/lib/aether/aether.db \
@@ -1869,6 +1870,48 @@ delivered** and sends nothing again: send the session a message if it waits.
 One whose conversation went on before the prompt was sent shows **Continuation
 prompt not sent**.
 
+## A lock in your home does not come free
+
+An agent that waits on a `flock` or `fcntl` lock on a file in your home, such
+as a SQLite database, waits for whoever holds it. Run
+`cloudfield home locks <path>` with the path relative to your home
+([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)):
+
+- A session holds the lock until the process that took it lets go or exits.
+  Ask its agent to end that process with
+  `cloudfield message <session-id> "stop the process that locks <path>"`;
+  in an Enhanced session the message waits for a running turn to end, or
+  joins it with `--steer`. A `paused` session's processes do not run: resume
+  it with `cloudfield resume <session-id>` so they can let go. Or end the
+  session with `cloudfield kill <session-id>`, which stops its processes and
+  removes its sandbox; it cannot be reopened, and its checkout is kept for
+  `--checkout-ttl` (72 hours by default). For another member's session these
+  commands can be refused with
+  `cloudfield: rpc error -32001: run.<method>: permission denied: ...`: ask
+  that member.
+- A session shown with a closed status (`completed`, `merged`, `abandoned`,
+  `failed`, `interrupted`) still holds the lock while its sandbox is kept
+  paused: closing a Standard session on a Docker host keeps its container
+  paused with its memory, 7 days by default
+  ([What stays after a session ends](#what-stays-after-a-session-ends)).
+  **Free sandbox…** in the dashboard, or `cloudfield kill <session-id>`,
+  removes that sandbox; the session's history stays.
+- `unknown holder` is a lock the server cannot name: another member's
+  Environment terminal, a session not related to you, a process outside every
+  session, a `flock` whose taker has exited, an OFD lock a container session
+  holds, or a lock the server could not read within its limits. Only its
+  kind, mode and range are shown.
+- A session in a virtual machine, and the Environment terminal on a server
+  whose sessions run in VMs, hold their locks only inside the VM: the command
+  lists none of them, and they do not block your other sessions
+  ([vm-guest.md](vm-guest.md#the-file-service)).
+- `cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14
+  or newer; this host runs Linux <release>` means the server's host cannot
+  name lock holders until its kernel is upgraded
+  ([install.md](install.md#server-prerequisites)).
+- `cloudfield: rpc error -32603: could not read the host's locks; the server
+  log has the cause` needs an admin, who reads the cause in the server log.
+
 ## Raise file-watch limits
 
 Cloudfield watches each session's checkout for changes with inotify. The kernel
@@ -2467,7 +2510,8 @@ is neither counted nor packed until its other links are gone. A pack that a
 stopped start moved in without its index is removed at the next start,
 whatever the time in `repos/.compacted`. It deletes no object, packs no refs
 and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))
-deletes objects, and its `git gc` folds the packs together. The remaining
+deletes objects, and its `git gc` folds the packs together; it too keeps
+the loose files of objects it keeps that have more than one link. The remaining
 loose objects, and repositories the 10 seconds did not reach, wait for the
 next day's start; the server logs
 `gitengine: the start's compaction time is spent; a later day's start compacts the rest`

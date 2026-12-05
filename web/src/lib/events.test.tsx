@@ -29,6 +29,10 @@ describe('event words', () => {
     expect(words('run.status', { to: 'failed', reason: 'disk quota exceeded' })).toContain('disk quota exceeded')
   })
 
+  it('does not claim an answer when the set of open questions is empty', () => {
+    expect(words('run.input', { pending_inputs: [] })).toBe('The agent is not waiting on an answer')
+  })
+
   it('names who completed or deleted a note, not its author', () => {
     const note = { kind: 'comment', actor_id: bob.id }
     expect(words('workspace.room_message', note, bob.id)).toBe("You added a note")

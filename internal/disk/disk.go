@@ -84,6 +84,7 @@ const (
 	transcriptsDir = "transcripts"
 	reposDir       = "repos"
 	databaseFile   = "aether.db"
+	newDatabase    = "cloudfield.db"
 	vmDir          = "vm"
 	schedulerDir   = "scheduler"
 	vmDatabasesDir = "vm-databases"
@@ -257,7 +258,7 @@ func componentOwner(name string) (kind, key string) {
 			return "vm-db", run
 		}
 		return "other", ""
-	case databaseFile, databaseFile + "-wal", databaseFile + "-shm":
+	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":
 		return "database", ""
 	default:
 		return "other", ""
