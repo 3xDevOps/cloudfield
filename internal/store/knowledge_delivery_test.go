@@ -28,9 +28,26 @@ func recordPack(t *testing.T, db *DB, run domain.RunID, event KnowledgeDeliveryE
 	return d
 }
 
+// mark takes a resolve mark for run, as a resolve does before it reads.
+func mark(t *testing.T, db *DB, run domain.RunID) int64 {
+	t.Helper()
+	gen, err := db.MarkKnowledgeResolve(context.Background(), run, "test")
+	if err != nil {
+		t.Fatalf("MarkKnowledgeResolve(%s): %v", run, err)
+	}
+	return gen
+}
+
 // tryPack records p after its session's latest delivery, at the seq that
-// gives.
+// gives, under a new resolve mark unless p names one.
 func tryPack(db *DB, p *KnowledgePack) (*KnowledgeDelivery, error) {
+	if p.Resolve == 0 {
+		gen, err := db.MarkKnowledgeResolve(context.Background(), p.RunID, "test")
+		if err != nil {
+			return nil, err
+		}
+		p.Resolve = gen
+	}
 	latest, err := db.LatestKnowledgeDelivery(context.Background(), p.RunID)
 	if err != nil {
 		return nil, err
@@ -130,14 +147,14 @@ func TestKnowledgeDeliveryOnceInOrder(t *testing.T) {
 	if got := pendingRuns(t, db); len(got) != 0 {
 		t.Errorf("pending after (a) = %v; want none", got)
 	}
-	stale := &KnowledgePack{RunID: run, After: rule.ID, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v2, resolved before the reference change"}
+	stale := &KnowledgePack{RunID: run, After: rule.ID, Resolve: mark(t, db, run), Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v2, resolved before the reference change"}
 	if _, err = db.RecordKnowledgePack(ctx, stale); !errors.Is(err, ErrConflict) {
 		t.Errorf("a pack resolved before the newest delivery = %v; want a conflict", err)
 	}
 	if again := recordPack(t, db, run, KnowledgeUpdate, "h2", "pack v2, reference changed"); again.ID != ref.ID {
 		t.Errorf("the same pack again = delivery %d; want %d, nothing new", again.ID, ref.ID)
 	}
-	retry := &KnowledgePack{RunID: run, After: rule.ID, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v2, reference changed"}
+	retry := &KnowledgePack{RunID: run, After: rule.ID, Resolve: mark(t, db, run), Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v2, reference changed"}
 	again, err := db.RecordKnowledgePack(ctx, retry)
 	if err != nil {
 		t.Fatalf("a retry of a record that committed: %v", err)
@@ -145,7 +162,7 @@ func TestKnowledgeDeliveryOnceInOrder(t *testing.T) {
 	if again.ID != ref.ID {
 		t.Errorf("a retry of a record that committed = delivery %d; want %d", again.ID, ref.ID)
 	}
-	wrong := &KnowledgePack{RunID: run, After: ref.ID, Seq: 2, Hash: "h3", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v3"}
+	wrong := &KnowledgePack{RunID: run, After: ref.ID, Resolve: mark(t, db, run), Seq: 2, Hash: "h3", Event: KnowledgeUpdate, Channel: "argv", Body: "pack v3"}
 	if _, err = db.RecordKnowledgePack(ctx, wrong); err == nil || !strings.Contains(err.Error(), "seq 3") {
 		t.Errorf("a pack whose hash changed at the same seq = %v; want refused, naming seq 3", err)
 	}
@@ -250,7 +267,7 @@ func TestKnowledgePackKeepsItsLines(t *testing.T) {
 		{ItemID: lines[0].ItemID, Version: 2, Block: "authority", Shown: "full"},
 		{RunID: "run-missing", Block: "reference", Shown: "title"},
 	} {
-		p := &KnowledgePack{RunID: run, After: d.ID, Seq: 1, Hash: "h1", Event: KnowledgeUpdate, Channel: "file", Body: "other pack", Lines: []KnowledgePackLine{bad}}
+		p := &KnowledgePack{RunID: run, After: d.ID, Resolve: mark(t, db, run), Seq: 1, Hash: "h1", Event: KnowledgeUpdate, Channel: "file", Body: "other pack", Lines: []KnowledgePackLine{bad}}
 		if _, err := db.RecordKnowledgePack(ctx, p); !errors.Is(err, ErrConflict) {
 			t.Errorf("a pack naming %+v, which is not stored = %v; want a conflict", bad, err)
 		}

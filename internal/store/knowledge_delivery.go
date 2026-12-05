@@ -46,9 +46,16 @@ const (
 	KnowledgeNoticeRetired KnowledgeNoticeState = "retired"
 )
 
+// ErrKnowledgeAttemptSuperseded refuses a launch or open attempt that
+// already gave a delivery a later one replaced: the attempt is over, and
+// nothing is recorded or resolved again for it.
+var ErrKnowledgeAttemptSuperseded = errors.New("store: context attempt superseded")
+
 // KnowledgePackLine is one item version, or one session, a pack shows:
 // its block (authority or reference), how it is shown (full, indexed,
-// title, withdrawn or omitted) and why the session gets it.
+// title, withdrawn, omitted, or purged for a version or session already
+// gone when the pack was rendered, shown by id alone) and why the session
+// gets it.
 type KnowledgePackLine struct {
 	ItemID  string
 	Version int
@@ -59,8 +66,8 @@ type KnowledgePackLine struct {
 }
 
 // KnowledgePack is a pack resolved for session RunID after its delivery
-// After (0 for none) and its resolve mark Resolve (0 for none), rendered
-// at Seq. Attempt names the launch or open giving it, the same on every
+// After (0 for none) under resolve mark Resolve, which the resolve took
+// from MarkKnowledgeResolve before reading its inputs, rendered at Seq. Attempt names the launch or open giving it, the same on every
 // retry of that attempt. Unreached is an open whose route does not give
 // the running agent the pack, as for an adopted session or a
 // memory-restored VM, so it owes a notice as an update does. Lines are in
@@ -183,15 +190,17 @@ func NextKnowledgeSeq(latest *KnowledgeDelivery, hash string) int {
 }
 
 // RecordKnowledgePack stores p as its session's newest delivery and
-// returns it, and settles the session's resolve mark when p was resolved
-// after its newest one. Recording again the newest pack adds nothing and
-// returns that delivery: as an update whatever its stage, and as a launch
-// or open only for the same attempt. It refuses with ErrConflict a pack
-// resolved after a delivery that is no longer the newest, or for a mark
-// that a newer resolve settled, or one naming an item version or session
-// no longer stored, so a pack from before a newer one or a purge is
-// resolved again; a withdrawn line shows no text and may name a purged
-// version. An update, or an open that leaves the running agent unreached,
+// returns it, records that p's resolve mark recorded a pack, and settles
+// the session's mark when p's covers the newest. Recording again the
+// newest pack adds nothing and returns that delivery: as an update
+// whatever its stage, and as a launch or open only for the same attempt.
+// An attempt a later delivery replaced is refused with
+// ErrKnowledgeAttemptSuperseded and changes nothing. It refuses with
+// ErrConflict a pack resolved after a delivery that is no longer the
+// newest, or under a mark older than one that already recorded a pack, or
+// one naming an item version or session no longer stored, so a pack from
+// before a newer one or a purge is resolved again; only a purged line may
+// name what is gone. An update, or an open that leaves the running agent unreached,
 // owes a notice under a new key when the hash changed and takes over the
 // notice still owed at the same seq; any other launch or open carries its
 // pack on its route and owes none. The delivery it replaces is never
@@ -209,11 +218,11 @@ func (d *DB) RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*Knowle
 	if err != nil {
 		return nil, err
 	}
-	if p.Resolve > 0 {
-		if _, err = tx.ExecContext(ctx, `UPDATE knowledge_resolves SET resolved = generation, error = ''
-			WHERE run_id = ? AND resolved < generation AND generation <= ?`, p.RunID, p.Resolve); err != nil {
-			return nil, fmt.Errorf("store: record context pack for session %s: settle its resolve mark: %w", p.RunID, err)
-		}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_resolves SET recorded = MAX(recorded, ?2),
+			resolved = CASE WHEN generation <= ?2 THEN generation ELSE resolved END,
+			error = CASE WHEN generation <= ?2 THEN '' ELSE error END
+		WHERE run_id = ?1`, p.RunID, p.Resolve); err != nil {
+		return nil, fmt.Errorf("store: record context pack for session %s: settle its resolve mark: %w", p.RunID, err)
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: commit: %w", p.RunID, err)
@@ -232,29 +241,52 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 	if p.Unreached && p.Event != KnowledgeOpen {
 		return nil, fmt.Errorf("store: record context pack for session %s: only an open can leave the running agent unreached", p.RunID)
 	}
-	if p.Resolve > 0 {
-		var resolved int64
-		err = tx.QueryRowContext(ctx, `SELECT resolved FROM knowledge_resolves WHERE run_id = ?`, p.RunID).Scan(&resolved)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("store: record context pack for session %s: read its resolve mark: %w", p.RunID, err)
-		}
-		if resolved > p.Resolve {
-			return nil, fmt.Errorf("%w: session %s was resolved again after mark %d; its pack is older than the newest", ErrConflict, p.RunID, p.Resolve)
-		}
+	if p.Resolve <= 0 {
+		return nil, fmt.Errorf("store: record context pack for session %s: it names no resolve mark; mark the session before resolving", p.RunID)
 	}
 	latest, err := latestKnowledgeDelivery(ctx, tx, p.RunID)
 	if err != nil {
 		return nil, err
 	}
-	retry := latest != nil && p.Event == latest.Event && p.Attempt == latest.Attempt
-	if latest != nil && latest.Hash == p.Hash && (p.Event == KnowledgeUpdate || retry) {
-		var body string
-		err = tx.QueryRowContext(ctx, `SELECT body FROM knowledge_packs WHERE delivery_id = ?`, latest.ID).Scan(&body)
-		if err == nil && body == p.Body {
-			return latest, nil
+	if p.Attempt != "" {
+		var gave int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM knowledge_deliveries WHERE run_id = ? AND attempt = ? AND attempt <> '' ORDER BY id DESC LIMIT 1`,
+			p.RunID, p.Attempt).Scan(&gave)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return nil, fmt.Errorf("store: record context pack for session %s: find attempt %q: %w", p.RunID, p.Attempt, err)
+		case gave != latest.ID:
+			return nil, fmt.Errorf("%w: session %s: attempt %q gave delivery %d, which delivery %d replaced", ErrKnowledgeAttemptSuperseded, p.RunID, p.Attempt, gave, latest.ID)
+		default:
+			var same bool
+			same, err = sameKnowledgePack(ctx, tx, latest, p)
+			if err != nil {
+				return nil, err
+			}
+			if same {
+				return latest, nil
+			}
 		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, err)
+	}
+	var generation, recorded int64
+	if err = tx.QueryRowContext(ctx, `SELECT generation, recorded FROM knowledge_resolves WHERE run_id = ?`, p.RunID).Scan(&generation, &recorded); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: record context pack for session %s: read its resolve mark: %w", p.RunID, err)
+	}
+	switch {
+	case p.Resolve > generation:
+		return nil, fmt.Errorf("store: record context pack for session %s: resolve mark %d was never given; the newest is %d", p.RunID, p.Resolve, generation)
+	case p.Resolve < recorded:
+		return nil, fmt.Errorf("%w: session %s recorded a pack from mark %d, newer than %d; its pack is older than the newest", ErrConflict, p.RunID, recorded, p.Resolve)
+	}
+	if latest != nil && p.Event == KnowledgeUpdate {
+		var same bool
+		same, err = sameKnowledgePack(ctx, tx, latest, p)
+		if err != nil {
+			return nil, err
+		}
+		if same {
+			return latest, nil
 		}
 	}
 	var after int64
@@ -301,7 +333,7 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 		}
 		var res sql.Result
 		if res, err = tx.ExecContext(ctx, `INSERT INTO knowledge_delivery_items (delivery_id, position, item_id, version, run_id, block, shown, why)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE CASE WHEN ?7 = 'withdrawn' THEN 1 WHEN ?3 <> ''
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE CASE WHEN ?7 = 'purged' THEN 1 WHEN ?3 <> ''
 				THEN EXISTS (SELECT 1 FROM knowledge_versions WHERE item_id = ?3 AND version = ?4)
 				ELSE EXISTS (SELECT 1 FROM visible_runs WHERE id = ?5) END`,
 			id, i, l.ItemID, l.Version, l.RunID, l.Block, l.Shown, l.Why); err != nil {
@@ -324,6 +356,23 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 		return nil, fmt.Errorf("store: read context delivery %d: %w", id, err)
 	}
 	return stored, nil
+}
+
+// sameKnowledgePack reports whether d's stored pack is p's: its hash and
+// body. A pack a purge deleted is never the same.
+func sameKnowledgePack(ctx context.Context, tx *sql.Tx, d *KnowledgeDelivery, p *KnowledgePack) (bool, error) {
+	if d.Hash != p.Hash {
+		return false, nil
+	}
+	var body string
+	err := tx.QueryRowContext(ctx, `SELECT body FROM knowledge_packs WHERE delivery_id = ?`, d.ID).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: read the pack of context delivery %d: %w", d.ID, err)
+	}
+	return body == p.Body, nil
 }
 
 // MarkKnowledgeResolve marks session run's context to be resolved again

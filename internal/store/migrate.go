@@ -3224,7 +3224,9 @@ UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
 	// the launch or open that gave the pack, so its retries find it.
 	// knowledge_resolves marks a session whose context must be resolved
 	// again: generation counts marks, resolved is the newest one a recorded
-	// pack covers, error the last failed resolve's.
+	// pack covers, recorded the newest generation that recorded a pack,
+	// error the last failed resolve's. A purged line names a version or
+	// session already gone when the pack was rendered, and shows no text.
 	`
 CREATE TABLE knowledge_deliveries (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3244,10 +3246,12 @@ CREATE TABLE knowledge_deliveries (
 	noticed_at   INTEGER
 );
 CREATE INDEX idx_knowledge_deliveries_run ON knowledge_deliveries(run_id, id);
+CREATE INDEX idx_knowledge_deliveries_attempt ON knowledge_deliveries(run_id, attempt) WHERE attempt <> '';
 CREATE TABLE knowledge_resolves (
 	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
 	generation INTEGER NOT NULL CHECK (generation > 0),
 	resolved   INTEGER NOT NULL DEFAULT 0,
+	recorded   INTEGER NOT NULL DEFAULT 0,
 	cause      TEXT NOT NULL,
 	error      TEXT NOT NULL DEFAULT '',
 	marked_at  INTEGER NOT NULL
@@ -3263,7 +3267,7 @@ CREATE TABLE knowledge_delivery_items (
 	version     INTEGER NOT NULL DEFAULT 0,
 	run_id      TEXT NOT NULL DEFAULT '',
 	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
-	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
 	why         TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (delivery_id, position),
 	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
