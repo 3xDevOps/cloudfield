@@ -417,8 +417,8 @@ other entries (**Sign in again** on a signed-out login, a session's Chat, the
 Usage page) answer a refused sign-in, and the sessions waiting for it would
 otherwise hold it up. A server without `agent.login.check` checks nothing.
 
-**Done** reads the default login back. When it is the same login and account
-as before the sign-in, Done says the default login did not change and offers
+**Done** reads the default login back. When it is the same kind, with the
+same recorded organization or email, as before the sign-in, Done says the default login did not change and offers
 **Start again**: a sign-in that failed in the terminal leaves the old login in
 place. When its kind is not the one you
 chose, it says what Cloudfield found in which file instead of a plain
