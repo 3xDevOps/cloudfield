@@ -642,6 +642,8 @@ A grant you give your Assistant does not reach a session handed to you, a
 session handed back to you included, until you adopt it: the control
 method `run.adopt` with its `run_id`. Only the session's owner can adopt
 it; the Assistant and connectors are refused, and every call is audited.
+A subsession started before you adopt waits with its parent, and adopting
+the parent adopts the subsessions you own.
 
 When a session is handed off or finishes, Cloudfield saves an **evidence packet**: the
 objective, base and final git revisions, changed files and a transcript copy. It

@@ -58,7 +58,19 @@ func (d *DB) CreateRunWithID(ctx context.Context, r *domain.Run) error {
 	if r == nil || r.ID == "" {
 		return errors.New("store: create reserved session: id is required")
 	}
-	return d.createRun(ctx, r, true, nil)
+	return d.createRun(ctx, r, true, func(tx *sql.Tx) error { return carryParentAdoption(ctx, tx, r.ID) })
+}
+
+// carryParentAdoption marks subsession id when its parent waits to be
+// adopted, so a session started from a received one is outside every
+// grant until the parent's owner adopts them both.
+func carryParentAdoption(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET adoption_needed = 1 WHERE id = ? AND EXISTS (
+		SELECT 1 FROM run_children rc JOIN visible_runs parent ON parent.id = rc.parent_run_id
+		WHERE rc.run_id = runs.id AND parent.adoption_needed = 1)`, id); err != nil {
+		return fmt.Errorf("store: carry the parent's adoption to %s: %w", id, err)
+	}
+	return nil
 }
 
 // createRun inserts r; also, when not nil, runs in the same transaction
@@ -745,12 +757,21 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 // AdoptRun clears the run's adoption mark while member owns it; another
 // owner is ErrNotFound.
 func (d *DB) AdoptRun(ctx context.Context, id domain.RunID, member domain.MemberID) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE runs SET adoption_needed = 0 WHERE id = ? AND member_id = ?`, id, member))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: adopt session: %w", err)
-	}
-	return err
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := notFoundOnZeroRows(tx.ExecContext(ctx,
+			`UPDATE runs SET adoption_needed = 0 WHERE id = ? AND member_id = ?`, id, member))
+		if err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				err = fmt.Errorf("store: adopt session: %w", err)
+			}
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE runs SET adoption_needed = 0 WHERE member_id = ?
+			AND id IN (SELECT run_id FROM run_children WHERE parent_run_id = ?)`, member, id); err != nil {
+			return fmt.Errorf("store: adopt session: its subsessions: %w", err)
+		}
+		return nil
+	})
 }
 
 // SetRunMode updates only the run's launch mode and whether it runs over ACP.

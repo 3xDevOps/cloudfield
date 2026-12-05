@@ -94,4 +94,8 @@ func TestReceivedSessionNeedsAdopt(t *testing.T) {
 	}
 	decide("ada adopted it", ada, Pass)
 	decideOn(cq, "a subsession of the adopted session", ada, Pass)
+	if err = db.TransferRun(ctx, run.ID, bob); err != nil {
+		t.Fatal(err)
+	}
+	decideOn(cq, "ada's subsession after its parent went to bob", ada, Pass)
 }
