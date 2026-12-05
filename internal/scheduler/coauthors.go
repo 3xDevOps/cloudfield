@@ -218,20 +218,20 @@ func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message str
 		slog.Warn("scheduler: resolve run for commit author", "run", run, "error", err)
 	} else {
 		// The run's owner is both who the commit is authored as and whose
-		// key signs it. A key the server cannot read costs the signature,
-		// not the commit.
-		if s.cfg.Signing != nil {
-			key, kerr := s.cfg.Signing.Key(r.MemberID)
-			if kerr != nil {
-				slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
-			} else {
-				signingKey = key
-			}
-		}
+		// key signs it, so an owner the store cannot answer for, or a key
+		// the server cannot read, costs the signature, not the commit.
 		if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
 			slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
 		} else {
 			author = owner.GitIdentity()
+			if s.cfg.Signing != nil {
+				key, kerr := s.cfg.Signing.Key(r.MemberID)
+				if kerr != nil {
+					slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
+				} else {
+					signingKey = key
+				}
+			}
 		}
 		trailers, terr := s.runCoAuthors(ctx, r, author.Email)
 		if terr != nil {

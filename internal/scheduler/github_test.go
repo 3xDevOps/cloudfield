@@ -15,8 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const ghStatusLoggedIn = `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octocat","scopes":"gist, read:org, repo, admin:ssh_signing_key"}]}}`
@@ -625,6 +627,32 @@ func TestCommitAllSignsWithTheRunOwnersKey(t *testing.T) {
 	}
 	if got := e.git.commitSignings(run.ID); len(got) != 2 || !got[1] {
 		t.Fatalf("signings after a key = %v, want a signed second commit", got)
+	}
+}
+
+type failingGetMemberStore struct{ store.Store }
+
+func (failingGetMemberStore) GetMember(context.Context, domain.MemberID) (*domain.Member, error) {
+	return nil, errors.New("test: member unavailable")
+}
+
+// The owner's key signs only a commit authored as the owner: when the store
+// cannot answer for them, the work is still committed, unsigned.
+func TestCommitAllSignsOnlyAsTheResolvedOwner(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, withSigning(t))
+	run, _ := e.launchFake(t, "add OAuth login")
+	if _, err := e.cfg.Signing.Ensure(t.Context(), e.member.ID, e.member.GitIdentity()); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	e.sched.cfg.Store = failingGetMemberStore{e.db}
+
+	commit, err := e.sched.commitAll(t.Context(), run.ID, "wip: owner unavailable")
+	if err != nil || commit == "" {
+		t.Fatalf("commitAll = (%q, %v), want the work committed", commit, err)
+	}
+	if got := e.git.commitSignings(run.ID); len(got) != 1 || got[0] {
+		t.Fatalf("signings = %v, want [false]", got)
 	}
 }
 
