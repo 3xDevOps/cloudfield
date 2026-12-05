@@ -3198,6 +3198,12 @@ ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
 `,
+	// v138: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

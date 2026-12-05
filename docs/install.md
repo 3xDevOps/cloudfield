@@ -1873,6 +1873,19 @@ What you leave out is recreated on start, with these effects:
   rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
   adding `--gpu` if you installed it that way.
 
+Where `/var/lib/aether` is a link, as on a host whose data directory is on
+a data disk, and `data-dir` is `/var/lib/aether` or `/var/lib/cloudfield`,
+a server refuses to start while neither `data-dir` nor the directory the
+link leads to holds `cloudfield.db`, `aether.db` or
+`ssh/host_ed25519_key`: a start there would make a new database and host
+key, which every member's client sees as a host key change. The refusal
+names the link, the missing database and `findmnt /var/lib/cloudfield`.
+A lookup that fails for another reason than a missing file is printed
+instead. The check runs before the start writes anything, including the
+second names of the binaries and the unit, and `cloudfield-server`
+commands that read the data directory, such as `member` and `edge`, run
+it too.
+
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack
