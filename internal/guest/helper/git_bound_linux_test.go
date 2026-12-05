@@ -882,3 +882,46 @@ func TestTheServerChecksTheIDsAVMsFinalCommitReports(t *testing.T) {
 		})
 	}
 }
+
+// A VM HEAD refused at the bound, which merged a workspace branch the VM
+// left out of its copy, still publishes once the bound is raised after that
+// branch is deleted, or moved to another commit, and the workspace
+// repository pruned.
+func TestARefusedVMHeadStillPublishesAfterABranchItBorrowedFromGoes(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, repo, work string){
+		"deleted": func(t *testing.T, repo, _ string) {
+			runGit(t, repo, "update-ref", "-d", "refs/heads/topic")
+		},
+		"moved": func(t *testing.T, _, work string) {
+			runGit(t, work, "checkout", "--quiet", "--orphan", "other")
+			commitRandomIn(t, work, "other.bin", 100)
+			runGit(t, work, "push", "--quiet", "--force", "origin", "other:topic")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := boundedPair(t)
+			ctx := testContext(t)
+			work := t.TempDir()
+			runGit(t, work, "clone", "--quiet", p.repo, work)
+			runGit(t, work, "checkout", "--quiet", "-b", "topic")
+			commitRandomIn(t, work, "topic.bin", 5000)
+			runGit(t, work, "push", "--quiet", "origin", "topic")
+			runGit(t, p.checkout, "fetch", "--quiet", p.repo, "topic")
+			runGit(t, p.checkout, "merge", "--quiet", "--no-edit", "FETCH_HEAD")
+			runGit(t, p.checkout, "add", "big.bin")
+			runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+			head := runGit(t, p.checkout, "rev-parse", "HEAD")
+			if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+				t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+			}
+			change(t, p.repo, work)
+			runGit(t, p.repo, "reflog", "expire", "--expire=now", "--all")
+			runGit(t, p.repo, "gc", "--quiet", "--prune=now")
+			p.down.Store(true)
+			runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+			if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+				t.Fatalf("PublishRunBranch once the bound is raised = %q, %v; want %s", got, err, head)
+			}
+		})
+	}
+}

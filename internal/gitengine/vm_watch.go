@@ -536,7 +536,20 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return "", fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
 	}
-	return e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
+	after, err := e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
+	if err == nil {
+		return after, nil
+	}
+	// A HEAD left staged but not imported, such as one refused at the bound,
+	// is published later from the store, which reads from the workspace
+	// repository what the VM left out for these haves: they are kept until
+	// then, as the fork point is.
+	if stagedNow, tipErr := e.refTip(ctx, store, staged); tipErr == nil && stagedNow == head {
+		if pinErr := e.pinBorrowed(ctx, repo, run, nil, haves); pinErr != nil {
+			return "", errors.Join(err, pinErr)
+		}
+	}
+	return "", err
 }
 
 // importVMHead stages head, already in the session's store, and imports it
