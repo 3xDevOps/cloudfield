@@ -492,6 +492,12 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// idle timeout bounds a stalled VM.
 	if head == have {
 		e.forgetRefusal(run)
+		// The store borrows this HEAD from the workspace repository, with no
+		// copy from the VM that would pin it; once staged, it is the head
+		// later receives leave unpinned.
+		if err = e.pinBorrowed(ctx, repo, run, meta, []string{head}, nil); err != nil {
+			return "", err
+		}
 		// A HEAD refused earlier may still be staged; once the VM stops, a
 		// publish of what it staged would undo this move back.
 		lock := e.snapshotLock(run)

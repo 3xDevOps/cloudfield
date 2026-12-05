@@ -388,6 +388,29 @@ func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
 	}
 }
 
+// A VM that reports a HEAD a client already pushed to the session branch
+// has it staged with no copy from the VM: the store borrows the commit,
+// which stays kept once the branch moves off it.
+func TestThePruneKeepsAClientCommitAVMStagedWithoutACopy(t *testing.T) {
+	r := newBaseReceive(t)
+	branch := "refs/heads/" + r.meta.Branch
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "pushed by a client\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, head); err != nil {
+		t.Fatal(err)
+	}
+	r.receive(t)
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the staged head %s after the prune: %v: %s", head, err, out)
+	}
+}
+
 // A publish advertises the branch a client moved as a have, so the guest
 // leaves out what it reaches.
 func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
