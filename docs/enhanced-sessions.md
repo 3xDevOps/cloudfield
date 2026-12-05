@@ -248,9 +248,10 @@ by its member, among the largest storage owners.
 A spare never serves another member, account or workspace: the claim
 compares all three with the launch, checks your access to the workspace
 again, and your launch has passed the checks of the account's share before
-it looks for a spare. A spare holds no conversation: its agent has opened
-none, so it has read no instruction file, started no MCP server and written
-no transcript, and a spare nobody claims leaves none in your home.
+it looks for a spare. A spare holds no conversation: the server asks its
+agent for none (ACP `session/new`) before the claim. What an agent's
+process does before it is asked is the agent's own, and was read for three
+of them, below.
 
 What follows from an agent whose process started before the launch:
 
@@ -264,8 +265,8 @@ What follows from an agent whose process started before the launch:
   your home and the checkout's project settings when its process starts,
   and reads the project settings again for each conversation. Codex's
   adapter (2.13.0) starts `codex app-server` when it is initialized; what
-  that program reads then was not checked. The claim does not compare these
-  files.
+  that program reads then was not checked. pi, OpenCode, Gemini CLI and
+  Cursor were not checked. The claim does not compare these files.
 - A spare nobody claimed is removed as it is: the server commits nothing in
   its checkout and publishes nothing of it. A spare whose checkout has a
   commit of its own is a miss for a launch whose base moved.
