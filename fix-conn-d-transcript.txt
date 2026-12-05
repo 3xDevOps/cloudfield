@@ -1,0 +1,295 @@
+# PR #2067 / #2052 proof on a session-VM host (<vm>, Ubuntu 24.04, 8 vCPU, /dev/kvm)
+# Tree fix-conn-d 4e346f2245d3d20d0ea6870567a9e90198b9bb32; scenarios D
+# Script: /tmp/proof2067/scripts/proof2067.sh, run as: sudo bash proof2067.sh <fix-conn-d-tree> fix-conn-d "D"
+
+# PR #2067 / #2052 proof (conn-d, scenarios D ) on a session-VM host
+== preflight
+tree: /home/proof/p2067/conn
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.9i7i5M/bin/ ./cmd/aether-server ./cmd/aether ./cmd/proofclient
+[exit 0 after 2 s]
+$ go build -o /var/lib/cloudfield-proof/run.9i7i5M/bin/acp-mock ./internal/acphost/acpmock/agent
+[exit 0 after 1 s]
+$ go build -o /var/lib/cloudfield-proof/run.9i7i5M/bin/sleeper .
+[exit 0 after 0 s]
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+[exit 0 after 0 s]
+== data directory on XFS with reflink
+$ truncate -s 128G /var/lib/cloudfield-proof/run.9i7i5M/data.xfs
+[exit 0 after 0 s]
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.9i7i5M/data.xfs
+[exit 0 after 0 s]
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.9i7i5M/data.xfs -> /dev/loop0
+$ mount -o discard /dev/loop0 /var/lib/cloudfield-proof/run.9i7i5M/mnt
+[exit 0 after 0 s]
+== server
+$ /var/lib/cloudfield-proof/run.9i7i5M/bin/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.9i7i5M/server-options --data-dir /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield is on XFS with reflink ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+[exit 0 after 0 s]
+cloud-hypervisor: /usr/local/bin/cloud-hypervisor
+$ /var/lib/cloudfield-proof/run.9i7i5M/bin/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.9i7i5M/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} --run-sleep-after 1m --vm-unload-after 0 --poll-interval 5s \&
+started server conn-d: pid 59837, log /var/lib/cloudfield-proof/run.9i7i5M/server-conn-d.log
+$ /var/lib/cloudfield-proof/run.9i7i5M/bin/cloudfield version
+cloudfield dev (unknown)
+[exit 0 after 0 s]
+== member alice, workspace proof
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.9i7i5M/alice/home/.ssh/id_ed25519
+[exit 0 after 0 s]
+$ cloudfield link 127.0.0.1:22222 --name alice
+[started 2026-12-05T06:13:49Z]
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:QErkM87SjgR+buAiNuGZLokVc8csKxVS0qvR0z8U7mY) - added to /var/lib/cloudfield-proof/run.9i7i5M/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+[exit 0 after 0 s]
+$ cloudfield workspace add proof --base main
+workspace ws-63eajnhe6c proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.9i7i5M/repo
+[started 2026-12-05T06:13:49Z]
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-63eajnhe6c.git
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.9i7i5M/repo push aether main
+[started 2026-12-05T06:13:49Z]
+To ssh://127.0.0.1:22222/ws-63eajnhe6c.git
+ * [new branch]      main -> main
+[exit 0 after 0 s]
+workspace ws-63eajnhe6c, repository /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/repos/ws-63eajnhe6c.git
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/homes/mem-p517nkxgnm/.local/bin
+total 16928
+-rwxr-xr-x 1 1000 1000 17326749 Dec  5 06:13 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  5 06:13 codex
+[exit 0 after 0 s]
+== launch one Enhanced session per scenario, each writes an uncommitted file
+$ cloudfield session run\ echo\ uncommitted-D\ \>\ /workspace/proof-work-D.txt\;\ echo\ work-D-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-yewc9mzkcx running
+turn of run-yewc9mzkcx (scenario D) ended after 2 s
+recorded unit aether-vm-run-5f0scv2dhe.service
+recorded unit aether-vm-run-yewc9mzkcx.service
+== wait for every session to fall asleep, saved to disk
+$ cloudfield sessions run-yewc9mzkcx
+[started 2026-12-05T06:16:12Z]
+run        run-yewc9mzkcx
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-05T06:15:54.009752013Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-63eajnhe6c)
+branch     cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+scenario D: session run-yewc9mzkcx, VM directory /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx
+$ ls -ls /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx/snapshot
+total 562064
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:16 config.json
+561884 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:16 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     174534 Dec  5 06:16 state.json
+[exit 0 after 0 s]
+== scenario D: session run-yewc9mzkcx, its saved state cannot load and the boot to commit its work never answers
+-- stand-in: Cloud Hypervisor's saved state /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx/snapshot/state.json overwritten with invalid JSON
+$ ls -ls /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx/snapshot
+total 562064
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:16 config.json
+561884 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:16 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     174534 Dec  5 06:16 state.json
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx/snapshot
+total 561896
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:16 config.json
+561884 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:16 memory-ranges
+     4 -rw------- 1 1879048192 1879048192         11 Dec  5 06:16 state.json
+[exit 0 after 0 s]
+-- stand-in: every cold boot's helper never answers
+helper disk linked as /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-yewc9mzkcx/helper.img: /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw
+$ truncate -s 17825792 /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw.sleeper
+[exit 0 after 0 s]
+$ mkfs.ext4 -q -F -t ext4 -L aether-helper -E lazy_journal_init=1 -d /var/lib/cloudfield-proof/run.9i7i5M/sleeper-root -O \^has_journal /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw.sleeper
+[exit 0 after 0 s]
+$ mv /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw.real
+[exit 0 after 0 s]
+$ mv /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw.sleeper /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/images/helpers/a3e97ef8b15698701d51c54798fb2adbfd8c0cd55577ddb9c6751ef003f61dc4/helper.raw
+[exit 0 after 0 s]
+-- a plain close
+$ cloudfield close run-yewc9mzkcx --outcome abandoned
+[started 2026-12-05T06:16:12Z]
+cloudfield: rpc error -32603: scheduler: session run-yewc9mzkcx: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-yewc9mzkcx stopped while restoring; close it acknowledging this to end it without its saved memory
+[exit 1 after 1 s]
+$ proofclient check run-yewc9mzkcx abandoned
+[started 2026-12-05T06:16:13Z]
+{"runs":[{"run_id":"run-yewc9mzkcx","warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-yewc9mzkcx stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-yewc9mzkcx stopped while restoring"}],"merged_pull_request":false,"idle_since":"2026-12-05T06:14:50Z"}]}
+[exit 0 after 0 s]
+-- the save is kept; the acknowledged close discards it and boots the disk to commit the work
+$ cloudfield close run-yewc9mzkcx --outcome abandoned --force
+[started 2026-12-05T06:16:13Z]
+Before closing run-yewc9mzkcx:
+  cleanup_pending: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-yewc9mzkcx stopped while restoring
+cloudfield: rpc error -32603: scheduler: capture evidence: evidence: retain git state: gitengine: capture evidence tree for session run-yewc9mzkcx: gitengine: session run-yewc9mzkcx has uncommitted work its VM holds: gitengine: session run-yewc9mzkcx: vm runtime: VM run-yewc9mzkcx: guest: the VM is not running; Cloudfield is booting the VM to commit its work, and gives up by 2026-12-05T06:17:43Z
+[exit 1 after 20 s]
+$ cloudfield sessions run-yewc9mzkcx
+[started 2026-12-05T06:16:33Z]
+run            run-yewc9mzkcx
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-05T06:15:54.009752013Z; its container is stopped until cloudfield reopen run-yewc9mzkcx wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-yewc9mzkcx stopped while restoring monitor.log: cloud-hypervisor:   0.002601s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002902s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:16:43 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:16:13.105294262Z
+workspace      proof (ws-63eajnhe6c)
+branch         cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+state          abandoned
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+-- the boot gives up by 2026-12-05T06:17:43Z; waiting until 15 s past it
+$ proofclient check run-yewc9mzkcx abandoned
+[started 2026-12-05T06:17:58Z]
+{"runs":[{"run_id":"run-yewc9mzkcx","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}],"merged_pull_request":false,"idle_since":"2026-12-05T06:16:13Z"}]}
+[exit 0 after 0 s]
+$ proofclient get run-yewc9mzkcx
+[started 2026-12-05T06:17:58Z]
+{"run":{"id":"run-yewc9mzkcx","workspace_id":"ws-63eajnhe6c","member_id":"mem-p517nkxgnm","account_member_id":"mem-p517nkxgnm","task":"run echo uncommitted-D \u003e /workspace/proof-work-D.txt; echo work-D-$((6*7))","harness":"codex","mode":"acp","permission":"default","launched_by":"mem-p517nkxgnm","acp":true,"status":"abandoned","reason":"closed; retained container","status_seq":5,"paused":false,"asleep_since":"2026-12-05T06:15:54.009752013Z","wake_error":"wake the session: restore the saved session: vm runtime: VM run-yewc9mzkcx stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002601s: \u003cvmm\u003e ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.002902s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:16:43 UTC; a message, or a wake you ask for, tries at once.","wake_error_since":"2026-12-05T06:16:13.105294262Z","container_retained_until":"2027-01-04T06:16:13.738288544Z","cleanup_pending":true,"cleanup_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","controller_member_id":"","pending_inputs":[],"branch":"cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx","created_at":"2026-12-05T06:13:49Z","started_at":"2026-12-05T06:14:50Z","finished_at":"2026-12-05T06:16:13Z","status_changed_at":"2026-12-05T06:16:13Z","unanswered_questions":0,"unacked_messages":0,"base_commit":"d5399d48c14dc85e0ac0fe78b9456a955dcf2f9e","base_branch":"main","base_source":"local","base_checked_at":"2026-12-05T06:13:49Z"}}
+[exit 0 after 0 s]
+-- aether_stop_session over the capture boot error
+$ proofclient stop run-yewc9mzkcx abandoned false
+[started 2026-12-05T06:17:58Z]
+[call run.close_check {"run_ids":["run-yewc9mzkcx"],"outcome":"abandoned"} -> ok after 2ms]
+[call run.get {"run_id":"run-yewc9mzkcx"} -> ok after 1ms]
+aether_stop_session {"acknowledge":false,"outcome":"abandoned","run_id":"run-yewc9mzkcx"} -> is_error=true after 4ms
+closing session run-yewc9mzkcx over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-yewc9mzkcx --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}]}}
+[exit 0 after 0 s]
+$ proofclient stop run-yewc9mzkcx abandoned true
+[started 2026-12-05T06:17:58Z]
+[call run.close_check {"run_ids":["run-yewc9mzkcx"],"outcome":"abandoned"} -> ok after 1ms]
+[call run.get {"run_id":"run-yewc9mzkcx"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"abandoned","run_id":"run-yewc9mzkcx"} -> is_error=true after 3ms
+closing session run-yewc9mzkcx over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-yewc9mzkcx --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}]}}
+[exit 0 after 0 s]
+$ proofclient stop run-yewc9mzkcx abandoned true
+[started 2026-12-05T06:17:58Z]
+[call run.close_check {"run_ids":["run-yewc9mzkcx"],"outcome":"abandoned"} -> ok after 1ms]
+[call run.get {"run_id":"run-yewc9mzkcx"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"abandoned","run_id":"run-yewc9mzkcx"} -> is_error=true after 3ms
+closing session run-yewc9mzkcx over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-yewc9mzkcx --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}]}}
+[exit 0 after 0 s]
+$ proofclient check run-yewc9mzkcx abandoned
+[started 2026-12-05T06:17:58Z]
+{"runs":[{"run_id":"run-yewc9mzkcx","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}],"merged_pull_request":false,"idle_since":"2026-12-05T06:16:13Z"}]}
+[exit 0 after 0 s]
+-- relabel to another outcome over the connector tool
+$ proofclient stop run-yewc9mzkcx merged true
+[started 2026-12-05T06:17:58Z]
+[call run.close_check {"run_ids":["run-yewc9mzkcx"],"outcome":"merged"} -> ok after 2ms]
+[call run.get {"run_id":"run-yewc9mzkcx"} -> ok after 1ms]
+[call server.info  -> ok after 0s]
+[call run.close {"run_id":"run-yewc9mzkcx","outcome":"merged"} -> ok after 28ms]
+[call run.get {"run_id":"run-yewc9mzkcx"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"merged","run_id":"run-yewc9mzkcx"} -> is_error=false after 32ms
+Closed (merged) session run-yewc9mzkcx; it is merged.
+{"activity":"","paused":false,"review":"","run_id":"run-yewc9mzkcx","state":"merged","url":"","write":"done"}
+[exit 0 after 0 s]
+$ cloudfield sessions run-yewc9mzkcx
+[started 2026-12-05T06:17:58Z]
+run            run-yewc9mzkcx
+status         Merged
+reason         closed; retained container
+asleep         since 2026-12-05T06:15:54.009752013Z; its container is stopped until cloudfield reopen run-yewc9mzkcx wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-yewc9mzkcx stopped while restoring monitor.log: cloud-hypervisor:   0.002601s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002902s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:16:43 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:16:13.105294262Z
+workspace      proof (ws-63eajnhe6c)
+branch         cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+state          merged
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+-- the person closes it over the boot error, as the refusal says
+$ cloudfield close run-yewc9mzkcx --outcome abandoned --force
+[started 2026-12-05T06:17:58Z]
+Before closing run-yewc9mzkcx:
+  cleanup_pending: Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "transport: Error while dialing: vsock connect to port 1024: EOF"
+session run-yewc9mzkcx abandoned
+work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "transport: Error while dialing: vsock connect to port 1024: EOF"
+[exit 0 after 0 s]
+$ cloudfield sessions run-yewc9mzkcx
+[started 2026-12-05T06:17:58Z]
+run            run-yewc9mzkcx
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-05T06:15:54.009752013Z; its container is stopped until cloudfield reopen run-yewc9mzkcx wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-yewc9mzkcx stopped while restoring monitor.log: cloud-hypervisor:   0.002601s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002902s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:16:43 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:16:13.105294262Z
+workspace      proof (ws-63eajnhe6c)
+branch         cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+state          abandoned
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ proofclient check run-yewc9mzkcx abandoned
+[started 2026-12-05T06:17:58Z]
+{"runs":[{"run_id":"run-yewc9mzkcx","warnings":[{"kind":"cleanup_pending","detail":"Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"","boot_error":"work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: helper ... ror: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""}],"merged_pull_request":false,"idle_since":"2026-12-05T06:17:58Z"}]}
+[exit 0 after 0 s]
+-- branch of run-yewc9mzkcx: cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+$ git -C /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/repos/ws-63eajnhe6c.git log --format=%H\ %s --stat -n 3 refs/heads/cloudfield/run-run-echo-uncommitted-d-workspace-yewc9mzkcx
+d5399d48c14dc85e0ac0fe78b9456a955dcf2f9e seed
+
+ README.md |  1 +
+ agent.sh  | 13 +++++++++++++
+ 2 files changed, 14 insertions(+)
+[exit 0 after 0 s]
+-- server log lines naming run-yewc9mzkcx
+2026/12/05 06:14:50 INFO scheduler: launch steps run=run-yewc9mzkcx total_ms=60497.9 admission_ms=7.6 base_ms=0.9 checkout_ms=15.2 cache_lock_ms=0.1 plan_ms=57754.9 image_ms=3.2 disks_ms=220 checkout_disk_ms=217.7 prepare_ms=72.2 helper_disk_ms=1341.8 network_ms=29.9 unit_ms=107.4 hypervisor_ms=12.7 guest_boot_ms=462.6 guest_setup_ms=107.3 setup_user_ms=42.1 setup_git_ms=34.3 helper_boot_ms=26.3 boot_kernel_ms=257.1 boot_root_ms=26.6 boot_system_ms=4.6 boot_volumes_ms=71.2 boot_programs_ms=0 boot_checkouts_ms=32.4 boot_network_ms=0.8 boot_cgroups_ms=1.5 boot_sockets_ms=3.5 boot_swap_ms=40.8 boot_damon_ms=0.8 agent_ms=86.2
+2026/12/05 06:14:50 INFO scheduler: agent start run=run-yewc9mzkcx host_cpu_some_avg10=0 running_vms=1 vm_cpu_ms=461 vm_cpu_wait_ms=16 total_ms=60637.6 admission_ms=7.6 base_ms=0.9 checkout_ms=15.2 cache_lock_ms=0.1 plan_ms=57754.9 image_ms=3.2 disks_ms=220 checkout_disk_ms=217.7 prepare_ms=72.2 helper_disk_ms=1341.8 network_ms=29.9 unit_ms=107.4 hypervisor_ms=12.7 guest_boot_ms=462.6 guest_setup_ms=107.3 setup_user_ms=42.1 setup_git_ms=34.3 helper_boot_ms=26.3 boot_kernel_ms=257.1 boot_root_ms=26.6 boot_system_ms=4.6 boot_volumes_ms=71.2 boot_programs_ms=0 boot_checkouts_ms=32.4 boot_network_ms=0.8 boot_cgroups_ms=1.5 boot_sockets_ms=3.5 boot_swap_ms=40.8 boot_damon_ms=0.8 agent_ms=86.2 agent_start_ms=171.5 agent_prep_ms=9.5 keeper_wait_ms=53 keeper_exec_ms=69.4 keeper_ready_ms=28.7 bridge_ms=22.5 initialize_ms=67.1 session_new_ms=2.6 mode_ms=1.8 prompt_ms=37.2 prompt_accepted=agent
+2026/12/05 06:15:55 INFO connection closed run=run-yewc9mzkcx cause="peer connection closed"
+2026/12/05 06:16:13 INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=run-yewc9mzkcx attempt=1 host_cpu_some_avg10=0 running_vms=1 error="wake the session: restore the saved session: vm runtime: VM run-yewc9mzkcx stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002601s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.002902s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk" total_ms=327.5 wait_for_save_ms=0.3 admission_ms=6.4 network_ms=47.4 unit_ms=47.5 restore_ms=208 saved_state_ms=2.2
+2026/12/05 06:16:13 WARN scheduler: commit closed TUI run run=run-yewc9mzkcx error="gitengine: session run-yewc9mzkcx: vm runtime: VM run-yewc9mzkcx: guest: the VM is not running"
+2026/12/05 06:16:13 WARN scheduler: publish closed TUI run run=run-yewc9mzkcx error="gitengine: session run-yewc9mzkcx: vm runtime: VM run-yewc9mzkcx: guest: the VM is not running"
+2026/12/05 06:16:19 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:24 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:29 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:33 WARN scheduler: retain run after evidence capture failure run=run-yewc9mzkcx attempt=0 retry_at=2026-12-05T06:17:43.779Z error="scheduler: capture evidence: evidence: retain git state: gitengine: capture evidence tree for session run-yewc9mzkcx: gitengine: session run-yewc9mzkcx has uncommitted work its VM holds: gitengine: session run-yewc9mzkcx: vm runtime: VM run-yewc9mzkcx: guest: the VM is not running; Cloudfield is booting the VM to commit its work, and gives up by 2026-12-05T06:17:43Z"
+2026/12/05 06:16:34 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:39 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:44 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:49 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:54 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:16:59 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:04 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:09 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:14 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:19 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:24 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:29 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:34 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:39 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\""
+2026/12/05 06:17:43 WARN scheduler: read container memory events run=run-yewc9mzkcx container=vm-run-yewc9mzkcx error="vm runtime: memory events of VM run-yewc9mzkcx: guest: stats: rpc error: code = Canceled desc = grpc: the client connection is closing"
+2026/12/05 06:17:43 WARN scheduler: the boot to commit a stopped VM's work failed run=run-yewc9mzkcx error="scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM run-yewc9mzkcx did not answer: guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"\nmonitor.log:\ncloud-hypervisor:   0.005015s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.035070s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r"
+2026/12/05 06:17:44 WARN scheduler: retain run after evidence capture failure run=run-yewc9mzkcx attempt=1 retry_at=2026-12-05T06:32:44.009Z error="scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM run-yewc9mzkcx did not answer: guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"\nmonitor.log:\ncloud-hypervisor:   0.005015s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.035070s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r"
+2026/12/05 06:17:44 WARN scheduler: settle retained run run=run-yewc9mzkcx error="scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM run-yewc9mzkcx did not answer: guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: EOF\"\nmonitor.log:\ncloud-hypervisor:   0.005015s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.035070s: <vmm> WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r"
+== session VM units before teardown
+$ systemctl list-units --all --plain --no-legend aether-vm-\*
+aether-vm-run-5f0scv2dhe.service loaded active running /var/lib/cloudfield-proof/run.9i7i5M/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.9i7i5M/mnt/cloudfield/vm/run-5f0scv2dhe
+[exit 0 after 0 s]
+transcript: /var/lib/cloudfield-proof/run.9i7i5M/transcript.txt
+== teardown
+$ kill -TERM 59837
+[exit 0 after 0 s]
+stopped server conn-d (pid 59837)
+$ systemctl stop aether-vm-run-5f0scv2dhe.service
+[exit 0 after 0 s]
+$ systemctl stop aether-vm-run-yewc9mzkcx.service
+Failed to stop aether-vm-run-yewc9mzkcx.service: Unit aether-vm-run-yewc9mzkcx.service not loaded.
+[exit 5 after 0 s]
+units stopped by recorded name: aether-vm-run-5f0scv2dhe.service aether-vm-run-yewc9mzkcx.service 
+$ umount /var/lib/cloudfield-proof/run.9i7i5M/mnt
+[exit 0 after 0 s]
+$ losetup -d /dev/loop0
+[exit 0 after 0 s]
+data directory removed; kept: /var/lib/cloudfield-proof/run.9i7i5M/transcript.txt /var/lib/cloudfield-proof/run.9i7i5M/server-conn-d.log

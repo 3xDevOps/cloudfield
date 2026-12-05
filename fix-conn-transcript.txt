@@ -1,0 +1,265 @@
+# PR #2067 / #2052 proof on a session-VM host (<vm>, Ubuntu 24.04, 8 vCPU, /dev/kvm)
+# Tree conn 4e346f2245d3d20d0ea6870567a9e90198b9bb32 (#2067 head 1a2e8a06b merged with #2052 head 3ce4fd995, local merge); scenarios C
+# Script: /tmp/proof2067/scripts/proof2067.sh, run as: sudo bash proof2067.sh <conn-tree> conn "C"
+
+# PR #2067 / #2052 proof (conn, scenarios C ) on a session-VM host
+== preflight
+tree: /home/proof/p2067/conn
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.9VTToK/bin/ ./cmd/aether-server ./cmd/aether ./cmd/proofclient
+[exit 0 after 2 s]
+$ go build -o /var/lib/cloudfield-proof/run.9VTToK/bin/acp-mock ./internal/acphost/acpmock/agent
+[exit 0 after 1 s]
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+[exit 0 after 0 s]
+== data directory on XFS with reflink
+$ truncate -s 128G /var/lib/cloudfield-proof/run.9VTToK/data.xfs
+[exit 0 after 0 s]
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.9VTToK/data.xfs
+[exit 0 after 0 s]
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.9VTToK/data.xfs -> /dev/loop0
+$ mount -o discard /dev/loop0 /var/lib/cloudfield-proof/run.9VTToK/mnt
+[exit 0 after 0 s]
+== server
+$ /var/lib/cloudfield-proof/run.9VTToK/bin/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.9VTToK/server-options --data-dir /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield is on XFS with reflink ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+[exit 0 after 0 s]
+cloud-hypervisor: /usr/local/bin/cloud-hypervisor
+$ /var/lib/cloudfield-proof/run.9VTToK/bin/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.9VTToK/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} --run-sleep-after 1m --vm-unload-after 0 --poll-interval 5s \&
+started server conn: pid 52816, log /var/lib/cloudfield-proof/run.9VTToK/server-conn.log
+$ /var/lib/cloudfield-proof/run.9VTToK/bin/cloudfield version
+cloudfield dev (unknown)
+[exit 0 after 0 s]
+== member alice, workspace proof
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.9VTToK/alice/home/.ssh/id_ed25519
+[exit 0 after 0 s]
+$ cloudfield link 127.0.0.1:22222 --name alice
+[started 2026-12-05T06:05:15Z]
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:unsZLzpEWmOSAs98JVu876gUVkFL0ADAvQFBAwZ8+kI) - added to /var/lib/cloudfield-proof/run.9VTToK/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+[exit 0 after 0 s]
+$ cloudfield workspace add proof --base main
+workspace ws-f1bjb2dsax proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.9VTToK/repo
+[started 2026-12-05T06:05:15Z]
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-f1bjb2dsax.git
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.9VTToK/repo push aether main
+[started 2026-12-05T06:05:15Z]
+To ssh://127.0.0.1:22222/ws-f1bjb2dsax.git
+ * [new branch]      main -> main
+[exit 0 after 0 s]
+workspace ws-f1bjb2dsax, repository /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/repos/ws-f1bjb2dsax.git
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/homes/mem-8e78krf0ca/.local/bin
+total 16928
+-rwxr-xr-x 1 1000 1000 17326749 Dec  5 06:05 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  5 06:05 codex
+[exit 0 after 0 s]
+== launch one Enhanced session per scenario, each writes an uncommitted file
+$ cloudfield session run\ echo\ uncommitted-C\ \>\ /workspace/proof-work-C.txt\;\ echo\ work-C-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-q2pvxn5a6c running
+turn of run-q2pvxn5a6c (scenario C) ended after 2 s
+recorded unit aether-vm-run-q2pvxn5a6c.service
+recorded unit aether-vm-run-ykbw0dtbpn.service
+== wait for every session to fall asleep, saved to disk
+$ cloudfield sessions run-q2pvxn5a6c
+[started 2026-12-05T06:07:39Z]
+run        run-q2pvxn5a6c
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-05T06:07:20.028099257Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-f1bjb2dsax)
+branch     cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+scenario C: session run-q2pvxn5a6c, VM directory /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+total 566360
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:07 config.json
+566180 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:07 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     173342 Dec  5 06:07 state.json
+[exit 0 after 0 s]
+== scenario C: session run-q2pvxn5a6c, its saved state cannot load, closed over the connector tool
+-- stand-in: Cloud Hypervisor's saved state /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot/state.json overwritten with invalid JSON
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+total 566360
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:07 config.json
+566180 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:07 memory-ranges
+   172 -rw------- 1 1879048192 1879048192     173342 Dec  5 06:07 state.json
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+total 566192
+     8 -rw------- 1 1879048192 1879048192       4682 Dec  5 06:07 config.json
+566180 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:07 memory-ranges
+     4 -rw------- 1 1879048192 1879048192         11 Dec  5 06:07 state.json
+[exit 0 after 0 s]
+-- proofclient stop: aether_stop_session through ops.RegisterConnector and tools.Prepare, calls over SSH as alice
+$ proofclient stop run-q2pvxn5a6c abandoned false
+[started 2026-12-05T06:07:39Z]
+[call run.close_check {"run_ids":["run-q2pvxn5a6c"],"outcome":"abandoned"} -> ok after 2ms]
+[call server.info  -> ok after 0s]
+[call run.close {"run_id":"run-q2pvxn5a6c","outcome":"abandoned"} -> rpc error -32603: scheduler: session run-q2pvxn5a6c: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring; close it acknowledging this to end it without its saved memory after 340ms]
+aether_stop_session {"acknowledge":false,"outcome":"abandoned","run_id":"run-q2pvxn5a6c"} -> is_error=true after 343ms
+scheduler: session run-q2pvxn5a6c: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring; close it acknowledging this to end it without its saved memory
+[exit 0 after 0 s]
+$ proofclient check run-q2pvxn5a6c abandoned
+[started 2026-12-05T06:07:39Z]
+{"runs":[{"run_id":"run-q2pvxn5a6c","warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring"}],"merged_pull_request":false,"idle_since":"2026-12-05T06:06:17Z"}]}
+[exit 0 after 0 s]
+$ cloudfield sessions run-q2pvxn5a6c
+[started 2026-12-05T06:07:39Z]
+run            run-q2pvxn5a6c
+status         Waiting
+reason         turn ended without a report
+asleep         since 2026-12-05T06:07:20.028099257Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-q2pvxn5a6c stopped while restoring monitor.log: cloud-hypervisor:   0.002666s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002967s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:08:09 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:07:39.527423073Z
+workspace      proof (ws-f1bjb2dsax)
+branch         cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+state          needs-attention
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+total 566192
+     8 -rw------- 1 root       root             4683 Dec  5 06:07 config.json
+566180 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:07 memory-ranges
+     4 -rw------- 1 1879048192 1879048192         11 Dec  5 06:07 state.json
+[exit 0 after 0 s]
+$ proofclient stop run-q2pvxn5a6c abandoned true
+[started 2026-12-05T06:07:39Z]
+[call run.close_check {"run_ids":["run-q2pvxn5a6c"],"outcome":"abandoned"} -> ok after 1ms]
+[call run.get {"run_id":"run-q2pvxn5a6c"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"abandoned","run_id":"run-q2pvxn5a6c"} -> is_error=true after 4ms
+closing session run-q2pvxn5a6c over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-q2pvxn5a6c --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring"}]}}
+[exit 0 after 0 s]
+$ proofclient stop run-q2pvxn5a6c abandoned false
+[started 2026-12-05T06:07:39Z]
+[call run.close_check {"run_ids":["run-q2pvxn5a6c"],"outcome":"abandoned"} -> ok after 2ms]
+[call run.get {"run_id":"run-q2pvxn5a6c"} -> ok after 1ms]
+aether_stop_session {"acknowledge":false,"outcome":"abandoned","run_id":"run-q2pvxn5a6c"} -> is_error=true after 4ms
+closing session run-q2pvxn5a6c over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-q2pvxn5a6c --outcome abandoned --force
+{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring"}]}}
+[exit 0 after 0 s]
+$ proofclient check run-q2pvxn5a6c abandoned
+[started 2026-12-05T06:07:39Z]
+{"runs":[{"run_id":"run-q2pvxn5a6c","warnings":[{"kind":"cleanup_pending","detail":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring","boot_error":"the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring"}],"merged_pull_request":false,"idle_since":"2026-12-05T06:06:17Z"}]}
+[exit 0 after 0 s]
+$ cloudfield sessions run-q2pvxn5a6c
+[started 2026-12-05T06:07:39Z]
+run            run-q2pvxn5a6c
+status         Waiting
+reason         turn ended without a report
+asleep         since 2026-12-05T06:07:20.028099257Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-q2pvxn5a6c stopped while restoring monitor.log: cloud-hypervisor:   0.002666s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002967s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:08:09 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:07:39.527423073Z
+workspace      proof (ws-f1bjb2dsax)
+branch         cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+state          needs-attention
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+total 566192
+     8 -rw------- 1 root       root             4683 Dec  5 06:07 config.json
+566180 -rw------- 1 1879048192 1879048192 9311354880 Dec  5 06:07 memory-ranges
+     4 -rw------- 1 1879048192 1879048192         11 Dec  5 06:07 state.json
+[exit 0 after 0 s]
+-- the person closes it as the refusal says
+$ cloudfield close run-q2pvxn5a6c --outcome abandoned --force
+[started 2026-12-05T06:07:39Z]
+Before closing run-q2pvxn5a6c:
+  cleanup_pending: the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: vm runtime: VM run-q2pvxn5a6c stopped while restoring
+session run-q2pvxn5a6c abandoned
+[exit 0 after 2 s]
+$ cloudfield sessions run-q2pvxn5a6c
+[started 2026-12-05T06:07:41Z]
+run            run-q2pvxn5a6c
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-05T06:07:20.028099257Z; its container is stopped until cloudfield reopen run-q2pvxn5a6c wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-q2pvxn5a6c stopped while restoring monitor.log: cloud-hypervisor:   0.002666s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002967s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:08:09 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:07:39.527423073Z
+workspace      proof (ws-f1bjb2dsax)
+branch         cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+state          abandoned
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+$ ls -ls /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot
+ls: cannot access '/var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c/snapshot': No such file or directory
+[exit 2 after 0 s]
+-- relabel the closed session to another outcome over the connector tool
+$ proofclient stop run-q2pvxn5a6c merged true
+[started 2026-12-05T06:07:41Z]
+[call run.close_check {"run_ids":["run-q2pvxn5a6c"],"outcome":"merged"} -> ok after 2ms]
+[call server.info  -> ok after 0s]
+[call run.close {"run_id":"run-q2pvxn5a6c","outcome":"merged"} -> ok after 31ms]
+[call run.get {"run_id":"run-q2pvxn5a6c"} -> ok after 1ms]
+aether_stop_session {"acknowledge":true,"outcome":"merged","run_id":"run-q2pvxn5a6c"} -> is_error=false after 35ms
+Closed (merged) session run-q2pvxn5a6c; it is merged.
+{"activity":"","paused":false,"review":"","run_id":"run-q2pvxn5a6c","state":"merged","url":"","write":"done"}
+[exit 0 after 0 s]
+$ cloudfield sessions run-q2pvxn5a6c
+[started 2026-12-05T06:07:41Z]
+run            run-q2pvxn5a6c
+status         Merged
+reason         closed; retained container
+asleep         since 2026-12-05T06:07:20.028099257Z; its container is stopped until cloudfield reopen run-q2pvxn5a6c wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-q2pvxn5a6c stopped while restoring monitor.log: cloud-hypervisor:   0.002666s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))  cloud-hypervisor:   0.002967s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot  Caused by:     EOF while parsing a value at line 1 column 11))))  Error: Cloud Hypervisor exited with the following chain of errors:   0: Error restoring VM   1: The VM could not be restored   2: Cannot restore VM   3: Failed to receive migratable component snapshot   4: Error deserialising VM state snapshot   5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk. Failed wakes in a row: 1. Cloudfield does not wake the session on its own again before 06:08:09 UTC; a message, or a wake you ask for, tries at once.
+wakes failing  since 2026-12-05T06:07:39.527423073Z
+workspace      proof (ws-f1bjb2dsax)
+branch         cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+state          merged
+agent          codex
+mode           enhanced
+[exit 0 after 0 s]
+-- branch of run-q2pvxn5a6c: cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+$ git -C /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/repos/ws-f1bjb2dsax.git log --format=%H\ %s --stat -n 3 refs/heads/cloudfield/run-run-echo-uncommitted-c-workspace-q2pvxn5a6c
+63dc9733124e00bc52fa737de41555c935821c53 wip: run echo uncommitted-C > /workspace/proof-work-C.txt; echo work-C-$((6*7
+
+ proof-work-C.txt | 1 +
+ 1 file changed, 1 insertion(+)
+3350de46fecba00f4fedc7cbea2f5971a628e683 seed
+
+ README.md |  1 +
+ agent.sh  | 13 +++++++++++++
+ 2 files changed, 14 insertions(+)
+[exit 0 after 0 s]
+-- server log lines naming run-q2pvxn5a6c
+2026/12/05 06:07:21 INFO connection closed run=run-q2pvxn5a6c cause="peer connection closed"
+2026/12/05 06:07:39 INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=run-q2pvxn5a6c attempt=1 host_cpu_some_avg10=0 running_vms=1 error="wake the session: restore the saved session: vm runtime: VM run-q2pvxn5a6c stopped while restoring\nmonitor.log:\ncloud-hypervisor:   0.002666s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))\r\ncloud-hypervisor:   0.002967s: <main> ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmRestore(VmRestore(Restore(MigrateReceive(Error deserialising VM state snapshot\n\nCaused by:\n    EOF while parsing a value at line 1 column 11))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error restoring VM\n  1: The VM could not be restored\n  2: Cannot restore VM\n  3: Failed to receive migratable component snapshot\n  4: Error deserialising VM state snapshot\n  5: EOF while parsing a value at line 1 column 11; codex cannot restore its conversation in a new process; its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk" total_ms=338.7 wait_for_save_ms=0.3 admission_ms=6.3 network_ms=49.3 unit_ms=52.7 restore_ms=208.4 saved_state_ms=2.6
+2026/12/05 06:07:39 WARN scheduler: commit closed TUI run run=run-q2pvxn5a6c error="gitengine: session run-q2pvxn5a6c: vm runtime: VM run-q2pvxn5a6c: guest: the VM is not running"
+2026/12/05 06:07:39 WARN scheduler: publish closed TUI run run=run-q2pvxn5a6c error="gitengine: session run-q2pvxn5a6c: vm runtime: VM run-q2pvxn5a6c: guest: the VM is not running"
+== session VM units before teardown
+$ systemctl list-units --all --plain --no-legend aether-vm-\*
+aether-vm-run-q2pvxn5a6c.service loaded active running /var/lib/cloudfield-proof/run.9VTToK/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-q2pvxn5a6c
+aether-vm-run-ykbw0dtbpn.service loaded active running /var/lib/cloudfield-proof/run.9VTToK/bin/aether-server vm-monitor /var/lib/cloudfield-proof/run.9VTToK/mnt/cloudfield/vm/run-ykbw0dtbpn
+[exit 0 after 0 s]
+transcript: /var/lib/cloudfield-proof/run.9VTToK/transcript.txt
+== teardown
+$ kill -TERM 52816
+[exit 0 after 0 s]
+stopped server conn (pid 52816)
+$ systemctl stop aether-vm-run-q2pvxn5a6c.service
+[exit 0 after 0 s]
+$ systemctl stop aether-vm-run-ykbw0dtbpn.service
+[exit 0 after 0 s]
+units stopped by recorded name: aether-vm-run-q2pvxn5a6c.service aether-vm-run-ykbw0dtbpn.service 
+$ umount /var/lib/cloudfield-proof/run.9VTToK/mnt
+[exit 0 after 0 s]
+$ losetup -d /dev/loop0
+[exit 0 after 0 s]
+data directory removed; kept: /var/lib/cloudfield-proof/run.9VTToK/transcript.txt /var/lib/cloudfield-proof/run.9VTToK/server-conn.log
