@@ -100,7 +100,11 @@ func serveGit() error {
 	if err = os.Setenv("MUTAGEN_DATA_DIRECTORY", filepath.Join(gitDir, "mutagen")); err != nil {
 		return err
 	}
-	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, GitView: true}, cfg.Checkouts)
+	view, err := gitengine.NewView("git", gitDir)
+	if err != nil {
+		return err
+	}
+	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, View: view}, cfg.Checkouts)
 	if err != nil {
 		return err
 	}

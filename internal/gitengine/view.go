@@ -11,6 +11,55 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
+// View is git that started in a view of an engine's checkouts folder.
+type View struct {
+	git *gitview.Git
+	// root is the empty folder every view's root is mounted on.
+	root string
+}
+
+// ViewError is NewView's error when git cannot start in a view.
+type ViewError struct{ err error }
+
+func (e *ViewError) Error() string { return "gitengine: " + e.err.Error() }
+
+func (e *ViewError) Unwrap() error { return e.err }
+
+// NewView creates checkoutsDir, the CheckoutsDir of the engine to be given
+// the view, and starts gitPath once in a view of it. The caller closes the
+// view after the engine.
+func NewView(gitPath, checkoutsDir string) (*View, error) {
+	dir, err := filepath.Abs(checkoutsDir)
+	if err == nil {
+		err = os.MkdirAll(dir, 0o755)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: create %s: %w", checkoutsDir, err)
+	}
+	// The check binds the checkouts folder too, so a file system that
+	// refuses a bind fails here and not at a session's first staging.
+	var checkouts, root string
+	var git *gitview.Git
+	if checkouts, err = filepath.EvalSymlinks(dir); err == nil {
+		root, err = os.MkdirTemp(filepath.Dir(dir), ".git-view-")
+	}
+	if err == nil {
+		git, err = gitview.New(gitPath, root, gitview.View{Binds: []gitview.Bind{{Target: dir, Source: checkouts}}})
+	}
+	if err != nil {
+		if root != "" {
+			_ = os.Remove(root)
+		}
+		return nil, &ViewError{err: err}
+	}
+	return &View{git: git, root: root}, nil
+}
+
+// Close removes the view's root folder.
+func (v *View) Close() error {
+	return os.Remove(v.root)
+}
+
 // checkoutView is what a git over workTree, a session checkout, with
 // gitDir, objects and index sees in its view: the checkout read-only but
 // for its objects folder (gitview.Bind's NoFollow), gitDir and the
