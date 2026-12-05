@@ -140,8 +140,8 @@ func TestStoreFallsBackWhenABlobIsRefused(t *testing.T) {
 		if len(refused) == 1 && err != nil {
 			t.Fatalf("BaseDisk(%s): %v; want the twin used", cloudfield, err)
 		}
-		if len(refused) == 2 && (err == nil || !strings.Contains(err.Error(), "blob refused for cloudfield-standard") || !strings.Contains(err.Error(), "blob refused for aether-standard")) {
-			t.Fatalf("BaseDisk(%s) error = %v; want both refusals", cloudfield, err)
+		if len(refused) == 2 && (err == nil || !strings.Contains(err.Error(), "blob refused for cloudfield-standard") || !strings.Contains(err.Error(), "blob refused for aether-standard") || !strings.Contains(err.Error(), host+"/3xdevops/aether-standard@"+digest.String())) {
+			t.Fatalf("BaseDisk(%s) error = %v; want both refusals and the old name at the digest", cloudfield, err)
 		}
 	}
 }

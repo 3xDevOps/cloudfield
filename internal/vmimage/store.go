@@ -217,7 +217,7 @@ func (s *Store) fetch(ctx context.Context, src, ref string) (id, served string, 
 	}
 	id = digest.String()
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
+		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", src, err)
 	}
 	return id, served, nil
 }
