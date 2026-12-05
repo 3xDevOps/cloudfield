@@ -2,6 +2,7 @@ package home
 
 import (
 	"cmp"
+	"context"
 	"math"
 	"slices"
 	"sync"
@@ -29,6 +30,9 @@ type lockCall struct {
 	// fenced: c was out when its file was fenced, so its answer changes
 	// nothing the table holds.
 	fenced bool
+	// closing: c is the Release of h, out on h's flock so that a recovery
+	// waits for it, without holding a lock.
+	closing bool
 }
 
 // lockAnswer is what the service answered a lockCall, and the service run
@@ -184,8 +188,15 @@ type lockTable struct {
 	records map[lockID]*lockRecord
 	// files has an entry from opened until the handle's Release ran or was
 	// given up; every flock call goes through such a handle, since a Release
-	// is sent after every call through it was answered.
+	// is sent after every call through it was answered. An answer to a flock
+	// call whose entry is gone ends it and changes nothing.
 	files map[uint64]*lockedFile
+	// recovering: a loss was reported and recovered has not ended the
+	// recovery; program calls wait to begin.
+	recovering bool
+	// wake is closed when a call ends, a loss is reported or a recovery
+	// ends, for waiters to look again.
+	wake chan struct{}
 }
 
 func newLockTable() *lockTable {
@@ -214,9 +225,18 @@ func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
 
 // begin counts a range call or LockRelease of id from the moment it is sent;
 // until it is answered, its owner may hold a lock, so its flush is forwarded.
-func (t *lockTable) begin(id lockID) *lockCall {
+// Like releasing and beginFlock, it waits while a recovery runs, for a
+// non-waiting lock too.
+func (t *lockTable) begin(ctx context.Context, id lockID) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.admit(ctx); err != nil {
+		return nil, err
+	}
+	return t.beginRecord(id), nil
+}
+
+func (t *lockTable) beginRecord(id lockID) *lockCall {
 	c := t.call([]lockID{id}, 0)
 	r := t.records[id]
 	if r == nil {
@@ -228,23 +248,38 @@ func (t *lockTable) begin(id lockID) *lockCall {
 }
 
 // releasing counts a Release of h, sent after every call through h was
-// answered, on each record h may be linked to.
-func (t *lockTable) releasing(h uint64) *lockCall {
+// answered, on each record h may be linked to and on h's flock, so a
+// recovery waits for it.
+func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.admit(ctx); err != nil {
+		return nil, err
+	}
 	c := t.call(nil, h)
+	c.closing = true
 	for id, r := range t.records {
 		if slices.Contains(r.base.links, h) || slices.ContainsFunc(r.steps, func(st lockStep) bool { return st.h == h }) {
 			c.ids = append(c.ids, id)
 			r.out[c] = struct{}{}
 		}
 	}
-	return c
+	if f := t.files[h]; f != nil {
+		f.flock.out[c] = struct{}{}
+	}
+	return c, nil
 }
 
-func (t *lockTable) beginFlock(h uint64) *lockCall {
+func (t *lockTable) beginFlock(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.admit(ctx); err != nil {
+		return nil, err
+	}
+	return t.beginFileFlock(h), nil
+}
+
+func (t *lockTable) beginFileFlock(h uint64) *lockCall {
 	c := t.call(nil, h)
 	t.files[h].flock.out[c] = struct{}{}
 	return c
@@ -256,6 +291,7 @@ func (t *lockTable) beginFlock(h uint64) *lockCall {
 func (t *lockTable) heard(run string, seq, gen uint64) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	return t.observe(run, seq, gen)
 }
 
@@ -282,6 +318,7 @@ func (t *lockTable) observe(run string, seq, gen uint64) (lost, stale bool) {
 func (t *lockTable) newRun(run string) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	if run == t.run {
 		return false
 	}
@@ -318,6 +355,7 @@ func (t *lockTable) answered(c *lockCall, a lockAnswer) (lost, stale bool) {
 func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ int16, pid uint32) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	lost, stale = t.answered(c, a)
 	if !stale && a.errno == unix.EINPROGRESS {
 		return lost, stale
@@ -344,6 +382,7 @@ func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ 
 func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	lost, stale = t.answered(c, a)
 	id := c.ids[0]
 	r := t.records[id]
@@ -371,6 +410,7 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	lost, stale = t.answered(c, a)
 	key := uint64(0)
 	switch {
@@ -396,6 +436,9 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 		r.done(c)
 		t.settle(id, r)
 	}
+	if f := t.files[c.h]; f != nil {
+		f.flock.done(c)
+	}
 	if key != 0 {
 		delete(t.files, c.h)
 	}
@@ -414,13 +457,18 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 func (t *lockTable) lostUnlock(c *lockCall, start, end uint64) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, start: start, end: end, typ: unix.F_UNLCK})
 }
 
 func (t *lockTable) lostFlockUnlock(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	f := t.files[c.h]
+	if f == nil {
+		return false
+	}
 	f.flock.markLost()
 	f.flock.add(lockStep{key: 2*c.mark + 1, typ: unix.F_UNLCK})
 	f.flock.done(c)
@@ -430,6 +478,7 @@ func (t *lockTable) lostFlockUnlock(c *lockCall) (lost bool) {
 func (t *lockTable) lostRelease(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	delete(t.files, c.h)
 	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, kind: stepRelease, h: c.h})
 }
@@ -456,6 +505,7 @@ func (t *lockTable) gaveUp(c *lockCall, st lockStep) (lost bool) {
 func (t *lockTable) failed(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	for _, id := range c.ids {
 		if r := t.records[id]; r != nil {
 			r.done(c)
@@ -490,11 +540,15 @@ func (t *lockTable) settle(id lockID, r *lockRecord) {
 func (t *lockTable) flocked(c *lockCall, a lockAnswer, wait bool, typ int16) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer func() { t.ended(lost) }()
 	lost, stale = t.answered(c, a)
 	if !stale && a.errno == unix.EINPROGRESS {
 		return lost, stale
 	}
 	f := t.files[c.h]
+	if f == nil {
+		return lost, stale
+	}
 	switch {
 	case stale || a.seq == 0 || c.fenced:
 	case a.errno == 0:
@@ -516,7 +570,17 @@ func (t *lockTable) holds() bool {
 		return true
 	}
 	for _, f := range t.files {
-		if len(f.flock.out) > 0 || len(f.flock.now().ranges) > 0 {
+		if f.flock.calling() || len(f.flock.now().ranges) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// calling reports whether a call other than a Release is out on h.
+func (h *held) calling() bool {
+	for c := range h.out {
+		if !c.closing {
 			return true
 		}
 	}
@@ -560,6 +624,8 @@ type lockRetake struct {
 	flock      bool
 	start, end uint64
 	pid        uint32
+	// c is the retake's call, begun by recover.
+	c *lockCall
 }
 
 // fences reports whether a lost h fences its file: it was exclusive when it
@@ -569,17 +635,15 @@ func (h *held) fences() bool {
 	return h.lost && (h.lostExcl || h.now().excl)
 }
 
-// recovery decides what each lost record and flock becomes. A file one of
+// decide decides what each lost record and flock becomes. A file one of
 // them fences is fenced, since another session may have taken the lock and
 // changed the file meanwhile; its records and flocks are forgotten and it
 // is listed for the caller to log. Each other lost lock was shared since it
 // began and is listed to take again: its ranges through the record's first
 // linked handle and one through each other, so the service links each
 // again. Each linked handle is open and took a read, since a Release of a
-// linked handle unlinks it and fencing forgets the record.
-func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// linked handle unlinks it and fencing forgets the record. t.mu is held.
+func (t *lockTable) decide() (fence []fileKey, retakes []lockRetake) {
 	for id, r := range t.records {
 		if file := (fileKey{id.share, id.node}); r.fences() && !slices.Contains(fence, file) {
 			fence = append(fence, file)
@@ -682,6 +746,104 @@ func (t *lockTable) fencedFile(file fileKey) bool {
 func (t *lockTable) fencedLocked(file fileKey) bool {
 	for _, f := range t.files {
 		if f.fenced && f.fileKey == file {
+			return true
+		}
+	}
+	return false
+}
+
+// recover runs a recovery. While recovery runs, the program's own lock
+// calls wait; recovery's own retakes and the renew call go out. recover
+// holds program calls, as a reported loss already does, waits until no call
+// is out, decides (decide) and begins each retake's call. The caller sends
+// the retakes, ends each, fences (fence) the file of each refused, and
+// calls recovered. If ctx ends first, the recovery stays and program calls
+// keep waiting until recover is called again.
+func (t *lockTable) recover(ctx context.Context) (fence []fileKey, retakes []lockRetake, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.recovering = true
+	if err := t.wait(ctx, func() bool { return !t.out() }); err != nil {
+		return nil, nil, err
+	}
+	fence, retakes = t.decide()
+	for i, rt := range retakes {
+		if rt.flock {
+			retakes[i].c = t.beginFileFlock(rt.h)
+		} else {
+			retakes[i].c = t.beginRecord(rt.id)
+		}
+	}
+	return fence, retakes, nil
+}
+
+// recovered ends the recovery, and the program calls waiting begin, once no
+// retake is out and nothing is lost. A loss reported during the recovery,
+// by a retake's answer too, leaves it running: the caller recovers again.
+func (t *lockTable) recovered() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.out() {
+		return false
+	}
+	for _, r := range t.records {
+		if r.lost {
+			return false
+		}
+	}
+	for _, f := range t.files {
+		if f.flock.lost {
+			return false
+		}
+	}
+	t.recovering = false
+	t.ended(false)
+	return true
+}
+
+// admit waits until no recovery runs. t.mu is held.
+func (t *lockTable) admit(ctx context.Context) error {
+	return t.wait(ctx, func() bool { return !t.recovering })
+}
+
+// wait releases t.mu until ready holds or ctx ends. t.mu is held.
+func (t *lockTable) wait(ctx context.Context, ready func() bool) error {
+	for !ready() {
+		if t.wake == nil {
+			t.wake = make(chan struct{})
+		}
+		wake := t.wake
+		t.mu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			t.mu.Lock()
+			return ctx.Err()
+		}
+		t.mu.Lock()
+	}
+	return nil
+}
+
+// ended wakes the waiters after a call ended or a loss was reported; a loss
+// begins a recovery. t.mu is held.
+func (t *lockTable) ended(lost bool) {
+	t.recovering = t.recovering || lost
+	if t.wake != nil {
+		close(t.wake)
+		t.wake = nil
+	}
+}
+
+// out reports whether a call is out. t.mu is held.
+func (t *lockTable) out() bool {
+	for _, r := range t.records {
+		if len(r.out) > 0 {
+			return true
+		}
+	}
+	for _, f := range t.files {
+		if len(f.flock.out) > 0 {
 			return true
 		}
 	}
