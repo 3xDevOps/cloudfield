@@ -871,9 +871,8 @@ func TestFencedFileLastsUntilItsEarlierHandlesClose(t *testing.T) {
 	}
 }
 
-// A retake refused fences its file: the fence returns the owners and flock
-// handles whose earlier retakes the caller releases, and the answers of
-// that file's retakes still out change nothing.
+// A retake refused fences its file: the fence forgets the file's records and
+// flocks, and the answers of that file's retakes still out change nothing.
 func TestLateAnswerOnAFencedFileIsNotRetaken(t *testing.T) {
 	refused, late := lockID{node: 7, owner: 1}, lockID{node: 7, owner: 2}
 	tab := lockTableFor(t)

@@ -544,8 +544,12 @@ func (st *stress) check() error {
 		}
 		for _, g := range r.now().ranges {
 			st.n.Compared++
-			if st.s.posix[id].typ != g.typ {
-				return fmt.Errorf("owner %d believes it holds %d, the service holds %d", id.owner, g.typ, st.s.posix[id].typ)
+			rec, ok := st.s.posix[id]
+			if !ok {
+				return fmt.Errorf("owner %d believes it holds %d, the service holds nothing", id.owner, g.typ)
+			}
+			if rec.typ != g.typ {
+				return fmt.Errorf("owner %d believes it holds %d, the service holds %d", id.owner, g.typ, rec.typ)
 			}
 		}
 	}
@@ -555,8 +559,12 @@ func (st *stress) check() error {
 		}
 		for _, g := range f.flock.now().ranges {
 			st.n.Compared++
-			if st.s.flock[h] != g.typ {
-				return fmt.Errorf("handle %d believes it holds flock %d, the service holds %d", h, g.typ, st.s.flock[h])
+			typ, ok := st.s.flock[h]
+			if !ok {
+				return fmt.Errorf("handle %d believes it holds flock %d, the service holds none", h, g.typ)
+			}
+			if typ != g.typ {
+				return fmt.Errorf("handle %d believes it holds flock %d, the service holds %d", h, g.typ, typ)
 			}
 		}
 	}
