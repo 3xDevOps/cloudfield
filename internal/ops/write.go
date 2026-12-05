@@ -1208,7 +1208,7 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 		return text, out, err
 	}
 	return "", nil, &protocol.Error{Code: perr.Code, Message: fmt.Sprintf(
-		"session %s was closed as %s, but booting its stopped VM to commit its work failed, and Cloudfield keeps retrying it. "+
+		"session %s was closed as %s, but booting its stopped VM to commit its work failed. "+
 			"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: "+finishOverBootError+". The boot error: ",
 		in.RunID, in.Outcome, in.RunID, in.Outcome) + bootError}
 }

@@ -1364,7 +1364,7 @@ func TestConnectorCloseHitsABootError(t *testing.T) {
 		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
 		want := c.err
 		if c.refused {
-			want = "session run-1 was closed as " + c.outcome + ", but booting its stopped VM to commit its work failed, and Cloudfield keeps retrying it. " +
+			want = "session run-1 was closed as " + c.outcome + ", but booting its stopped VM to commit its work failed. " +
 				"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force. The boot error: " + bootError
 		}
 		cs := connectorSession(t, f, ScopeControl)

@@ -910,7 +910,7 @@ its work. When that boot fails, `aether_stop_session` reads
 `run.close_check` and `run.get` again and, if the session is now stored
 as the outcome and holds that `boot_error`, answers `session <id> was
 closed as <outcome>, but booting its stopped VM to commit its work
-failed, and Cloudfield keeps retrying it. ...`, with the same two ways
+failed. ...`, with the same two ways
 and the boot error in full, and no close warnings. Otherwise it returns
 the server's error as it is: before Cloudfield has stopped the VM and
 stored the error, for a session whose removal is pending or that has no
