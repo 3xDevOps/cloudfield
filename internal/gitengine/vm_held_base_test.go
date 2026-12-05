@@ -346,3 +346,19 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	r.prune(t)
 	r.readsX(t, tree)
 }
+
+// A session whose HEAD is still its fork point wants and has the same
+// commit; the fork point is pinned every time, whatever order the lookup
+// takes.
+func TestAForkPointThatIsAlsoWantedIsPinned(t *testing.T) {
+	for i := range 30 {
+		r := newBaseReceive(t)
+		tree := gitOutput(t, r.repo, "rev-parse", r.base+"^{tree}")
+		if err := r.e.pinBorrowed(context.Background(), r.repo, baseRun, []string{tree, r.base}, []string{r.base}); err != nil {
+			t.Fatal(err)
+		}
+		if parents := gitOutput(t, r.repo, "rev-list", "--parents", "-n", "1", heldPinRoot+string(baseRun)); !strings.Contains(parents, r.base) {
+			t.Fatalf("receive %d: the held pin %s has no fork point %s as a parent", i, parents, r.base)
+		}
+	}
+}

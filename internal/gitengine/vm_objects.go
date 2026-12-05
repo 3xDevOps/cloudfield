@@ -234,15 +234,20 @@ func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID,
 		return err
 	}
 	defer release()
-	want := make(map[string]string)
+	// An id can be both: a session whose HEAD is still its fork point
+	// wants and has the same commit.
+	kinds := map[string]map[string]bool{"tree": {}, "commit": {}}
 	var ids strings.Builder
-	for kind, list := range map[string][]string{"tree": wants, "commit": haves} {
-		for _, id := range list {
-			if validObjectID(id) {
-				want[id] = kind
-				ids.WriteString(id + "\n")
-			}
+	for _, id := range append(slices.Clone(wants), haves...) {
+		if validObjectID(id) {
+			ids.WriteString(id + "\n")
 		}
+	}
+	for _, id := range wants {
+		kinds["tree"][id] = true
+	}
+	for _, id := range haves {
+		kinds["commit"][id] = true
 	}
 	listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
@@ -250,7 +255,7 @@ func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID,
 	}
 	borrowed := make(map[string]string)
 	for line := range strings.SplitSeq(listing, "\n") {
-		if fields := strings.Fields(line); len(fields) == 2 && want[fields[0]] == fields[1] {
+		if fields := strings.Fields(line); len(fields) == 2 && kinds[fields[1]][fields[0]] {
 			borrowed[fields[0]] = fields[1]
 		}
 	}
