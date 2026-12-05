@@ -161,8 +161,9 @@ test('an Enhanced run holding background work stays working, asks while it waits
   await expect(page.getByRole('button', { name: 'Stop waiting for background work' })).toBeVisible()
 
   runCoordCLI(run.id, ['report', '--outcome', 'needs-input', '--summary', 'Which port should the server use?', '--idempotency-key', 'held-question'])
-  await expect(header.getByText('Agent asks: Which port should the server use?')).toBeVisible({ timeout: 30_000 })
-  await expect(runs.getByRole('button', { name: /^Needs you · .* · Agent asks: Which port should the server use\?/ })).toBeVisible()
+  // Questions is on in a new workspace, so the report files a question to the owner, shown in place of its needs-input row.
+  await expect(header.getByText('Waits on your answer')).toBeVisible({ timeout: 30_000 })
+  await expect(runs.getByRole('button', { name: /^Needs you · .* · Waits on your answer/ })).toBeVisible()
 
   const released = Math.max(0, ...(await statuses()).map((event) => event.seq))
   await box.fill('release background')

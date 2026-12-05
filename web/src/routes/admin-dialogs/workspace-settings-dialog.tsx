@@ -49,6 +49,8 @@ export function WorkspaceSettingsDialog({
   const upsertWorkspace = useStore((s) => s.upsertWorkspace)
   const [steerOthers, setSteerOthers] = useState(workspace?.steer_others ?? '')
   const [questions, setQuestions] = useState(workspace?.questions)
+  // Compared against what the dialog opened with, so a save never re-sends a field another dashboard changed meanwhile.
+  const [opened] = useState({ steerOthers, questions })
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -77,12 +79,11 @@ export function WorkspaceSettingsDialog({
         ? Object.fromEntries(limitFields.filter(({ key }) => Number(limits[key]) !== savedLimits[key]).map(({ key }) => [key, Number(limits[key])]))
         : {}
       if (Object.keys(changed).length > 0) setSavedLimits(await client.workspaceChildLimits(workspaceID, changed))
-      const updated = await client.workspaceSettings({
-        workspace_id: workspaceID,
-        steer_others: steerOthers,
-        ...(questions !== workspace?.questions && { questions }),
-      })
-      upsertWorkspace(updated)
+      const settings = {
+        ...(steerOthers !== opened.steerOthers && { steer_others: steerOthers }),
+        ...(questions !== opened.questions && { questions }),
+      }
+      if (Object.keys(settings).length > 0) upsertWorkspace(await client.workspaceSettings({ workspace_id: workspaceID, ...settings }))
       onClose()
       toast.success('Settings saved')
     } catch (err) {

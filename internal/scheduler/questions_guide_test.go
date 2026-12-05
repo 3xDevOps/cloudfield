@@ -47,3 +47,27 @@ func TestEnhancedRunKeepsItsGuideWhenQuestionsTurnOff(t *testing.T) {
 		t.Fatalf("%d agent processes, want the one launched", n)
 	}
 }
+
+// coord refuses ask --owner from a protected run, so its guide, even one
+// built for a launch mail would wake, has no ask-the-owner rule.
+func TestProtectedRunGuideHasNoAskOwnerRule(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "t", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "")); !strings.Contains(card, coordhooks.AskOwnerRule) {
+		t.Fatalf("unprotected guide %q, want the ask-the-owner rule; the test shows nothing", card)
+	}
+	if err := e.db.SetRunProtected(ctx, run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "")); strings.Contains(card, coordhooks.AskOwnerRule) || strings.Contains(card, "ask --owner") {
+		t.Fatalf("protected guide %q names ask --owner, which coord refuses", card)
+	}
+}

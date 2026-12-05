@@ -1367,8 +1367,12 @@ refused with `CodeUnavailable` naming the setting, for questions asked while it
 was on too; a session's next report still supersedes its earlier needs-input
 question, so turning the setting on again brings no stale one back. A session
 reads the setting when it asks or reports; its role card and MCP tools follow
-it only from the session's next start (launch, restart, or an Enhanced
-session's wake), never mid-turn. `cloudfield workspace settings --questions`
+it only when Cloudfield starts the agent process again (a launch, a restart, a
+move, or a wake or server restart after which Cloudfield could not reattach to
+the agent, noted as "Agent restarted") or, where a hook carries the role card,
+after compaction; never mid-turn. A wake that resumes a sleeping VM, or that
+reattaches to or prompts the agent still running, keeps the card the agent
+has. `cloudfield workspace settings --questions`
 sends no `steer_others` unless `--message-others` is given, so who may steer
 stays as the server holds it, and refuses, changing nothing, when the
 server's workspaces carry no `questions` field:

@@ -996,7 +996,7 @@ export const api = {
   workspaceSettings: (params: { workspace_id: string; steer_others?: string; questions?: boolean }) =>
     call<{ workspace: Workspace }>('workspace.settings', {
       workspace_id: params.workspace_id,
-      steer_others: params.steer_others ?? '',
+      ...(params.steer_others === undefined ? {} : { steer_others: params.steer_others }),
       ...(params.questions === undefined ? {} : { questions: params.questions }),
     }).then((r) => r.workspace),
   workspaceEnvironment: (workspaceID: string) =>
