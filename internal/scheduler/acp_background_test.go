@@ -273,7 +273,7 @@ func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
 // ends neither the replacement nor its container.
 func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
 	t.Parallel()
-	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	e, rt := newBackgroundEnv(t, enhancedAgent, true)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", enhancedAgent, domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -293,16 +293,17 @@ func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
 	}()
 	waitFor(t, "the continuation's turn", func() bool { return sess.State().TurnInFlight })
 	// The move takes the agent off the run and publishes the replacement
-	// before the old session's close fails the send. The old agent is not
-	// marked stopping, so the failed send is seen ending it: a close that
-	// came after the accept grace would let the send succeed and end none.
+	// before the old agent's stop fails the send. The stop closes the
+	// agent's output first, so it never answers the prompt, as a closed
+	// session's agent may. The old agent is not marked stopping, so the
+	// failed send is seen ending it: a send that succeeded ends none.
 	e.sched.acp.mu.Lock()
 	stopped := e.sched.acp.runs[run.ID]
 	delete(e.sched.acp.runs, run.ID)
 	e.sched.acp.mu.Unlock()
 	next := &acpRun{}
 	e.sched.acp.setRun(run.ID, next)
-	if err = sess.Close(); err != nil {
+	if _, err = rt.all()[0].Stop(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
 	<-sent
