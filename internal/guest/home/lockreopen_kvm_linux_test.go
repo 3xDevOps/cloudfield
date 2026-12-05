@@ -5,6 +5,7 @@ package home
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -114,16 +116,24 @@ func TestKVMHandleSurvivesANewServiceRun(t *testing.T) {
 	}
 }
 
-// refusingReleases answers the service's LockRelease ENOLCK, unrun, as a
-// service with no room to keep it does, while on is set.
+// refusingReleases answers the service's LockRelease ENOLCK with lock_seq
+// 0, ending nothing, as a service with no room to keep it does, while on is
+// set. The call goes on, naming a handle the service does not hold, so the
+// reply names the service run as every reply does.
 type refusingReleases struct{ on, refused atomic.Bool }
 
 func (r *refusingReleases) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if path.Base(info.FullMethod) == "LockRelease" && r.on.Load() {
-		r.refused.Store(true)
-		return &guestpb.HomeErrnoReply{Errno: int32(unix.ENOLCK)}, nil
+	if path.Base(info.FullMethod) != "LockRelease" || !r.on.Load() {
+		return handler(ctx, req)
 	}
-	return handler(ctx, req)
+	r.refused.Store(true)
+	none := proto.Clone(req.(*guestpb.HomeLockRequest)).(*guestpb.HomeLockRequest)
+	none.Handle = &guestpb.HomeHandle{Id: math.MaxUint64}
+	reply, err := handler(ctx, none)
+	if e, ok := reply.(*guestpb.HomeErrnoReply); ok && err == nil {
+		e.Errno = int32(unix.ENOLCK)
+	}
+	return reply, err
 }
 
 // A close whose LockRelease the service refuses ENOLCK returns, and the
@@ -135,6 +145,7 @@ func TestKVMRefusedCloseReleasesLater(t *testing.T) {
 	refusing := &refusingReleases{}
 	_, a, b := lockMountsWith(t, refusing.intercept)
 	fa, fb := openRW(t, a), openRW(t, b)
+	t.Cleanup(func() { refusing.on.Store(false) })
 	other, err := os.OpenFile(a, os.O_RDONLY, 0)
 	if err != nil {
 		t.Fatal(err)
