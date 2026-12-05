@@ -131,12 +131,12 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 			data = chunk.GetData()
 		}
 	}()
-	// The server's pack is trusted, so it is checked but not bounded. One
-	// of few objects is unpacked as a git fetch unpacks it
-	// (transfer.unpackLimit): git syncs a pack to disk and not a loose
-	// object, and the sync is most of what a small pack costs.
+	// The server's pack is trusted, so it is checked but not bounded. git
+	// syncs a pack to disk and not a loose object, and the sync is most of
+	// what a small pack costs: a caller that can lose the checkout has one
+	// of few objects unpacked, as a git fetch does (transfer.unpackLimit).
 	store := []string{"index-pack", "--stdin", "--strict"}
-	if header := first.GetData(); len(header) >= 12 && binary.BigEndian.Uint32(header[8:12]) < unpackLimit {
+	if header := first.GetData(); first.GetUnsynced() && len(header) >= 12 && binary.BigEndian.Uint32(header[8:12]) < unpackLimit {
 		store = []string{"unpack-objects", "-q", "--strict"}
 	}
 	err = ownerGit(ctx, dir, pack, store...)

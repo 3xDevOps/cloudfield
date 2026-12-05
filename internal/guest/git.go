@@ -339,19 +339,31 @@ type RefUpdate struct {
 	Ref, New, Old string
 }
 
-// Install adds pack's objects to the checkout and applies updates with
-// reflogMessage. A non-empty index makes the index Stage wrote for a
-// commit the checkout's, when its tree is index.
+// Install adds pack's objects to the checkout, synced to disk, and applies
+// updates with reflogMessage. A non-empty index makes the index Stage wrote
+// for a commit the checkout's, when its tree is index.
 func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	return g.install(ctx, first, pack)
+}
+
+// InstallUnsynced adds pack's objects to the checkout without syncing a
+// small pack's to disk: a crash soon after can leave an object's file
+// empty. It is for a checkout that can be thrown away.
+func (g *Git) InstallUnsynced(ctx context.Context, key string, pack io.Reader) error {
+	return g.install(ctx, &guestpb.InstallChunk{Key: key, Unsynced: true}, pack)
+}
+
+func (g *Git) install(ctx context.Context, first *guestpb.InstallChunk, pack io.Reader) error {
+	key := first.GetKey()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := g.api.Install(ctx)
 	if err != nil {
 		return gitErr("install", key, err)
-	}
-	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
-	for _, u := range updates {
-		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
 	}
 	buf := make([]byte, ObjectsChunk)
 	chunk := first

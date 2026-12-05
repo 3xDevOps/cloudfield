@@ -229,6 +229,10 @@ message InstallChunk {
   // checkout's, provided its tree is this one.
   string index = 4;
   bytes data = 5;
+  // unsynced lets the helper store a small pack's objects without syncing
+  // them to disk before it applies updates. A helper from before the field
+  // syncs every pack.
+  bool unsynced = 6;
 }
 
 message InstallReply {}

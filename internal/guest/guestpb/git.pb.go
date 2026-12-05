@@ -1394,8 +1394,12 @@ type InstallChunk struct {
 	ReflogMessage string                 `protobuf:"bytes,3,opt,name=reflog_message,json=reflogMessage,proto3" json:"reflog_message,omitempty"`
 	// index, when set, makes the index Stage last wrote for a commit the
 	// checkout's, provided its tree is this one.
-	Index         string `protobuf:"bytes,4,opt,name=index,proto3" json:"index,omitempty"`
-	Data          []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	Index string `protobuf:"bytes,4,opt,name=index,proto3" json:"index,omitempty"`
+	Data  []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	// unsynced lets the helper store a small pack's objects without syncing
+	// them to disk before it applies updates. A helper from before the field
+	// syncs every pack.
+	Unsynced      bool `protobuf:"varint,6,opt,name=unsynced,proto3" json:"unsynced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1463,6 +1467,13 @@ func (x *InstallChunk) GetData() []byte {
 		return x.Data
 	}
 	return nil
+}
+
+func (x *InstallChunk) GetUnsynced() bool {
+	if x != nil {
+		return x.Unsynced
+	}
+	return false
 }
 
 type InstallReply struct {
@@ -2294,13 +2305,14 @@ const file_git_proto_rawDesc = "" +
 	"\tRefUpdate\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03new\x18\x02 \x01(\tR\x03new\x12\x10\n" +
-	"\x03old\x18\x03 \x01(\tR\x03old\"\xa7\x01\n" +
+	"\x03old\x18\x03 \x01(\tR\x03old\"\xc3\x01\n" +
 	"\fInstallChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
 	"\aupdates\x18\x02 \x03(\v2\x1a.aether.guest.v1.RefUpdateR\aupdates\x12%\n" +
 	"\x0ereflog_message\x18\x03 \x01(\tR\rreflogMessage\x12\x14\n" +
 	"\x05index\x18\x04 \x01(\tR\x05index\x12\x12\n" +
-	"\x04data\x18\x05 \x01(\fR\x04data\"\x0e\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1a\n" +
+	"\bunsynced\x18\x06 \x01(\bR\bunsynced\"\x0e\n" +
 	"\fInstallReply\"Z\n" +
 	"\rSwitchRequest\x125\n" +
 	"\bcheckout\x18\x01 \x01(\v2\x19.aether.guest.v1.CheckoutR\bcheckout\x12\x12\n" +

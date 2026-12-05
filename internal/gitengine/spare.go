@@ -111,7 +111,7 @@ func (e *Engine) SwitchSpareBase(ctx context.Context, run domain.RunID, commit, 
 		packed <- time.Now()
 		_ = writer.CloseWithError(packErr)
 	}()
-	err = g.Install(ctx, string(run), nil, "", "", pack)
+	err = g.InstallUnsynced(ctx, string(run), pack)
 	_ = pack.CloseWithError(io.ErrClosedPipe)
 	// The VM stores the pack's objects while the pack is made: install is
 	// what the VM took after the pack's end.
