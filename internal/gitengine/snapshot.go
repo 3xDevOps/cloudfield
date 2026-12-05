@@ -556,9 +556,10 @@ func storeLooseObjects(store string) (map[string]int64, error) {
 // since before that held's repository already holds: copies git writes
 // when a view keeps the checkout's objects read-only, which the count of
 // new content does not see. With nothing held, every staged file was
-// counted already.
+// counted already. Without a view git writes no such copies; a server that
+// cannot say what it holds leaves them uncounted rather than refusing.
 func (e *Engine) copiedBytes(ctx context.Context, store string, held heldContent, before map[string]int64) (uint64, error) {
-	if held.none() {
+	if e.view == nil || held.none() {
 		return 0, nil
 	}
 	after, err := storeLooseObjects(store)
@@ -575,6 +576,9 @@ func (e *Engine) copiedBytes(ctx context.Context, store string, held heldContent
 		return 0, nil
 	}
 	missing, err := e.lacked(ctx, held, ids)
+	if errors.Is(err, ErrServerOutdated) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
