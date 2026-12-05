@@ -159,6 +159,9 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	skipped := entry.moving || entry.usageLimit != message
+	if entry.moving && entry.usageLimit == message {
+		entry.usageHeld = message
+	}
 	claimed := !skipped && s.usageMovableLocked(entry, terminal) && !entry.finalizing && !entry.exitObserved
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
@@ -401,9 +404,9 @@ func (s *Scheduler) continueStandard(entry *supervised, message string) {
 	}
 }
 
-// resumeUsageMove starts the move a live run's persisted usage limit still
-// owes after a restart, once recovery has reconciled the run's development
-// resources.
+// resumeUsageMove starts the move a live run's recorded usage limit still
+// owes, after a restart or a revoke recheck that held it back, once recovery
+// has reconciled the run's development resources.
 func (s *Scheduler) resumeUsageMove(entry *supervised) {
 	s.mu.Lock()
 	message, mode, acp := entry.usageLimit, entry.launchMode, entry.acp
@@ -453,8 +456,12 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 	if entry != nil && entry.moving {
 		// The move in flight replaces the agent that reported this, unless
 		// the report is the replacement's: the move follows that limit once
-		// it is done.
+		// it is done. A revoke recheck that keeps the agent follows its limit
+		// once it lets go.
 		newSession := false
+		if entry.containerID == entry.moveFrom {
+			entry.usageHeld = report.Reason
+		}
 		if entry.containerID != "" && entry.containerID != entry.moveFrom {
 			newSession = s.recordReportedSessionLocked(entry, report.SessionID)
 			s.setUsageLimitLocked(entry, report.Reason)

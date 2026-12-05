@@ -1,14 +1,19 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"maps"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -318,4 +323,105 @@ func TestRevokeDuringAMoveOntoTheAccountLeavesIt(t *testing.T) {
 		segments, err := e.db.ListRunAccountSegments(t.Context(), run.ID)
 		return err == nil && len(segments) == 3 && segments[2].Reason == revokedSegment
 	})
+}
+
+// heldRecheckStore holds a revoke recheck's read of the run, which it makes
+// while it claims the session, until release is closed.
+type heldRecheckStore struct {
+	store.Store
+	once          sync.Once
+	held, release chan struct{}
+}
+
+func (s *heldRecheckStore) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	pcs := make([]uintptr, 64)
+	frames := goruntime.CallersFrames(pcs[:goruntime.Callers(2, pcs)])
+	for more := true; more; {
+		var frame goruntime.Frame
+		frame, more = frames.Next()
+		if strings.HasSuffix(frame.Function, ".leaveRevokedAccount") {
+			s.once.Do(func() { close(s.held) })
+			<-s.release
+			break
+		}
+	}
+	return s.Store.GetRun(ctx, id)
+}
+
+// A usage limit the agent hits while a revoke recheck holds Ada's session,
+// which stays on her own account, is followed once the recheck lets go: the
+// session moves to Grace's shared account instead of staying Working.
+func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []domain.LaunchMode{domain.LaunchACP, domain.LaunchHeadless, domain.LaunchTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			st := &heldRecheckStore{held: make(chan struct{}), release: make(chan struct{})}
+			e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+				switch mode {
+				case domain.LaunchACP:
+					enhancedClaude(cfg)
+				case domain.LaunchHeadless:
+					cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
+				case domain.LaunchTUI:
+					delete(cfg.Harnesses, "claude")
+				}
+				st.Store = cfg.Store
+				cfg.Store = st
+			})
+			e.share(t)
+			e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+			harness, task := "claude", "fix it"
+			switch mode {
+			case domain.LaunchACP:
+				task = ""
+			case domain.LaunchHeadless:
+				writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
+				e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: (&roomNotes{}).post})
+				harness, task = "codex", acpmock.PromptWait
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, harness, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case domain.LaunchTUI:
+				if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			}
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			e.sched.mu.Unlock()
+
+			rechecked := make(chan struct{})
+			go func() {
+				defer close(rechecked)
+				e.sched.leaveRevokedAccount(entry)
+			}()
+			<-st.held
+			switch mode {
+			case domain.LaunchTUI:
+				if err = e.sched.ReportAgentState(t.Context(), run.ID, standardLimit(t)); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				// As the session's turn-state callback does.
+				e.sched.mu.Lock()
+				e.sched.setUsageLimitLocked(entry, sessionLimit)
+				e.sched.mu.Unlock()
+				e.sched.acp.usageLimit(entry, e.sched.acp.current(run.ID), mode == domain.LaunchHeadless,
+					acphost.TurnState{Reason: "error", Failed: errors.New(sessionLimit)}, sessionLimit)
+			}
+			close(st.release)
+			<-rechecked
+
+			waitFor(t, "the session on Grace's account", func() bool {
+				row, err := e.db.GetRun(t.Context(), run.ID)
+				return err == nil && row.AccountMemberID == e.owner.ID && !row.Status.Terminal()
+			})
+		})
+	}
 }

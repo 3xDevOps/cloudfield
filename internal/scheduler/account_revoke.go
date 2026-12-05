@@ -255,6 +255,7 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 	paused := entry.paused
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+		entry.usageHeld = ""
 	}
 	s.mu.Unlock()
 	entry.lifecycleMu.Unlock()
@@ -276,10 +277,21 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		if err != nil {
 			slog.Warn("scheduler: recheck the session's account share", "run", entry.runID, "error", err)
 		}
-		// The claim may have kept a move that just ended from sending its
-		// continuation.
+		// The claim may have held back the agent's usage limit, or kept a
+		// move that just ended from sending its continuation. The limit's
+		// move sends an owed continuation itself when no account takes the
+		// session.
 		if !s.releaseMoveClaim(entry) {
-			if swap := s.acp.owedContinuation(entry); swap != nil {
+			s.mu.Lock()
+			held := entry.usageHeld
+			entry.usageHeld = ""
+			if held != "" {
+				s.setUsageLimitLocked(entry, held)
+			}
+			s.mu.Unlock()
+			if held != "" {
+				s.resumeUsageMove(entry)
+			} else if swap := s.acp.owedContinuation(entry); swap != nil {
 				s.goMove(func() { s.acp.sendContinuation(entry, swap) })
 			}
 		}
