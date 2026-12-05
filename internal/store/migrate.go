@@ -3283,6 +3283,15 @@ CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
 		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
 END;
 `,
+	// v140: a session whose owner received it by handoff and has not
+	// adopted it, which no grant reaches. Before this, a session whose owner
+	// was not its launcher stayed outside every grant, so those, and every
+	// session a handoff ever moved, start marked.
+	`
+ALTER TABLE runs ADD COLUMN adoption_needed INTEGER NOT NULL DEFAULT 0;
+UPDATE runs SET adoption_needed = 1 WHERE home_member_id IS NOT member_id
+	OR EXISTS (SELECT 1 FROM handoff_outbox h WHERE h.run_id = runs.id);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
