@@ -116,11 +116,22 @@ func TestFencedFileRefusesOpensAndPathCalls(t *testing.T) {
 	if errno := dir.Rename(ctx, "g", dir, "h", 0); errno != 0 {
 		t.Errorf("a rename of another file = %v, want 0", errno)
 	}
+	before := len(s.sent())
+	chmod := &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_MODE, Mode: 0o600}}
+	touch := &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_ATIME_NOW | fuse.FATTR_MTIME_NOW}}
+	for name, in := range map[string]*fuse.SetAttrIn{"chmod by path": chmod, "utimes by path": touch} {
+		if errno := n.Setattr(ctx, nil, in, &attr); errno != 0 {
+			t.Errorf("%s of the fenced file = %v, want 0: no size change", name, errno)
+		}
+	}
+	if calls := s.sent()[before:]; len(calls) != 2 || calls[0].method != "Setattr" || calls[1].method != "Setattr" {
+		t.Errorf("sent %v for chmod and utimes by path, want two Setattrs", calls)
+	}
 
 	if errno := f.Release(ctx); errno != 0 {
 		t.Fatalf("the fenced handle's Release = %v, want 0", errno)
 	}
-	before := len(s.sent())
+	before = len(s.sent())
 	if _, _, errno := n.Open(ctx, syscall.O_RDWR); errno != 0 {
 		t.Errorf("an open after the last earlier handle closed = %v, want 0", errno)
 	}

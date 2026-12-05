@@ -399,8 +399,12 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 }
 
 // Setattr ignores owner changes: every file belongs to the session user.
+// Of a fenced file it refuses a size change by path; the kernel sends
+// chmod and utimes without a handle even through a descriptor, and they
+// go through.
 func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
-	if fh, ok := f.(*file); ok && fh.fenced() || f == nil && n.fenced() {
+	_, resize := in.GetSize()
+	if fh, ok := f.(*file); ok && fh.fenced() || f == nil && resize && n.fenced() {
 		return syscall.EIO
 	}
 	req := &guestpb.HomeSetattrRequest{Path: n.path(), Handle: handleOf(f)}
