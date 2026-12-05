@@ -950,9 +950,13 @@ program. Go's runtime would otherwise interrupt an `execve` that waits on
 the file service for over 10 ms and every retry of it, so a program in a
 home served 40 ms away never started. Go's fork
 holds the helper until the child's exec, so a child that reached the
-[file service](#the-file-service) the helper serves would hang the VM; for
-the same reason the helper keeps no file on the file service open across
-a spawn, since the child's exec would close it and wait on the helper. A
+[file service](#the-file-service) the helper serves would hang the VM. For
+the same reason the helper must hold no regular file of the file service
+open while it can start a child: since Linux 6.18.53 and 7.3, the guest's
+kernel among them, the child's exec closes its close-on-exec files before
+it releases the helper, and that close is a request only the helper can
+answer. Its only such opens, the `aether.seed` copies and the creation of a
+missing bind target, run at boot before any child can start. A
 start that does not report back within 10 seconds is killed and fails with
 gRPC status `DEADLINE_EXCEEDED` and exit code 126: nothing of the program
 runs. The helper waits for a start without holding its process table, so a
