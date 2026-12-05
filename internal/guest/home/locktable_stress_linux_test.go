@@ -30,7 +30,23 @@ import (
 // of seeds; LOCKTABLE_STRESS_SEED replays one, or with
 // LOCKTABLE_STRESS_SEEDS starts the run there.
 func TestLockTableStress(t *testing.T) {
-	first, seeds := uint64(1), uint64(50)
+	first, seeds := stressSeeds(t)
+	failed := 0
+	var n stressStats
+	for seed := first; seed < first+seeds; seed++ {
+		if err := stressRun(seed, 300, &n); err != nil {
+			t.Error(err)
+			if failed++; failed == 5 {
+				t.Fatal("five seeds failed")
+			}
+		}
+	}
+	t.Logf("%d seeds from %d: %+v", seeds, first, n)
+}
+
+// stressSeeds is the stress tests' seeds: 50 from 1 by default.
+func stressSeeds(t *testing.T) (first, seeds uint64) {
+	first, seeds = 1, 50
 	if v := os.Getenv("LOCKTABLE_STRESS_SEEDS"); v != "" {
 		n, err := strconv.ParseUint(v, 10, 64)
 		if err != nil {
@@ -48,17 +64,7 @@ func TestLockTableStress(t *testing.T) {
 			seeds = 1
 		}
 	}
-	failed := 0
-	var n stressStats
-	for seed := first; seed < first+seeds; seed++ {
-		if err := stressRun(seed, 300, &n); err != nil {
-			t.Error(err)
-			if failed++; failed == 5 {
-				t.Fatal("five seeds failed")
-			}
-		}
-	}
-	t.Logf("%d seeds from %d: %+v", seeds, first, n)
+	return first, seeds
 }
 
 // stressStats counts what the seeds exercised.
