@@ -1261,14 +1261,23 @@ new binary cannot start far enough to roll back, restore the old one by hand,
 running the two database lines only if
 `sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
 that file exists. `<database>` and `<snapshot>` are the `database` and
-`snapshot` paths it shows:
+`snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
+pointing at `cloudfield.db`; the snapshot goes onto the file it points at,
+and the link stays. First resolve it:
+
+```sh
+db=$(sudo readlink -e <database>) && echo "$db"
+```
+
+If that prints nothing, stop: `<database>` is missing, or a link
+to nothing or to itself; `ls -l <database>` shows which. Otherwise:
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
-sudo rm -f <database>-wal <database>-shm
-sudo mv <snapshot> <database>
+sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
+sudo mv <snapshot> "$db"
 sudo systemctl start aether-server
 ```
 

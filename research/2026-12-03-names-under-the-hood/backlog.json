@@ -63,6 +63,32 @@
   "who": "opus"
  },
  {
+  "id": "SH-1R",
+  "row": "aether.db (+ -wal, -shm, .pre-update) -> cloudfield.db",
+  "group": "server-host",
+  "release": "R1",
+  "title": "fix(serverupdate): restore a failed update through the database link",
+  "does": "A v0.10.0 updater records aether.db by name; on a host where aether.db is a link to cloudfield.db, the rollback renamed the snapshot over the link and left cloudfield.db, which the server prefers, on the failed migration. restoreDatabase now resolves the recorded path through links, restores onto the file it reaches and removes the -wal and -shm of both names; a link to nothing or to itself fails with its error. The manual rollback in docs/install.md resolves the link with readlink -e first. A host with only a regular aether.db behaves as before.",
+  "files": [
+   "internal/serverupdate/trial.go",
+   "internal/serverupdate/trial_test.go",
+   "internal/server/systemd_hostmove_integration_test.go",
+   "docs/install.md",
+   "docs/testing.md"
+  ],
+  "depends_on": [
+   "SH-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Harness case tree-rollback-old-record-through-link (a planted v0.10.0 swap record naming the aether.db link, a real failed trial of the tree's server, the snapshot's rows served and aether.db still a link), failing first without the fix; unit test TestRestoreDatabaseThroughALink (regular file, link, link chain, dangling link, self-link).",
+  "size": "S",
+  "who": "opus"
+ },
+ {
   "id": "SH-2",
   "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
   "group": "server-host",
@@ -80,7 +106,8 @@
    "packaging/systemd"
   ],
   "depends_on": [
-   "SH-1"
+   "SH-1",
+   "SH-1R"
   ],
   "blocked_by": "nothing",
   "owner": "unassigned",
@@ -133,7 +160,8 @@
    "SH-1",
    "SH-2",
    "SH-4",
-   "GATE-1"
+   "GATE-1",
+   "SH-1R"
   ],
   "blocked_by": "SH-1, SH-2, SH-4, GATE-1; its steps are written with SH-4's harness and its named cases (decision of 2026-12-03)",
   "owner": "unassigned",

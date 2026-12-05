@@ -202,18 +202,42 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
-// restoreDatabase puts the snapshot back. The WAL and shared-memory files
-// belong to the migrated database, so they go with it.
+// restoreDatabase puts the snapshot back onto the file db names. A release
+// before cloudfield.db records the aether.db link itself; renaming over it
+// would leave cloudfield.db, which the server prefers, on the failed
+// migration. The WAL and shared-memory files belong to the migrated
+// database, so they go with it, under either name.
 func restoreDatabase(db, snapshot string) error {
-	for _, side := range []string{db + "-wal", db + "-shm"} {
+	file, err := databaseFile(db)
+	if err != nil {
+		return err
+	}
+	sides := []string{file + "-wal", file + "-shm"}
+	if file != db {
+		sides = append(sides, db+"-wal", db+"-shm")
+	}
+	for _, side := range sides {
 		if err := os.Remove(side); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", side, err)
 		}
 	}
-	if err := os.Rename(snapshot, db); err != nil {
-		return fmt.Errorf("restore %s from %s: %w", db, snapshot, err)
+	if err := os.Rename(snapshot, file); err != nil {
+		return fmt.Errorf("restore %s from %s: %w", file, snapshot, err)
 	}
 	return nil
+}
+
+// databaseFile is the file db names through any links, or db when nothing
+// is there, so a missing database is restored under its own name.
+func databaseFile(db string) (string, error) {
+	if _, err := os.Lstat(db); errors.Is(err, os.ErrNotExist) {
+		return db, nil
+	}
+	file, err := filepath.EvalSymlinks(db)
+	if err != nil {
+		return "", fmt.Errorf("restore %s: follow its link: %w", db, err)
+	}
+	return file, nil
 }
 
 // takeSnapshot copies the database the swap record names, if any, once
