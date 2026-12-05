@@ -26,6 +26,17 @@ const (
 	repeatPause = 10 * time.Millisecond
 )
 
+// With locks, at most otherCalls calls other than waiting lock slices are in
+// flight, and at most maxWaiters slices, so a renewal always finds one of
+// the service's maxStreams streams. Past maxBlocked blocking lock requests
+// the next answers ENOLCK at once: each holds a go-fuse request, and some
+// 9,000 would use up the mount's 8 MiB of requests in flight, which would
+// stop go-fuse reading any request.
+const (
+	otherCalls = maxStreams - maxWaiters - 1
+	maxBlocked = 256
+)
+
 // flushOwners gives file.Flush the kernel's lock owner of the FLUSH, which
 // go-fuse does not pass on: keyed by the request's cancel channel, which no
 // other request in flight shares, and only while the call runs, since
@@ -60,8 +71,14 @@ func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(c
 		}
 		var md metadata.MD
 		var err error
+		if !wait {
+			fsys.others <- struct{}{}
+		}
 		r, err = op(metadata.AppendToOutgoingContext(actx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
 			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard), grpc.Header(&md))
+		if !wait {
+			<-fsys.others
+		}
 		stop()
 		cancel()
 		if s := md.Get(ServiceKey); len(s) == 1 {
@@ -97,14 +114,35 @@ func (f *file) opened(ctx context.Context) syscall.Errno {
 	return syscall.EIO
 }
 
+// writeBack writes the file's dirty pages back before a lock call that can
+// leave its owner less exclusive coverage, as the kernel does not for a lock
+// call; it does for a close. Dropping the file's pages writes each dirty one
+// back through a writable handle and waits for its Write's answer; a lock
+// request's syscall holds no page or inode lock, so its handler can wait. A
+// Write of the file that failed meanwhile fails the lock call.
+func (f *file) writeBack() syscall.Errno {
+	n := f.inode.Operations().(*node)
+	failed := n.failedWrites.Load()
+	if errno := f.fsys.writeBack(f.inode); errno != 0 {
+		return errno
+	}
+	if n.failedWrites.Load() != failed {
+		return syscall.Errno(n.writeErrno.Load())
+	}
+	return 0
+}
+
 func (f *file) Getlk(ctx context.Context, owner uint64, lk *fuse.FileLock, _ uint32, out *fuse.FileLock) syscall.Errno {
 	if f.fsys.locks.fenced(f.handle.GetId()) {
 		return syscall.EIO
 	}
 	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid}
-	r, run, _ := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeLockReply, error) {
+	r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeLockReply, error) {
 		return f.fsys.api.Getlk(ctx, req, opts...)
 	})
+	if refused {
+		return syscall.EIO
+	}
 	f.fsys.locks.heard(run, 0, r.GetLockGen())
 	if errno := syscall.Errno(r.GetErrno()); errno != 0 {
 		return errno
@@ -124,6 +162,13 @@ func (f *file) Setlkw(ctx context.Context, owner uint64, lk *fuse.FileLock, flag
 func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock, wait bool) syscall.Errno {
 	typ := int16(lk.Typ)
 	wait = wait && typ != unix.F_UNLCK
+	if wait {
+		if f.fsys.blocked.Add(1) > maxBlocked {
+			f.fsys.blocked.Add(-1)
+			return syscall.ENOLCK
+		}
+		defer f.fsys.blocked.Add(-1)
+	}
 	if flock {
 		return f.flock(ctx, typ, wait)
 	}
@@ -132,18 +177,29 @@ func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock
 		return f.rangeLock(ctx, req)
 	}
 	waiting := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid, Wait: true}
-	return waitFor(ctx, func() syscall.Errno { return f.rangeLock(ctx, waiting) })
+	return f.fsys.waitFor(ctx, func() syscall.Errno { return f.rangeLock(ctx, waiting) })
 }
 
 // waitFor runs a blocking lock request as the service waits: one operation
-// per slice of up to 10 seconds, a new one after a slice that ended with
-// nothing taken (EAGAIN), and after busyPause when the service already has
-// as many waiters as it serves (EBUSY). An interrupt ends the wait with
-// EINTR once its slice answered EAGAIN; a slice that took the lock decides,
-// and nothing is unlocked to make up for it.
-func waitFor(ctx context.Context, slice func() syscall.Errno) syscall.Errno {
+// per slice of up to 10 seconds, each holding one of the waiting slots, a
+// new one after a slice that ended with nothing taken (EAGAIN), and after
+// busyPause when the service already has as many waiters as it serves
+// (EBUSY). An interrupt ends the wait with EINTR before a slice or once its
+// slice answered EAGAIN; a slice that took the lock decides, and nothing is
+// unlocked to make up for it.
+func (fsys *filesystem) waitFor(ctx context.Context, slice func() syscall.Errno) syscall.Errno {
 	for {
-		switch errno := slice(); errno {
+		if ctx.Err() != nil {
+			return syscall.EINTR
+		}
+		select {
+		case <-ctx.Done():
+			return syscall.EINTR
+		case fsys.waiting <- struct{}{}:
+		}
+		errno := slice()
+		<-fsys.waiting
+		switch errno {
 		case unix.EAGAIN:
 			if ctx.Err() != nil {
 				return syscall.EINTR
@@ -173,9 +229,14 @@ func notBegun(err error) syscall.Errno {
 // operation when its answer came from another run than the one it was
 // begun under.
 func (f *file) rangeLock(ctx context.Context, req *guestpb.HomeLockRequest) syscall.Errno {
-	t := f.fsys.locks
+	t, id := f.fsys.locks, f.lockID(req.GetOwner())
+	if req.GetType() != unix.F_WRLCK && t.exclusive(id, req.GetStart(), req.GetEnd()) {
+		if errno := f.writeBack(); errno != 0 {
+			return errno
+		}
+	}
 	for {
-		c, err := t.begin(ctx, f.lockID(req.GetOwner()), f.handle.GetId())
+		c, err := t.begin(ctx, id, f.handle.GetId())
 		if err != nil {
 			return notBegun(err)
 		}
@@ -213,7 +274,7 @@ func (f *file) flock(ctx context.Context, typ int16, wait bool) syscall.Errno {
 		if ctx.Err() != nil {
 			return syscall.EINTR
 		}
-		if errno = waitFor(ctx, func() syscall.Errno { return f.flockOp(ctx, typ, true) }); errno != unix.EEXIST {
+		if errno = f.fsys.waitFor(ctx, func() syscall.Errno { return f.flockOp(ctx, typ, true) }); errno != unix.EEXIST {
 			return errno
 		}
 	}
@@ -222,6 +283,11 @@ func (f *file) flock(ctx context.Context, typ int16, wait bool) syscall.Errno {
 func (f *file) flockOp(ctx context.Context, typ int16, wait bool) syscall.Errno {
 	t := f.fsys.locks
 	req := &guestpb.HomeLockRequest{Handle: f.handle, Flock: true, Type: uint32(typ), Wait: wait}
+	if typ != unix.F_WRLCK && t.flockExclusive(f.handle.GetId()) {
+		if errno := f.writeBack(); errno != 0 {
+			return errno
+		}
+	}
 	for {
 		c, err := t.beginFlock(ctx, f.handle.GetId())
 		if err != nil {

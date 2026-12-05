@@ -64,7 +64,8 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	fsys := &filesystem{ops: o}
 	if locks {
 		o.locks, o.runs = newLockTable(), map[string]bool{}
-		fsys.locks = o.locks
+		fsys.lockOn(o.locks)
+		fsys.writeBack = func(i *fs.Inode) syscall.Errno { return i.NotifyContent(0, 0) }
 	}
 	conn, err := grpc.NewClient("passthrough:///home",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -130,6 +131,18 @@ type filesystem struct {
 	locks *lockTable
 	// flushing maps each FLUSH in flight to its lock owner (flushOwners).
 	flushing sync.Map
+	// With locks, others holds a slot for each call in flight but a waiting
+	// lock call's slice, and waiting one for each slice; blocked counts the
+	// blocking lock requests (lockcall_linux.go).
+	others, waiting chan struct{}
+	blocked         atomic.Int32
+	// writeBack drops a file's cached pages, writing the dirty ones back.
+	writeBack func(*fs.Inode) syscall.Errno
+}
+
+func (fsys *filesystem) lockOn(t *lockTable) {
+	fsys.locks = t
+	fsys.others, fsys.waiting = make(chan struct{}, otherCalls), make(chan struct{}, maxWaiters)
 }
 
 // ops numbers the mount's operations, so the service can tell a repeat
@@ -211,6 +224,10 @@ type reply interface{ GetErrno() int32 }
 // the cut answers the repeat with that run's result. The kernel's interrupt
 // does not end it, since the service may already have run it.
 func call[R reply](ctx context.Context, fsys *filesystem, op func(context.Context) (R, error)) (R, syscall.Errno) {
+	if fsys.others != nil {
+		fsys.others <- struct{}{}
+		defer func() { <-fsys.others }()
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
 	n, heard := fsys.ops.begin()
@@ -241,6 +258,32 @@ type node struct {
 	// opened is the host file the guest's cache of the node is of: the one
 	// the node was created with, or last opened.
 	opened version
+
+	// failedWrites counts the node's Writes that failed, writeErrno the
+	// last one's errno: a writeback learns whether its own did.
+	failedWrites atomic.Uint64
+	writeErrno   atomic.Int32
+}
+
+// fenced reports whether n's file is fenced and a handle of it from before
+// the fence is still open: an open of it and a path call naming it answer
+// EIO.
+func (n *node) fenced() bool {
+	if n.fsys.locks == nil || n.share < 0 {
+		return false
+	}
+	n.mu.Lock()
+	host := n.opened.node
+	n.mu.Unlock()
+	return n.fsys.locks.fencedFile(fileKey{uint32(n.share), host})
+}
+
+func fencedInode(i *fs.Inode) bool {
+	if i == nil {
+		return false
+	}
+	n, ok := i.Operations().(*node)
+	return ok && n.fenced()
 }
 
 // version tells apart two host files at one path, or one file before and
@@ -344,6 +387,9 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 }
 
 func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	if fh, ok := f.(*file); ok && fh.fenced() {
+		return syscall.EIO
+	}
 	req := &guestpb.HomeNodeRequest{Path: n.path(), Handle: handleOf(f)}
 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Getattr(ctx, req) })
 	if errno == 0 {
@@ -353,7 +399,14 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 }
 
 // Setattr ignores owner changes: every file belongs to the session user.
+// Of a fenced file it refuses a size change by path; the kernel sends
+// chmod and utimes without a handle even through a descriptor, and they
+// go through.
 func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	_, resize := in.GetSize()
+	if fh, ok := f.(*file); ok && fh.fenced() || f == nil && resize && n.fenced() {
+		return syscall.EIO
+	}
 	req := &guestpb.HomeSetattrRequest{Path: n.path(), Handle: handleOf(f)}
 	if mode, ok := in.GetMode(); ok {
 		req.Mode = &mode
@@ -415,6 +468,9 @@ func (n *node) Symlink(ctx context.Context, target, name string, out *fuse.Entry
 }
 
 func (n *node) Link(ctx context.Context, target fs.InodeEmbedder, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if fencedInode(target.EmbeddedInode()) {
+		return nil, syscall.EIO
+	}
 	req := &guestpb.HomeLinkRequest{Path: target.EmbeddedInode().Path(n.Root()), NewPath: n.child(name)}
 	return n.entry(ctx, name, out, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Link(ctx, req) })
 }
@@ -426,6 +482,9 @@ func (n *node) remove(ctx context.Context, name string, dir bool) syscall.Errno 
 }
 
 func (n *node) Unlink(ctx context.Context, name string) syscall.Errno {
+	if fencedInode(n.GetChild(name)) {
+		return syscall.EIO
+	}
 	return n.remove(ctx, name, false)
 }
 
@@ -434,6 +493,9 @@ func (n *node) Rmdir(ctx context.Context, name string) syscall.Errno {
 }
 
 func (n *node) Rename(ctx context.Context, name string, parent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
+	if fencedInode(n.GetChild(name)) || fencedInode(parent.EmbeddedInode().GetChild(newName)) {
+		return syscall.EIO
+	}
 	newPath := newName
 	if p := parent.EmbeddedInode().Path(n.Root()); p != "" {
 		newPath = p + "/" + newName
@@ -470,6 +532,9 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	p := n.path()
 	if strings.HasPrefix(p, ".go-fuse.") {
 		return nil, 0, syscall.ESTALE
+	}
+	if n.fenced() {
+		return nil, 0, syscall.EIO
 	}
 	h := &guestpb.HomeHandle{Id: n.fsys.handles.Add(1), Flags: flags}
 	req := &guestpb.HomeOpenRequest{Path: p, Handle: h}
@@ -543,7 +608,17 @@ func handleOf(f fs.FileHandle) *guestpb.HomeHandle {
 
 func (f *file) path() string { return f.inode.Path(f.inode.Root()) }
 
+// fenced reports whether f's file was fenced while f was open, or its Open
+// out: every call through f but Flush and Release answers EIO unsent, before
+// it waits for a slot.
+func (f *file) fenced() bool {
+	return f.fsys.locks != nil && f.fsys.locks.fenced(f.handle.GetId())
+}
+
 func (f *file) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	if f.fenced() {
+		return nil, syscall.EIO
+	}
 	req := &guestpb.HomeReadRequest{Path: f.path(), Handle: f.handle, Offset: off, Size: uint32(len(dest))}
 	r, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeReadReply, error) { return f.fsys.api.Read(ctx, req) })
 	if errno != 0 {
@@ -553,12 +628,24 @@ func (f *file) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResul
 }
 
 func (f *file) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
-	req := &guestpb.HomeWriteRequest{Path: f.path(), Handle: f.handle, Offset: off, Data: data}
-	r, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) { return f.fsys.api.Write(ctx, req) })
+	var r *guestpb.HomeWriteReply
+	errno := syscall.EIO
+	if !f.fenced() {
+		req := &guestpb.HomeWriteRequest{Path: f.path(), Handle: f.handle, Offset: off, Data: data}
+		r, errno = call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) { return f.fsys.api.Write(ctx, req) })
+	}
+	if errno != 0 {
+		n := f.inode.Operations().(*node)
+		n.writeErrno.Store(int32(errno))
+		n.failedWrites.Add(1)
+	}
 	return r.GetWritten(), errno
 }
 
 func (f *file) Fsync(ctx context.Context, flags uint32) syscall.Errno {
+	if f.fenced() {
+		return syscall.EIO
+	}
 	req := &guestpb.HomeHandleRequest{Path: f.path(), Handle: f.handle, Datasync: flags&1 != 0}
 	_, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) { return f.fsys.api.Fsync(ctx, req) })
 	return errno

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
@@ -47,6 +48,10 @@ type fakeService struct {
 	run    string
 	calls  []fakeCall
 	answer func(ctx context.Context, c fakeCall) (proto.Message, error)
+	// wroteBack has, for each writeback of the file's pages, the number of
+	// calls sent before it; each answers writeBackErrno.
+	wroteBack      []int
+	writeBackErrno syscall.Errno
 }
 
 func (s *fakeService) intercept(ctx context.Context, method string, req, reply any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, opts ...grpc.CallOption) error {
@@ -100,8 +105,22 @@ func lockMount(t *testing.T, answer func(ctx context.Context, c fakeCall) (proto
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	fsys := &filesystem{api: guestpb.NewHomeClient(conn), ops: o, locks: o.locks}
-	f := &file{handle: &guestpb.HomeHandle{Id: 1, Node: 7}, fsys: fsys}
+	fsys := &filesystem{api: guestpb.NewHomeClient(conn), ops: o}
+	fsys.lockOn(o.locks)
+	fsys.writeBack = func(*fs.Inode) syscall.Errno {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.wroteBack = append(s.wroteBack, len(s.calls))
+		return s.writeBackErrno
+	}
+	// The file is 0/f, as the kernel knows it: a node under the share's.
+	root := &node{fsys: fsys, share: -1}
+	fs.NewNodeFS(root, &fs.Options{})
+	dir := root.NewPersistentInode(t.Context(), &node{fsys: fsys, share: 0}, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: 2})
+	root.AddChild("0", dir, false)
+	n := &node{fsys: fsys, share: 0, opened: version{node: 7}}
+	dir.AddChild("f", dir.NewPersistentInode(t.Context(), n, fs.StableAttr{Mode: syscall.S_IFREG, Ino: ino(0, 7)}), false)
+	f := &file{handle: &guestpb.HomeHandle{Id: 1, Node: 7}, inode: n.EmbeddedInode(), fsys: fsys}
 	if errno := f.opened(t.Context()); errno != 0 {
 		t.Fatal(errno)
 	}
