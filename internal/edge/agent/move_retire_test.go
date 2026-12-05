@@ -272,7 +272,7 @@ func TestMoveTriesBothSpellingsOf443(t *testing.T) {
 	to := newFakeEdge(t)
 	servedAs(t, to, "https://target.example.test:8443")
 	got, err := moveHeld(t, moveAgentAt(t, from, to.pub), bare)
-	if err == nil || !strings.Contains(err.Error(), "; tried "+bare+" and "+bare+":443: edgeagent: enroll at "+bare+":443: read ready: ") {
+	if err == nil || !strings.Contains(err.Error(), "; tried "+bare+" and "+bare+":443: edgeagent: enroll at "+bare+":443: the edge closed the control connection (status 1008): ") {
 		t.Fatalf("move: %+v, %v; want both spellings and both errors", got, err)
 	}
 }

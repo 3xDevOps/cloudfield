@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
@@ -764,10 +765,17 @@ func swapPolicy(dataDir string, p edgeproto.AccessPolicy) (edgeproto.AccessPolic
 	return prev.Policy, nil
 }
 
-// Status returns the agent's last status, false when it never ran.
+// Status returns the agent's last status, false when it never ran, with
+// the errors it holds through edgeclient.Clean.
 func (s *State) Status() (Status, bool, error) {
 	var st Status
 	ok, err := s.read(statusFile, &st)
+	st.Error = edgeclient.Clean(st.Error)
+	if st.Regional != nil {
+		for i := range st.Regional.Times {
+			st.Regional.Times[i].Error = edgeclient.Clean(st.Regional.Times[i].Error)
+		}
+	}
 	return st, ok, err
 }
 
