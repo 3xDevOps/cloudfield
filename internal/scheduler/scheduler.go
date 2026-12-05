@@ -1043,7 +1043,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
-	s.removeLeftoverSpares(ctx)
+	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
