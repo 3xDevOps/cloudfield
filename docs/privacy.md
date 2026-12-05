@@ -1083,7 +1083,8 @@ files beside it with the same name. For a tab whose name starts with
 drops the tab's last screen from memory, when the tab's process exits or the
 tab is stopped. A recording that cannot be deleted stays, with a warning in
 the server's log. Recordings of sign-in tabs that ended on a server without
-this behaviour stay until you delete them; the server does not look for them.
+this behaviour, or while the server stopped without shutting down (killed or
+without power), stay until you delete them; the server does not look for them.
 
 ## Dictation
 
