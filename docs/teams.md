@@ -499,7 +499,7 @@ to. When the branch is at any other tip, the publish writes nothing and
 the session's inbox gets, once per tip and HEAD:
 
 ```
-Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server:
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; if git reports a missing object, the session's next publish copies the commits again:
 sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
 ```
 

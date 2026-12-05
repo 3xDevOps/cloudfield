@@ -329,7 +329,7 @@ func (e *Engine) tellNotForward(ctx context.Context, key domain.RunID, meta runM
 		repo = abs
 	}
 	run, _ := domain.ParentRun(key)
-	body := fmt.Sprintf("Cloudfield did not publish branch %s: it is at %s, which this session did not publish, and the session's HEAD %s does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server:\nsudo git -C %s update-ref %s %s %s",
+	body := fmt.Sprintf("Cloudfield did not publish branch %s: it is at %s, which this session did not publish, and the session's HEAD %s does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; if git reports a missing object, the session's next publish copies the commits again:\nsudo git -C %s update-ref %s %s %s",
 		meta.Branch, tip, head, shellquote.Quote(repo), ref, head, tip)
 	if tellErr := e.cfg.TellRun(ctx, run, body, "not-forward:"+string(key)+":"+tip+":"+head); tellErr != nil {
 		return errors.Join(err, fmt.Errorf("gitengine: tell session %s: %w", run, tellErr))
