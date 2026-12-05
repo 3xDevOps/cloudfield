@@ -226,7 +226,7 @@ func TestRegionalRelaysListedProbedAndChosen(t *testing.T) {
 		{gone.URL, []int{0, 1}},
 		{"", []int{0, 0}},
 	} {
-		send(t, a.ws, edgeproto.Home{RegionalRelay: tt.home})
+		a.send(t, edgeproto.Home{RegionalRelay: tt.home})
 		eventually(t, "servers by regional relay after home "+tt.home, func() bool {
 			return slices.Equal([]int{state(0).Servers, state(1).Servers}, tt.want)
 		})

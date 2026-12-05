@@ -48,7 +48,8 @@ func (r *Relay) confirmSoon(reg *registration, m edgeproto.Claimed) {
 // and its server reports again on its next connection, which finds the
 // grant kept. A report whose grant is gone, recorded before with its
 // answer lost or dropped by a leave or a removal, records nothing and is
-// answered from the server's row. A failure to record or read closes the
+// answered from the server's row. One on a connection whose messages are
+// not signed records nothing and keeps the grant. A failure to record or read closes the
 // control channel and keeps the grant.
 func (r *Relay) confirmClaim(reg *registration, m edgeproto.Claimed) {
 	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
@@ -88,6 +89,7 @@ func (r *Relay) confirmClaim(reg *registration, m edgeproto.Claimed) {
 func (r *Relay) recordConfirmed(reg *registration, m edgeproto.Claimed) (refusal, err error) {
 	r.mu.Lock()
 	current := r.servers[reg.id] == reg && reg.ctx.Err() == nil
+	unsigned := unsignedLocked(reg)
 	signs := reg.signing
 	g, ok := r.claims[m.ConnID]
 	if ok && g.serverID == reg.id && time.Now().After(g.expires) {
@@ -98,6 +100,8 @@ func (r *Relay) recordConfirmed(reg *registration, m edgeproto.Claimed) (refusal
 	switch {
 	case !current:
 		return nil, errReplaced
+	case unsigned != "":
+		return reportRefused("%s", unsigned), nil
 	case ok && g.serverID != reg.id:
 		return reportRefused("connection %s is not to this server", m.ConnID), nil
 	case ok && m.Owner != edgeproto.AccountPrincipal(g.account):

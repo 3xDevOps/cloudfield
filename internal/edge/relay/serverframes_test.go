@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -338,8 +339,14 @@ func TestBadServerMessageClosesAndAppliesNothing(t *testing.T) {
 }
 
 // The same messages signed as the next number are applied, as a plain
-// message from a server that never signs is.
+// message from a server that never signs is, except an ownership report:
+// on a plain connection the edge answers a transfer with the refusal and
+// keeps the owner through an ownerless report, logging why.
 func TestSignedServerMessagesAreApplied(t *testing.T) {
+	var logged lockedLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
 	newOwner := edgeproto.AccountPrincipal(account("new"))
 	for _, signs := range []bool{true, false} {
 		e := newEnv(t)
@@ -353,8 +360,12 @@ func TestSignedServerMessagesAreApplied(t *testing.T) {
 		}
 		id := edgeproto.NewConnID()
 		sendM(edgeproto.OwnerTransferred{ID: id, Owner: newOwner})
-		if res, ok := recvT(t, s.ws).(edgeproto.OwnerTransferResult); !ok || res.ID != id || res.Error != "" {
-			t.Fatalf("signed %v: transfer answered %+v", signs, res)
+		want := ""
+		if !signs {
+			want = "ownership report refused: " + string(edgeproto.RefusalClaimUnsigned)
+		}
+		if res, ok := recvT(t, s.ws).(edgeproto.OwnerTransferResult); !ok || res.ID != id || res.Error != want {
+			t.Fatalf("signed %v: transfer answered %+v, want error %q", signs, res, want)
 		}
 		sendM(edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 			{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "77", Role: "admin"}}})
@@ -364,17 +375,29 @@ func TestSignedServerMessagesAreApplied(t *testing.T) {
 			return len(e.dir.dirs[s.id]) == 1
 		})
 		sendM(edgeproto.Ownerless{})
+		sendM(edgeproto.Ping{})
+		for {
+			if _, ok := recvT(t, s.ws).(edgeproto.Pong); ok {
+				break
+			}
+		}
+		owner, owned := e.dir.owner(s.id)
+		if owned == signs || (!signs && owner != edgeproto.AccountPrincipal(account("owner"))) {
+			t.Fatalf("signed %v: owner %+v, %v after the transfer and ownerless", signs, owner, owned)
+		}
 		sendM(edgeproto.Unenroll{})
 		if reason := s.closeReason(); reason != errUnenrolled.Error() {
 			t.Fatalf("signed %v: unenroll closed with %q", signs, reason)
 		}
 		e.dir.mu.Lock()
-		_, owned := e.dir.ownerOf[s.id]
 		unenrolled := e.dir.unenrolled
 		e.dir.mu.Unlock()
-		if owned || len(unenrolled) != 1 {
-			t.Fatalf("signed %v: owned %v after ownerless, unenrolled %v", signs, owned, unenrolled)
+		if len(unenrolled) != 1 {
+			t.Fatalf("signed %v: unenrolled %v", signs, unenrolled)
 		}
+	}
+	if n := strings.Count(logged.String(), "kept the owner of a server that reported itself ownerless"); n != 1 {
+		t.Fatalf("logged the kept owner %d times, want once: %s", n, logged.String())
 	}
 }
 
@@ -398,10 +421,8 @@ func TestPlainConnectionSkipsEnvelopes(t *testing.T) {
 	}
 }
 
-// A message signed with a DSA host key is refused with the reason
-// edgeproto gives; a DSA server that sends plain messages is served and
-// never recorded.
-func TestDSASignedServerMessageRefused(t *testing.T) {
+func dsaSigner(t *testing.T) ssh.Signer {
+	t.Helper()
 	var key dsa.PrivateKey
 	if err := dsa.GenerateParameters(&key.Parameters, rand.Reader, dsa.L1024N160); err != nil {
 		t.Fatal(err)
@@ -413,9 +434,17 @@ func TestDSASignedServerMessageRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return signer
+}
+
+// A message signed with a DSA host key is refused with the reason
+// edgeproto gives; a DSA server that sends plain messages is served and
+// never recorded.
+func TestDSASignedServerMessageRefused(t *testing.T) {
+	signer := dsaSigner(t)
 	e := newEnv(t)
 	s := enrollSigning(t, e, signer, true)
-	if _, err = edgeproto.SignServerFrame(signer, s.origin, s.nonce, s.transcript, edgeproto.Version, 0, []byte(`{"type":"signing"}`)); err == nil {
+	if _, err := edgeproto.SignServerFrame(signer, s.origin, s.nonce, s.transcript, edgeproto.Version, 0, []byte(`{"type":"signing"}`)); err == nil {
 		t.Fatal("SignServerFrame signs with a DSA host key")
 	}
 	frame := []byte(`{"type":"signing"}`)

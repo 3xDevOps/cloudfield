@@ -350,6 +350,28 @@ from a device signed in as another account is refused with `this device claims
 as github account <subject>, but the edge signed the connection in as github
 account <login>; the claim was not attempted`.
 
+The edge takes a claim only while the server's control connection signs its
+messages (`sign_frames`, [Checking the connection](#checking-the-connection)).
+It waits for that connection's first message until the 10 seconds it gives an
+enrollment run out, then refuses a connection whose messages are not signed
+before the claim code reaches the server, so no attempt is spent:
+
+```
+claim server <server id>: <edge> refused: this server does not sign its control messages to the edge (sign_frames), which a claim through the edge needs; update the server to a release that has it, then claim again (HTTP 403)
+```
+
+A server whose host key is DSA, which signs nothing, is refused with `this
+server's host key is DSA, which never signs control messages to the edge
+(sign_frames), which a claim through the edge needs; the server needs a host key
+of another type`. A server claimed before keeps working on such a connection:
+members connect and its directory is stored. The edge records no ownership
+report from it: a claim report is refused with `ownership report refused:
+<text above>`, an admin transfer is answered with the same and the owner kept,
+and a report that it has no owner keeps the owner and logs a warning, `relay:
+kept the owner of a server that reported itself ownerless: the edge records an
+ownership change only from signed control messages`, with the server id and the
+text above.
+
 On a server that already has members (its first super admin joined with an SSH key or
 over the tailnet), a super admin claims it under **Settings → Remote access → Connect
 my GitHub account**, or from a linked terminal:
@@ -2433,6 +2455,19 @@ The updater's protocol check does not cover the edge's record of servers that
 sign their control messages either. An edge rolled back below the release that
 keeps it reads no record and accepts unsigned messages from every server; the
 records stay in `edge.db`, and the edge refuses again once it is updated again.
+
+#### Update servers that must stay claimable first
+
+An edge from the release with the manual step `signed-claims` takes a claim only
+from a server whose control messages are signed ([Server id and
+claiming](#server-id-and-claiming)). Before you update it, every server that
+must stay claimable or re-claimable through this edge runs a release whose
+server signs its control messages (`sign_frames`); a server that does not
+cannot be claimed or re-claimed through this edge until it is updated. Claimed
+servers keep working. The step is blocking, so `aether-edge-update` holds until
+you run `sudo aether-edge-update --manual-steps-done` ([When an update
+stops](#when-an-update-stops)). The updater's protocol check does not cover
+this: signing is a capability, not an edge protocol number.
 
 ### Automatic updates
 

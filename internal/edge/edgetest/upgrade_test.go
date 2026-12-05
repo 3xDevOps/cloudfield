@@ -742,7 +742,9 @@ func (q *qualify) buildPreviousServer(worktree string) string {
 }
 
 // previousServer runs the previous release's server against the edge,
-// has c claim it and reach it through the edge.
+// has c claim it and reach it through the edge. A previous release whose
+// server does not sign its control messages is refused the claim; c then
+// claims and reaches a server of this tree instead.
 func (q *qualify) previousServer(bin, worktree string, c *client) {
 	q.t.Helper()
 	if rest, ok := strings.CutPrefix(bin, "error: "); ok {
@@ -797,6 +799,13 @@ func (q *qualify) previousServer(bin, worktree string, c *client) {
 		waited = true
 		q.t.Fatalf("the previous release's server did not enroll:\n%s%s", &log, &stderr)
 	}
+	prevID := id
+	if !signsControlMessages(worktree) {
+		_, err = q.h.claim(c, code)
+		wantClaimRefused(q.t, "claim of the previous release's server, which does not sign its control messages", err, edgeproto.RefusalClaimUnsigned)
+		s := q.h.newServer(edgeproto.PolicyApprovedDevices)
+		id, code = s.id, s.claimCode(q.t, time.Now())
+	}
 	q.claim(c, id, code)
 	// The server reports its claim to the edge on its control connection,
 	// and answers the claim without waiting for the edge to record it.
@@ -819,7 +828,19 @@ func (q *qualify) previousServer(bin, worktree string, c *client) {
 	if err := cmd.Wait(); err != nil {
 		q.t.Fatalf("the previous release's server: %v\n%s%s", err, &log, &stderr)
 	}
+	if id != prevID {
+		q.t.Logf("the previous release's server %s enrolled and was refused its claim; this tree's server %s was claimed and relayed", prevID, id)
+		return
+	}
 	q.t.Logf("the previous release's server %s enrolled, was claimed and relayed", id)
+}
+
+// signsControlMessages reports whether the release in worktree has a
+// server that signs its control messages to the edge, which a claim
+// through this tree's edge needs.
+func signsControlMessages(worktree string) bool {
+	data, err := os.ReadFile(filepath.Join(worktree, "internal", "edge", "agent", "session.go"))
+	return err == nil && bytes.Contains(data, []byte("edgeproto.SignServerFrame("))
 }
 
 // selfSigned returns a certificate for hosts, its own trust anchor, and

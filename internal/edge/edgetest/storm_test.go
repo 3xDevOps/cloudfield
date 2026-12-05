@@ -101,6 +101,10 @@ func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<
 	}
 	defer c.CloseNow() //nolint:errcheck // the session's end
 	c.SetReadLimit(edgeproto.MaxControlMessageSize)
+	// Each message is kept as it was on the connection: from the ready on,
+	// the session signs what it sends over the challenge, hello and ready,
+	// as the agent does.
+	var last []byte
 	read := func() (edgeproto.Message, error) {
 		for {
 			_, data, err := c.Read(ctx)
@@ -109,15 +113,25 @@ func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<
 			}
 			m, err := edgeproto.DecodeControl(data)
 			if !errors.Is(err, edgeproto.ErrUnknownMessage) {
+				last = data
 				return m, err
 			}
 		}
 	}
+	var sign func(seq uint64, frame []byte) ([]byte, error)
+	var seq uint64
 	send := func(m edgeproto.Message) error {
 		data, err := edgeproto.EncodeControl(m)
 		if err != nil {
 			return err
 		}
+		if sign != nil {
+			if data, err = sign(seq, data); err != nil {
+				return err
+			}
+			seq++
+		}
+		last = data
 		return c.Write(ctx, websocket.MessageText, data)
 	}
 	handshake := func() error {
@@ -129,19 +143,26 @@ func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<
 		if !ok {
 			return fmt.Errorf("edge sent %T, want a challenge", m)
 		}
+		challengeData := last
 		sig, err := edgeproto.SignEnrollment(s.signer, h.relayURL, ch.Nonce)
 		if err != nil {
 			return err
 		}
-		if err = send(edgeproto.Hello{Version: min(edgeproto.Version, ch.Version), HostKey: s.signer.PublicKey().Marshal(), Signature: sig,
+		version := min(edgeproto.Version, ch.Version)
+		if err = send(edgeproto.Hello{Version: version, HostKey: s.signer.PublicKey().Marshal(), Signature: sig,
 			AgentVersion: stormBuild, Name: s.name, AccessPolicy: edgeproto.PolicyAccount, NoticeNonce: make([]byte, edgeproto.NonceSize)}); err != nil {
 			return err
 		}
+		helloData := last
 		if m, err = read(); err != nil {
 			return fmt.Errorf("read ready: %w", err)
 		}
 		if ready, ok := m.(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
 			return fmt.Errorf("edge sent %T %+v, want ready and claimed", m, m)
+		}
+		transcript := edgeproto.ServerFrameTranscript(challengeData, helloData, last)
+		sign = func(seq uint64, frame []byte) ([]byte, error) {
+			return edgeproto.SignServerFrame(s.signer, h.relayURL, ch.Nonce, transcript, version, seq, frame)
 		}
 		transfer := edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(s.owner)}
 		if err = send(transfer); err != nil {

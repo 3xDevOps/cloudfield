@@ -126,6 +126,7 @@ func (r *Relay) admitVerified(ctx context.Context, reg *registration) ([]*relayC
 		}
 		return nil, err
 	}
+	r.firstRead(reg)
 	release, err := r.turn(ctx, reg.id)
 	if err != nil {
 		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", reg.id, err)
@@ -139,6 +140,74 @@ func (r *Relay) admitVerified(ctx context.Context, reg *registration) ([]*relayC
 		return nil, errUnenrolled
 	}
 	return r.install(reg)
+}
+
+// firstRead records, once reg's first message was read, whether it came
+// signed. Only reg's reader calls it.
+func (r *Relay) firstRead(reg *registration) {
+	select {
+	case <-reg.first:
+		return
+	default:
+	}
+	if !reg.frames.signed && !reg.frames.plain {
+		return
+	}
+	r.mu.Lock()
+	reg.signedConn = reg.frames.signed
+	r.mu.Unlock()
+	close(reg.first)
+}
+
+// awaitFirst waits until the first message of serverID's registration was
+// read, or until its enrollment's time ran out: a server that signs sends
+// that message signed before then, and an edge that records the server as
+// signing closes the connection when it does not. The wait is on the
+// enrollment's clock, not one started here, so it never refuses a message
+// that enrollment accepts. A registration that ends meanwhile is followed
+// by the one that replaced it.
+func (r *Relay) awaitFirst(ctx context.Context, serverID string) {
+	var last *registration
+	for {
+		r.mu.Lock()
+		reg := r.servers[serverID]
+		r.mu.Unlock()
+		if reg == nil || reg == last || reg.dsa {
+			return
+		}
+		last = reg
+		t := time.NewTimer(time.Until(reg.firstBy))
+		select {
+		case <-reg.ctx.Done():
+			t.Stop()
+			continue
+		case <-reg.first:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+		t.Stop()
+		return
+	}
+}
+
+// unsignedLocked is the refusal of a claim on reg, and of an ownership
+// report on it, while its messages are not signed; empty once they are.
+// Every connection whose first message is plain is refused alike: the
+// hello, which names the server's release, is covered by no signature.
+func unsignedLocked(reg *registration) edgeproto.Refusal {
+	switch {
+	case reg.dsa:
+		return edgeproto.RefusalClaimDSA
+	case !reg.signedConn:
+		return edgeproto.RefusalClaimUnsigned
+	}
+	return ""
+}
+
+func (r *Relay) unsigned(reg *registration) edgeproto.Refusal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return unsignedLocked(reg)
 }
 
 // recordSigning records, in the server's turn, that reg's server signs

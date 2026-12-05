@@ -1,0 +1,203 @@
+package relay
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+)
+
+// claimAnswer is the edge's answer to a claim connection opened by claimSoon.
+type claimAnswer struct {
+	status int
+	text   string
+	err    error
+}
+
+// claimSoon opens a claim connection to serverID with token beside the
+// test, and returns where its answer arrives.
+func (e *env) claimSoon(t *testing.T, serverID, token string) <-chan claimAnswer {
+	t.Helper()
+	answer := make(chan claimAnswer, 1)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.base+edgeproto.ClaimConnectPath(serverID), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = bearerHeader(token)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answer <- claimAnswer{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var body edgeproto.ErrorBody
+		err = json.NewDecoder(resp.Body).Decode(&body)
+		answer <- claimAnswer{status: resp.StatusCode, text: body.Error, err: err}
+	}()
+	return answer
+}
+
+func (a claimAnswer) want(t *testing.T, refusal edgeproto.Refusal) {
+	t.Helper()
+	if a.err != nil || a.status != refusal.Status() || a.text != string(refusal) {
+		t.Fatalf("claim answered %d %q (%v), want %d %q", a.status, a.text, a.err, refusal.Status(), refusal)
+	}
+}
+
+// A claim connection to a server whose control messages are not signed is
+// refused before the edge sends the server its open, so no claim code is
+// tried: with the refusal that names what the server lacks, or, for a DSA
+// host key, which signs none, the one that names the key. The server stays
+// connected.
+func TestClaimOfAPlainServerIsRefused(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		dsa  bool
+		want edgeproto.Refusal
+	}{
+		{"plain", false, edgeproto.RefusalClaimUnsigned},
+		{"dsa", true, edgeproto.RefusalClaimDSA},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			signer := newSigner(t)
+			if tt.dsa {
+				signer = dsaSigner(t)
+			}
+			a := enrollPlain(t, e, signer)
+			go a.run()
+			_, token := e.addDevice(t, account("7"), "dev-7")
+			status, text := e.getPath(t, edgeproto.ClaimConnectPath(a.id), bearerHeader(token))
+			claimAnswer{status: status, text: text}.want(t, tt.want)
+			e.r.mu.Lock()
+			grants := len(e.r.claims)
+			e.r.mu.Unlock()
+			if grants != 0 {
+				t.Fatal("a refused claim connection left a grant")
+			}
+			wantOpen(t, a)
+			select {
+			case m := <-a.msgs:
+				t.Fatalf("the server received %T for a refused claim", m)
+			default:
+			}
+		})
+	}
+}
+
+// A claim connection waits for the server's first message on the
+// enrollment's clock: a server that signs it late, but within the time
+// its enrollment allows, is admitted, the claim connection opened before
+// the message arrived; one that sends nothing by then is refused at that
+// time, not a full wait after the claim connection opened. A server the
+// edge records as signing, and whose enrollment waits for that message,
+// is admitted by both waits within the same time.
+func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
+	const limit = 2 * time.Second
+	late := limit / 2
+	for _, tt := range []struct {
+		name     string
+		recorded bool
+		first    time.Duration
+	}{
+		{"late signed message", false, late},
+		{"late signed message, recorded server", true, late},
+		{"no message", false, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.r.handshakeTimeout = limit
+			e.r.attachDeadline = 100 * time.Millisecond
+			signer := newSigner(t)
+			id := edgeproto.ServerID(signer.PublicKey())
+			if tt.recorded {
+				e.dir.mu.Lock()
+				e.dir.owners[id] = true
+				e.dir.signsSince[id] = time.Now()
+				e.dir.mu.Unlock()
+			}
+			_, token := e.addDevice(t, account("7"), "dev-7")
+			start := time.Now()
+			s := startSigning(t, e, signer, false, nil)
+			s.finish()
+			// The edge installs a recorded server's connection only once its
+			// first message verified: a claim before that finds none.
+			if tt.first == 0 {
+				time.Sleep(time.Until(start.Add(limit / 2)))
+				got := <-e.claimSoon(t, id, token)
+				got.want(t, edgeproto.RefusalClaimUnsigned)
+				if took := time.Since(start); took < limit || took > limit+limit/4 {
+					t.Fatalf("refused %s after the dial, want the enrollment's %s", took, limit)
+				}
+				return
+			}
+			var answer <-chan claimAnswer
+			if !tt.recorded {
+				answer = e.claimSoon(t, id, token)
+			}
+			time.Sleep(time.Until(start.Add(tt.first)))
+			s.sendSigned(edgeproto.Pong{})
+			if tt.recorded {
+				// Sent once the edge installed the connection.
+				if _, ok := recvT(t, s.ws).(edgeproto.Carried); !ok {
+					t.Fatal("want carried once the first message verified")
+				}
+				answer = e.claimSoon(t, id, token)
+			}
+			// The open reached the server, which attaches nothing.
+			(<-answer).want(t, edgeproto.RefusalNotAttached)
+		})
+	}
+}
+
+// A claim reported on a plain connection is not recorded, with or without
+// Confirm, even for a grant the edge opened on a signed connection of the
+// same server; the confirmed report is answered with the refusal, the
+// other closes the connection with it, and the grant stays.
+func TestClaimReportOnAPlainConnectionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	a := enroll(t, e, signer)
+	a.attach = true
+	go a.run()
+	acct := account("7")
+	open := claimOpen(t, e, a, acct)
+	b := enrollPlain(t, e, signer)
+	go b.run()
+	b.send(t, confirmed(open.ConnID, acct))
+	wantClaimResult(t, b, open.ConnID, acct, string(edgeproto.RefusalClaimUnsigned))
+	b.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	// A close reason holds the refusal's start only.
+	if err := b.closedWith(t); !strings.Contains(err.Error(), "ownership report refused: "+string(edgeproto.RefusalClaimUnsigned)[:60]) {
+		t.Fatalf("plain report closed with %v", err)
+	}
+	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 0 || !e.holdsClaim(open.ConnID) {
+		t.Fatalf("after plain reports: owned %v, recorded %d, grant kept %v", owned, e.claimsRecorded(), e.holdsClaim(open.ConnID))
+	}
+}
+
+// A claimed server whose messages are not signed is relayed as before: its
+// members connect and its directory is stored.
+func TestClaimedPlainServerKeepsWorking(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	id := edgeproto.ServerID(signer.PublicKey())
+	e.dir.mu.Lock()
+	e.dir.owners[id] = true
+	e.dir.ownerOf[id] = edgeproto.AccountPrincipal(account("owner"))
+	e.dir.mu.Unlock()
+	a := enrollPlain(t, e, signer)
+	a.attach = true
+	go a.run()
+	acct := account("1")
+	e.dir.addMember(a.id, acct)
+	_, token := e.addDevice(t, acct, "dev-1")
+	client, server := e.connect(t, a, token)
+	roundTrip(t, client, server, "member connection to a plain claimed server")
+	pushDirectory(t, a, "plain")
+	eventually(t, "directory stored", storedDirectory(e, id, "plain"))
+}

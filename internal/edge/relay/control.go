@@ -16,17 +16,17 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
+	"golang.org/x/crypto/ssh"
 )
 
 // Reasons a control channel closes, sent to the server as the close
 // reason.
 var (
-	errReplaced         = errors.New("replaced by a newer connection of this server")
-	errUnclaimed        = fmt.Errorf("unclaimed for %s: an unclaimed server is relayed only claim connections, for this long", edgeproto.UnclaimedTTL)
-	errDraining         = errors.New("edge is shutting down")
-	errUnenrolled       = errors.New("server is no longer enrolled at this edge")
-	errClaimRecorded    = errors.New("claim recorded after this connection enrolled; reconnect to learn it")
-	errHandshakeTimeout = fmt.Errorf("enrollment not completed within %s", handshakeTimeout)
+	errReplaced      = errors.New("replaced by a newer connection of this server")
+	errUnclaimed     = fmt.Errorf("unclaimed for %s: an unclaimed server is relayed only claim connections, for this long", edgeproto.UnclaimedTTL)
+	errDraining      = errors.New("edge is shutting down")
+	errUnenrolled    = errors.New("server is no longer enrolled at this edge")
+	errClaimRecorded = errors.New("claim recorded after this connection enrolled; reconnect to learn it")
 )
 
 // errNotCarried ends a carried connection the edge stopped holding
@@ -95,6 +95,15 @@ type registration struct {
 	// guarded by Relay.mu.
 	frames  *serverFrames
 	signing bool
+	// firstBy is the end of the enrollment, by when the server's first
+	// message is due. first is closed once that message was read, and
+	// signedConn then tells, guarded by Relay.mu, whether it came signed:
+	// only then does the edge take a claim on this connection. dsa is set
+	// for a DSA host key, which signs none.
+	firstBy    time.Time
+	first      chan struct{}
+	signedConn bool
+	dsa        bool
 }
 
 // send writes m once Ready is sent, or fails when g ends first.
@@ -222,7 +231,7 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 // enroll runs the challenge and hello exchange and registers the server,
 // which dialed origin.
 func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*registration, error) {
-	ctx, cancel := context.WithTimeoutCause(r.ctx, handshakeTimeout, errHandshakeTimeout)
+	ctx, cancel := context.WithTimeoutCause(r.ctx, r.handshakeTimeout, fmt.Errorf("enrollment not completed within %s", r.handshakeTimeout))
 	defer cancel()
 	// The handshake's I/O is not bound to ctx, which would drop the socket
 	// without the close frame that gives the server the cause.
@@ -274,7 +283,9 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{}), writing: make(chan struct{}, 1),
-		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize}
+		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize,
+		first: make(chan struct{}), dsa: hostKey.Type() == ssh.InsecureKeyAlgoDSA} //nolint:staticcheck // named to refuse a claim it cannot sign
+	reg.firstBy, _ = ctx.Deadline()
 	if reg.signs {
 		reg.nonce = [edgeproto.NonceSize]byte(hello.NoticeNonce)
 	}
@@ -526,6 +537,7 @@ func (r *Relay) serveRegistration(reg *registration) {
 	for {
 		m, err := reg.frames.read()
 		idle.Reset(r.idleTimeout)
+		r.firstRead(reg)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
 			continue
 		}
@@ -591,6 +603,13 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		if !r.claimed(reg) {
 			return nil
 		}
+		if refusal := r.unsigned(reg); refusal != "" {
+			// An older server sends it at every enrollment: closing would
+			// cut its members off each time.
+			slog.Warn("relay: kept the owner of a server that reported itself ownerless: the edge records an ownership change only from signed control messages",
+				"server", reg.id, "reason", string(refusal))
+			return nil
+		}
 		return r.ownerChanged(reg, r.recordOwner(reg, func(ctx context.Context) error { return r.dir.DropOwner(ctx, reg.id) }))
 	case edgeproto.AccountDeletionApplied:
 		r.deletionApplied(reg, edgeproto.AccountDeleted(m))
@@ -642,12 +661,16 @@ func reportRefused(format string, args ...any) error {
 // connection presented its claim code. Only a claim connection the relay
 // opened to this server within claimReportWindow counts, and only for the
 // account that connection was opened for: a server cannot name an owner
-// of its choosing, or report a claim of another server. A report with
-// Confirm set is answered by confirmSoon.
+// of its choosing, or report a claim of another server. Only a report on a
+// connection whose messages are signed counts. A report with Confirm set
+// is answered by confirmSoon.
 func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 	if m.Confirm {
 		r.confirmSoon(reg, m)
 		return nil
+	}
+	if refusal := r.unsigned(reg); refusal != "" {
+		return reportRefused("%s", refusal)
 	}
 	r.mu.Lock()
 	g, ok := r.claims[m.ConnID]
@@ -724,10 +747,15 @@ func (r *Relay) ownerChanged(reg *registration, err error) error {
 
 // transferReported records the owner a server reported after an admin
 // transferred it, and answers with the outcome: the server made the
-// transfer only on the condition that the edge records it.
+// transfer only on the condition that the edge records it, which it does
+// only from a connection whose messages are signed.
 func (r *Relay) transferReported(reg *registration, m edgeproto.OwnerTransferred) error {
 	err := reportRefused("this server was never claimed at this edge; claim it first")
-	if r.claimed(reg) {
+	switch refusal := r.unsigned(reg); {
+	case !r.claimed(reg):
+	case refusal != "":
+		err = reportRefused("%s", refusal)
+	default:
 		err = r.recordOwner(reg, func(ctx context.Context) error { return r.dir.TransferOwner(ctx, reg.id, m.Owner) })
 	}
 	res := edgeproto.OwnerTransferResult{ID: m.ID, Owner: m.Owner}

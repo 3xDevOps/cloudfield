@@ -67,7 +67,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 	go a.run()
 	acct := account("9")
 	_, token := e.addDevice(t, acct, "dev-9")
-	send(t, a.ws, edgeproto.Directory{})
+	a.send(t, edgeproto.Directory{})
 
 	e.connectPath(t, a, edgeproto.ClaimConnectPath(a.id), token)
 	open := next[edgeproto.Open](t, a)
@@ -86,7 +86,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 		return nil
 	}
 	e.dir.mu.Unlock()
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	select {
 	case <-storing:
 	case <-time.After(5 * time.Second):
@@ -95,7 +95,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 	client, server := e.connect(t, a, token)
 	store <- struct{}{}
 
-	send(t, a.ws, later)
+	a.send(t, later)
 	e.stores(t, 2)
 	roundTrip(t, client, server, "the owner's connection after the older directory was stored")
 }
@@ -110,9 +110,9 @@ func TestOwnerOutlivesADirectoryThatDoesNotNameThem(t *testing.T) {
 	_, token := e.addDevice(t, account("owner"), "dev-owner")
 	client, server := e.connect(t, a, token)
 
-	send(t, a.ws, edgeproto.Directory{})
+	a.send(t, edgeproto.Directory{})
 	e.stores(t, 1)
-	send(t, a.ws, later)
+	a.send(t, later)
 	e.stores(t, 2)
 	roundTrip(t, client, server, "the owner's connection after a directory that does not name them")
 }
@@ -146,7 +146,7 @@ func TestMemberOfARemovedServerIsCutWhenItEnrollsAgain(t *testing.T) {
 	_, aliceToken := e.addDevice(t, alice, "alice-laptop")
 	e.connectPath(t, again, edgeproto.ClaimConnectPath(again.id), aliceToken)
 	open := next[edgeproto.Open](t, again)
-	send(t, again.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(alice)})
+	again.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(alice)})
 	eventually(t, "the second claim recorded", func() bool { return e.r.Online(again.id) })
 	client, server := e.connect(t, again, aliceToken)
 	roundTrip(t, client, server, "the new owner's connection")
@@ -210,11 +210,11 @@ func TestFormerOwnerIsCutUnlessTheDirectoryNamesThem(t *testing.T) {
 				passed := e.checked(t, owner)
 
 				if report == "ownerless" {
-					send(t, a.ws, edgeproto.Ownerless{})
+					a.send(t, edgeproto.Ownerless{})
 					eventually(t, "the owner dropped", func() bool { _, ok := e.dir.owner(a.id); return !ok })
 				} else {
 					id := edgeproto.NewConnID()
-					send(t, a.ws, edgeproto.OwnerTransferred{ID: id, Owner: heir})
+					a.send(t, edgeproto.OwnerTransferred{ID: id, Owner: heir})
 					if got := next[edgeproto.OwnerTransferResult](t, a); got != (edgeproto.OwnerTransferResult{ID: id, Owner: heir}) {
 						t.Fatalf("transfer answered %+v, want it recorded", got)
 					}
@@ -259,7 +259,7 @@ func TestConnectionTheEdgeCannotCheckIsEnded(t *testing.T) {
 		edgeproto.AccountPrincipal(carol): errors.New("store unavailable"),
 	}
 	e.dir.mu.Unlock()
-	send(t, a.ws, edgeproto.Directory{Entries: append(entries, later.Entries...)})
+	a.send(t, edgeproto.Directory{Entries: append(entries, later.Entries...)})
 	for _, acct := range []edgeproto.Account{bob, carol} {
 		_ = clients[acct].SetReadDeadline(time.Now().Add(5 * time.Second))
 		if _, err := clients[acct].Read(make([]byte, 1)); err == nil || !strings.Contains(err.Error(), "could not check this connection's access") {

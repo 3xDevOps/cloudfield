@@ -136,13 +136,21 @@ type Retired struct {
 type Refusal string
 
 const (
-	RefusalTokenRequired  Refusal = "device token required"
-	RefusalTokenRevoked   Refusal = "device token revoked"
-	RefusalNotMember      Refusal = "not a member of this server"
-	RefusalUnknownServer  Refusal = "unknown server"
-	RefusalNotConnected   Refusal = "server is not connected to the edge"
-	RefusalNotClaimed     Refusal = "server is connected to the edge but not claimed"
-	RefusalLeaving        Refusal = "server is leaving the edge and accepts no new claims"
+	RefusalTokenRequired Refusal = "device token required"
+	RefusalTokenRevoked  Refusal = "device token revoked"
+	RefusalNotMember     Refusal = "not a member of this server"
+	RefusalUnknownServer Refusal = "unknown server"
+	RefusalNotConnected  Refusal = "server is not connected to the edge"
+	RefusalNotClaimed    Refusal = "server is connected to the edge but not claimed"
+	RefusalLeaving       Refusal = "server is leaving the edge and accepts no new claims"
+	// RefusalClaimUnsigned refuses a claim of a server whose control
+	// messages on its connection are not signed, and an ownership report
+	// sent on such a connection. RefusalClaimDSA is its text for a server
+	// with a DSA host key, which signs none.
+	RefusalClaimUnsigned Refusal = "this server does not sign its control messages to the edge (sign_frames), which a claim through the edge needs; " +
+		"update the server to a release that has it, then claim again"
+	RefusalClaimDSA Refusal = "this server's host key is DSA, which never signs control messages to the edge (sign_frames), which a claim through the edge needs; " +
+		"the server needs a host key of another type"
 	RefusalNotAttached    Refusal = "server did not attach"
 	RefusalTooMany        Refusal = "too many attempts"
 	RefusalConnLimit      Refusal = "connection limit reached"
