@@ -191,8 +191,10 @@ type Engine struct {
 	// refused is the last publish of each checkout refused at its
 	// workspace's bound. mu guards it.
 	refused map[domain.RunID]packRefusal
-	// publishIdle is how long a publish's pack may stop arriving.
-	publishIdle time.Duration
+	// publishIdle is how long a publish's pack may stop arriving, and
+	// publishIndexing how long it may be indexed once it has arrived.
+	publishIdle     time.Duration
+	publishIndexing time.Duration
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -252,6 +254,7 @@ func New(cfg Config) (*Engine, error) {
 		prepareNext:        make(map[domain.WorkspaceID]string),
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,
+		publishIndexing:    publishIndexingTimeout,
 	}, nil
 }
 

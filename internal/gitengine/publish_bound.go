@@ -27,6 +27,10 @@ const defaultPublishBound int64 = 512 << 20
 // guestReceiveIdleTimeout ends a VM's receive.
 const publishIdleTimeout = 2 * time.Minute
 
+// publishIndexingTimeout bounds the time a publish spends indexing its
+// pack once the whole pack has arrived.
+const publishIndexingTimeout = 10 * time.Minute
+
 // errPackTooLarge marks a receive refused at the workspace's bound.
 var errPackTooLarge = errors.New("gitengine: pack exceeds the workspace's bound")
 
@@ -304,12 +308,13 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	indexArgs := append(slices.Clone(config), "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))
 	indexCmd := exec.CommandContext(packCtx, e.cfg.GitPath, append(indexArgs, fsck...)...)
 	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
-	indexCmd.WaitDelay = packWaitDelay
-	// Once the whole pack has arrived, index-pack's delta resolution may take
-	// as long as it needs.
+	// Once the whole pack has arrived, index-pack's delta resolution has
+	// publishIndexing.
+	var indexing atomic.Bool
 	counted := &countingReader{r: stream, read: func(eof bool) {
 		if eof {
-			idle.Stop()
+			indexing.Store(true)
+			idle.Reset(e.publishIndexing)
 		} else {
 			idle.Reset(e.publishIdle)
 		}
@@ -319,9 +324,12 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	if err = packCmd.Start(); err != nil {
 		return fmt.Errorf("gitengine: pack objects of session %s: %w", run, err)
 	}
-	indexErr := indexCmd.Run()
+	indexErr := runInProcessGroup(indexCmd)
 	if indexErr != nil && packCtx.Err() != nil && ctx.Err() == nil {
 		_ = packCmd.Wait()
+		if indexing.Load() {
+			return fmt.Errorf("gitengine: receive objects of session %s: indexing the pack took longer than %s", run, e.publishIndexing)
+		}
 		return fmt.Errorf("gitengine: receive objects of session %s: no pack bytes arrived for %s", run, e.publishIdle)
 	}
 	idle.Stop()

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -264,5 +265,43 @@ func writeParents(t *testing.T, checkout, parent, child string) {
 	}
 	if err := os.WriteFile(filepath.Join(info, "commit-graph"), file.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A publish whose indexing runs past its bound fails, and cleanup keeps the
+// checkout: no index-pack, nor any process it started, is left running.
+func TestABoundOnTheTimeAPublishSpendsIndexing(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := strconv.Itoa(20 + os.Getpid()%10)
+	pack := filepath.Join(dir, "pack")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) cat > '" + pack + "'; sleep " + marker + ".25; exec '" + realGit + "' \"$@\" < '" + pack + "' ;; esac\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	e.publishIndexing = time.Second
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "indexing", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
+	commitRandom(t, checkout, "small.bin", 100)
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept once indexing ran past its bound")
+	}
+	if _, statErr := os.Stat(checkout); statErr != nil {
+		t.Fatalf("the checkout is gone: %v", statErr)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != before {
+		t.Fatalf("%s moved to %s", branch, tip)
+	}
+	if out, _ := exec.Command("pgrep", "-f", "sleep "+marker+".25").Output(); len(out) != 0 {
+		t.Fatalf("processes the publish's indexing started are left running: %s", out)
 	}
 }
