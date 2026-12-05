@@ -2,7 +2,10 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -11,7 +14,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -23,6 +28,14 @@ type haltRuntime struct {
 	// beforeHalt, when set, runs in each Halt before the VM stops, and
 	// its error fails the Halt with the VM still running.
 	beforeHalt func() error
+	// recovered counts the RecoverExec calls by exec ID.
+	recovered sync.Map
+}
+
+func (r *haltRuntime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	n, _ := r.recovered.LoadOrStore(identity.ExecID, new(atomic.Int32))
+	n.(*atomic.Int32).Add(1)
+	return r.memoryRuntime.RecoverExec(ctx, identity)
 }
 
 func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error {
@@ -266,6 +279,59 @@ func TestAWakeDuringTheTakeUpOfAHaltedVMWaitsForItAndOnlyRunsTheVMAgain(t *testi
 	items := waitItems(t, s2, run, "a turn after the take-up", turnEnded("end_turn", 2))
 	if !adopted(hr.acpRuntime) || hasNotice("Agent restarted")(items) {
 		t.Fatalf("the wake during the take-up restarted the agent: %d agents", len(hr.all()))
+	}
+}
+
+// The session stays asleep to everything but the take-up while its guest
+// runs: a shells panel that lists its terminals then takes none up in the
+// guest, which is halted again and would hold every later listing until it
+// times out.
+func TestAListingDuringTheTakeUpOfAHaltedVMTakesUpNoTerminal(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shell := runtime.ExecIdentity{ContainerID: cid, ExecID: "shell-exec", CreationKey: "shell-key", ClaimToken: "shell-claim"}
+	registry, err := json.Marshal(runTerminalSet{Version: 1, RunID: run, ContainerID: cid, Terminals: map[string]*runTerminal{
+		"server": {ID: "server", Incarnation: "one", Identity: shell, State: runtime.ExecState{Running: true}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(e.sched.runTerminalsPath(run)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(e.sched.runTerminalsPath(run), registry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reattached, halt := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hr.beforeHalt = func() error {
+		once.Do(func() {
+			close(reattached)
+			<-halt
+		})
+		return nil
+	}
+	s2 := e.startNextACP(t)
+	<-reattached
+	listed, err := terminalTestCall(t, s2, run, control.Principal{Kind: control.PrincipalRunAgent, RunID: run}, protocol.MethodDevTerminalList, protocol.DevTerminalListParams{})
+	close(halt)
+	if err != nil {
+		t.Fatalf("listing the terminals during the take-up: %v", err)
+	}
+	if got := listed.(protocol.DevTerminalListResult).Terminals; len(got) != 1 {
+		t.Fatalf("the listing during the take-up shows %+v; want the session's one terminal", got)
+	}
+	if n, ok := hr.recovered.Load(shell.ExecID); ok {
+		t.Fatalf("the listing took the terminal up in the running guest by %d calls; want it left for the wake", n.(*atomic.Int32).Load())
+	}
+	if agent := takenUp(t, s2, run); agent == nil || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("the take-up holds agent session %v, halted %v", agent, hr.Halted(t.Context(), cid))
 	}
 }
 

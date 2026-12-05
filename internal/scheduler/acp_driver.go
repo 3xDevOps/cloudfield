@@ -569,8 +569,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
 	d.s.mu.Unlock()
-	if paused {
-		// Docker cannot exec into a frozen container; Resume connects.
+	if paused && how != openTakeUp {
+		// Docker cannot exec into a frozen container; Resume connects. A
+		// take-up runs the guest of a session that stays paused.
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
 	}

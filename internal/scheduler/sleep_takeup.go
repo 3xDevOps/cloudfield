@@ -66,8 +66,9 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 
 // takeUpHaltedRun runs entry's halted VM for as long as it takes to reattach
 // to its agent and start its diff watch, and halts it again. The session
-// stays asleep throughout, since when it was, and nothing is published or
-// noted. A wake that arrives meanwhile waits for the lifecycle lock and then
+// stays asleep and paused throughout, since when it was, so nothing else
+// reaches into the guest while it runs, and nothing is published or noted.
+// A wake that arrives meanwhile waits for the lifecycle lock and then
 // finds the VM as haltLive leaves it; one already waiting is left to
 // reattach itself. A take-up that fails lets go of what it attached, and the
 // VM stays as recovery left it. working is set when the agent took up work
@@ -94,9 +95,6 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	err = vms.Unhalt(ctx, cid)
 	runtime.Step(ctx, "resume")
 	if err == nil {
-		s.mu.Lock()
-		entry.paused = false
-		s.mu.Unlock()
 		if acpDriven {
 			err = s.acp.openRestored(ctx, entry, openTakeUp)
 		}
@@ -110,7 +108,7 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	runtime.Step(ctx, "halt")
 	err = errors.Join(err, haltErr)
 	s.mu.Lock()
-	entry.paused, entry.asleepHalted, entry.asleepHeld = true, haltErr == nil, err == nil
+	entry.asleepHalted, entry.asleepHeld = haltErr == nil, err == nil
 	s.mu.Unlock()
 	if err != nil {
 		// A wake that found the agent's session still open would stop the
