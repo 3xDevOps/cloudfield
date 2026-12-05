@@ -441,6 +441,54 @@ rel=$(mktemp -d) &&
     INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
+### Client upgrade from a nightly
+
+`TestIntegrationClientUpgradeToCfd` (`cmd/aether/cfd_upgrade_integration_test.go`,
+Linux) takes an installed nightly client to this build and back, in scratch
+directories, with `/usr/bin:/bin` and its own `bin` as `PATH`. It needs
+network access, Go for the build, no Docker, and skips
+unless `AETHER_CLIENT_UPGRADE_FROM` names a nightly `aether-linux-amd64`
+from `v0.11.0-nightly.7` to `v0.11.0-nightly.38`: after the start-time link,
+before `cfd`. No CI job sets it: the `make test-integration` job that runs
+every package but the server's and the harness's compiles it and sees it
+skip.
+
+1. The nightly, copied to `bin/aether` and run once, makes `cloudfield` and
+   no `cfd`.
+2. This build replaces `aether` by rename, as the updater does. One command
+   later `cfd` and `cloudfield` are relative links to `aether`, all three are
+   one file, and each prints this build's version.
+3. In a read-only directory, with stderr on a pseudo-terminal, this build
+   makes no `cfd` and prints one `warning:` with the `ln -s` command; a second
+   run prints none. Skipped as root.
+4. `update --version <the nightly>`, run as `bin/aether`, downloads the nightly's signed
+   release from GitHub and puts it back; all three names are still one file
+   and print the nightly's version.
+
+Download the nightly into a new private directory, check it and run:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.11.0-nightly.7 -R 3xDevOps/cloudfield -D "$rel" \
+    -p aether-linux-amd64 -p checksums.txt &&
+  (cd "$rel" && grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel/aether-linux-amd64" &&
+  AETHER_CLIENT_UPGRADE_FROM="$rel/aether-linux-amd64" go test -tags integration \
+    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' ./cmd/aether
+```
+
+The nightly's own `update` to a build with `cfd` cannot use a fake release,
+because it trusts only the release keys and the GitHub address built into
+it. Run it by hand once the first nightly with `cfd` is out.
+
+On Windows, `scripts/update-smoke.ps1` has the same first two steps:
+it downloads `aether-windows-<arch>.exe` of `v0.11.0-nightly.7`, checks it
+against the release's `checksums.txt`, and asserts that the nightly writes
+`cloudfield.cmd` and no `cfd.cmd`, that this build replaces it with
+`cloudfield.cmd` kept, and that `aether.exe`, `cloudfield.cmd` and `cfd.cmd`
+each print this build's version. It runs in the `update (<arch>, running
+aether.exe and desktop)` job of the Windows install workflow.
+
 ## The systemd harness
 
 `TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,

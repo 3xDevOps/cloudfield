@@ -22,6 +22,9 @@ $OldShellTag = 'v0.7.0-alpha.16'
 # Cloudfield beside it and removes it once Cloudfield has started, so do not
 # move this to a newer tag.
 $LegacyNameTag = 'v0.8.7'
+# A nightly whose CLI makes cloudfield.cmd when it starts and does not know
+# cfd; v0.11.0-nightly.38 is the last such nightly.
+$ClientNightlyTag = 'v0.11.0-nightly.7'
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -938,6 +941,40 @@ exit 1
     Assert (Wait-Retired $legacyApp 60) "the next start of the renamed app removed the $LegacyNameTag app and Aether.lnk once it had quit"
     Stop-App $renamed
     Assert-NoNewDetections 'after the rename from Aether'
+
+    Write-Host "=== the $ClientNightlyTag CLI replaced by this build: cloudfield.cmd kept, cfd.cmd added ==="
+    $nightlyDir = Join-Path $root 'client-nightly'
+    New-Item -ItemType Directory -Path $nightlyDir | Out-Null
+    $nightlyCli = Join-Path $nightlyDir $exeAsset
+    $nightlySums = Join-Path $nightlyDir 'checksums.txt'
+    Get-ReleaseAsset $ClientNightlyTag $exeAsset $nightlyCli
+    Get-ReleaseAsset $ClientNightlyTag 'checksums.txt' $nightlySums
+    $listed = @(Get-Content -LiteralPath $nightlySums | Where-Object { $_ -match "^[0-9a-f]{64}\s+\*?$([regex]::Escape($exeAsset))$" })
+    Assert ($listed.Count -eq 1 -and (Get-Hash $nightlyCli) -ieq ($listed[0] -split '\s+')[0]) "the downloaded $exeAsset of $ClientNightlyTag matches its checksums.txt"
+    $installed = New-Sandbox 'client-names' -Empty
+    $cliDir = Split-Path -Parent $installed
+    New-Item -ItemType Directory -Path $cliDir | Out-Null
+    $cloudfieldCmd = Join-Path $cliDir 'cloudfield.cmd'
+    $cfdCmd = Join-Path $cliDir 'cfd.cmd'
+    Copy-Item -LiteralPath $nightlyCli -Destination $installed
+    $version = Invoke-Native $installed @('version')
+    Assert ($version.Out -match [regex]::Escape($ClientNightlyTag)) "the installed CLI is $ClientNightlyTag"
+    Assert (Test-Path -LiteralPath $cloudfieldCmd -PathType Leaf) "the $ClientNightlyTag CLI wrote cloudfield.cmd when it started"
+    Assert (-not (Test-Path -LiteralPath $cfdCmd)) "the $ClientNightlyTag CLI wrote no cfd.cmd"
+    $version = Invoke-Native $cloudfieldCmd @('version')
+    Assert ($version.Code -eq 0 -and $version.Out -match [regex]::Escape($ClientNightlyTag)) "cloudfield.cmd runs the $ClientNightlyTag CLI"
+    $staged = "$installed.new"
+    Copy-Item -LiteralPath $NewCli -Destination $staged
+    Move-Item -LiteralPath $staged -Destination $installed -Force
+    Assert ((Get-Hash $installed) -eq $newHash) 'aether.exe is this build, put in place by rename'
+    Assert ((Get-Content -Raw -LiteralPath $cloudfieldCmd) -eq "@`"%~dp0aether.exe`" %*`r`n") 'cloudfield.cmd is kept as it was'
+    $null = Invoke-Native $installed @('version')
+    foreach ($name in @($installed, $cloudfieldCmd, $cfdCmd)) {
+        Assert (Test-Path -LiteralPath $name -PathType Leaf) "$(Split-Path -Leaf $name) exists after one command"
+        $version = Invoke-Native $name @('version')
+        Assert ($version.Code -eq 0 -and $version.Out -match [regex]::Escape($NewVersion)) "$(Split-Path -Leaf $name) prints $NewVersion"
+    }
+    Assert-NoNewDetections 'after the client names'
 
     $preferences = Get-MpPreference
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -ne $true) { throw 'Defender realtime protection was turned off during the scenario.' }
