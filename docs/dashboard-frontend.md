@@ -8596,7 +8596,9 @@ Categories:
   **Staging git**, only when `server.info` carries `staging_git_unconfined`
   (`git-view` is off), with what a view needs, the server's start line in the
   warning colour, and the commands that turn the view back on and restart
-  the server; and
+  the server; if the server then does not start, its help names
+  `sudo journalctl -u aether-server`, whose log shows why and the command
+  that turns the view back off; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
   board's Finished menu for the active workspace. It prevents reopening those
