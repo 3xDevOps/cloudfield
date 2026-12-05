@@ -974,6 +974,23 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 	}
 }
 
+// closeConnsAfterReply closes the connections match picks, except those
+// with the caller's own member and device, which close once the caller
+// has the reply. watchDevice closes a revoked device's connection within
+// revalidateInterval even if that reply's write never returns.
+func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
+	own, ok := ctx.Value(connIdentityKey{}).(connIdentity)
+	isOwn := func(id connIdentity) bool { return ok && id.member == own.member && id.device == own.device }
+	s.closeConns(func(id connIdentity) bool { return match(id) && !isOwn(id) })
+	if !ok || !match(own) {
+		return
+	}
+	closeOwn := func() { s.closeConns(func(id connIdentity) bool { return match(id) && isOwn(id) }) }
+	if !deferUntilResponded(ctx, closeOwn) {
+		closeOwn()
+	}
+}
+
 func (s *Server) closeMemberConns(member domain.MemberID) {
 	s.closeConns(func(id connIdentity) bool { return id.member == member })
 }
