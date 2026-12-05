@@ -209,10 +209,16 @@ func TestKVMARestartKeepsAHaltedSpareForTheNextLaunch(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopped := time.Since(began)
+		swept := make(chan struct{})
+		e.cfg.startupSwept = func() { close(swept) }
 		e.sched = e.startNextACP(t)
 		t.Logf("the server stopped in %s and the next was ready %s after the restart began, with %s",
 			stopped.Round(time.Millisecond), time.Since(began).Round(time.Millisecond), with)
 		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
+		// The next server's startup cache sweep holds the member's cache
+		// lock, and a launch that finds it held leaves the spare and
+		// starts cold.
+		<-swept
 		return stopped
 	}
 	// The halted spare's guest answers nothing, and the stop does not ask it.

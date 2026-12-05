@@ -185,8 +185,9 @@ type Config struct {
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends,
-	// reattachTimeout of acpReattachTimeout, and spareDepth of how many
-	// spares of a kind a member keeps.
+	// reattachTimeout of acpReattachTimeout, spareDepth of how many
+	// spares of a kind a member keeps, and startupSwept, called once
+	// Start's sweeps before its first tick are over.
 	sleepAnyAgent        bool
 	spareDepth           int
 	reattachTimeout      time.Duration
@@ -196,6 +197,7 @@ type Config struct {
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
 	wakeWaited           func(domain.RunID)
+	startupSwept         func()
 }
 
 const (
@@ -1112,6 +1114,9 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.sweepCaches(ctx, false)
 	s.sweepBrowsers(ctx)
+	if s.cfg.startupSwept != nil {
+		s.cfg.startupSwept()
+	}
 	gc := time.NewTicker(time.Hour)
 	defer gc.Stop()
 	for {
