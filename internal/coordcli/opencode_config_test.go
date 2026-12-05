@@ -9,10 +9,13 @@ import (
 	"testing"
 )
 
-// openCodeModel must find the model OpenCode 2.4.5 starts on, from the
-// layers it reads and in the order it applies them (#2120).
-func TestOpenCodeModelFollowsOpenCodesConfigLayers(t *testing.T) {
+// openCodeProvider must find the provider of the model OpenCode 2.4.5 starts
+// on, from the layers it reads and in the order it applies them, and refuse
+// provider settings that would outrank the pin (#2120). Each layer below
+// names its own provider, so the result shows which one won.
+func TestOpenCodeProviderFollowsOpenCodesConfigLayers(t *testing.T) {
 	type files map[string]string
+	const member = "home/.config/opencode/opencode.json"
 	for _, tc := range []struct {
 		name    string
 		files   files
@@ -21,25 +24,43 @@ func TestOpenCodeModelFollowsOpenCodesConfigLayers(t *testing.T) {
 		wantErr string
 	}{
 		{name: "none"},
-		{name: "member config only", files: files{"home/.config/opencode/opencode.json": `{"model":"anthropic/a"}`}, want: "anthropic/a"},
-		{name: "JSONC with a comment", files: files{"home/.config/opencode/opencode.jsonc": "{\n // mine\n \"model\": \"openai/b\",\n}"}, want: "openai/b"},
-		{name: "XDG_CONFIG_HOME", files: files{"xdg/opencode/opencode.json": `{"model":"anthropic/x"}`, "home/.config/opencode/opencode.json": `{"model":"anthropic/home"}`},
-			env: map[string]string{"XDG_CONFIG_HOME": "xdg"}, want: "anthropic/x"},
-		{name: "OPENCODE_CONFIG_DIR", files: files{"dir/opencode.json": `{"model":"anthropic/dir"}`}, env: map[string]string{"OPENCODE_CONFIG_DIR": "dir"}, want: "anthropic/dir"},
-		{name: "OPENCODE_CONFIG over the global directory", files: files{"home/.config/opencode/opencode.json": `{"model":"anthropic/a"}`, "explicit.json": `{"model":"anthropic/e"}`},
-			env: map[string]string{"OPENCODE_CONFIG": "explicit.json"}, want: "anthropic/e"},
-		{name: "project over OPENCODE_CONFIG", files: files{"explicit.json": `{"model":"anthropic/e"}`, "repo/opencode.json": `{"model":"anthropic/p"}`},
-			env: map[string]string{"OPENCODE_CONFIG": "explicit.json"}, want: "anthropic/p"},
-		{name: "nearest project file wins", files: files{"repo/opencode.json": `{"model":"anthropic/outer"}`, "repo/sub/opencode.json": `{"model":"anthropic/inner"}`}, want: "anthropic/inner"},
-		{name: ".opencode over the project file", files: files{"repo/sub/opencode.json": `{"model":"anthropic/file"}`, "repo/.opencode/opencode.json": `{"model":"anthropic/dot"}`}, want: "anthropic/dot"},
-		{name: "project config disabled", files: files{"repo/opencode.json": `{"model":"anthropic/p"}`}, env: map[string]string{"OPENCODE_DISABLE_PROJECT_CONFIG": "true"}},
-		{name: "OPENCODE_CONFIG_CONTENT over files", files: files{"repo/sub/opencode.json": `{"model":"anthropic/file"}`},
-			env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"openai/content"}`}, want: "openai/content"},
-		{name: "system over OPENCODE_CONFIG_CONTENT", files: files{"etc/opencode.jsonc": `{"model":"anthropic/system"}`},
-			env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"openai/content"}`}, want: "anthropic/system"},
+		{name: "member config only", files: files{member: `{"model":"member/a"}`}, want: "member"},
+		{name: "JSONC with a comment", files: files{"home/.config/opencode/opencode.jsonc": "{\n // mine\n \"model\": \"jsonc/b\",\n}"}, want: "jsonc"},
+		{name: "the explicit form", files: files{member: `{"model":{"providerID":"explicit","model":"m","variant":"high"}}`}, want: "explicit"},
+		{name: "a retired provider ID", files: files{member: `{"model":"azure-cognitive-services/gpt"}`}, want: "azure"},
+		{name: "XDG_CONFIG_HOME", files: files{"xdg/opencode/opencode.json": `{"model":"xdg/x"}`, member: `{"model":"member/a"}`},
+			env: map[string]string{"XDG_CONFIG_HOME": "xdg"}, want: "xdg"},
+		{name: "OPENCODE_CONFIG_DIR", files: files{"dir/opencode.json": `{"model":"dir/d"}`}, env: map[string]string{"OPENCODE_CONFIG_DIR": "dir"}, want: "dir"},
+		{name: "OPENCODE_CONFIG over the global directory", files: files{member: `{"model":"member/a"}`, "explicit.json": `{"model":"explicit/e"}`},
+			env: map[string]string{"OPENCODE_CONFIG": "explicit.json"}, want: "explicit"},
+		{name: "project over OPENCODE_CONFIG", files: files{"explicit.json": `{"model":"explicit/e"}`, "repo/opencode.json": `{"model":"project/p"}`},
+			env: map[string]string{"OPENCODE_CONFIG": "explicit.json"}, want: "project"},
+		{name: "nearest project file wins", files: files{"repo/opencode.json": `{"model":"outer/o"}`, "repo/sub/opencode.json": `{"model":"inner/i"}`}, want: "inner"},
+		{name: ".opencode over the project file", files: files{"repo/sub/opencode.json": `{"model":"file/f"}`, "repo/.opencode/opencode.json": `{"model":"dot/d"}`}, want: "dot"},
+		{name: "project config disabled", files: files{"repo/opencode.json": `{"model":"project/p"}`}, env: map[string]string{"OPENCODE_DISABLE_PROJECT_CONFIG": "true"}},
+		{name: "OPENCODE_CONFIG_CONTENT over files", files: files{"repo/sub/opencode.json": `{"model":"file/f"}`},
+			env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"content/c"}`}, want: "content"},
+		{name: "system over OPENCODE_CONFIG_CONTENT", files: files{"etc/opencode.jsonc": `{"model":"system/s"}`},
+			env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"content/c"}`}, want: "system"},
 		{name: "a broken file", files: files{"repo/opencode.json": `{"model":`}, wantErr: "repo/opencode.json"},
-		{name: "a model with no provider", files: files{"home/.config/opencode/opencode.json": `{"model":"claude"}`}, wantErr: `"claude" is not provider/model`},
-		{name: "a substituted model", files: files{"home/.config/opencode/opencode.json": `{"model":"{env:MODEL}"}`}, wantErr: "substitution"},
+		{name: "a model with no provider", files: files{member: `{"model":"claude"}`}, wantErr: `"claude" is not provider/model`},
+		{name: "a substituted model", files: files{member: `{"model":"{env:MODEL}"}`}, wantErr: "substitution"},
+		{name: "a substituted explicit model", files: files{member: `{"model":{"providerID":"{env:P}","model":"m"}}`}, wantErr: "substitution"},
+		{name: "the member's own pin to the model's provider", files: files{member: `{"model":"anthropic/a","enabled_providers":["anthropic"]}`}, want: "anthropic"},
+		{name: "a policy pin to the model's provider", files: files{member: `{"model":"anthropic/a","policies":[{"action":"provider.use","resource":"*","effect":"deny"},{"action":"provider.use","resource":"anthropic","effect":"allow"}]}`}, want: "anthropic"},
+		{name: "another provider disabled", files: files{member: `{"model":"anthropic/a","disabled_providers":["opencode"]}`}, want: "anthropic"},
+		{name: "a project that enables another provider", files: files{member: `{"model":"anthropic/a"}`, "repo/opencode.json": `{"enabled_providers":["opencode"]}`},
+			wantErr: `repo/opencode.json: enabled_providers allows provider "opencode"`},
+		{name: "the member enabling extra providers", files: files{member: `{"model":"anthropic/a","enabled_providers":["anthropic","openai"]}`},
+			wantErr: `opencode.json: enabled_providers allows provider "openai"`},
+		{name: "a policy allowing every provider", files: files{member: `{"model":"anthropic/a","experimental":{"policies":[{"action":"provider.use","resource":"*","effect":"allow"}]}}`},
+			wantErr: `experimental.policies allows provider "*"`},
+		{name: "the session's own config allowing another provider", files: files{member: `{"model":"anthropic/a"}`},
+			env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{"policies":[{"action":"provider.use","resource":"openai","effect":"allow"}]}`}, wantErr: `OPENCODE_CONFIG_CONTENT: policies allows provider "openai"`},
+		{name: "the model's provider disabled", files: files{member: `{"model":"anthropic/a"}`, "repo/opencode.json": `{"disabled_providers":["anthropic"]}`},
+			wantErr: `repo/opencode.json: disabled_providers denies provider "anthropic"`},
+		{name: "the model's provider denied by a wildcard", files: files{"etc/opencode.json": `{"policies":[{"action":"provider.use","resource":"anth*","effect":"deny"}]}`, member: `{"model":"anthropic/a"}`},
+			wantErr: `policies denies provider "anthropic"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -64,12 +85,12 @@ func TestOpenCodeModelFollowsOpenCodesConfigLayers(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			got, err := openCodeModel(func(key string) string { return env[key] }, cwd, filepath.Join(root, "etc"))
+			got, err := openCodeProvider(func(key string) string { return env[key] }, cwd, filepath.Join(root, "etc"))
 			switch {
 			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-				t.Fatalf("openCodeModel = %q, %v; want an error naming %q", got, err, tc.wantErr)
+				t.Fatalf("openCodeProvider = %q, %v; want an error naming %q", got, err, tc.wantErr)
 			case tc.wantErr == "" && (err != nil || got != tc.want):
-				t.Fatalf("openCodeModel = %q, %v; want %q", got, err, tc.want)
+				t.Fatalf("openCodeProvider = %q, %v; want %q", got, err, tc.want)
 			}
 		})
 	}

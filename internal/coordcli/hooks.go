@@ -54,7 +54,8 @@ typing one line that points at the inbox into its terminal.
 "hook opencode-config" is the Standard OpenCode 2 launch wrapper's step: it
 writes OPENCODE_CONFIG_CONTENT with enabled_providers set to the provider of
 the model OpenCode's config layers name, exits 3 when none names one (0 with
-the config unchanged under --resume), and fails on a config it cannot read.
+the config unchanged under --resume), and fails on a config it cannot use or
+whose provider settings would let the session use another provider.
 
 "hook file" lists the shipped integrations. With a filename, it writes that
 copyable file to stdout without needing a coordination socket. Merge JSON

@@ -547,11 +547,23 @@ use, from the layers OpenCode 2.4.5 reads in the order it applies them:
 4. `OPENCODE_CONFIG_CONTENT`, which carries a model chosen in Cloudfield;
 5. `/etc/opencode/opencode.json(c)`.
 
-The last top-level `model` wins. The launch sets `enabled_providers` to that
-model's provider, so the session uses no other provider, and drops `--model`,
-which OpenCode 2's terminal refuses. The model within the provider is not
-pinned: OpenCode 2 has no setting for it, so a turn can still run on another
-model of the same provider, which may cost more or behave differently.
+The last top-level `model` wins, written as `provider/model` or as
+`{"providerID": …, "model": …}`. The launch sets `enabled_providers` to that
+model's provider in `OPENCODE_CONFIG_CONTENT` and drops `--model`, which
+OpenCode 2's terminal refuses. OpenCode decides which providers a session may
+use from the earliest-loaded setting that matches. `OPENCODE_CONFIG_CONTENT`
+loads after every file except `/etc/opencode`, so a setting in any of those
+files would outrank the pin. The launch is therefore refused, naming the file
+and the setting, when any layer's `enabled_providers`, `policies` or
+`experimental.policies` allows a provider other than the model's, or when the
+setting that decides the model's provider denies it. Settings that only deny
+other providers are kept.
+
+With that, a session uses only the model's provider, as far as OpenCode's
+config files decide it. Policies OpenCode Console sends for an organization
+are not read. The model within the provider is not pinned: OpenCode 2 has no
+setting for it, so a turn can still run on another model of the same
+provider, which may cost more or behave differently.
 
 A new Standard OpenCode 2 session that no layer names a model for is refused
 with
