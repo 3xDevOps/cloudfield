@@ -43,6 +43,8 @@ type informPush struct {
 	told         []push.Notice
 	failing      bool
 	slackFailing bool
+	// then runs once a notice is told, as if meanwhile.
+	then func()
 }
 
 func (p *informPush) Inform(_ context.Context, _ domain.MemberID, topic string, n push.Notice) (sinkErr, err error) {
@@ -50,6 +52,9 @@ func (p *informPush) Inform(_ context.Context, _ domain.MemberID, topic string, 
 	defer p.mu.Unlock()
 	if p.failing {
 		return nil, errors.New("push service unreachable in this test")
+	}
+	if p.then != nil {
+		defer p.then()
 	}
 	p.told = append(p.told, push.Notice{Title: topic + ": " + n.Title, Body: n.Body})
 	if p.slackFailing {
@@ -511,7 +516,7 @@ func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 		if !shown && strings.Contains(body, " at release") {
 			t.Errorf("version %q: notice %q names a release", version, body)
 		}
-		if err := e.srv.auditSignInsExport(ctx, "mem-test", "digest"); err != nil {
+		if err := e.srv.auditSignIns(ctx, "mem-test", protocol.MethodMemberSignInsExport, "digest"); err != nil {
 			t.Fatal(err)
 		}
 		entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: "mem-test", Limit: 1})
