@@ -367,7 +367,12 @@ connection enrolled when the server admits the account, which may have
 replaced the one the claim arrived on. If none is enrolled then, the claim is
 refused before anyone is admitted, with ``the claim failed on the server: the
 server is not connected to <edge url>; retry once `cloudfield-server edge
-status` shows it connected``; it spends one of the code's attempts. The
+status` shows it connected``. When the server finds no connection before it
+removes an `--admin` code, or for any other code, the claim spends one of the
+code's attempts and a retry uses the same code. When it finds none only after
+removing an `--admin` code, the error adds ``this code is used, so get a new
+one with `sudo cloudfield-server edge claim-code --admin <member id>` `` with
+the member the code named, and a retry needs that new code. The
 server destroys the code before it records the owner, so a server stopped in
 between keeps neither. The claiming account is then already an admin, except
 with a code from `claim-code --admin` (below), where a stop before the bind

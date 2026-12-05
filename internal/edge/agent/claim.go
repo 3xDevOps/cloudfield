@@ -35,6 +35,9 @@ func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func
 				}
 				var err error
 				s, reports, err = a.liveSession()
+				if err != nil && admin != "" {
+					return fmt.Errorf("%w; this code is used, so get a new one with `sudo cloudfield-server edge claim-code --admin %s`", err, admin)
+				}
 				return err
 			}); err != nil {
 				return err

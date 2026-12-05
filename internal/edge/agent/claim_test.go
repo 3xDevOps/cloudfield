@@ -234,34 +234,42 @@ func TestClaimRecordsNoOwnerWhenTheCodeRemovalFails(t *testing.T) {
 // when the code matched: once it ended while the claim waited, the claim
 // is refused, records no owner and the code stays for another attempt.
 func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
-	edge, sshd, a, ec := enrolled(t)
-	code := issueFor(t, a)
-	connID := edgeproto.NewConnID()
-	edge.openKind(ec, edgeproto.KindClaim, connID, edge.grant(t, claimGrant(t, a, connID)))
-	expect[edgeproto.OpenResult](t, ec)
-	data := edge.nextData(t)
-	t.Cleanup(func() { _ = data.CloseNow() })
-	c := nextClaim(t, sshd)
-	admitted := false
-	err := c.attempt(code, func(_ string, admit func() error) error {
-		a.setLive(nil)
-		if err := admit(); err != nil {
-			return err
-		}
-		admitted = true
-		return nil
-	})
-	if err == nil || !strings.Contains(err.Error(), "not connected") {
-		t.Fatalf("claim after the control connection ended = %v", err)
-	}
-	if admitted {
-		t.Error("the claim admitted its account without a control connection")
-	}
-	if owner, _ := a.state.Owner(); owner != nil {
-		t.Fatalf("an unreported claim recorded owner %+v", owner)
-	}
-	if c, ok, _ := a.state.ClaimCode(); !ok || !c.Usable(time.Now()) {
-		t.Fatalf("claim code after the refused claim: %+v, %v", c, ok)
+	for _, admin := range []string{"", "m-1"} {
+		t.Run("admin="+admin, func(t *testing.T) {
+			edge, sshd, a, ec := enrolled(t)
+			code, _, err := a.state.IssueClaimCode(a.serverID, admin, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			connID := edgeproto.NewConnID()
+			edge.openKind(ec, edgeproto.KindClaim, connID, edge.grant(t, claimGrant(t, a, connID)))
+			expect[edgeproto.OpenResult](t, ec)
+			data := edge.nextData(t)
+			t.Cleanup(func() { _ = data.CloseNow() })
+			c := nextClaim(t, sshd)
+			admitted := false
+			err = c.attempt(code, func(_ string, admit func() error) error {
+				a.setLive(nil)
+				if aerr := admit(); aerr != nil {
+					return aerr
+				}
+				admitted = true
+				return nil
+			})
+			want := "the server is not connected to " + a.origin + "; retry once `cloudfield-server edge status` shows it connected"
+			if err == nil || err.Error() != want {
+				t.Fatalf("claim after the control connection ended = %v, want %q", err, want)
+			}
+			if admitted {
+				t.Error("the claim admitted its account without a control connection")
+			}
+			if owner, _ := a.state.Owner(); owner != nil {
+				t.Fatalf("an unreported claim recorded owner %+v", owner)
+			}
+			if c, ok, _ := a.state.ClaimCode(); !ok || !c.Usable(time.Now()) {
+				t.Fatalf("claim code after the refused claim: %+v, %v", c, ok)
+			}
+		})
 	}
 }
 
@@ -289,8 +297,10 @@ func TestAdminClaimRefusedWhenTheControlConnectionEndsDuringTheCodeRemoval(t *te
 		admitted = true
 		return nil
 	})
-	if err == nil || !strings.Contains(err.Error(), "not connected") {
-		t.Fatalf("claim whose control connection ended during the code removal = %v", err)
+	want := "the server is not connected to " + a.origin + "; retry once `cloudfield-server edge status` shows it connected; " +
+		"this code is used, so get a new one with `sudo cloudfield-server edge claim-code --admin m-1`"
+	if err == nil || err.Error() != want {
+		t.Fatalf("claim whose control connection ended during the code removal = %v, want %q", err, want)
 	}
 	if admitted {
 		t.Error("the claim admitted its account without a control connection")
