@@ -1742,7 +1742,8 @@ For a client from v0.8.7-beta.15 on, the refusal names `cloudfield update`,
 then `aether update` if `cloudfield` is not found: an older updater, or
 `install.sh` before v0.9.0-beta.3, leaves such a client with only `aether`.
 An older client, which has no `cloudfield` command, is told `aether update`
-alone. Run the command, or **Update now** on the dashboard's update screen,
+alone. `cfd link` and `cfd status` find the refusal themselves and name
+the update command by the CLI's own name, as the table above says. Run the command, or **Update now** on the dashboard's update screen,
 then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cfd link --repo` afterwards to set the
 git remote. Development builds (`dev` or a bare commit) are never refused.
