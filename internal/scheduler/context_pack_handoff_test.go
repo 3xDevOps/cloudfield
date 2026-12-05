@@ -1,0 +1,205 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// handoffEnv is a taskless omp session launched with the knowledge switch
+// on, so its first message still owes the launcher's pack, and a member to
+// hand it to.
+type handoffEnv struct {
+	*testEnv
+	rt   *acpRuntime
+	seed packSeed
+	run  *domain.Run
+	to   *domain.Member
+}
+
+func newHandoffEnv(t *testing.T, opts ...func(*Config)) *handoffEnv {
+	t.Helper()
+	h := &hookedMemory{}
+	e, rt := newACPEnv(t, append(opts, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
+	installInHome(t, e, "omp")
+	return &handoffEnv{testEnv: e, rt: rt, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
+}
+
+func (e *handoffEnv) launch(t *testing.T) {
+	t.Helper()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.run = run
+	waitFor(t, "the agent's session, open and owing its first message", func() bool {
+		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) && e.owed()
+	})
+}
+
+func (e *handoffEnv) prompts(t *testing.T) []string {
+	t.Helper()
+	var got []string
+	for _, p := range e.rt.all()[0].wire.prompts(t) {
+		got = append(got, strings.Join(textOf(p), ""))
+	}
+	return got
+}
+
+// owed reports whether the session still owes its first-message pack.
+func (e *handoffEnv) owed() bool {
+	e.sched.acp.mu.Lock()
+	defer e.sched.acp.mu.Unlock()
+	r := e.sched.acp.runs[e.run.ID]
+	return r != nil && r.instructions != "" && r.pending != nil
+}
+
+// newOwners checks that got carries the new owner's pack, once, and not
+// the launcher's rule.
+func (e *handoffEnv) newOwners(t *testing.T, got string) {
+	t.Helper()
+	d := latestDelivery(t, e.testEnv, e.run.ID)
+	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.Body) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.Body, e.seed.ruleText) {
+		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.Body)
+	}
+}
+
+// A message sent while a handoff holds the session is refused at once with
+// the reason, reaches nothing and claims nothing, and the same message
+// sent after the handoff carries the new owner's pack, once.
+func TestKnowledgeASteerDuringAHandoffIsRefusedWithTheReason(t *testing.T) {
+	e := newHandoffEnv(t)
+	withCoordination(t, e.testEnv)
+	e.launch(t)
+	release, err := e.sched.HoldOwnership(t.Context(), e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = e.sched.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	if !errors.Is(err, domain.ErrPromptNotSent) || !strings.Contains(err.Error(), "a handoff of this session is in progress; send it again") {
+		t.Fatalf("a steer during the handoff: %v; want it not sent, saying a handoff is in progress", err)
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Fatalf("the steer waited %s for the handoff", waited)
+	}
+	if got := e.prompts(t); len(got) != 0 || !e.owed() {
+		t.Fatalf("prompts %q, first message still owed %v; want nothing sent and nothing claimed", got, e.owed())
+	}
+	if err = e.db.TransferRun(t.Context(), e.run.ID, e.to.ID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	e.prompt(t, e.sched, e.run.ID, "hello")
+	waitFor(t, "the message after the handoff", func() bool { return len(e.prompts(t)) == 1 })
+	e.newOwners(t, e.prompts(t)[0])
+	waitItems(t, e.sched, e.run.ID, "the first turn", turnEnded("end_turn", 1))
+	e.prompt(t, e.sched, e.run.ID, "and again")
+	waitFor(t, "the next message", func() bool { return len(e.prompts(t)) == 2 })
+	if got := e.prompts(t)[1]; strings.Contains(got, "<cloudfield-context") {
+		t.Fatalf("the next message %q carries the pack again", got)
+	}
+}
+
+// A wake that comes while a handoff holds the session, under the control
+// the handoff takes next, gives way at once, and arrives once after the
+// handoff with the new owner's pack: for new mail and for an agent's own
+// wait notice.
+func TestKnowledgeAWakeDuringAHandoffArrivesOnceAfterIt(t *testing.T) {
+	for _, kind := range []struct {
+		name, want string
+		mail       func(e *handoffEnv) *store.RunMessage
+	}{
+		{"mail", "Cloudfield has 1 unacknowledged inbox item(s).", func(e *handoffEnv) *store.RunMessage {
+			peer := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "peer", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+			if err := e.db.CreateRun(t.Context(), peer); err != nil {
+				t.Fatal(err)
+			}
+			return &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: peer.ID, ToRun: e.run.ID, Body: "the schema moved", IdempotencyKey: "peer-1"}
+		}},
+		{"wait notice", protocol.CoordWaitContext("for ci on #12", "", 0), func(e *handoffEnv) *store.RunMessage {
+			return &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: domain.WaitNoticeLead + "for ci on #12.", IdempotencyKey: "wait:ci-12"}
+		}},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			ctl := control.New(control.Config{})
+			admitted := make(chan struct{}, 1)
+			dir, err := os.MkdirTemp("", "kh-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			svc, err := coord.New(coord.Config{Dir: filepath.Join(dir, "coord"), Store: e.db, Mail: e.db, Bus: e.bus, Peers: noOverlaps{},
+				Waker: e.sched, MailWakes: e.sched.MailWakes,
+				WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
+					return ctl.TryAdmit(string(run), func() error {
+						select {
+						case admitted <- struct{}{}:
+						default:
+						}
+						return dispatch()
+					})
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = svc.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.Close() })
+			e.sched.UseCoordination(svc, filepath.Join(dir, "bin"))
+			e.launch(t)
+
+			release, err := e.sched.HoldOwnership(t.Context(), e.run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if err = e.db.AppendRunMessage(t.Context(), kind.mail(e), 100); err != nil {
+				t.Fatal(err)
+			}
+			svc.WakeIdle(e.run.ID)
+			select {
+			case <-admitted:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the mail never woke the session")
+			}
+			start := time.Now()
+			if _, err = ctl.AdmitRevoke(string(e.run.ID), control.RevocationRevoked, func() error {
+				return e.db.TransferRun(t.Context(), e.run.ID, e.to.ID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if waited := time.Since(start); waited > 5*time.Second {
+				t.Fatalf("the handoff waited %s for the wake's control", waited)
+			}
+			if got := e.prompts(t); len(got) != 0 || !e.owed() {
+				t.Fatalf("prompts %q, first message still owed %v; want nothing delivered during the handoff", got, e.owed())
+			}
+			release()
+			waitFor(t, "the wake after the handoff", func() bool { return len(e.prompts(t)) > 0 })
+			got := e.prompts(t)[0]
+			if !strings.Contains(got, kind.want) {
+				t.Fatalf("wake %q; want %q in it", got, kind.want)
+			}
+			e.newOwners(t, got)
+			waitItems(t, e.sched, e.run.ID, "the wake's turn", turnEnded("end_turn", 1))
+			svc.WakeIdle(e.run.ID)
+			time.Sleep(2 * time.Second)
+			if got := e.prompts(t); len(got) != 1 {
+				t.Fatalf("prompts %q; want the wake once", got)
+			}
+		})
+	}
+}

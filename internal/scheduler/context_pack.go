@@ -114,6 +114,26 @@ func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceI
 // owner, so a handoff never lands between the two. It fails with ctx's
 // error when ctx ends first.
 func (s *Scheduler) HoldOwnership(ctx context.Context, run domain.RunID) (func(), error) {
+	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error { return mu.LockContext(ctx) })
+}
+
+// errHandoffInProgress refuses a delivery that would wait for a handoff
+// while it holds the session's control: the handoff takes ownership
+// before control.
+var errHandoffInProgress = errors.New("a handoff of this session is in progress; send it again")
+
+// tryHoldOwnership is HoldOwnership that fails at once, with
+// errHandoffInProgress, while someone else holds it.
+func (s *Scheduler) tryHoldOwnership(run domain.RunID) (func(), error) {
+	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error {
+		if !mu.TryLock() {
+			return errHandoffInProgress
+		}
+		return nil
+	})
+}
+
+func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) error) (func(), error) {
 	s.ownersMu.Lock()
 	if s.owners == nil {
 		s.owners = make(map[domain.RunID]*ownerLock)
@@ -132,7 +152,7 @@ func (s *Scheduler) HoldOwnership(ctx context.Context, run domain.RunID) (func()
 			delete(s.owners, run)
 		}
 	}
-	if err := l.mu.LockContext(ctx); err != nil {
+	if err := lock(&l.mu); err != nil {
 		drop()
 		return nil, err
 	}

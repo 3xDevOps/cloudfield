@@ -284,7 +284,11 @@ and the session keeps its owner. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it, and the brief after a wake of a VM kept in memory or a resume
-after a pause.
+after a pause. That first message never waits for a handoff in progress:
+a message sent then is not sent, with
+`agent prompt was not sent: a handoff of this session is in progress; send it again`,
+and a mail wake is tried again after the handoff, carrying the new
+owner's pack.
 
 Copilot and opencode read their instructions file, which holds the pack,
 while they run. A server restart, a wake of a VM kept in memory or

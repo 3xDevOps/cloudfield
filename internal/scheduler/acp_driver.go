@@ -380,14 +380,16 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (
 // ownInstructions gives c for the owner the store has now, under the
 // ownership a handoff takes, which the caller releases once the prompt
 // carrying c is sent: a pack resolved for an earlier owner is resolved
-// again for the new one.
+// again for the new one. Its callers may hold the session's control, so
+// it never waits for a handoff: it fails with errHandoffInProgress, and the
+// caller gives c back for the delivery after the handoff.
 func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *claimedInstructions) (func(), error) {
 	if c.pending == nil {
 		return func() {}, nil
 	}
-	release, err := d.s.HoldOwnership(ctx, run)
+	release, err := d.s.tryHoldOwnership(run)
 	if err != nil {
-		return nil, fmt.Errorf("wait for a handoff of the session: %w", err)
+		return nil, err
 	}
 	owned, err := d.s.cfg.Store.GetRun(ctx, run)
 	if err != nil {

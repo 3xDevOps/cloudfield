@@ -351,7 +351,9 @@ func (w *acpWire) prompts(t *testing.T) [][]acp.ContentBlock {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var prompts [][]acp.ContentBlock
-	for _, line := range bytes.Split(w.data.Bytes(), []byte("\n")) {
+	// The last line may still be being written.
+	lines := bytes.Split(w.data.Bytes(), []byte("\n"))
+	for _, line := range lines[:len(lines)-1] {
 		if len(line) == 0 {
 			continue
 		}

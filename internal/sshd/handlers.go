@@ -921,9 +921,10 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 		return nil, invalidParams("run_id and to_member_id are required")
 	}
 	// Never between a launch's read of its owner and the first delivery
-	// of the context pack resolved for that owner. Taken before
-	// authorizationMu, which no launch takes under it, so the wait holds
-	// up no other call.
+	// of the context pack resolved for that owner. The order is ownership,
+	// then authorizationMu, then the run's control: no launch takes
+	// authorizationMu under ownership, and a delivery under control only
+	// tries ownership, so this wait holds up no other call.
 	holdCtx, cancelHold := context.WithTimeout(ctx, handoffOwnershipWait)
 	releaseOwner, err := s.cfg.Runs.HoldOwnership(holdCtx, domain.RunID(p.RunID))
 	cancelHold()
