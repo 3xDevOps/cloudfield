@@ -355,7 +355,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			}
 		}
 	}
-	s.closeMemberConns(id)
+	s.closeConnsAfterReply(ctx, func(c connIdentity) bool { return c.member == id })
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
 	errs := []error{s.endLostAutoAllow(ctx, protocol.MethodMemberRemove), slackErr}

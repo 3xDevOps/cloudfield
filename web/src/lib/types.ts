@@ -2643,7 +2643,8 @@ export interface ServerUpdatePayload {
 
 export interface AssistantNoticePayload {
   member_id: string
-  run_id: string
+  /** Absent for a notice about no session, such as one of an export of sign-ins. */
+  run_id?: string
   watch_id?: string
   kind: 'finished' | 'needs_input' | 'needs_approval' | 'needs_attention'
   title: string
@@ -3136,6 +3137,8 @@ export interface MemberSignInsExportResult {
   never_included: string[]
   /** Why the Slack notice failed; the file was still returned. */
   slack_error?: string
+  /** Why the assistant panel's notice failed; the file was still returned. */
+  panel_error?: string
 }
 
 export interface MemberSignInsImportParams {
@@ -3169,6 +3172,7 @@ export interface MemberSignInsImportResult {
   /** Agents of the file to sign in again here. */
   sign_in_again?: string[]
   slack_error?: string
+  panel_error?: string
 }
 
 export interface AuditListParams {

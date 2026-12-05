@@ -52,7 +52,7 @@ func TestNoTurnCallParksWithoutRules(t *testing.T) {
 		t.Fatalf("parked card lasts %s, want %s", c.ExpiresAt.Sub(c.CreatedAt), parkTTL)
 	}
 	m.mu.Lock()
-	m.running = "entry-1"
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
 	m.mu.Unlock()
 	if err := svc.approver(m)(t.Context(), kill); err != nil {
 		t.Fatalf("the same stop from a running turn = %v, want it passed by the rule", err)
@@ -74,7 +74,7 @@ func TestNoTurnRestrictedAndReversibleCallsAreRefused(t *testing.T) {
 		t.Fatalf("run.pause with no turn = %v, want it refused", perr)
 	}
 	m.mu.Lock()
-	m.running = "entry-1"
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
 	m.mu.Unlock()
 	if _, perr := gate.Call(t.Context(), protocol.MethodRunPause, pause); perr != nil {
 		t.Fatalf("run.pause from a running turn = %v", perr)
@@ -96,7 +96,7 @@ func TestActionCallerVouches(t *testing.T) {
 	caller := actionCaller{Caller: rec, s: svc, m: m}
 	kill := json.RawMessage(`{"run_id":"run-1"}`)
 	m.mu.Lock()
-	m.running = "entry-2"
+	m.running, m.origin = "entry-2", Door(protocol.AssistantDoorDashboard)
 	m.mu.Unlock()
 	conv := m.conversation()
 	m.actions.hold(conv, protocol.AssistantAction{ID: "a-1", Method: protocol.MethodRunKill, ConfirmationID: "card-1"}, kill, time.Time{}, nil, "")
@@ -152,7 +152,7 @@ func TestGrantAnswersAQuestionWithoutACard(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 	m := svc.member("m1")
 	m.mu.Lock()
-	m.running = "entry-1"
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
 	m.mu.Unlock()
 	if err := svc.approver(m)(t.Context(), answer); err != nil {
 		t.Fatalf("answer under the grant = %v, want it passed", err)
@@ -173,7 +173,7 @@ func TestGrantAnswersAQuestionWithoutACard(t *testing.T) {
 	t.Cleanup(func() { _ = ungranted.Close() })
 	m = ungranted.member("m1")
 	m.mu.Lock()
-	m.running = "entry-1"
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
 	m.mu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -191,5 +191,36 @@ func TestGrantAnswersAQuestionWithoutACard(t *testing.T) {
 	err := svc.approver(m)(t.Context(), answer)
 	if pe := (*protocol.Error)(nil); !errors.As(err, &pe) || pe.Message != fmt.Sprintf(parkedText, pendingCards(t, svc, m)[0].ID) {
 		t.Fatalf("answer under the grant with no running turn = %v, want it parked", err)
+	}
+}
+
+// ungrantedStore's member uses no grants and owns every session.
+type ungrantedStore struct{ *memStore }
+
+func (ungrantedStore) GetRun(_ context.Context, id domain.RunID) (*domain.Run, error) {
+	return &domain.Run{ID: id, MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1"}, nil
+}
+
+// TestNoTurnCallParksWithoutGrants: a call no running turn vouches for is
+// unattended for a member who uses no grants too: auto-approval does not pass
+// it, it parks, and a reversible one is refused.
+func TestNoTurnCallParksWithoutGrants(t *testing.T) {
+	st := newMemStore()
+	st.settings["m1"] = store.AssistantSettings{AutoApprove: true}
+	svc := New(Config{Dir: t.TempDir(), Store: ungrantedStore{st}, Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
+	t.Cleanup(func() { _ = svc.Close() })
+	m := svc.member("m1")
+	kill := protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session run-1", Params: json.RawMessage(`{"run_id":"run-1"}`)}
+	err := svc.approver(m)(t.Context(), kill)
+	cards := pendingCards(t, svc, m)
+	if pe := (*protocol.Error)(nil); len(cards) != 1 || !errors.As(err, &pe) || pe.Message != fmt.Sprintf(parkedText, cards[0].ID) {
+		t.Fatalf("stop with no turn while auto-approval is on = %v with cards %+v, want it parked", err, cards)
+	}
+	if cards[0].ExpiresAt.Sub(cards[0].CreatedAt) != parkTTL {
+		t.Fatalf("parked card lasts %s, want %s", cards[0].ExpiresAt.Sub(cards[0].CreatedAt), parkTTL)
+	}
+	gate := grantGate{Caller: &actionServer{}, s: svc, m: m}
+	if _, perr := gate.Call(t.Context(), protocol.MethodRunPause, json.RawMessage(`{"run_id":"run-1"}`)); perr == nil || !strings.Contains(perr.Message, "no running turn") {
+		t.Fatalf("run.pause with no turn = %v, want it refused", perr)
 	}
 }

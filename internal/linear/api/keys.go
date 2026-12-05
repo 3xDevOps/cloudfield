@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -20,7 +21,12 @@ func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
 
 // Keys keeps one 0600 file per member in a 0700 directory, outside
 // aether.db.
-type Keys struct{ dir string }
+type Keys struct {
+	dir string
+	// mu keeps a Put from landing between DeleteIfUnchanged's read and
+	// its remove.
+	mu sync.Mutex
+}
 
 func NewKeys(dir string) *Keys { return &Keys{dir: dir} }
 
@@ -53,6 +59,8 @@ func (k *Keys) Put(member domain.MemberID, key string) error {
 	if err != nil {
 		return err
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if err = os.MkdirAll(k.dir, 0o700); err != nil {
 		return fmt.Errorf("linear: create directory: %w", err)
 	}
@@ -81,6 +89,24 @@ func (k *Keys) Put(member domain.MemberID, key string) error {
 
 // Delete returns ErrNotConnected for a member with no key.
 func (k *Keys) Delete(member domain.MemberID) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.delete(member)
+}
+
+// DeleteIfUnchanged deletes member's key only while it is still key, and
+// returns ErrNotConnected when member has no key.
+func (k *Keys) DeleteIfUnchanged(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	saved, err := k.Get(member)
+	if err != nil || saved != key {
+		return err
+	}
+	return k.delete(member)
+}
+
+func (k *Keys) delete(member domain.MemberID) error {
 	path, err := k.path(member)
 	if err != nil {
 		return err

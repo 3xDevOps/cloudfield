@@ -923,8 +923,13 @@ func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference st
 	return readImage(ctx, run, reference)
 }
 
-func (f *fakeRuns) RecordHandoff(_ context.Context, run domain.RunID, from domain.MemberID) {
-	_ = f.record(fmt.Sprintf("handoff:%s:%s", run, from))
+func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, _ string, _ time.Time) error {
+	_ = f.record(fmt.Sprintf("handoff-operation:%s:%s", run, from))
+	return nil
+}
+
+func (*fakeRuns) ValidateLaunch(context.Context, domain.MemberID, domain.MemberID, string, domain.LaunchMode, string, string) error {
+	return nil
 }
 
 func (f *fakeRuns) RefreshMemberCoAuthors(_ context.Context, member domain.MemberID) {

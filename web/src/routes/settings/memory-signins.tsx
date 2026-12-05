@@ -362,6 +362,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         )}
         {done && importedLines(done).map((line) => <p key={line} className="text-ui text-text">{line}</p>)}
         {done?.slack_error && <Callout tone="failed" role="alert">Slack notice failed: {done.slack_error}</Callout>}
+        {done?.panel_error && <Callout tone="failed" role="alert">Assistant panel notice failed: {done.panel_error}</Callout>}
         {busy === 'preview' && <Skeleton className="h-10" />}
         {error && (
           <Callout
