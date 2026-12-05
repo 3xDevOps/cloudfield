@@ -167,7 +167,8 @@ type Engine struct {
 	// pushGates holds, under mu, each workspace's member pushes in flight
 	// and its running evidence gc. A push waits only for a gc that runs,
 	// and the gc waits for the pushes holding none of its locks, so one
-	// push that stalls on its client holds back no clone or other push.
+	// push that stalls on its client holds back no clone or other push,
+	// and the gc for at most evidencePushWait.
 	pushGates map[domain.WorkspaceID]*pushGate
 	// repoFences holds, under mu, one fence per workspace repository by
 	// directory name: its evidence prune, and the pins and removals of held
@@ -193,6 +194,7 @@ type Engine struct {
 	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
+	evidencePushWait   time.Duration
 	pruneCtx           context.Context
 	cancelPrunes       context.CancelFunc
 	prunesRunning      sync.WaitGroup
@@ -277,6 +279,7 @@ func New(cfg Config) (*Engine, error) {
 		recordedPinned:     make(map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
+		evidencePushWait:   evidencePushWait,
 		compactBatchBytes:  compactBatchBytes,
 		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,

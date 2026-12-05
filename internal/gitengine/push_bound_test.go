@@ -258,6 +258,47 @@ func TestAPushInFlightSurvivesTheEvidenceGC(t *testing.T) {
 	runCheckoutGit(t, repo, "fsck", "--connectivity-only", "--no-dangling")
 }
 
+// A push held open does not postpone the evidence gc past its wait for
+// pushes: the gc then runs, and the held push may fail.
+func TestAPushHeldOpenDoesNotPostponeTheEvidenceGC(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	e.evidencePushWait = 100 * time.Millisecond
+	ctx := t.Context()
+	clone := filepath.Join(t.TempDir(), "clone")
+	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
+	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
+	head := commitRandom(t, clone, "member.bin", 100_000)
+	input := pushInput(t, clone, before, head, "refs/heads/member")
+	stdin, client := io.Pipe()
+	pushed := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", stdin, io.Discard, io.Discard)
+		pushed <- pushErr
+	}()
+	if err := receiveWithin(t, writeAsync(client, input[:len(input)/2]), "the first half of the push"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(incomingLeft(t, repo)) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the push never made its quarantine")
+		}
+	}
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	if err := receiveWithin(t, pruned, "the evidence gc while a push was held open"); err != nil {
+		t.Fatalf("pruneEvidence: %v", err)
+	}
+	_ = client.CloseWithError(io.ErrUnexpectedEOF)
+	_ = receiveWithin(t, pushed, "the held push")
+	e.mu.Lock()
+	left := len(e.pushGates)
+	e.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d push gates left after the gc and the push ended", left)
+	}
+	runCheckoutGit(t, repo, "fsck", "--connectivity-only", "--no-dangling")
+}
+
 // A push does not wait for an evidence gc that waits for the workspace's
 // lock. A session's publish holds that lock shared for as long as its
 // receive takes, and a gc queued for it holds back the readers that follow.

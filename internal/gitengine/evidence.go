@@ -30,6 +30,10 @@ const (
 	evidencePruneKeep    = "aether-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
+	// evidencePushWait bounds the gc's wait for pushes in flight, so a push
+	// held open cannot postpone it past one attempt, and leaves it the rest
+	// of evidencePruneTimeout to run.
+	evidencePushWait = evidencePruneTimeout / 2
 
 	// Evidence diff statistics are metadata, not patch content. Keep both the
 	// subprocess output and the parsed facts bounded before either can grow a
@@ -389,9 +393,12 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	// stream of launches leaves the engine locks to try, and a busy engine
 	// lock leaves the moments the workspace has no clone running.
 	// Once it holds them all, it waits for the pushes in flight holding
-	// nothing; a push takes none of these locks, and waits only for a gc
-	// that holds them all and counted no push (startGC).
+	// nothing, up to evidencePushWait, then runs anyway; a push takes none
+	// of these locks, and waits only for a running gc (startGC).
 	lock := e.repoLock(ws)
+	pushWait := time.NewTimer(e.evidencePushWait)
+	defer pushWait.Stop()
+	overdue := false
 	var end func()
 	for {
 		for {
@@ -415,7 +422,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 			}
 		}
 		var pushed <-chan struct{}
-		if pushed, end = e.startGC(ws); end != nil {
+		if pushed, end = e.startGC(ws, overdue); end != nil {
 			break
 		}
 		e.repoMaintenanceMu.Unlock()
@@ -423,6 +430,8 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 		lock.Unlock()
 		select {
 		case <-pushed:
+		case <-pushWait.C:
+			overdue = true
 		case <-ctx.Done():
 			return fmt.Errorf("gitengine: wait for the pushes into %s: %w", ws, ctx.Err())
 		}

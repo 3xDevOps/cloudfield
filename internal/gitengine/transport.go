@@ -58,7 +58,8 @@ func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin i
 }
 
 // pushGate is, under e.mu, a workspace's member pushes in flight and its
-// running evidence gc: never both at once.
+// running evidence gc: both at once only when the gc stopped waiting for
+// the pushes (startGC).
 type pushGate struct {
 	pushes int
 	// idle closes when pushes drops to zero.
@@ -90,7 +91,9 @@ func (e *Engine) startPush(ctx context.Context, ws domain.WorkspaceID) (func(), 
 				defer e.mu.Unlock()
 				if g.pushes--; g.pushes == 0 {
 					close(g.idle)
-					delete(e.pushGates, ws)
+					if g.gc == nil {
+						delete(e.pushGates, ws)
+					}
 				}
 			}, nil
 		}
@@ -105,22 +108,29 @@ func (e *Engine) startPush(ctx context.Context, ws domain.WorkspaceID) (func(), 
 }
 
 // startGC marks the evidence gc in ws running, holding back the pushes that
-// start until end runs, when no push is in flight. Otherwise it marks
-// nothing and returns a channel that closes once none is.
-func (e *Engine) startGC(ws domain.WorkspaceID) (pushed <-chan struct{}, end func()) {
+// start until end runs, when no push is in flight or overdue is set; a push
+// still in flight then may fail, as it would without the wait. Otherwise
+// it marks nothing and returns a channel that closes once none is.
+func (e *Engine) startGC(ws domain.WorkspaceID, overdue bool) (pushed <-chan struct{}, end func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	g := e.pushGates[ws]
-	if g != nil && g.pushes > 0 {
+	if g != nil && g.pushes > 0 && !overdue {
 		return g.idle, nil
 	}
-	g = &pushGate{gc: make(chan struct{})}
-	e.pushGates[ws] = g
+	if g == nil {
+		g = &pushGate{}
+		e.pushGates[ws] = g
+	}
+	g.gc = make(chan struct{})
 	return nil, func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		close(g.gc)
-		delete(e.pushGates, ws)
+		g.gc = nil
+		if g.pushes == 0 {
+			delete(e.pushGates, ws)
+		}
 	}
 }
 
