@@ -196,13 +196,6 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.opened(t, cold.ID)
-	// The second lead comes after a burst's span: the next server removes
-	// a burst's third spare, and this one is to keep every spare.
-	e.sched.mu.Lock()
-	for _, slot := range e.sched.members[e.member.ID].slots {
-		slot.launched = slot.launched.Add(-spareBurst)
-	}
-	e.sched.mu.Unlock()
 	two := e.launchClaude(t, "lead two", domain.LaunchOptions{})
 	e.opened(t, two.ID)
 	pool := e.subsessionSpares(t)
