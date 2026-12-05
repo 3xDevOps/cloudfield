@@ -58,6 +58,9 @@ type MemberSignInsImportResult struct {
 	Format     int                  `json:"format"`
 	SignIns    []MemberSignInImport `json:"sign_ins"`
 	SlackError string               `json:"slack_error,omitempty"`
+	// NoHome counts the sign-ins skipped because the member has no home on
+	// this server yet.
+	NoHome int `json:"no_home,omitempty"`
 }
 
 // MethodMemberSignInsExport builds the caller's sign-ins file, encrypted

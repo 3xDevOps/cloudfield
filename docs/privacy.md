@@ -1054,39 +1054,48 @@ Where each sign-in goes:
   you have with its name, or of the email and organisation the file gives
   it, keeps it out; `--overwrite` does not apply.
 - **Linear** goes the way of `linear.connect`: Linear must accept the key
-  before it is saved, and a member removed meanwhile keeps none.
+  before it is saved. The key is saved after Linear answers, once the
+  server has checked again that you may launch sessions, so a member made
+  a viewer or removed meanwhile gets none.
 
 A sign-in already here is kept: a non-empty login file, a `github.com` entry
-with a token, or a saved Linear key (`you are signed in here; --overwrite
-replaces it`). An empty file, such as the placeholder a teammate's shared
-account is mounted over, is no sign-in. `--overwrite` replaces one, except a
-home login while anything mounts your home or your default login: any
-session of yours, on whatever login or account, including one kept after
-it ended; your environment terminal; a teammate's session on your default
-login; or a subsession queued for you or on your account. Sessions the
-server keeps ready for your next launches are ended first. Otherwise:
-`in use by your sessions <run-id> ...; end them to overwrite it`.
+with a token for any of its users, active or not, or a saved Linear key
+(`you are signed in here; --overwrite replaces it`). An empty file, such as
+the placeholder a teammate's shared account is mounted over, is no sign-in.
+`--overwrite` replaces one, except a home login while anything mounts your
+home or your default login: any session of yours, on whatever login or
+account, including one kept after it ended; the container of a sign-in of
+one of your added logins, until it is removed; your environment terminal;
+a teammate's session on your default login; or a subsession queued for you
+or on your account. Otherwise: `in use by your sessions <run-id> ...; end
+them to overwrite it`. Sessions the server keeps ready for your next
+launches do not count in the preview: the confirmed import ends them
+before it overwrites a home login, and only then.
 
 The import does what its preview showed: the confirming call carries the
 preview's plan, which holds the file's SHA-256, what would be done with
 each sign-in, and whether each place held a sign-in. When that has changed
 meanwhile it writes nothing and says `what this server would do changed
 since the preview, so nothing was imported; run the import again to see
-the new preview`. Before writing anything the server tells you on your
-devices and in Slack, as it does of an export: "Your sign-ins were
-imported", the time, how the call came, and what to do if it was not you.
-When it cannot look up your devices, or cannot write the audit entry,
-nothing is imported; when Slack refuses the notice the import goes on and
-`cloudfield import --logins` prints `slack notice failed: <error>`. Just
-before writing, under the lock a role change and a removal take, the
-server checks again that you may launch sessions, and writes nothing when
-you no longer may. Then each sign-in succeeds or fails alone, and a failure
-undoes none before it; a place signed in or out since the plan is left as
-it is (`this sign-in here changed since the preview, ...`), as is one that
-came into use. `cloudfield import --logins` prints each, the logins that
-move it wrote (`moved here: ...`, stop using them on the old server), and
-fails naming how many failed, were written and were skipped. For a commit
-signing key on this server, run
+the new preview`. When the import starts, before writing anything, the
+server tells you on your devices and in Slack, as it does of an export:
+"Your sign-ins were imported", the time, how the call came, and what to do
+if it was not you; then it writes the security entry. Both mark the import
+starting, not finished. When it cannot look up your devices, or cannot
+write the audit entry, nothing is imported; when Slack refuses the notice
+the import goes on and `cloudfield import --logins` prints
+`slack notice failed: <error>`. Then, under the lock a role change and a
+removal take, the server checks again that you may launch sessions; when
+you no longer may it writes nothing, and that refusal is in the audit
+history too, after the security entry. Then each sign-in succeeds or
+fails alone, and a failure undoes none before it; a place signed in or out
+since the plan is left as it is (`this sign-in here changed since the
+preview, ...`), as is one that came into use. `cloudfield import --logins`
+prints each, the logins that move it wrote (`moved here: ...`, stop using
+them on the old server), and fails naming how many failed, were written
+and were skipped. A sign-in left out because you have no home here is also
+counted at the end (`skipped N sign-ins: you have no home on this server
+yet; ...`). For a commit signing key on this server, run
 `cloudfield github connect`; the old server's key stays on your GitHub
 account until you remove it there.
 

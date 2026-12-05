@@ -64,14 +64,15 @@ func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID
 	}
 	sum := sha256.Sum256(p.Content)
 	out := protocol.MemberSignInsImportResult{SHA256: hex.EncodeToString(sum[:]), ExportedAt: payload.ExportedAt, Format: payload.Format}
-	if p.Overwrite {
-		// Spares mount the home and no member can end them.
-		s.cfg.Runs.DropSpares(ctx, member, true)
-	}
 	var present []bool
 	var err error
 	if out.SignIns, present, err = s.planSignIns(ctx, member, payload.SignIns, p.Overwrite); err != nil {
 		return nil, rpcError(err)
+	}
+	for _, it := range out.SignIns {
+		if it.Reason == noHomeReason {
+			out.NoHome++
+		}
 	}
 	plan, err := json.Marshal(struct {
 		SHA256    string
@@ -145,6 +146,10 @@ func signInLabel(in signinfile.SignIn) protocol.MemberSignInImport {
 	return out
 }
 
+// noHomeReason is why a home sign-in is skipped for a member with no home
+// here; import never makes one.
+const noHomeReason = "you have no home on this server yet; it is made when you first start a session or your environment terminal here"
+
 // planSignIns is what an import would do with each sign-in, and whether
 // each place already holds a sign-in. A sign-in already at a home login
 // place is skipped without overwrite, and with it while any session or
@@ -169,7 +174,7 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 		case home:
 			it.Outcome = protocol.SignInWrite
 			if !hasHome {
-				skip("you have no home on this server yet; it is made when you first start a session or your environment terminal here")
+				skip(noHomeReason)
 				break
 			}
 			present, readErr := s.homeSignInPresent(member, file)
@@ -181,7 +186,7 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 				skip("you are signed in here; --overwrite replaces it")
 			case present:
 				if inUse == nil {
-					reason, useErr := s.homeLoginsInUse(ctx, member)
+					reason, useErr := s.homeLoginsInUse(ctx, member, false)
 					if useErr != nil {
 						return nil, nil, useErr
 					}
@@ -238,8 +243,8 @@ func recordedAccount(a signinfile.Account) memberhome.LoginIdentity {
 }
 
 // homeSignInPresent reports whether member's home holds a sign-in at file:
-// a non-empty login file, or for gh a github.com entry with a token. An
-// empty placeholder is no login.
+// a non-empty login file, or for gh a github.com entry with a token of any
+// user. An empty placeholder is no login.
 func (s *Server) homeSignInPresent(member domain.MemberID, file string) (bool, error) {
 	if file != signinfile.GitHubFile {
 		return s.cfg.Homes.LoginPresent(member, []string{file})
@@ -252,28 +257,29 @@ func (s *Server) homeSignInPresent(member domain.MemberID, file string) (bool, e
 }
 
 func githubSignedIn(data []byte) (bool, error) {
-	fields, _, err := signinfile.GitHubFields(data)
+	signedIn, err := signinfile.GitHubSignedIn(data)
 	if err != nil {
 		return false, fmt.Errorf("~/%s is %w; fix or remove it first", signinfile.GitHubFile, err)
 	}
-	return fields != nil, nil
+	return signedIn, nil
 }
 
 // homeLoginsInUse is why member's home logins cannot be overwritten now:
 // their sessions, on any login, which mount their home, teammates'
-// sessions on their default login, and their environment terminal; empty
-// when none does.
-func (s *Server) homeLoginsInUse(ctx context.Context, member domain.MemberID) (string, error) {
+// sessions on their default login, the sign-ins of their added logins, and
+// their environment terminal; empty when none does. Sessions made ahead of
+// launches count only with spares, at the write, which ends them first.
+func (s *Server) homeLoginsInUse(ctx context.Context, member domain.MemberID, spares bool) (string, error) {
 	if s.cfg.LoginSignIns == nil {
 		return "this server cannot tell which sessions mount your logins, so --overwrite is refused", nil
 	}
-	inUse, err := s.cfg.LoginSignIns.HomeInUse(ctx, member)
+	use, err := s.cfg.LoginSignIns.HomeInUse(ctx, member)
 	if err != nil {
 		return "", err
 	}
 	var parts, own []string
 	teammates := 0
-	for id, owner := range inUse {
+	for id, owner := range use.Sessions {
 		if owner == member {
 			own = append(own, string(id))
 		} else {
@@ -283,6 +289,12 @@ func (s *Server) homeLoginsInUse(ctx context.Context, member domain.MemberID) (s
 	slices.Sort(own)
 	if len(own) > 0 {
 		parts = append(parts, "your sessions "+strings.Join(own, ", "))
+	}
+	for _, id := range use.SignIns {
+		parts = append(parts, "the sign-in of your login "+string(id))
+	}
+	if spares && use.Spares > 0 {
+		parts = append(parts, "sessions made ahead of your launches, which could not be ended")
 	}
 	status, err := s.cfg.Runs.TerminalStatus(ctx, member)
 	if err != nil {
@@ -309,10 +321,19 @@ var errSignInChanged = errors.New("this sign-in here changed since the preview, 
 // the launch authorization lock, which a role change and a removal take,
 // it checks the member may still launch sessions, then writes home logins
 // and adds logins, so no session or terminal starts to mount one meanwhile.
-// Linear is connected after, since Linear checks the key first.
+// Linear is connected after, outside it while Linear checks the key.
 func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, out []protocol.MemberSignInImport, held []bool) *protocol.Error {
 	const method = protocol.MethodMemberSignInsImport
 	fail := func(i int, err error) { out[i].Outcome, out[i].Reason = protocol.SignInFailed, err.Error() }
+	overwrites := false
+	for i := range out {
+		overwrites = overwrites || out[i].Outcome == protocol.SignInWrite && held[i]
+	}
+	if overwrites {
+		// Sessions made ahead of launches mount the home and no member can
+		// end them.
+		s.cfg.Runs.DropSpares(ctx, member, true)
+	}
 	if perr := func() *protocol.Error {
 		s.authorizationMu.Lock()
 		defer s.authorizationMu.Unlock()
@@ -321,15 +342,12 @@ func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins [
 			return perr
 		}
 		inUse := ""
-		for i := range out {
-			if out[i].Outcome == protocol.SignInWrite && held[i] {
-				reason, err := s.homeLoginsInUse(ctx, member)
-				if err != nil {
-					reason = err.Error()
-				}
-				inUse = reason
-				break
+		if overwrites {
+			reason, err := s.homeLoginsInUse(ctx, member, true)
+			if err != nil {
+				reason = err.Error()
 			}
+			inUse = reason
 		}
 		for i, in := range ins {
 			switch out[i].Outcome {
@@ -361,24 +379,38 @@ func (s *Server) writeSignIns(ctx context.Context, member domain.MemberID, ins [
 		if out[i].Outcome != protocol.SignInConnect {
 			continue
 		}
-		svc := s.cfg.Services.Linear
-		connected, err := linearConnected(svc, member)
-		if err == nil && connected != held[i] {
-			err = errSignInChanged
-		}
-		if err == nil {
-			var key string
-			_ = json.Unmarshal(in.Fields["api_key"], &key)
-			_, err = svc.Connect(ctx, member, key)
-		}
-		if err == nil {
-			err = s.linearKeyStillMembers(ctx, member, method)
-		}
-		if err != nil {
+		var key string
+		_ = json.Unmarshal(in.Fields["api_key"], &key)
+		if err := s.connectImportedLinear(ctx, member, key, held[i]); err != nil {
 			fail(i, err)
 		}
 	}
 	return nil
+}
+
+// connectImportedLinear saves key once Linear accepts it, as linear.connect
+// does. It saves under the launch authorization lock, not held while Linear
+// checks, after checking again that member may launch sessions, so a member
+// made a viewer or removed meanwhile gets no key, and only while whether a
+// key is saved is what the plan saw (held).
+func (s *Server) connectImportedLinear(ctx context.Context, member domain.MemberID, key string, held bool) error {
+	svc := s.cfg.Services.Linear
+	if _, err := svc.Check(ctx, key); err != nil {
+		return err
+	}
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if perr := s.requireIn(ctx, member, permissions.Launch, "", protocol.MethodMemberSignInsImport); perr != nil {
+		return perr
+	}
+	connected, err := linearConnected(svc, member)
+	if err != nil {
+		return err
+	}
+	if connected != held {
+		return errSignInChanged
+	}
+	return svc.Save(member, key)
 }
 
 // homeSignInWrite is what a home sign-in writes over the file's current

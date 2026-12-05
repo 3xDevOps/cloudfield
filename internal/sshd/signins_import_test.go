@@ -39,15 +39,22 @@ type importedLogin struct {
 type importSeam struct {
 	LoginSignIns
 	mu    sync.Mutex
-	inUse map[domain.RunID]domain.MemberID
+	use   scheduler.HomeUse
 	kept  map[string]bool
 	added []importedLogin
+	// asked counts HomeInUse calls; from the busyFrom-th on, a session
+	// run-made-up-late mounts the home too.
+	asked, busyFrom int
 }
 
-func (f *importSeam) HomeInUse(context.Context, domain.MemberID) (map[domain.RunID]domain.MemberID, error) {
+func (f *importSeam) HomeInUse(context.Context, domain.MemberID) (scheduler.HomeUse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.inUse, nil
+	f.asked++
+	if f.busyFrom > 0 && f.asked >= f.busyFrom {
+		return scheduler.HomeUse{Sessions: map[domain.RunID]domain.MemberID{"run-made-up-late": "mem-made-up"}}, nil
+	}
+	return f.use, nil
 }
 
 func (f *importSeam) ImportLogin(_ context.Context, _ domain.MemberID, _, name string, credentials []byte, recorded memberhome.LoginIdentity, dryRun bool) (domain.AgentLogin, error) {
@@ -130,6 +137,19 @@ func (e *importEnv) confirm(content []byte, overwrite bool, plan string) (protoc
 	var out protocol.MemberSignInsImportResult
 	err := e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: content, Passphrase: importPass, Overwrite: overwrite, Plan: plan}, &out)
 	return out, err
+}
+
+// spareDrops counts the calls that ended the spares of a member.
+func (e *importEnv) spareDrops() int {
+	e.runs.mu.Lock()
+	defer e.runs.mu.Unlock()
+	n := 0
+	for _, call := range e.runs.calls {
+		if strings.HasPrefix(call, "drop-spares:") {
+			n++
+		}
+	}
+	return n
 }
 
 func signInOutcomes(res protocol.MemberSignInsImportResult) []string {
@@ -289,13 +309,17 @@ func TestSignInsImportOverwritesOnlyWhatNothingMounts(t *testing.T) {
 	defer func() { _ = mount.Close() }()
 	stale := e.preview(t, sealed, true)
 	e.seam.mu.Lock()
-	e.seam.inUse = map[domain.RunID]domain.MemberID{"run-made-up-own": e.member.ID, "run-made-up-mate": "mem-made-up-mate"}
+	e.seam.use = scheduler.HomeUse{
+		Sessions: map[domain.RunID]domain.MemberID{"run-made-up-own": e.member.ID, "run-made-up-mate": "mem-made-up-mate"},
+		SignIns:  []domain.LoginID{"lgn-made-up-signin"},
+		Spares:   1,
+	}
 	e.seam.mu.Unlock()
 	if _, err = e.confirm(sealed, true, stale.Plan); rpcCode(err) != protocol.CodeConflict {
 		t.Fatalf("an import whose plan changed = %v, want a conflict", err)
 	}
 	mounted := e.preview(t, sealed, true)
-	if got := signInOutcomes(mounted); !slices.Equal(got, []string{"claude default skip in use by your sessions run-made-up-own and 1 of your teammates' sessions on your account; end them to overwrite it"}) {
+	if got := signInOutcomes(mounted); !slices.Equal(got, []string{"claude default skip in use by your sessions run-made-up-own and the sign-in of your login lgn-made-up-signin and 1 of your teammates' sessions on your account; end them to overwrite it"}) {
 		t.Fatalf("an overwrite while sessions mount the login = %q", got)
 	}
 	if _, err = e.confirm(sealed, true, mounted.Plan); err != nil {
@@ -304,13 +328,31 @@ func TestSignInsImportOverwritesOnlyWhatNothingMounts(t *testing.T) {
 	if data, _ := os.ReadFile(file); string(data) != here || len(e.notices.notices()) != 1 {
 		t.Fatalf("~/%s = %s after an import that skipped it", signinfile.ClaudeFile, data)
 	}
+
+	// A spare does not block the preview; the write ends it first.
 	e.seam.mu.Lock()
-	e.seam.inUse = nil
+	e.seam.use = scheduler.HomeUse{Spares: 1}
 	e.seam.mu.Unlock()
 	free := e.preview(t, sealed, true)
-	if got := signInOutcomes(free); !slices.Equal(got, []string{"claude default write "}) {
-		t.Fatalf("an overwrite nothing mounts = %q", got)
+	if got := signInOutcomes(free); !slices.Equal(got, []string{"claude default write "}) || e.spareDrops() != 0 {
+		t.Fatalf("an overwrite only a spare mounts = %q, %d spare drops; want a write and none dropped by a preview", got, e.spareDrops())
 	}
+	// A session that starts to mount the home after the plan is seen under
+	// the lock: the write leaves the login as it is.
+	e.seam.mu.Lock()
+	e.seam.use, e.seam.busyFrom = scheduler.HomeUse{}, e.seam.asked+2
+	e.seam.mu.Unlock()
+	late, err := e.confirm(sealed, true, free.Plan)
+	if err != nil || len(late.SignIns) != 1 || late.SignIns[0].Outcome != protocol.SignInFailed || !strings.HasSuffix(late.SignIns[0].Reason, ": in use by 1 of your teammates' sessions on your account; end them to overwrite it") {
+		t.Fatalf("an overwrite of a login mounted after the plan = %+v, %v; want it failed as in use", late.SignIns, err)
+	}
+	if data, _ := os.ReadFile(file); string(data) != here || e.spareDrops() != 1 {
+		t.Fatalf("~/%s = %s, %d spare drops; want it kept and the spares ended once", signinfile.ClaudeFile, data, e.spareDrops())
+	}
+	e.seam.mu.Lock()
+	e.seam.busyFrom = 0
+	e.seam.mu.Unlock()
+	free = e.preview(t, sealed, true)
 	if _, err = e.confirm(sealed, true, free.Plan); err != nil {
 		t.Fatal(err)
 	}

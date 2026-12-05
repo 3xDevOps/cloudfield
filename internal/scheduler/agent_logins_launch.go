@@ -558,19 +558,48 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	})
 }
 
-// HomeInUse lists, with the member who owns each, the sessions that mount
-// member's home or their default login: every session that has not ended
-// or keeps its container with member's home, spares included, whatever
-// login it spends; teammates' sessions on member's default login; those a
-// move is taking to it; and the subsessions queued or launching for
-// member or on their account. Callers hold the launch authorization mutex.
-func (s *Scheduler) HomeInUse(ctx context.Context, member domain.MemberID) (map[domain.RunID]domain.MemberID, error) {
+// HomeUse is what mounts a member's home or default login.
+type HomeUse struct {
+	// Sessions are the sessions, spares aside, each with its owner.
+	Sessions map[domain.RunID]domain.MemberID
+	// Spares counts the sessions made ahead of launches that mount it.
+	Spares int
+	// SignIns are the member's sign-ins of added logins whose container,
+	// which mounts the home, may run: from their start until a removal of
+	// the container succeeded.
+	SignIns []domain.LoginID
+}
+
+// HomeInUse is what mounts member's home or their default login: every
+// session that has not ended or keeps its container with member's home,
+// whatever login it spends; teammates' sessions on member's default login;
+// those a move is taking to it; the subsessions queued or launching for
+// member or on their account; and member's sign-ins of added logins.
+// Callers hold the launch authorization mutex.
+func (s *Scheduler) HomeInUse(ctx context.Context, member domain.MemberID) (HomeUse, error) {
 	account := domain.AccountOf(member)
-	return s.sessionsUsing(ctx, func(r *domain.Run, _ bool) bool {
-		return r.HomeMember() == member || r.Account() == account
-	}, func(to domain.Account) bool { return to == account }, func(c *domain.ChildReservation) bool {
+	mounts := func(r *domain.Run) bool { return r.HomeMember() == member || r.Account() == account }
+	toAccount := func(to domain.Account) bool { return to == account }
+	sessions, err := s.sessionsUsing(ctx, func(r *domain.Run, _ bool) bool { return mounts(r) && !r.Spare }, toAccount, func(c *domain.ChildReservation) bool {
 		return c.OwnerID == member || c.AccountID == member
 	})
+	if err != nil {
+		return HomeUse{}, err
+	}
+	spares, err := s.sessionsUsing(ctx, func(r *domain.Run, _ bool) bool { return mounts(r) && r.Spare }, func(domain.Account) bool { return false }, func(*domain.ChildReservation) bool { return false })
+	if err != nil {
+		return HomeUse{}, err
+	}
+	use := HomeUse{Sessions: sessions, Spares: len(spares)}
+	s.mu.Lock()
+	for id, sign := range s.loginSignIns {
+		if sign.member == member && (!sign.ended || sign.mounting) {
+			use.SignIns = append(use.SignIns, id)
+		}
+	}
+	s.mu.Unlock()
+	slices.Sort(use.SignIns)
+	return use, nil
 }
 
 // sessionsUsing lists the sessions run matches, among those that have not

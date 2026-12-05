@@ -106,6 +106,40 @@ func GitHubFields(data []byte) (fields map[string]json.RawMessage, dropped []str
 	return fields, dropped, nil
 }
 
+// GitHubSignedIn reports whether gh's hosts.yml holds a token for
+// github.com: the entry's own or that of any user under users, the active
+// one or not. Unlike GitHubFields, which reads the token gh uses, it finds
+// every token an import would replace. data must be the shape GitHubFields
+// reads.
+func GitHubSignedIn(data []byte) (bool, error) {
+	if _, _, err := GitHubFields(data); err != nil {
+		return false, err
+	}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil {
+		return false, errNotGitHubYAML
+	}
+	if doc.Kind == 0 {
+		return false, nil
+	}
+	hosts, _ := mapping(doc.Content[0])
+	entry, ok := mapping(hosts["github.com"])
+	if !ok {
+		return false, nil
+	}
+	if token, _ := str(entry["oauth_token"]); token != "" {
+		return true, nil
+	}
+	users, _ := mapping(entry["users"])
+	for _, user := range users {
+		fields, _ := mapping(user)
+		if token, _ := str(fields["oauth_token"]); token != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // plainTree reports whether n, at depth, and everything under it are
 // mappings and scalars as gh writes them: no anchor, alias, explicit tag,
 // merge key or repeated key, and no deeper than githubMaxDepth.

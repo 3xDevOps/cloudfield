@@ -1749,16 +1749,20 @@ outside the sign-ins file's lists fails with `-32602` and writes nothing. A
 dry run returns each sign-in's `outcome`, `write`, `add`, `connect` or
 `skip` with a `reason`, and the `plan`, a digest of the file's SHA-256,
 each outcome and whether each place held a sign-in; a write sends that
-`plan` and is refused (`-32003`) when any of it changed. Before writing it
-notifies the member as the export does, and writes its security entry
-with the file's SHA-256 as the target; when the device lookup or that
-entry fails nothing is written, and when Slack refuses the notice the
-write goes on and returns `slack_error`. It then checks again, under the
-lock a role change and a removal take, that the member may launch
-sessions (`-32001` and nothing written when not). A sign-in that then
-fails has `outcome` `failed` and the error as `reason`. A dry run and a refused call are audited with the same target,
-not as security entries. The call waits while the server encrypts or opens
-another sign-ins file.
+`plan` and is refused (`-32003`) when any of it changed. As the write
+starts, before anything is written, it notifies the member as the export
+does and writes its security entry with the file's SHA-256 as the target;
+both mark the import starting. When the device lookup or that entry fails
+nothing is written, and when Slack refuses the notice the write goes on
+and returns `slack_error`. It then checks again, under the lock a role
+change and a removal take, that the member may launch sessions: when not,
+it fails with `-32001`, writes nothing, and that refusal is audited after
+the security entry. A Linear key is saved under the same check, after
+Linear accepts it. A sign-in that then fails has `outcome` `failed` and
+the error as `reason`. `no_home` counts the sign-ins skipped because the
+member has no home here yet. A dry run and a refused call are audited
+with the same target, not as security entries. The call waits while the
+server encrypts or opens another sign-ins file.
 
 | Method | Params | Result |
 | --- | --- | --- |

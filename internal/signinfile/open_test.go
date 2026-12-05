@@ -216,7 +216,11 @@ func TestOpenWritesOnlyWhatItChecked(t *testing.T) {
 		"a repeated nested name": bytes.Replace(plain, []byte(`{"refreshToken":"made-up-refresh"`), []byte(`{"refreshToken":{"made-up":1},"refreshToken":"made-up-refresh"`), 1),
 		"a repeated field":       bytes.Replace(plain, []byte(`"fields":{"api_key"`), []byte(`"fields":{"api_key":{"made-up":1},"api_key"`), 1),
 		"a trailing bracket":     append(bytes.Clone(plain), ']'),
-		"a second payload":       append(bytes.Clone(plain), plain...),
+		"a slot in another case": bytes.Replace(plain, []byte(`"slot":"work"`), []byte(`"slot":"work","Slot":"made-up"`), 1),
+		"an account in another case": bytes.Replace(plain, []byte(`"email":"ada@example.com"`),
+			[]byte(`"email":"ada@example.com","Email":"made-up@example.com"`), 1),
+		"a format in another case": bytes.Replace(plain, []byte(`"format":1`), []byte(`"format":1,"Format":1`), 1),
+		"a second payload":         append(bytes.Clone(plain), plain...),
 	} {
 		if bytes.Equal(file, plain) {
 			t.Fatalf("%s: the test did not change the payload", name)

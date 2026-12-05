@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func sealSignIns(t *testing.T, ins ...signinfile.SignIn) []byte {
@@ -93,8 +94,8 @@ func TestHomeSignInWriteRefusesAChangedPlace(t *testing.T) {
 
 // Under the lock a role change and a removal take, the write checks the
 // member may still launch sessions: a member made a viewer while being
-// told gets nothing written, added or connected. A member removed while
-// Linear checks the key keeps no key.
+// told gets nothing written, added or connected. A member made a viewer or
+// removed while Linear checks the key gets no key.
 func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -115,22 +116,79 @@ func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	if _, err := e.keys.Get(e.member.ID); err == nil {
 		t.Fatal("a refused import connected Linear")
 	}
+	entries, auditErr := e.db.ListAudit(ctx, store.AuditQuery{Member: e.member.ID, Limit: 2})
+	if auditErr != nil || len(entries) != 2 || entries[0].Code != protocol.CodeDenied || entries[0].Security || !entries[1].Security || entries[1].Method != protocol.MethodMemberSignInsImport {
+		t.Fatalf("audit = %+v, %v; want the refusal after the security entry", entries, auditErr)
+	}
 
-	other := newImportEnv(t)
+	for name, c := range map[string]struct {
+		meanwhile func(e *importEnv) error
+		reason    string
+	}{
+		"made a viewer": {func(e *importEnv) error {
+			_, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleViewer, "")
+			return err
+		}, protocol.MethodMemberSignInsImport + ": "},
+		"removed": {func(e *importEnv) error { return e.db.DeleteMember(ctx, e.member.ID, "") }, "not found"},
+	} {
+		other := newImportEnv(t)
+		linear := sealSignIns(t, importedLin)
+		preview = other.preview(t, linear, false)
+		meanwhile := func() {
+			if err := c.meanwhile(other); err != nil {
+				t.Error(err)
+			}
+		}
+		other.linearCheck.Store(&meanwhile)
+		res, err := other.confirm(linear, false, preview.Plan)
+		if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || !strings.Contains(res.SignIns[0].Reason, c.reason) {
+			t.Fatalf("an import by a member %s while Linear checked = %+v, %v; want Linear failed: %s...", name, res.SignIns, err, c.reason)
+		}
+		if _, err = other.keys.Get(other.member.ID); err == nil {
+			t.Fatalf("a member %s while Linear checked the key got it", name)
+		}
+		if other.spareDrops() != 0 {
+			t.Fatalf("a Linear-only import ended spares")
+		}
+	}
+
+	// A key saved while Linear checked the imported one is kept.
+	there := newImportEnv(t)
 	linear := sealSignIns(t, importedLin)
-	preview = other.preview(t, linear, false)
-	remove := func() {
-		if err := other.db.DeleteMember(ctx, other.member.ID, ""); err != nil {
+	preview = there.preview(t, linear, false)
+	connect := func() {
+		if err := there.keys.Put(there.member.ID, "made-up-there"); err != nil {
 			t.Error(err)
 		}
 	}
-	other.linearCheck.Store(&remove)
-	res, err := other.confirm(linear, false, preview.Plan)
-	if err == nil && (len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || !strings.Contains(res.SignIns[0].Reason, "member no longer exists")) {
-		t.Fatalf("an import by a member removed while Linear checked = %+v", res.SignIns)
+	there.linearCheck.Store(&connect)
+	res, err := there.confirm(linear, false, preview.Plan)
+	if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || res.SignIns[0].Reason != errSignInChanged.Error() {
+		t.Fatalf("an import over a key saved while Linear checked = %+v, %v; want Linear failed as changed", res.SignIns, err)
 	}
-	if _, err = other.keys.Get(other.member.ID); err == nil {
-		t.Fatal("a member removed while Linear checked the key kept it")
+	if key, _ := there.keys.Get(there.member.ID); key != "made-up-there" {
+		t.Fatalf("the key saved meanwhile became %q; want it kept", key)
+	}
+}
+
+// A gh login whose token is kept only for a user who is not the active one
+// is a sign-in already here: an import without --overwrite keeps it.
+func TestSignInsImportKeepsAnyGitHubToken(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	hosts := "github.com:\n    user: active\n    users:\n        other:\n            oauth_token: made-up-other\n"
+	writeFixture(t, e.home, signinfile.GitHubFile, hosts)
+	gh := signinfile.SignIn{Agent: signinfile.GitHub, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"oauth_token": json.RawMessage(`"made-up-gh"`), "user": json.RawMessage(`"octo-test"`)}}
+	sealed := sealSignIns(t, gh)
+	preview := e.preview(t, sealed, false)
+	if got := signInOutcomes(preview); !slices.Equal(got, []string{"github octo-test skip you are signed in here; --overwrite replaces it"}) {
+		t.Fatalf("an import over a kept gh token = %q", got)
+	}
+	if _, err := e.confirm(sealed, false, preview.Plan); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(e.home, signinfile.GitHubFile)); string(data) != hosts {
+		t.Fatalf("hosts.yml = %s; want it kept", data)
 	}
 }
 
@@ -151,6 +209,9 @@ func TestSignInsImportMakesNoHome(t *testing.T) {
 	}
 	if got := signInOutcomes(res); !slices.Equal(got, []string{"codex default skip you have no home on this server yet; it is made when you first start a session or your environment terminal here"}) {
 		t.Fatalf("an import with no home = %q", got)
+	}
+	if preview.NoHome != 1 || res.NoHome != 1 {
+		t.Fatalf("no-home counts = %d, %d; want 1 in the preview and the result", preview.NoHome, res.NoHome)
 	}
 	if has, err := e.homes.HasHome(bob.ID); err != nil || has {
 		t.Fatalf("Bob's home was made: %v, %v", has, err)

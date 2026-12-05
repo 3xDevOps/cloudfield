@@ -67,6 +67,7 @@ func importSignIns(c *protocol.Client, content []byte, overwrite, dryRun, yes bo
 	if len(preview.SignIns) == 0 {
 		b.WriteString("  none\n")
 	}
+	b.WriteString(noHomeLine(preview.NoHome))
 	b.WriteString("Import only a file you made: a sign-in from someone else runs your sessions on their account.\n")
 	if writes == 0 || dryRun {
 		b.WriteString("nothing was imported\n")
@@ -121,6 +122,7 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 		b.WriteString("for a commit signing key here: run cloudfield github connect\n" +
 			"the old server's signing key stays on your GitHub account until you remove it there\n")
 	}
+	b.WriteString(noHomeLine(res.NoHome))
 	if res.SlackError != "" {
 		b.WriteString("slack notice failed: " + visible(res.SlackError) + "\n")
 	}
@@ -131,6 +133,15 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 		return fmt.Errorf("%s of %d failed; %d written, %d skipped", counted(failed, "sign-in"), len(res.SignIns), wrote, skipped)
 	}
 	return nil
+}
+
+// noHomeLine says what to do when n sign-ins were skipped because the
+// member has no home on this server yet, and is empty when n is 0.
+func noHomeLine(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("skipped %s: you have no home on this server yet; start a session or cloudfield terminal here, then import again\n", counted(n, "sign-in"))
 }
 
 // signInLine is one sign-in of a sign-ins file and what an import would do

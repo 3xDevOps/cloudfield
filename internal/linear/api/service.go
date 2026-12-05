@@ -29,14 +29,24 @@ func (s *Service) Status(ctx context.Context, member domain.MemberID) (Status, e
 
 // Connect saves key only after Linear accepts it.
 func (s *Service) Connect(ctx context.Context, member domain.MemberID, key string) (Status, error) {
-	status, err := s.Client.Viewer(ctx, key)
+	status, err := s.Check(ctx, key)
 	if err != nil {
 		return Status{}, err
 	}
-	if err := s.Keys.Put(member, key); err != nil {
+	if err := s.Save(member, key); err != nil {
 		return Status{}, err
 	}
 	return status, nil
+}
+
+// Check asks Linear whether it accepts key, saving nothing.
+func (s *Service) Check(ctx context.Context, key string) (Status, error) {
+	return s.Client.Viewer(ctx, key)
+}
+
+// Save keeps key as member's, unchecked; Connect checks it first.
+func (s *Service) Save(member domain.MemberID, key string) error {
+	return s.Keys.Put(member, key)
 }
 
 // Key returns member's saved key, or ErrNotConnected.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ func Open(sealed []byte, passphrase string) (Payload, error) {
 	if err = noRepeatedNames(plain); err != nil {
 		return Payload{}, fmt.Errorf("%w: %w", notSignIns, err)
 	}
+	if err = exactNames(plain); err != nil {
+		return Payload{}, fmt.Errorf("%w: %w", notSignIns, err)
+	}
 	var p Payload
 	dec := json.NewDecoder(bytes.NewReader(plain))
 	dec.DisallowUnknownFields()
@@ -128,6 +132,51 @@ func noRepeatedNames(data []byte) error {
 			levels[n-1].name = true
 		}
 	}
+}
+
+// exactNames refuses a payload, sign-in or account object with a name its
+// type does not have exactly: encoding/json matches a field's name in any
+// case, so "Agent" after "agent" would set the agent again.
+func exactNames(data []byte) error {
+	var top map[string]json.RawMessage
+	var ins []map[string]json.RawMessage
+	if json.Unmarshal(data, &top) != nil {
+		return errors.New("it is not a JSON object")
+	}
+	if err := namedIn(top, Payload{}); err != nil {
+		return err
+	}
+	if raw, ok := top["sign_ins"]; ok && json.Unmarshal(raw, &ins) != nil {
+		return errors.New("its sign_ins are not JSON objects")
+	}
+	for _, in := range ins {
+		if err := namedIn(in, SignIn{}); err != nil {
+			return err
+		}
+		var account map[string]json.RawMessage
+		if json.Unmarshal(in["account"], &account) == nil {
+			if err := namedIn(account, Account{}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// namedIn refuses a name of obj that is not exactly the JSON name of a
+// field of the struct of.
+func namedIn(obj map[string]json.RawMessage, of any) error {
+	t := reflect.TypeOf(of)
+	names := make([]string, t.NumField())
+	for i := range names {
+		names[i], _, _ = strings.Cut(t.Field(i).Tag.Get("json"), ",")
+	}
+	for name := range obj {
+		if !slices.Contains(names, name) {
+			return fmt.Errorf("it names %q, which a sign-ins file does not have", name)
+		}
+	}
+	return nil
 }
 
 // canonical is a checked sign-in's fields as Keep or a string encodes

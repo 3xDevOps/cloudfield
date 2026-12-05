@@ -95,3 +95,24 @@ func TestImportLoginsPreviewsThenWrites(t *testing.T) {
 		}
 	}
 }
+
+// With no home on this server every home sign-in is skipped, and the
+// preview ends by counting them and saying what to do first.
+func TestImportLoginsWithNoHomeSaysWhatToDo(t *testing.T) {
+	reason := "you have no home on this server yet; it is made when you first start a session or your environment terminal here"
+	srv := map[string]*fakeReply{protocol.MethodMemberSignInsImport: {byParams: func(json.RawMessage) any {
+		return protocol.MemberSignInsImportResult{SHA256: "sha-test", Plan: "plan-test", ExportedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Format: 1, NoHome: 2,
+			SignIns: []protocol.MemberSignInImport{
+				{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: reason},
+				{Agent: "github", Login: "octo-test", Kind: "gh token", Outcome: protocol.SignInSkip, Reason: reason},
+			}}
+	}}}
+	typed(t, "made-up-passphrase-for-this-test")
+	var out bytes.Buffer
+	if err := importSignIns(fakeControlMethods(t, srv), []byte("sealed-test"), false, false, false, strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "skipped 2 sign-ins: you have no home on this server yet; start a session or cloudfield terminal here, then import again\n"; !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "nothing was imported\n") {
+		t.Fatalf("output =\n%s\nwant the no-home line and nothing imported", out.String())
+	}
+}
