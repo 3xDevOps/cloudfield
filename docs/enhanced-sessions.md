@@ -322,12 +322,13 @@ spare returned in 25 to 50 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
 launch with no spare in 516 to 704 ms. A claim with a task and a model
 returned in 25 to 50 ms, whether the agent answered the task at once or
-sent nothing for 3 s. A claim that switches the checkout waits for the
-switch. On a quiet host that was about 0.1 s for a checkout of 50 files
-(95 to 113 ms: 7 files behind, a diverged branch, also
-after a server restart, or one with a changed `.gitattributes`, where every
-file is checked out again) and 0.5 s (487 ms) for one of 20,000 files
-to a commit in which 10,005 differ.
+sent nothing for 3 s. A claim that switches the
+checkout waits for the switch. On a quiet host that was about 0.1 s for a
+checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
+diverged branch, also after a restart, or one with a changed
+`.gitattributes`, where every file is checked out again) and 0.5 s (487 to
+579 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+other builds ran on the host, up to 275 ms and 748 ms.
 
 What the launch does not wait for is the agent's own: opening the
 conversation. The scripted agent opens one at once. Made to take 1.8 s, as
