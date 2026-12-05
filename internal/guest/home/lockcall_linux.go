@@ -415,7 +415,7 @@ func (fsys *filesystem) resend(id lockID) {
 			return
 		}
 		share := id.share
-		fsys.lockRelease(c, &guestpb.HomeHandle{Id: h, Node: id.node, Share: &share})
+		_, _ = fsys.lockRelease(c, &guestpb.HomeHandle{Id: h, Node: id.node, Share: &share})
 	}
 }
 
