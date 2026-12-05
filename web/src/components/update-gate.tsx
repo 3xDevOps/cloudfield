@@ -10,7 +10,7 @@ import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 import { applyClientUpdate, clientTarget, installTarget, manualCommand } from '@/store/updates'
 
 const buildStep: Record<string, string> = {
@@ -29,6 +29,7 @@ const buildStep: Record<string, string> = {
  */
 export function UpdateGate({ client = api }: { client?: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const required = useStore((s) => s.updateRequired)
   const update = useStore((s) => s.update)
   const build = useStore((s) => s.clientBuild)
@@ -56,7 +57,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
     'Then quit and reopen the desktop app.'
   ) : (
     <>
-      Then restart <code className="font-code">cloudfield gui</code> and reload this page.
+      Then restart <code className="font-code">{cli} gui</code> and reload this page.
     </>
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
@@ -120,7 +121,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
               ) : (
                 <>
                   <p className="text-ui-sm text-muted">
-                    This dashboard is still served by the old <code className="font-code">cloudfield gui</code>. Stop it,
+                    This dashboard is still served by the old <code className="font-code">{cli} gui</code>. Stop it,
                     start it again, then reload.
                   </p>
                   <Button size="sm" onClick={() => window.location.reload()}>Reload</Button>

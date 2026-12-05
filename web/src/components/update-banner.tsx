@@ -44,7 +44,7 @@ import { cn, focusRing } from '@/lib/utils'
 import { buildLabel, compareVersions } from '@/lib/version'
 import { AutoUpdateChoice, autoUpdateMeaning, AutoUpdateNoteText } from '@/routes/settings/auto-update'
 import { useStore } from '@/store'
-import { useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { UpdateKind } from '@/store/ui'
 import { checkForUpdates, clientTarget, serverPrompt, serverTarget, type UpdateTarget } from '@/store/updates'
@@ -257,6 +257,7 @@ export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
 const noneDismissed: Record<UpdateKind, string> = { cli: '', server: '', shell: '' }
 
 function ShellBanner() {
+  const cli = useCommandName()
   const cliVersion = useStore((s) => s.capabilities?.version)
   const dismissed = useStore((s) => s.dismissedUpdates.shell)
   const buildError = useStore((s) => s.update?.shell_build_error)
@@ -289,7 +290,7 @@ function ShellBanner() {
             Rebuild instructions
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <CopyableCommand command="cloudfield gui build" />
+            <CopyableCommand command={`${cli} gui build`} />
           </CollapsibleContent>
         </Collapsible>
       </div>

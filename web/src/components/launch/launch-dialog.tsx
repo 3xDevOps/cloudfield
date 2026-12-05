@@ -38,7 +38,7 @@ import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { useCapability, useCommandName, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
@@ -163,6 +163,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [setup, setSetup] = useState<string | null>(null)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
   const isAdmin = useIsAdmin()
+  const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
   const late = usePastDeadline(launching)
 
@@ -460,7 +461,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       )}
       {loginsOffered && ownLogins?.length === 1 && !ownLogins[0]!.automatic && (
         <p className="text-ui-sm text-state-needs-you">
-          Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, on Agents or with <span className="font-code">cloudfield agent logins auto {ownLogins[0]!.name} on</span>.
+          Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, on Agents or with <span className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</span>.
         </p>
       )}
       {noAgents && (

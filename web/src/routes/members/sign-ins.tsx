@@ -24,7 +24,7 @@ import { deviceStatus } from '@/routes/devices'
 import { acceptOutcome, movedLogins, proposeOutcome, settingsLines, type MergeOutcome, type ProposeForm } from '@/routes/members/merge-plan'
 import { roleLabel } from '@/routes/members/roster'
 import { sameIdentity, useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
 import { addMergeProposal, dropMergeProposal, loadMergeProposals } from '@/store/members'
@@ -242,6 +242,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onClose: () => void }) {
   const [login, setLogin] = useState('')
+  const cli = useCommandName()
   const [pending, setPending] = useState(false)
   const [error, setError] = useActionError()
   const [created, setCreated] = useState<InvitationResult | null>(null)
@@ -274,7 +275,7 @@ function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onCl
             </p>
             <p className="text-ui-sm text-muted">
               That device then waits until you approve it from here: <strong>Approve</strong> on its Needs you card, or{' '}
-              <Code>cloudfield device approve &lt;device id&gt;</Code>. Approving binds the account to {self.display_name}. A new link replaces this one;
+              <Code>{cli} device approve &lt;device id&gt;</Code>. Approving binds the account to {self.display_name}. A new link replaces this one;
               the link expires <RelativeTime at={created.invitation.expires_at} />.
             </p>
             <DialogFooter>
@@ -467,10 +468,11 @@ function EnterCode({ client, self }: { client: Api; self: Member }) {
 }
 
 function Proposed({ proposal, minted }: { proposal: MergeProposal; minted: MergeMember }) {
+  const cli = useCommandName()
   return (
     <Callout tone="done" role="status" title="Merge proposed">
       {minted.display_name} must accept it on the other sign-in: Profile › Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
-      changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>cloudfield member merge cancel</Code> drops it.
+      changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>{cli} member merge cancel</Code> drops it.
     </Callout>
   )
 }
