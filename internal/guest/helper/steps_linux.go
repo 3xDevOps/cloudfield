@@ -9,11 +9,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// bootSteps is how long each of the helper's steps as PID 1 took, in the
-// order they ended.
+// bootSteps is how long each step of the helper took, as PID 1 or in one
+// call, in the order they ended.
 type bootSteps struct {
 	mu    sync.Mutex
-	steps []*guestpb.BootStep
+	steps []*guestpb.Step
 }
 
 // begin records the time since the kernel started its clock as the kernel
@@ -38,10 +38,10 @@ func (b *bootSteps) end(name string, from time.Time) time.Time {
 func (b *bootSteps) add(name string, d time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.steps = append(b.steps, &guestpb.BootStep{Name: name, Micros: uint64(d.Microseconds())})
+	b.steps = append(b.steps, &guestpb.Step{Name: name, Micros: uint64(d.Microseconds())})
 }
 
-func (b *bootSteps) list() []*guestpb.BootStep {
+func (b *bootSteps) list() []*guestpb.Step {
 	if b == nil {
 		return nil
 	}

@@ -249,7 +249,9 @@ by its member, among the largest storage owners.
   from there, also after its VM is stopped and started. Two things make
   such a launch a miss, since the spare cannot
   become that session: a file in the spare's checkout that its base does
-  not have, tracked, untracked or ignored; and a workspace
+  not have, tracked, untracked or ignored (a spare's first boot records
+  every file's stat data in its index, so the claim checks this without
+  reading the files); and a workspace
   [setup script](environments.md#setup-script), which ran in the spare at
   the spare's base. Every subsession in a workspace with a setup script
   would miss, so no spare is kept for subsessions there and none is

@@ -106,6 +106,9 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	if err != nil {
 		return err
 	}
+	if err = server.CheckDataDir(hostRoot, dataDir, configPath); err != nil {
+		return err
+	}
 	if vm {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir)
