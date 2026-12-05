@@ -30,7 +30,7 @@ describe('event words', () => {
   })
 
   it('does not claim an answer when the set of open questions is empty', () => {
-    expect(words('run.input', { pending_inputs: [] })).toBe('No questions are waiting')
+    expect(words('run.input', { pending_inputs: [] })).toBe('The agent is not waiting on an answer')
   })
 
   it('names who completed or deleted a note, not its author', () => {

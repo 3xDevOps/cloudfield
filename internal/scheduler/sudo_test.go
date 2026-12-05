@@ -491,7 +491,7 @@ func TestASudoDecisionAfterAFailedDeleteIsAccepted(t *testing.T) {
 }
 
 // A revoke that stops a run no other account can take sets neither closing
-// nor killRequested.
+// nor stopping, only finalizing.
 func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
 	t.Parallel()
 	var rt *sudoRuntime
