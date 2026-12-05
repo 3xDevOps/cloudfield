@@ -136,12 +136,13 @@ func (e *Engine) fetchFsckArgs(ctx context.Context, repo string) ([]string, erro
 	return []string{"--strict=" + strings.Join(severities, ",")}, nil
 }
 
-// publishTooLarge is a session branch publish refused for adding more than
-// its workspace's bound. The session keeps what it refused.
+// publishTooLarge is a session commit or branch publish refused for adding
+// more than its workspace's bound. The session keeps what it refused.
 type publishTooLarge struct {
 	branch string
 	repo   string
 	bound  int64
+	commit bool
 	pack   *packOverBound
 }
 
@@ -153,8 +154,14 @@ func (p *publishTooLarge) Unwrap() error { return errPackTooLarge }
 
 // notice is the refusal as the session's page and its agent read it.
 func (p *publishTooLarge) notice() string {
-	return fmt.Sprintf("Cloudfield did not publish branch %s: its new commits are %s, over %s, this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:\n%s",
-		p.branch, describeSize(p.pack.size, p.pack.whole), describeBound(p.bound), raiseBoundCommand(p.repo))
+	what := fmt.Sprintf("publish branch %s: its new commits are", p.branch)
+	kept := "The commits stay in the session; the next publish after the bound is raised carries them."
+	if p.commit {
+		what = fmt.Sprintf("commit this session's changes to branch %s: they are", p.branch)
+		kept = "The changes stay in the session's checkout."
+	}
+	return fmt.Sprintf("Cloudfield did not %s %s, over %s, this workspace's bound. %s To raise it, an operator runs on the server:\n%s",
+		what, describeSize(p.pack.size, p.pack.whole), describeBound(p.bound), kept, raiseBoundCommand(p.repo))
 }
 
 // packRefusal is the head a publish was refused for, at bound, and whether
@@ -212,8 +219,22 @@ func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMe
 	return e.tellRefusal(ctx, key, r)
 }
 
-// tellRefusal tells the session about r unless it was told, remembers the
-// refusal with whether the telling worked, and returns the refusal.
+// refuseCommit is refusePublish for the server's commit of a session's
+// changes staged on head. A later commit is a new attempt, so nothing is
+// remembered.
+func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMeta, repo, head string, bound int64, err error) error {
+	var pack *packOverBound
+	if !errors.As(err, &pack) {
+		return err
+	}
+	return e.tellRefusal(ctx, key, packRefusal{
+		episode: "commit:" + head,
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true, pack: pack},
+	})
+}
+
+// tellRefusal tells the session about r unless it was told, remembers a
+// publish refusal with whether the telling worked, and returns the refusal.
 // The inbox refuses a key used again with other words, so the key carries
 // everything the words do.
 func (e *Engine) tellRefusal(ctx context.Context, key domain.RunID, r packRefusal) error {
@@ -226,9 +247,11 @@ func (e *Engine) tellRefusal(ctx context.Context, key domain.RunID, r packRefusa
 		}
 	}
 	r.told = r.told || tellErr == nil
-	e.mu.Lock()
-	e.refused[key] = r
-	e.mu.Unlock()
+	if r.head != "" {
+		e.mu.Lock()
+		e.refused[key] = r
+		e.mu.Unlock()
+	}
 	if tellErr != nil {
 		return errors.Join(r.refusal, tellErr)
 	}
@@ -246,8 +269,9 @@ func (e *Engine) forgetRefusal(key domain.RunID) {
 // max-input-size, so index-pack --max-input-size writes the pack and stops
 // at the bound, into a quarantine that is dropped on refusal. The pack leaves
 // out everything reachable from the repository's refs, so a merge of what
-// the repository already holds costs only the merge.
-func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64) error {
+// the repository already holds costs only the merge. guest marks objects
+// from a VM, indexed under the guest-receive limits.
+func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64, guest bool) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
@@ -282,6 +306,9 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	}
 	config := []string{"-C", repo, "-c", "safe.directory=*"}
 	env := e.gitEnv()
+	if guest {
+		config, env = append(config, guestReceiveConfig...), guestReceiveEnv(env)
+	}
 	objectList, err := e.packObjectList(ctx, repo, append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+pack), input.String())
 	if err != nil {
 		return fmt.Errorf("gitengine: list objects of session %s: %w", run, err)
@@ -362,20 +389,8 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s %s", run, indexErr,
 			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
 	}
-	files, err := os.ReadDir(filepath.Join(incoming, "pack"))
-	if err != nil {
+	if err = migrateQuarantine(incoming, filepath.Join(objects, "pack")); err != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
-	}
-	// git reads a pack through its index, so the index moves last.
-	for _, index := range []bool{false, true} {
-		for _, f := range files {
-			if strings.HasSuffix(f.Name(), ".idx") != index {
-				continue
-			}
-			if err = os.Rename(filepath.Join(incoming, "pack", f.Name()), filepath.Join(objects, "pack", f.Name())); err != nil {
-				return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
-			}
-		}
 	}
 	return nil
 }
@@ -385,14 +400,14 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 // the workspace's lock shared throughout: the evidence gc, which holds it
 // alone, prunes the quarantine and every object no ref reaches yet. A
 // second publish of the same session waits for the one in flight.
-func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward bool) (string, error) {
+func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward, guest bool) (string, error) {
 	session := e.publishLock(run)
 	session.Lock()
 	defer session.Unlock()
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
-	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound); err != nil {
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound, guest); err != nil {
 		return "", err
 	}
 	// The workspace repository, which now holds head's objects, is what
@@ -447,13 +462,14 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // cleanup tries again later. Only a checkout with no identity record or no
 // workspace repository, whose HEAD no publish could ever carry, goes, and
 // so does a spare no session claimed, whose commits are its setup's alone.
-// A VM's publish has no bound, so its checkout goes as before.
+// A VM may be stopped, so its HEAD is the one its last publish staged, and
+// a VM that staged none goes as before.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
 	}
 	meta, err := e.readRunMeta(run)
-	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && (meta.VM || meta.Spare)) {
+	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && meta.Spare) {
 		return nil
 	}
 	// A .git the server refuses to read holds nothing a publish could ever
@@ -465,28 +481,42 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
 	}
-	if err == nil {
-		head, err = e.checkoutHead(ctx, run, checkout)
-	}
-	if err == nil {
-		store, err = e.snapshotStorePath(run)
+	if err == nil && meta.VM {
+		var reported string
+		store, head, reported, err = e.stagedHead(ctx, run, meta)
+		if err == nil && reported != "" && reported != head {
+			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
+		}
+		if _, statErr := os.Stat(filepath.Join(store, vmCommitRefusedFile)); err == nil && statErr == nil {
+			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
+		}
+	} else if err == nil {
+		if head, err = e.checkoutHead(ctx, run, checkout); err == nil {
+			store, err = e.snapshotStorePath(run)
+		}
 	}
 	switch {
-	case err != nil:
+	case err != nil, head == "":
 	case tip == "":
 		if held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head); held == "" {
 			err = fmt.Errorf("its branch %s is gone and no other ref holds its HEAD %s", meta.Branch, head)
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
-	case e.isAncestor(ctx, store, tip, head) || e.publishedBySession(ctx, store, tip):
+	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip):
+		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
+	case meta.VM:
+		// As below, the branch moves only from the tip checked here.
+		var bound int64
+		if bound, err = e.publishBound(ctx, run, repo, head); err == nil {
+			_, err = e.importVMHead(context.WithoutCancel(ctx), run, meta, repo, store, head, tip, bound)
+		}
+	default:
 		// The branch moves only from the tip checked here, and the publish is
 		// not cut at the removal's deadline: it ends itself once its pack
 		// stops arriving. A tip the session published itself may be rewritten,
 		// as the session rewrote it after an amend; any other only by a
 		// fast-forward.
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, store, tip))
-	default:
-		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
@@ -555,4 +585,62 @@ func (e *Engine) refTip(ctx context.Context, repo, ref string) (string, error) {
 		return "", fmt.Errorf("gitengine: read %s of %s: %w: %s", ref, repo, err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// stagedHead is the session's store, the HEAD a VM's last publish staged
+// there and the HEAD the VM last reported, each "" when there is none.
+func (e *Engine) stagedHead(ctx context.Context, run domain.RunID, meta runMeta) (store, head, reported string, err error) {
+	staged, _, err := publishRefs(run, meta)
+	if err != nil {
+		return "", "", "", err
+	}
+	if store, err = e.snapshotStorePath(run); err != nil {
+		return "", "", "", err
+	}
+	// A session whose launch failed may have no store yet.
+	if _, statErr := os.Stat(store); errors.Is(statErr, os.ErrNotExist) {
+		return store, "", "", nil
+	}
+	if head, err = e.refTip(ctx, store, staged); err != nil {
+		return "", "", "", err
+	}
+	data, err := os.ReadFile(filepath.Join(store, vmReportedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return store, head, "", nil
+	}
+	if reported = strings.TrimSpace(string(data)); err == nil && !validObjectID(reported) {
+		err = fmt.Errorf("gitengine: %s of session %s holds %q, not a commit", vmReportedFile, run, reported)
+	}
+	return store, head, reported, err
+}
+
+// vmReportedFile, in a VM session's store, holds the HEAD the VM last
+// reported, which may not be staged yet.
+const vmReportedFile = "reported-head"
+
+// publishStaged publishes, from the session's store alone, the HEAD a VM's
+// last publish staged there, when it is ahead of the run branch: the VM may
+// be stopped. It writes nothing over a branch a member deleted or moved
+// elsewhere. It returns the tip it leaves the branch at, or "" when there is
+// nothing to publish.
+func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
+	repo, tip, err := e.publishedTip(ctx, run, meta)
+	if err != nil {
+		return "", err
+	}
+	store, head, reported, err := e.stagedHead(ctx, run, meta)
+	if err != nil || head == "" || tip == "" || head == tip || e.isAncestor(ctx, repo, head, tip) {
+		return "", err
+	}
+	if reported != "" && reported != head {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its VM reported HEAD %s, which was never copied to the server, after it staged %s", run, reported, head)
+	}
+	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip) {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %s is at %s, which does not hold the staged HEAD %s", run, meta.Branch, tip, head)
+	}
+	bound, err := e.publishBound(ctx, run, repo, head)
+	if err != nil {
+		return "", err
+	}
+	return e.importVMHead(ctx, run, meta, repo, store, head, tip, bound)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -86,14 +87,16 @@ func (s *Service) NotifyRun(ctx context.Context, from, to domain.RunID, body, co
 	return true, nil
 }
 
-// cleanNoticeText is cleanCoordText line by line, so a server-written
-// message keeps its lines.
+// cleanNoticeText turns control characters into spaces, keeping a
+// server-written message's lines and the spacing within them: a command it
+// quotes, such as a path holding two spaces, runs as printed.
 func cleanNoticeText(text string, maxBytes int) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = cleanCoordText(line, maxBytes)
-	}
-	text = strings.Join(lines, "\n")
+	text = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
+			return r
+		}
+		return ' '
+	}, text)
 	for len(text) > maxBytes {
 		runes := []rune(text)
 		text = string(runes[:len(runes)-1])

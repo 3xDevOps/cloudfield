@@ -376,9 +376,12 @@ func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
 	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	r.receive(t)
-	if err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
 	}
+	// The publish leaves the client's commit on the branch; the branch then
+	// goes back to the fork point, so nothing of the workspace names it.
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
 	r.prune(t)
 	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
 		t.Fatalf("the history of the snapshot's HEAD %s after the prune: %v: %s", head, err, out)
@@ -399,11 +402,14 @@ func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
 	r.commit(t, "add z.txt")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	ctx := context.Background()
-	if err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
+	}
+	if tip := gitOutput(t, r.repo, "rev-parse", branch); tip != r.base {
+		t.Fatalf("%s = %s after the reset's publish, want %s", branch, tip, r.base)
 	}
 	r.prune(t)
 	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
