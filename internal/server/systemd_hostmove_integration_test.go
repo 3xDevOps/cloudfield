@@ -3,10 +3,12 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -228,25 +230,77 @@ systemctl daemon-reload
 		h.must("tr '\\0' '\\n' </proc/$(systemctl show -p MainPID --value cloudfield-server)/environ | grep -x TRIAL_SETTING=from-alias-dir")
 	})
 
-	// docs/install.md's by-hand rollback lines for a host whose real files
-	// carry the Cloudfield names put the .prev files back under them and
-	// keep the old names as links. The .prev files hold the release, as
-	// the release before would refuse its database without the snapshot.
+	// docs/install.md's by-hand rollback, read from the guide: its first
+	// block stops the server and prints the swap record, and the block of
+	// .prev moves whose targets are the record's binaries puts the release
+	// back under the Cloudfield names in place of a new binary that cannot
+	// start, the old names staying links. The .prev files hold the
+	// release, as the release before would refuse its database without
+	// the snapshot.
 	t.Run("manual-rollback-cloudfield-names", func(t *testing.T) {
 		h := h.in(t)
-		h.must(`cp /usr/local/bin/cloudfield-server /usr/local/bin/cloudfield-server.prev
-cp /usr/local/bin/cloudfield /usr/local/bin/cloudfield.prev
-systemctl stop aether-server
-mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/cloudfield-server
-mv /usr/local/bin/cloudfield.prev /usr/local/bin/cloudfield
-` + startAfterReset)
+		guide, err := os.ReadFile("../../docs/install.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var readRecord string
+		moves := map[string]string{}
+		move := regexp.MustCompile(`^sudo mv (\S+)\.prev (\S+)$`)
+		for i, part := range strings.Split(string(guide), "```") {
+			block, ok := strings.CutPrefix(part, "sh\n")
+			if i%2 == 0 || !ok {
+				continue
+			}
+			if strings.Contains(block, "systemctl stop aether-server") && strings.Contains(block, "server-update/swap.json") {
+				readRecord = block
+			}
+			var targets []string
+			for line := range strings.Lines(strings.TrimSpace(block)) {
+				m := move.FindStringSubmatch(strings.TrimSpace(line))
+				if m == nil || m[1] != m[2] {
+					targets = nil
+					break
+				}
+				targets = append(targets, m[2])
+			}
+			if targets != nil {
+				moves[strings.Join(targets, " ")] = block
+			}
+		}
+		if readRecord == "" {
+			t.Fatal("docs/install.md has no block that stops aether-server and prints server-update/swap.json")
+		}
+		h.must(`cp /usr/local/bin/cloudfield-server /root/rollback.server
+cp /usr/local/bin/cloudfield /root/rollback.client
+mv /usr/local/bin/cloudfield-server /usr/local/bin/cloudfield-server.prev
+mv /usr/local/bin/cloudfield /usr/local/bin/cloudfield.prev
+printf '#!/bin/sh\nexit 1\n' >/usr/local/bin/cloudfield-server
+printf '#!/bin/sh\nexit 1\n' >/usr/local/bin/cloudfield
+chmod 755 /usr/local/bin/cloudfield-server /usr/local/bin/cloudfield
+from=$(/root/rollback.server version | cut -d' ' -f2)
+mkdir -p -m 0700 /var/lib/aether/server-update
+printf '{"phase":"verifying","from_version":"%s","to_version":"v0.0.0-cannot-start","binaries":["/usr/local/bin/cloudfield-server","/usr/local/bin/cloudfield"],"boots":0,"at":"%s","recorded":false}' "$from" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/var/lib/aether/server-update/swap.json`)
+		var rec struct {
+			Binaries []string `json:"binaries"`
+		}
+		out := h.must(strings.ReplaceAll(readRecord, "sudo ", ""))
+		if err := json.Unmarshal([]byte(out), &rec); err != nil {
+			t.Fatalf("the guide's record command printed %q: %v", out, err)
+		}
+		block, ok := moves[strings.Join(rec.Binaries, " ")]
+		if !ok {
+			t.Fatalf("docs/install.md has no block of .prev moves for the record's binaries %q", rec.Binaries)
+		}
+		h.must(strings.ReplaceAll(block, "sudo ", "") + startAfterReset)
 		h.waitServing("cloudfield-server")
+		h.must("cmp /usr/local/bin/cloudfield-server /root/rollback.server && cmp /usr/local/bin/cloudfield /root/rollback.client")
 		h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
 		h.requireLink("/usr/local/bin/aether", "cloudfield")
 		h.must("test ! -e /usr/local/bin/cloudfield-server.prev && test ! -e /usr/local/bin/cloudfield.prev")
 		if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
 			t.Fatalf("after the rollback the unit runs %q, want /usr/local/bin/cloudfield-server", got)
 		}
+		h.waitShell(time.Minute, "the release to close the trial", `grep -q '"phase":"rolled_back"' /var/lib/aether/server-update/swap.json`)
 	})
 
 	// Trial U2: an update through the alias leaves the release before as

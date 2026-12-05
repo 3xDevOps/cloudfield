@@ -1263,16 +1263,18 @@ systemd unit that runs as root, and `cloudfield server update` refuses when the
 server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
-After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand.
-Stop the server and read the swap record:
+After a rollback, `sudo journalctl -u aether-server -u cloudfield-server -n 50`
+shows why: the journal files it under the real unit's name. If the new binary
+cannot start far enough to roll back, restore the old one by hand. Stop the
+server and read the swap record:
 
 ```sh
 sudo systemctl stop aether-server
 sudo cat /var/lib/aether/server-update/swap.json
 ```
 
-Its `binaries` are the real files the update replaced; each previous one is
+The record is `server-update/swap.json` in the data directory: replace
+`/var/lib/aether` if you set another `data-dir`. Its `binaries` are the real files the update replaced; each previous one is
 beside it as `<path>.prev`. Where they are `/usr/local/bin/aether-server`
 and `/usr/local/bin/aether`, as a release installs them:
 
@@ -1339,7 +1341,8 @@ sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv <snapshot> "$db"
 ```
 
-If `mv` fails, the snapshot is still at `<snapshot>`.
+If `mv` fails, the snapshot is still at `<snapshot>`: leave the server
+stopped, fix what the error names, and run these two lines again.
 
 Then start the old binary:
 
