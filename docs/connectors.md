@@ -895,17 +895,22 @@ good: ...` says what a kill loses and names the close and the pause.
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
 The exception is a close of a session whose own `cleanup_pending` warning
-carries a `boot_error`: Cloudfield could not capture its work, and closing
-over that error gives the work up, which only you choose. The close is
-refused with or without `acknowledge`, as `closing session <id> over its boot
-error gives up the work Cloudfield could not capture, ...`, with the warnings
-and the boot error in full under `untrusted.warnings`, and names your two ways
-to close it: **Close session…** in the dashboard, or `cloudfield close <id>
+carries a `boot_error`, which says what closing over it loses, such as work
+Cloudfield could not capture; only a person chooses that. Unless the close
+only relabels a closed session as another outcome, which loses nothing, it
+is refused with or without `acknowledge`, as `closing session <id> over its
+boot error gives up what that error says is lost, ...`, with the warnings
+and the boot error in full under `untrusted.warnings`, and names the two
+ways a person who may close the session, such as its owner or an admin,
+closes it: **Close session…** in the dashboard, or `cloudfield close <id>
 --outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-So `aether_stop_session` reads `run.close_check` before an acknowledged close
-too; when those warnings cannot be read, the close goes ahead as a plain one,
-which never gives a capture up. When the warnings cannot be read, a call
+A close whose own boot of the VM fails answers `closing session <id> could
+not boot its stopped VM to commit its work; ...`, with the same two ways and
+the error. So `aether_stop_session` reads `run.close_check` before an
+acknowledged close too, and `run.get` when a `boot_error` is there; when the
+warnings cannot be read, the close goes ahead as a plain one, which never
+gives a capture up. When the warnings cannot be read, a call
 without `acknowledge` fails with that error and ends nothing; a stop without
 `outcome` then still says what a kill loses, unless the session is missing,
 not yours to see, or the call is malformed. A close of a sleeping session

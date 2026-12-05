@@ -101,6 +101,9 @@ const idempotencyRule = " Reuse idempotency_key on a retry; "
 
 const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
 
+// bootRule follows closeRule in the description of the op that closes.
+const bootRule = " Over a boot_error, even acknowledged, it is refused with how a person closes it."
+
 // killRule follows closeRule in the description of the op that kills.
 const killRule = " A kill without acknowledge is refused, with what it loses."
 
@@ -139,7 +142,7 @@ var controlOps = []Op{
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule+killRule, stopRun).
+		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule+bootRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -900,13 +903,18 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 const killLoses = "killing session %s ends it for good: normally a live session ends abandoned and loses its sandbox and a finished one loses the sandbox it kept, and neither can be relaunched. " +
 	"A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
 
+// finishOverBootError names, for a session id and outcome, the two ways a
+// person closes over a boot error.
+const finishOverBootError = "a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close %s --outcome %s --force"
+
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as
 // closing and close. A kill is refused with what it loses even without
 // warnings. A close that guards a boot error is refused while the session's
-// own cleanup_pending warning carries one, acknowledged or not: closing over
-// it gives up work Cloudfield could not capture, which only the person may
-// choose (tools.Prepare refuses run.close's acknowledged from an assistant).
+// own cleanup_pending warning carries one, acknowledged or not, unless it
+// relabels a closed session: closing over it gives up what the error names,
+// which only a person may choose (tools.Prepare refuses run.close's
+// acknowledged from an assistant).
 func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged, guarded bool) error {
 	if acknowledged && !guarded {
 		return nil
@@ -938,12 +946,18 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		return unread(res.Runs[0].Error)
 	}
 	warnings := res.Runs[0].Warnings
-	for _, w := range warnings {
-		if guarded && w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" && w.BootError != "" {
+	if guarded && slices.ContainsFunc(warnings, func(w protocol.CloseWarning) bool {
+		return w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" && w.BootError != ""
+	}) {
+		r, err := getRunRecord(ctx, read, id)
+		if err != nil {
+			return err
+		}
+		// A close to another outcome only relabels a closed session.
+		if status := domain.RunStatus(r.Status); !status.Terminal() || string(status) == outcome {
 			return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"closing session %s over its boot error gives up the work Cloudfield could not capture, which only the user can choose, so nothing was closed, and acknowledge true is refused the same way. "+
-					"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; they close it without that work with Close session… on the session in the Cloudfield dashboard, or with cloudfield close %s --outcome %s --force",
-				id, id, outcome)}}
+				"closing session %s over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. "+
+					"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; "+finishOverBootError, id, id, outcome)}}
 		}
 	}
 	if acknowledged {
@@ -1174,5 +1188,12 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 		// read back can still be the old one.
 		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Kill accepted for", protocol.RunIDParams{RunID: in.RunID})
 	}
-	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
+	text, out, err := runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
+	var perr *protocol.Error
+	if errors.As(err, &perr) && strings.Contains(perr.Message, domain.CaptureBootFailed) {
+		return "", nil, &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf(
+			"closing session %s could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. "+
+				"Show the user the error in full; "+finishOverBootError+". The error: ", in.RunID, in.RunID, in.Outcome) + perr.Message}
+	}
+	return text, out, err
 }
