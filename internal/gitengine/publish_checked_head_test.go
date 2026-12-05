@@ -119,3 +119,24 @@ func TestAPublishMovesTheBranchOnlyFromItsOwnTipOrForward(t *testing.T) {
 		t.Fatalf("%s = %s, want %s, the tip it moved to before the publish read it", branch, tip, want)
 	}
 }
+
+// A session whose HEAD moves off its fork point onto an unrelated commit
+// before its first publish has it published: the branch's creation tip is
+// the session's own.
+func TestAPublishMovesTheBranchFromItsCreationTip(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "elsewhere", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "checkout", "--quiet", "--orphan", "other")
+	head := commitRandom(t, checkout, "other.bin", 100)
+	runCheckoutGit(t, checkout, "checkout", "--quiet", "-B", branch, head)
+	if got, pubErr := e.PublishRunBranch(ctx, "run1"); pubErr != nil || got != head {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, pubErr, head)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}

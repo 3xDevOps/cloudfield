@@ -747,7 +747,7 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want st
 		return "", err
 	}
 	// The branch moves only from the tip the session published, or forward.
-	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, store, before))
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, meta, store, before))
 }
 
 // publishCheckout publishes the HEAD of run's checkout on the server's disk

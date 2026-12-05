@@ -581,7 +581,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			err = fmt.Errorf("its branch %s is gone and no other ref holds its HEAD %s", meta.Branch, head)
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
-	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip):
+	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, meta, store, tip):
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	case meta.VM:
 		// As below, the branch moves only from the tip checked here.
@@ -595,7 +595,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// stops arriving. A tip the session published itself may be rewritten,
 		// as the session rewrote it after an amend; any other only by a
 		// fast-forward.
-		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, store, tip))
+		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, meta, store, tip))
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
@@ -603,10 +603,15 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	return nil
 }
 
-// publishedBySession reports whether tip is the last tip a publish of the
+// publishedBySession reports whether tip is the session's own: the fork
+// point the server made its branch at, the last tip a publish of the
 // session moved its branch to, or the tip its last publish set out to move
-// it to, as its store records.
-func (e *Engine) publishedBySession(ctx context.Context, store, tip string) bool {
+// it to, as its store records. The branch holds its fork point only until
+// a publish moves it, as a push can only move it forward.
+func (e *Engine) publishedBySession(ctx context.Context, meta runMeta, store, tip string) bool {
+	if tip != "" && tip == meta.Base {
+		return true
+	}
 	for _, ref := range []string{publishedTipRef, publishingTipRef} {
 		if recorded, err := e.refTip(ctx, store, ref); err == nil && recorded == tip {
 			return true
@@ -823,7 +828,7 @@ func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMe
 	if reported != "" && reported != head {
 		return "", fmt.Errorf("gitengine: publish session branch %s: its VM reported HEAD %s, which was never copied to the server, after it staged %s", run, reported, head)
 	}
-	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip) {
+	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, meta, store, tip) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %s is at %s, which does not hold the staged HEAD %s", run, meta.Branch, tip, head)
 	}
 	bound, err := e.publishBound(ctx, run, repo, head)

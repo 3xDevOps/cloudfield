@@ -588,7 +588,7 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	// The branch moves only from the tip the caller checked: a push that
 	// landed since, other than one past this head, fails the move. The pack
 	// writes no more than the import holds.
-	forward := !e.publishedBySession(ctx, store, have)
+	forward := !e.publishedBySession(ctx, meta, store, have)
 	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, true)
 	if grant < limit && errors.Is(err, errPackTooLarge) {
 		// The pack writes whole an object the store keeps as a delta on a
