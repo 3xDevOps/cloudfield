@@ -764,11 +764,13 @@ export interface MemoryAddParams {
   pin?: boolean
 }
 
-/** `item` is the live note with the same text when `duplicate` is set. */
+/** `item` is the live note with the same text when `duplicate` is set.
+ * `warnings` name what failed after the note was stored. */
 export interface MemoryAddResult {
   item: MemoryItem
   duplicate?: boolean
   similar?: MemoryItem[]
+  warnings?: string[]
 }
 
 /** No words lists the newest notes; `all` includes replaced ones; `pinned`

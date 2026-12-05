@@ -182,7 +182,9 @@ The dashboard's **Memory** page has the same operations, except export and
 import, which are on **Settings → Memory**. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
 that composer filled from the note and saves it as `--supersedes` does.
-**Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. Each
+**Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. A
+change that is stored with `warnings` shows each one: under the note detail's
+buttons for a pin or unpin made there, as a warning toast otherwise. Each
 change appears in **Activity** and in `cfd timeline --type memory.change`,
 naming who made it.
 

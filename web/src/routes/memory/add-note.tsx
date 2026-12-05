@@ -1,4 +1,5 @@
 import { type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -97,6 +98,7 @@ export function Composer({
         ...(onlyMe ? { scope: 'member' as const } : {}),
         ...(pin ? { pin } : {}),
       })
+      for (const warning of result.warnings ?? []) toast.warning(warning)
       if (open.current) onAdded(result)
       else onRefresh()
     } catch (err) {
