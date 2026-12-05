@@ -608,8 +608,12 @@ runs, and link `cloudfield-server` to it the same way.
 grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
 mkdir -p ~/.local/bin && install -m 0755 aether-linux-amd64 ~/.local/bin/aether
 ln -s aether ~/.local/bin/cloudfield
-ln -s aether ~/.local/bin/cfd   # skip if `cfd` is another program
+ln -s aether ~/.local/bin/cfd   # Linux only; skip if `cfd` is another program
 ```
+
+On macOS do not make `cfd` yourself: run `~/.local/bin/aether version
+</dev/null` once, and a release that knows `cfd` makes the link. An older
+release makes none; type `cloudfield` until its first update.
 
 On Windows, in PowerShell, from the directory you downloaded into:
 
