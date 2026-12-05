@@ -584,13 +584,12 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 // It runs before the session's end or stop completes, so a new process
 // under the same key cannot start until it returns.
 func (h *Host) forgetSignInTab(key SessionKey) error {
-	if err := h.removeTranscript(context.Background(), key); err != nil {
-		return err
-	}
+	err := h.removeTranscript(context.Background(), key)
 	h.mu.Lock()
 	delete(h.sessions, key)
+	delete(h.snapshots, key)
 	h.mu.Unlock()
-	return nil
+	return err
 }
 
 func (h *Host) removeTranscript(ctx context.Context, key SessionKey) error {

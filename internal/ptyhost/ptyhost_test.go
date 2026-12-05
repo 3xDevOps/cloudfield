@@ -1968,7 +1968,10 @@ func TestEndedSignInTabKeepsNothing(t *testing.T) {
 		}
 	}
 	waitFor(t, "sign-in tab dropped", func() bool { return h.lookup(signIn) == nil })
-	waitFor(t, "other tab ended", func() bool { return !h.lookup(other).isActive() })
+	waitFor(t, "other tab recorded", func() bool {
+		kept, err := os.ReadFile(filepath.Join(dir, "terminal-m1-work.cast"))
+		return err == nil && bytes.Contains(kept, []byte("TEST-0000"))
+	})
 
 	left, err := filepath.Glob(filepath.Join(dir, "terminal-m1-login-claude-ab12cd*"))
 	if err != nil || len(left) != 0 {
@@ -1980,9 +1983,8 @@ func TestEndedSignInTabKeepsNothing(t *testing.T) {
 	if snapshot {
 		t.Fatal("sign-in tab snapshot kept")
 	}
-	kept, err := os.ReadFile(filepath.Join(dir, "terminal-m1-work.cast"))
-	if err != nil || !bytes.Contains(kept, []byte("TEST-0000")) {
-		t.Fatalf("other tab transcript = %q (%v), want its output kept", kept, err)
+	if h.lookup(other) == nil {
+		t.Fatal("other tab's session dropped, want it kept")
 	}
 }
 
