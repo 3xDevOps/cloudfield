@@ -43,13 +43,13 @@ func TestASubsessionThatStartsOnAnAddedLoginIsReservedUnderNoSpare(t *testing.T)
 	// member's logins are in order.
 	dispatched := func(order ...domain.LoginID) (*domain.ChildReservation, domain.LaunchOptions) {
 		t.Helper()
-		if err := e.db.OrderAgentLogins(t.Context(), e.member.ID, "claude", order); err != nil {
+		if err = e.db.OrderAgentLogins(t.Context(), e.member.ID, "claude", order); err != nil {
 			t.Fatal(err)
 		}
 		c := e.child(parent, "next", "", testBaseCommit)
-		login, err := e.sched.ChildLogin(t.Context(), c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, parent.Permission)
-		if err != nil || login != loginOf(order[0]) {
-			t.Fatalf("the subsession's dispatch starts it on %q, %v; want the first of %v", login, err, order)
+		login, loginErr := e.sched.ChildLogin(t.Context(), c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, parent.Permission)
+		if loginErr != nil || login != loginOf(order[0]) {
+			t.Fatalf("the subsession's dispatch starts it on %q, %v; want the first of %v", login, loginErr, order)
 		}
 		return c, domain.LaunchOptions{
 			Permission: parent.Permission, RequestedAccount: c.AccountID, AccountLogin: login, FromCommit: c.BaseCommit, FromBranch: c.BaseBranch,
