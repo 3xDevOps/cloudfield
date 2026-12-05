@@ -547,10 +547,12 @@ type sidecar struct {
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
 	// AsleepSince is when idleness stopped the container; WakeError is the
-	// last wake's failure.
+	// last wake's failure, and LoadError the boot error of a saved memory
+	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
+	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
 	Spare *spareRecord `json:"spare,omitempty"`
 }
@@ -662,6 +664,7 @@ func (e *supervised) sidecar() sidecar {
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
 		WakeError:           wakeError,
+		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),
 	}
 }

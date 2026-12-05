@@ -65,8 +65,9 @@ func sameTwice(req any) bool {
 // A repeat it holds no result for runs when the guest had heard from this
 // service before the first attempt and has not reported it finished: the
 // service keeps every call it admits before running it, so that attempt
-// has run nowhere; if it arrives late, it is answered from the repeat's run.
-// Otherwise it may
+// has run nowhere; if it arrives late, it is answered from the repeat's run,
+// or refused as the repeat was. No attempt but a Release numbered below
+// done-below runs: the guest gave up on it. Otherwise it may
 // have run on a service before this one, as for a VM restored after a
 // save, and runs again only when sameTwice. A repeat whose result it did
 // not keep, past maxKept, or that differs from the call kept under its
@@ -130,6 +131,9 @@ type result struct {
 	// stale, when the call's handler set it, gives a repeat the answer to
 	// get in place of reply once what reply told the guest no longer holds.
 	stale func() any
+	// lost marks a repeat refused as lost, so its first attempt, if it
+	// arrives later, is refused too rather than run.
+	lost bool
 }
 
 type resultKey struct{}
@@ -223,7 +227,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	}
 	lock, _ := req.(*guestpb.HomeLockRequest)
 	wait := method == "Lock" && lock.GetWait()
-	r, run := k.admit(op, k.sum(method, req), sameTwice(req), unkeptRefusal[method])
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req), method == "Release", unkeptRefusal[method])
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
@@ -294,28 +298,42 @@ func superseded(ctx context.Context) bool {
 // it; no result and no run refuses op. A call of the lock boot with a
 // refusal never runs unkept: past maxKept it is answered the refusal,
 // lock_seq 0, and changes nothing, so its number stays free for a repeat,
-// also inside the span of other calls that ran unkept.
-func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*result, bool) {
+// also inside the span of other calls that ran unkept. release is whether op
+// is a Release.
+func (k *kept) admit(op operation, sum uint64, same, release bool, refusal unix.Errno) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	t := k.follow(op)
 	lock := refusal != 0 && t == &k.lockTable
-	// The guest never repeats an operation below done-below, so the stamp
-	// of such a repeat proves nothing.
-	again := same || op.heard == k.service && op.n >= t.below
+	again := same || op.heard == k.service
 	r, held := t.results[op.n]
 	switch {
 	// A first attempt can arrive after its repeat, when the connection that
 	// carried it was read late.
 	case held && r.sum == sum:
+		if r.lost {
+			return nil, false
+		}
 		return r, false
 	case op.conn < t.conn:
 		return nil, false
+	// While an operation is in flight, every done-below the guest sends is
+	// at most its number, so any attempt below is one the guest gave up on.
+	// A Release still runs: the kernel sends it once nothing uses the file
+	// and handle ids are never reused, so it closes only a handle the guest
+	// let go, or finds it closed; refused, it would leave the handle open,
+	// since a guest without locks does not send it again.
+	case op.n < t.below && !release:
+		return nil, false
 	case op.attempt > 1 && (held || !again || within(op.n, t.claimLow, t.claimHigh) || !lock && within(op.n, t.unkeptLow, t.unkeptHigh)):
+		if !held && len(t.results) < maxKept {
+			t.results[op.n] = &result{sum: sum, lost: true}
+		}
 		return nil, false
 	}
-	// A first attempt replaces a result kept under its number: a VM
-	// restored twice from one snapshot numbers its operations again.
+	// A guest numbers each operation of a boot once, and a restore starts a
+	// new run of the service, so only a guest that breaks that rule sends a
+	// first attempt that differs from the call kept under its number.
 	r = &result{sum: sum, done: make(chan struct{})}
 	switch {
 	case held || len(t.results) < maxKept:

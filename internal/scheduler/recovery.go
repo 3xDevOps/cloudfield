@@ -310,6 +310,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.agentReport = agentstatus.Report{}
 	if asleep {
 		entry.pendingInputs = nil
+		dropSudoLocked(entry, "the session was relaunched, so this command's request was withdrawn")
 	}
 	entry.inputPublishPending = false
 	entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}
@@ -506,7 +507,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.retained = false
 	entry.retainedUntil = nil
 	entry.paused = false
-	entry.asleepSince, entry.wakeErr, entry.wakeErrSince = time.Time{}, nil, time.Time{}
+	entry.asleepSince, entry.wakeErr, entry.wakeErrSince, entry.loadErr = time.Time{}, nil, time.Time{}, ""
 	entry.destroyPending = false
 	entry.cleanupError = ""
 	entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
@@ -2208,6 +2209,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		asleepSince:      asleepSince,
 		asleepSaved:      sc.AsleepSaved,
 		wakeErr:          wakeErr,
+		loadErr:          sc.LoadError,
 		spare:            spareLeft(r, sc.Spare),
 		done:             make(chan struct{}),
 	}

@@ -272,10 +272,14 @@ func TestWorkspaceKnowledgeSwitchStartsOff(t *testing.T) {
 			t.Fatalf("workspace %s = %+v, %v; want the knowledge switch off", id, ws, err)
 		}
 	}
+	before, readErr := db.GetWorkspace(ctx, "w1")
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
 	if err := db.SetWorkspaceKnowledge(ctx, "w1", true); err != nil {
 		t.Fatal(err)
 	}
-	if ws, err := db.GetWorkspace(ctx, "w1"); err != nil || !ws.Knowledge || ws.Questions {
+	if ws, err := db.GetWorkspace(ctx, "w1"); err != nil || !ws.Knowledge || ws.Questions != before.Questions {
 		t.Fatalf("w1 after turning knowledge on = %+v, %v; want knowledge on and questions untouched", ws, err)
 	}
 	if err := db.SetWorkspaceKnowledge(ctx, "missing", true); !errors.Is(err, ErrNotFound) {

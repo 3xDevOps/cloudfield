@@ -370,7 +370,7 @@ func TestBackgroundRunOverACPResendsTaskToANewSession(t *testing.T) {
 				prompts = append(prompts, it.Message.Text)
 			}
 		}
-		return reset && slices.Equal(prompts, []string{withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true})), withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true}))})
+		return reset && slices.Equal(prompts, []string{withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true})), withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true}))})
 	})
 	if err := s2.ACPCancel(t.Context(), run.ID); err != nil {
 		t.Fatal(err)

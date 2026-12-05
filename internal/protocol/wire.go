@@ -92,13 +92,14 @@ type Run struct {
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
 	// every process, AsleepInMemory while it keeps them in memory, not yet
-	// saved to disk, Waking while a wake starts it, WakeError is the
-	// last wake's failure and WakeErrorSince when the wakes that failed
-	// without a break began.
+	// saved to disk, Waking while a wake starts it and WakingSince when
+	// that wake began, WakeError is the last wake's failure and
+	// WakeErrorSince when the wakes that failed without a break began.
 	AsleepSince    *string `json:"asleep_since,omitempty"`
 	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
 	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
 	Waking         bool    `json:"waking,omitempty"`
+	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.

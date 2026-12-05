@@ -22,10 +22,11 @@ import (
 // connection. docs/edge.md#operator-commands says what a change does to
 // connections already open.
 //
-// They list, remove and block. None grants: no command approves a
-// device, records an owner or admits an account to a server, so the
-// edge's operator has no way to let anyone in that the servers did not.
-// TestOperatorCommandsOnlyRemoveAndBlock holds the list.
+// They list, remove and block, and lift the edge's own refusals. None
+// grants: no command approves a device, records an owner or admits an
+// account to a server, so the edge's operator has no way to let anyone in
+// that the servers did not. TestOperatorCommandsOnlyRemoveAndBlock holds
+// the list.
 
 func serversUsage() string {
 	return fmt.Sprintf(`usage: %s servers <command> [--data <dir>] [<server id>]
@@ -35,6 +36,8 @@ commands:
   remove <id>        forget a claimed server; its administrator can claim it again
   block <id>         forget the server and refuse its id from now on
   unblock <id>       accept the server id again
+  accept-unsigned <id>
+                     accept unsigned control messages from the server again
 `, commandName)
 }
 
@@ -58,10 +61,11 @@ in; delete and unblock take it.
 var errUsage = errors.New("usage")
 
 var serverCommands = map[string]adminCommand{
-	"list":    {run: listServers},
-	"remove":  {arg: checkServerID, run: removeServer},
-	"block":   {arg: checkServerID, run: blockServer},
-	"unblock": {arg: checkServerID, run: unblockServer},
+	"list":            {run: listServers},
+	"remove":          {arg: checkServerID, run: removeServer},
+	"block":           {arg: checkServerID, run: blockServer},
+	"unblock":         {arg: checkServerID, run: unblockServer},
+	"accept-unsigned": {arg: checkServerID, run: acceptUnsigned},
 }
 
 var accountCommands = map[string]adminCommand{
@@ -201,17 +205,20 @@ func listServers(ctx context.Context, s *edgestore.Store, _ string, out io.Write
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SERVER ID\tSTATE\tNAME\tOWNER\tOWNER LOGIN OR EMAIL\tSINCE") //nolint:errcheck // Flush reports it
+	fmt.Fprintln(w, "SERVER ID\tSTATE\tNAME\tOWNER\tOWNER LOGIN OR EMAIL\tSINCE\tSIGNS") //nolint:errcheck // Flush reports it
 	for _, r := range rows {
-		state, since, owner := "claimed", r.ClaimedAt, accountKey(r.Owner)
+		state, since, owner, signs := "claimed", r.ClaimedAt, accountKey(r.Owner), "no"
 		switch {
 		case !r.BlockedAt.IsZero():
-			state, since, owner = "blocked", r.BlockedAt, ""
+			state, since, owner, signs = "blocked", r.BlockedAt, "", "-"
 		case owner == "":
 			state = "ownerless"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, state, dash(r.Name), dash(owner), //nolint:errcheck // Flush reports it
-			dash(contact(r.Owner)), since.Format(time.RFC3339))
+		if !r.SignsSince.IsZero() {
+			signs = "since " + r.SignsSince.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, state, dash(r.Name), dash(owner), //nolint:errcheck // Flush reports it
+			dash(contact(r.Owner)), since.Format(time.RFC3339), signs)
 	}
 	return w.Flush()
 }
@@ -245,6 +252,19 @@ func unblockServer(ctx context.Context, s *edgestore.Store, id string, out io.Wr
 		return err
 	}
 	_, err = fmt.Fprintf(out, "unblocked server %s\n", id)
+	return err
+}
+
+func acceptUnsigned(ctx context.Context, s *edgestore.Store, id string, out io.Writer) error {
+	err := s.AcceptUnsigned(ctx, id)
+	if errors.Is(err, edgestore.ErrNotFound) {
+		return fmt.Errorf("server %s is not recorded as signing its control messages at this edge", id)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "server %s: unsigned control messages are accepted from its next connection; "+
+		"it is recorded again once it signs them\n", id)
 	return err
 }
 

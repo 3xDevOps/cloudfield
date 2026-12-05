@@ -66,6 +66,8 @@ test('Needs you denies a permission and replies to a question from their cards',
   await aether.installACPMock(alice, id)
   aether.installAgent(id, 'claude', idleAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  // The card under test is the needs-input row a workspace with questions off shows.
+  await alice.api.rpc('workspace.settings', { workspace_id: workspaces[0].id, questions: false })
   const launch = (params: Record<string, unknown>) =>
     alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, ...params })
   // The mock asks only when a whole prompt is 'ask permission'; a launch's first prompt also carries run instructions.

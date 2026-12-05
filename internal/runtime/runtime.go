@@ -112,7 +112,9 @@ type MemoryUseRuntime interface {
 // SavedMemory the memory a Restore loads back, 0 for one not saved, once a
 // save or restore under way has finished, or an error once ctx ends first;
 // with an error, the most it may.
-// Restore of a container that holds no saved state fails with ErrNotSaved.
+// Restore of a container that holds no saved state fails with ErrNotSaved,
+// and one that failed before it loaded the saved state, which it keeps,
+// with ErrNotLoaded.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
 // launch command, with the task, again.
@@ -178,7 +180,10 @@ type CacheRuntime interface {
 	SetCacheMount(context.Context, ID, Mount) error
 }
 
-var ErrNotSaved = errors.New("it has no saved state")
+var (
+	ErrNotSaved  = errors.New("it has no saved state")
+	ErrNotLoaded = errors.New("its saved state was not loaded")
+)
 
 // CaptureRuntime optionally starts a stopped session container with a main
 // process that does nothing in place of its command, and without its setup
