@@ -170,15 +170,19 @@ func (x *SetupRequest) GetCheckouts() []*Checkout {
 // git service reads it with, and the session user, uid:gid, who must own
 // its files.
 type Checkout struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Workspace     string                 `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
-	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
-	Base          string                 `protobuf:"bytes,4,opt,name=base,proto3" json:"base,omitempty"`
-	BaseBranch    string                 `protobuf:"bytes,5,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
-	Origin        string                 `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
-	Uid           uint32                 `protobuf:"varint,7,opt,name=uid,proto3" json:"uid,omitempty"`
-	Gid           uint32                 `protobuf:"varint,8,opt,name=gid,proto3" json:"gid,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Key        string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Workspace  string                 `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Branch     string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	Base       string                 `protobuf:"bytes,4,opt,name=base,proto3" json:"base,omitempty"`
+	BaseBranch string                 `protobuf:"bytes,5,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	Origin     string                 `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
+	Uid        uint32                 `protobuf:"varint,7,opt,name=uid,proto3" json:"uid,omitempty"`
+	Gid        uint32                 `protobuf:"varint,8,opt,name=gid,proto3" json:"gid,omitempty"`
+	// spare marks a spare session's checkout. Its first boot refreshes its
+	// index, whose stat data are the server's, so that Switch's check of a
+	// claim reads no file.
+	Spare         bool `protobuf:"varint,9,opt,name=spare,proto3" json:"spare,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -267,6 +271,13 @@ func (x *Checkout) GetGid() uint32 {
 		return x.Gid
 	}
 	return 0
+}
+
+func (x *Checkout) GetSpare() bool {
+	if x != nil {
+		return x.Spare
+	}
+	return false
 }
 
 type SetupReply struct {
@@ -1383,8 +1394,12 @@ type InstallChunk struct {
 	ReflogMessage string                 `protobuf:"bytes,3,opt,name=reflog_message,json=reflogMessage,proto3" json:"reflog_message,omitempty"`
 	// index, when set, makes the index Stage last wrote for a commit the
 	// checkout's, provided its tree is this one.
-	Index         string `protobuf:"bytes,4,opt,name=index,proto3" json:"index,omitempty"`
-	Data          []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	Index string `protobuf:"bytes,4,opt,name=index,proto3" json:"index,omitempty"`
+	Data  []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	// unsynced lets the helper store a small pack's objects without syncing
+	// them to disk before it applies updates. A helper from before the field
+	// syncs every pack.
+	Unsynced      bool `protobuf:"varint,6,opt,name=unsynced,proto3" json:"unsynced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1452,6 +1467,13 @@ func (x *InstallChunk) GetData() []byte {
 		return x.Data
 	}
 	return nil
+}
+
+func (x *InstallChunk) GetUnsynced() bool {
+	if x != nil {
+		return x.Unsynced
+	}
+	return false
 }
 
 type InstallReply struct {
@@ -1543,7 +1565,10 @@ func (x *SwitchRequest) GetFrom() string {
 }
 
 type SwitchReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// steps are the parts of the switch in the order each ended, with how
+	// long each took. A helper from before the field sends none.
+	Steps         []*Step `protobuf:"bytes,1,rep,name=steps,proto3" json:"steps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1576,6 +1601,13 @@ func (x *SwitchReply) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SwitchReply.ProtoReflect.Descriptor instead.
 func (*SwitchReply) Descriptor() ([]byte, []int) {
 	return file_git_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *SwitchReply) GetSteps() []*Step {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
 }
 
 type TreeRequest struct {
@@ -2188,12 +2220,12 @@ var File_git_proto protoreflect.FileDescriptor
 
 const file_git_proto_rawDesc = "" +
 	"\n" +
-	"\tgit.proto\x12\x0faether.guest.v1\"$\n" +
+	"\tgit.proto\x12\x0faether.guest.v1\x1a\vguest.proto\"$\n" +
 	"\n" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xc3\x01\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xd9\x01\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -2203,7 +2235,8 @@ const file_git_proto_rawDesc = "" +
 	"baseBranch\x12\x16\n" +
 	"\x06origin\x18\x06 \x01(\tR\x06origin\x12\x10\n" +
 	"\x03uid\x18\a \x01(\rR\x03uid\x12\x10\n" +
-	"\x03gid\x18\b \x01(\rR\x03gid\"\f\n" +
+	"\x03gid\x18\b \x01(\rR\x03gid\x12\x14\n" +
+	"\x05spare\x18\t \x01(\bR\x05spare\"\f\n" +
 	"\n" +
 	"SetupReply\"\x8e\x01\n" +
 	"\bWatchAck\x12\x10\n" +
@@ -2272,18 +2305,20 @@ const file_git_proto_rawDesc = "" +
 	"\tRefUpdate\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03new\x18\x02 \x01(\tR\x03new\x12\x10\n" +
-	"\x03old\x18\x03 \x01(\tR\x03old\"\xa7\x01\n" +
+	"\x03old\x18\x03 \x01(\tR\x03old\"\xc3\x01\n" +
 	"\fInstallChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
 	"\aupdates\x18\x02 \x03(\v2\x1a.aether.guest.v1.RefUpdateR\aupdates\x12%\n" +
 	"\x0ereflog_message\x18\x03 \x01(\tR\rreflogMessage\x12\x14\n" +
 	"\x05index\x18\x04 \x01(\tR\x05index\x12\x12\n" +
-	"\x04data\x18\x05 \x01(\fR\x04data\"\x0e\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1a\n" +
+	"\bunsynced\x18\x06 \x01(\bR\bunsynced\"\x0e\n" +
 	"\fInstallReply\"Z\n" +
 	"\rSwitchRequest\x125\n" +
 	"\bcheckout\x18\x01 \x01(\v2\x19.aether.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
-	"\x04from\x18\x02 \x01(\tR\x04from\"\r\n" +
-	"\vSwitchReply\"1\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\":\n" +
+	"\vSwitchReply\x12+\n" +
+	"\x05steps\x18\x01 \x03(\v2\x15.aether.guest.v1.StepR\x05steps\"1\n" +
 	"\vTreeRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\tR\x03dir\"G\n" +
@@ -2390,6 +2425,7 @@ var file_git_proto_goTypes = []any{
 	(*SyncChunk)(nil),         // 33: aether.guest.v1.SyncChunk
 	(*PatchRequest)(nil),      // 34: aether.guest.v1.PatchRequest
 	(*PatchReply)(nil),        // 35: aether.guest.v1.PatchReply
+	(*Step)(nil),              // 36: aether.guest.v1.Step
 }
 var file_git_proto_depIdxs = []int32{
 	3,  // 0: aether.guest.v1.SetupRequest.checkouts:type_name -> aether.guest.v1.Checkout
@@ -2407,42 +2443,43 @@ var file_git_proto_depIdxs = []int32{
 	0,  // 12: aether.guest.v1.StageRequest.purpose:type_name -> aether.guest.v1.StageRequest.Purpose
 	20, // 13: aether.guest.v1.InstallChunk.updates:type_name -> aether.guest.v1.RefUpdate
 	3,  // 14: aether.guest.v1.SwitchRequest.checkout:type_name -> aether.guest.v1.Checkout
-	26, // 15: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
-	2,  // 16: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
-	5,  // 17: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
-	12, // 18: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
-	14, // 19: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
-	9,  // 20: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
-	34, // 21: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
-	16, // 22: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
-	18, // 23: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
-	21, // 24: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
-	23, // 25: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
-	25, // 26: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
-	28, // 27: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
-	30, // 28: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
-	32, // 29: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
-	33, // 30: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
-	4,  // 31: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
-	6,  // 32: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
-	13, // 33: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
-	15, // 34: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
-	11, // 35: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
-	35, // 36: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
-	17, // 37: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
-	19, // 38: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
-	22, // 39: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
-	24, // 40: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
-	27, // 41: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
-	29, // 42: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
-	31, // 43: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
-	35, // 44: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
-	33, // 45: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
-	31, // [31:46] is the sub-list for method output_type
-	16, // [16:31] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	36, // 15: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
+	26, // 16: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
+	2,  // 17: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
+	5,  // 18: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
+	12, // 19: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
+	14, // 20: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
+	9,  // 21: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
+	34, // 22: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
+	16, // 23: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
+	18, // 24: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
+	21, // 25: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
+	23, // 26: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
+	25, // 27: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
+	28, // 28: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
+	30, // 29: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
+	32, // 30: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
+	33, // 31: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
+	4,  // 32: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
+	6,  // 33: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
+	13, // 34: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
+	15, // 35: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
+	11, // 36: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
+	35, // 37: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
+	17, // 38: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
+	19, // 39: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
+	22, // 40: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
+	24, // 41: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
+	27, // 42: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
+	29, // 43: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
+	31, // 44: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
+	35, // 45: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
+	33, // 46: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
+	32, // [32:47] is the sub-list for method output_type
+	17, // [17:32] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_git_proto_init() }
@@ -2450,6 +2487,7 @@ func file_git_proto_init() {
 	if File_git_proto != nil {
 		return
 	}
+	file_guest_proto_init()
 	file_git_proto_msgTypes[5].OneofWrappers = []any{
 		(*WatchEvent_Diff)(nil),
 		(*WatchEvent_Head)(nil),

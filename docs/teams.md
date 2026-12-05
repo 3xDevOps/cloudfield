@@ -655,8 +655,8 @@ container's home stay the launcher's. A session whose limits are above the
 server's [session limits](environments.md#resource-limits-and-launch-admission) goes only to a super admin.
 
 A grant you give your Assistant does not reach a session handed to you, a
-session handed back to you included, until you adopt it: the control
-method `run.adopt` with its `run_id`. Only the session's owner can adopt
+session handed back to you included, until you adopt it with
+`cloudfield adopt <session-id>`. Only the session's owner can adopt
 it; the Assistant and connectors are refused, and every call is audited.
 A subsession the session starts before you adopt waits with it, and
 adopting the session adopts the subsessions it started for you; a

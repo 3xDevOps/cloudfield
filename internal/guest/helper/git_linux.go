@@ -201,6 +201,8 @@ type gitService struct {
 	// targets are where the session sees each checkout; the checkout's
 	// owner cannot reach dir.
 	targets map[string]string
+	// syncFS syncs the filesystem a directory is on.
+	syncFS func(dir string) error
 
 	mu         sync.Mutex
 	watches    map[string]*gitWatch
@@ -226,7 +228,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{},
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
@@ -264,7 +266,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
-			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()),
+			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -341,6 +343,12 @@ func prepareBranch(dir string, id guest.Checkout) error {
 	}
 	if id.Origin != "" {
 		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})
+	}
+	// The index holds the stat data of the server that made the disk, so
+	// git reads every file to tell that none changed. A spare does that
+	// here, while nobody waits, and not in the Switch of its claim.
+	if id.Spare {
+		steps = append(steps, []string{"update-index", "-q", "--refresh"})
 	}
 	// The rename comes last: until it, the next boot sets the checkout up
 	// again.

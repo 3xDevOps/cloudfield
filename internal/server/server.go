@@ -894,6 +894,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	// Before the Assistant resumes: a call it then makes is not one a
+	// restart cut off.
+	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
+		return errors.Join(err, s.Close())
+	}
 	if err := s.assistant.Resume(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}

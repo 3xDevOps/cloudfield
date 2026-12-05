@@ -748,7 +748,7 @@ func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
 	return guest.Info{BootID: "b1", Protocol: guest.Protocol, BootError: g.bootError}, nil
 }
 
-func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) ([]guest.BootStep, error) {
+func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) ([]guest.Step, error) {
 	if g.bootHangs {
 		<-ctx.Done()
 		return nil, ctx.Err()

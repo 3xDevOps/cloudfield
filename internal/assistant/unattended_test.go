@@ -110,3 +110,86 @@ func TestActionCallerVouches(t *testing.T) {
 		t.Fatalf("vouchers = %+v, want %+v", rec.got, want)
 	}
 }
+
+// grantedStore is engagedStore whose run-1 asked question q-1, and whose
+// member holds grant in ws-1 under a ceiling that allows answering
+// questions; a nil grant is no grant.
+type grantedStore struct {
+	engagedStore
+	grant *store.Grant
+}
+
+func (s grantedStore) DelegateAuthority(context.Context, domain.MemberID, domain.WorkspaceID) (*store.Authority, error) {
+	return &store.Authority{Grant: s.grant, Ceiling: &store.Ceiling{Capabilities: []store.GrantCapability{store.CapAnswerQuestions}}}, nil
+}
+
+func (grantedStore) QuestionByID(_ context.Context, id string) (*store.Question, error) {
+	return &store.Question{ID: id, RunID: "run-1", State: protocol.QuestionOpen, Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}}, nil
+}
+
+type passRecorder struct {
+	passes   []grant.Passed
+	vouchers []grant.Voucher
+}
+
+func (r *passRecorder) Call(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+	p, _ := grant.PassOf(ctx)
+	r.passes, r.vouchers = append(r.passes, p), append(r.vouchers, grant.VoucherOf(ctx))
+	return json.RawMessage(`{"state":"answered"}`), nil
+}
+
+// TestGrantAnswersAQuestionWithoutACard: from a running turn, an
+// answer.questions grant passes the Assistant's question.answer with no
+// card, and the call carries the grant and the need to the server; with no
+// grant the same answer waits on a card, and with no running turn even a
+// granted one parks.
+func TestGrantAnswersAQuestionWithoutACard(t *testing.T) {
+	answer := protocol.AssistantConfirmation{Method: protocol.MethodQuestionAnswer, Summary: "Answer session run-1's question q-1",
+		Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge"}`)}
+	st := newMemStore()
+	granted := &store.Grant{ID: "grant-1", Version: 2, Capabilities: []store.GrantCapability{store.CapAnswerQuestions}}
+	svc := New(Config{Dir: t.TempDir(), Store: grantedStore{engagedStore{st}, granted}, Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
+	t.Cleanup(func() { _ = svc.Close() })
+	m := svc.member("m1")
+	m.mu.Lock()
+	m.running = "entry-1"
+	m.mu.Unlock()
+	if err := svc.approver(m)(t.Context(), answer); err != nil {
+		t.Fatalf("answer under the grant = %v, want it passed", err)
+	}
+	if n := pendingCount(t, svc, m); n != 0 {
+		t.Fatalf("%d cards for an answer the grant covers, want none", n)
+	}
+	rec := &passRecorder{}
+	if _, perr := (actionCaller{Caller: rec, s: svc, m: m}).Call(t.Context(), answer.Method, answer.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	want := grant.Passed{Origin: "person", NeedKey: "question:q-1", GrantID: "grant-1", GrantVersion: 2}
+	if len(rec.passes) != 1 || rec.passes[0] != want || rec.vouchers[0] != (grant.Voucher{Turn: "entry-1"}) {
+		t.Fatalf("the call carried passes %+v and vouchers %+v, want %+v from entry-1", rec.passes, rec.vouchers, want)
+	}
+
+	ungranted := New(Config{Dir: t.TempDir(), Store: grantedStore{engagedStore{newMemStore()}, nil}, Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
+	t.Cleanup(func() { _ = ungranted.Close() })
+	m = ungranted.member("m1")
+	m.mu.Lock()
+	m.running = "entry-1"
+	m.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- ungranted.approver(m)(ctx, answer) }()
+	if cards := pendingCards(t, ungranted, m); len(cards) != 1 || cards[0].Method != protocol.MethodQuestionAnswer {
+		t.Fatalf("cards for an answer no grant covers = %+v, want one", cards)
+	}
+	cancel()
+	<-done
+
+	m = svc.member("m1")
+	m.mu.Lock()
+	m.running = ""
+	m.mu.Unlock()
+	err := svc.approver(m)(t.Context(), answer)
+	if pe := (*protocol.Error)(nil); !errors.As(err, &pe) || pe.Message != fmt.Sprintf(parkedText, pendingCards(t, svc, m)[0].ID) {
+		t.Fatalf("answer under the grant with no running turn = %v, want it parked", err)
+	}
+}

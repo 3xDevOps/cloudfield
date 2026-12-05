@@ -57,6 +57,9 @@ type QuestionAnswer struct {
 	Through string
 	// Device is the device the answer came from, "" when not known.
 	Device domain.DeviceID
+	// Delegate is the delegate's intended call this answer is, which turns
+	// done in the answer's transaction; nil for an answer a person gave.
+	Delegate *DelegateAction
 }
 
 // QuestionOption is one answer a question offers.
@@ -272,6 +275,8 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 // change writes in its transaction to the asking run while it is live;
 // ParentReply, once it ended, the mail to its live parent, if it is still
 // that parent's attached subsession. CloseQuestion sets the recipient.
+// Delegate, when set, is the delegate's intended call the change is, which
+// turns done in the same transaction.
 type QuestionClose struct {
 	ID              string
 	To              string
@@ -282,6 +287,7 @@ type QuestionClose struct {
 	At              time.Time
 	Reply           *RunMessage
 	ParentReply     *RunMessage
+	Delegate        *DelegateAction
 }
 
 const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
@@ -335,8 +341,10 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply)
-		return txErr
+		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+			return txErr
+		}
+		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)

@@ -28,11 +28,6 @@ func TestOpsMethodsAreTiered(t *testing.T) {
 		}
 		count := map[string]int{}
 		for _, m := range o.Methods {
-			// aether_answer refuses a session's question on the assistant's
-			// surface before calling it: the assistant answers none.
-			if o.Name == "aether_answer" && m == protocol.MethodQuestionAnswer {
-				continue
-			}
 			tier, ok := tiers[m]
 			if !ok {
 				t.Errorf("%s calls %s, which has no tier", o.Name, m)
@@ -62,7 +57,9 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 	switch method {
 	case protocol.MethodAttentionList:
 		return json.RawMessage(`{"items":[
-			{"kind":"permission","run_id":"run-1","workspace_id":"ws-1","request":{"id":"req-1","title":"Run git push","options":[{"id":"once","label":"Allow once","kind":"allow_once"},{"id":"no","label":"Reject","kind":"reject_once"}]}}]}`), nil
+			{"kind":"permission","run_id":"run-1","workspace_id":"ws-1","request":{"id":"req-1","title":"Run git push","options":[{"id":"once","label":"Allow once","kind":"allow_once"},{"id":"no","label":"Reject","kind":"reject_once"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","text":"Merge #12 now?","source":"ask",
+				"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"urgency":"soon","state":"open"}}]}`), nil
 	case protocol.MethodMemoryShow:
 		return json.RawMessage(`{"item":{"id":"mem-1","kind":"gotcha","scope":"member","title":"CI needs Docker","pinned_by":"m2","pinned_by_name":"Grace","pinned_at":"2026-10-26T10:00:00Z"}}`), nil
 	case protocol.MethodAssistantPreferenceShow:
@@ -109,6 +106,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodMemoryUnpin:     protocol.MemoryUnpinParams{WorkspaceID: "ws-1", ID: "mem-1"},
 		protocol.MethodAssistantForget: protocol.PreferenceIDParams{ID: "pref-1"},
 		protocol.MethodWatchDelete:     protocol.WatchIDParams{WatchID: "w-1"},
+		protocol.MethodQuestionAnswer:  protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"},
 		protocol.MethodLaunchDefaultsSet: protocol.LaunchDefaultsSetParams{Revision: 3, Defaults: &protocol.LaunchDefaults{AccountMemberID: "m2",
 			Agents:   map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {}},
 			Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{"m1", "m3"}}}},
@@ -134,15 +132,17 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodMemoryUnpin:     `Unpin note mem-1 (gotcha), taking it out of Grace's briefs: "CI needs Docker"`,
 		protocol.MethodAssistantForget: `Forget your preference pref-1: "Prefer table output"`,
 		protocol.MethodWatchDelete:     `Delete your watch w-1 on session "Fix login" (needs_you, finished) and its 2 notices`,
+		protocol.MethodQuestionAnswer:  `Answer session run-1's question q-1 ("Fix login"), owned by Grace: "Merge #12 now?", choosing "Merge now"`,
 		protocol.MethodLaunchDefaultsSet: `Replace your saved launch choices: launch on Grace's (m2) account; run claude in acp mode with model opus; ` +
 			`run codex in its default mode with its default model; when usage runs out, move only to your own account, then m3's (m3) account`,
 	}
 	var got protocol.AssistantConfirmation
 	caller := &attentionCaller{}
-	s := &Server{Caller: caller, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
-		got = c
-		return nil
-	}}
+	s := &Server{Caller: caller, Member: "m1", Delegates: func(context.Context) (bool, error) { return true, nil },
+		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			got = c
+			return nil
+		}}
 	for method, tier := range tiers {
 		if tier != tierConfirmed {
 			continue

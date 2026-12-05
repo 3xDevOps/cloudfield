@@ -226,6 +226,8 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover answering question " + q.ID}, nil
 	case q.InPerson:
 		return rules("question " + q.ID + " is for a person"), nil
+	case q.State != protocol.QuestionOpen:
+		return rules("question " + q.ID + " is " + q.State + "; only a person answers it now"), nil
 	case !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return o.ID == p.OptionID }):
 		return rules("question " + q.ID + " has no option " + p.OptionID), nil
 	}

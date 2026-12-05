@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -51,8 +52,8 @@ type GitEngine interface {
 	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error)
 	// SwitchSpareBase makes spare session run, whose checkout in its VM
 	// nothing has written to, the session a launch from commit on
-	// baseBranch would have made.
-	SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) error
+	// baseBranch would have made, and returns the steps it took.
+	SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) ([]guest.Step, error)
 	// NameRunBranch makes spare session run the branch a launch of task
 	// reserves and returns its name. The branch in the checkout is the
 	// caller's to rename.
