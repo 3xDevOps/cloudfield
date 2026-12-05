@@ -122,15 +122,7 @@ type workspaceQuestions struct {
 	Questions *bool  `json:"questions"`
 }
 
-type noQuestionsSetting struct{}
-
-// Error names the command when it is printed: a package variable is made
-// before main links the names that prove it.
-func (noQuestionsSetting) Error() string {
-	return named("this server does not support the questions setting; update the server with cloudfield server update")
-}
-
-var errNoQuestionsSetting error = noQuestionsSetting{}
+var errNoQuestionsSetting = errors.New("this server does not support the questions setting; update the server with cloudfield server update")
 
 func workspaceByID(list []protocol.Workspace, id string) (protocol.Workspace, bool) {
 	for _, ws := range list {

@@ -345,7 +345,7 @@ func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 		protocol.MethodAgentList:  agents,
 	})
 	for _, flag := range []string{"--as", "--attach"} {
-		if _, _, err := loginAgent(old, "claude", flag); err == nil || err.Error() != flag+named(`: server v0.9.0 lacks the "logins" feature, so it keeps only the login in your home; update the server with cloudfield server update`) {
+		if _, _, err := loginAgent(old, "claude", flag); err == nil || err.Error() != flag+`: server v0.9.0 lacks the "logins" feature, so it keeps only the login in your home; update the server with cloudfield server update` {
 			t.Errorf("loginAgent(%s) on a server without logins = %v; want the refusal before any terminal opens", flag, err)
 		}
 	}
@@ -874,7 +874,7 @@ func TestAgentLoginOfAnAddedLoginOpensNoTerminalOnAServerWithoutLogins(t *testin
 		}}},
 	})
 	for _, args := range [][]string{{"claude", "--as", "x"}, {"claude", "--attach", "lgn-x"}} {
-		want := args[1] + named(`: server v0.9.0 lacks the "logins" feature, so it keeps only the login in your home; update the server with cloudfield server update`)
+		want := args[1] + `: server v0.9.0 lacks the "logins" feature, so it keeps only the login in your home; update the server with cloudfield server update`
 		if err := agentLogin(args); err == nil || err.Error() != want {
 			t.Errorf("cloudfield agent login %q = %v; want %q", args, err, want)
 		}

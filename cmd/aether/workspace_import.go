@@ -104,11 +104,11 @@ func importClone(path, name string) error {
 			return pushBase(cfg, root, ws, remote)
 		default:
 			return fmt.Errorf("workspace import: workspaces %s all push to %s; link this clone to one of them: %s",
-				workspaceIDs(matched), origin, linkRepoCommand(cfg, "<id>", root))
+				workspaceIDs(matched), origin, linkRepoCommand(cli.SelfCommand(), cfg, "<id>", root))
 		}
 		if ws, ok := workspaceNamed(list.Workspaces, name); ok {
 			return fmt.Errorf("workspace import: workspace %q already exists as %s; link this clone to it: %s, or import it under another name with --name <name>",
-				name, ws.ID, linkRepoCommand(cfg, ws.ID, root))
+				name, ws.ID, linkRepoCommand(cli.SelfCommand(), cfg, ws.ID, root))
 		}
 		var res protocol.WorkspaceAddResult
 		if err := c.Call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: name, BaseBranch: branch}, &res); err != nil {

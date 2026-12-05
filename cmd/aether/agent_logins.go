@@ -497,7 +497,7 @@ func requireLogins(info protocol.ServerInfoResult, flag string) error {
 	if slices.Contains(info.Features, protocol.FeatureLogins) {
 		return nil
 	}
-	return fmt.Errorf(named("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with cloudfield server update"), flag, info.ServerVersion, protocol.FeatureLogins)
+	return fmt.Errorf("%s: server %s lacks the %q feature, so it keeps only the login in your home; update the server with cloudfield server update", flag, info.ServerVersion, protocol.FeatureLogins)
 }
 
 func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error) {

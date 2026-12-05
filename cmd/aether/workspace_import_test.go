@@ -84,6 +84,30 @@ func TestImportGitHubURLOfALocalCloneNeedsNoMirror(t *testing.T) {
 	}
 }
 
+// The link line the refusal gives is run on this machine, so it names the
+// command that runs this binary.
+func TestImportOfANameTakenNamesTheLocalLinkCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-app", Name: "app"}}}},
+	})
+	root := filepath.Join(t.TempDir(), "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", root}, {"-C", root, "commit", "-q", "--allow-empty", "-m", "seed"}} {
+		cmd := exec.Command("git", append([]string{"-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	err := importClone(root, "")
+	if want := "link this clone to it: " + cli.SelfCommand() + " link "; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("importClone = %v, want the refusal with %q", err, want)
+	}
+}
+
 // A push URL set on the clone by hand would send the base to another
 // repository, so the import stops before pushing.
 func TestImportRefusesAPushURLThatGoesElsewhere(t *testing.T) {

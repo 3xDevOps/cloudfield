@@ -151,18 +151,34 @@ var agentsQuotes = []string{
 	"the teammate runs `cloudfield link <host>:2222`",
 }
 
+// agentsOutput are the places docs/agents.md quotes this CLI's own output
+// whose commands it prints by the name that runs it.
+var agentsOutput = []string{
+	"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again\n",
+	"if this terminal goes before the sign-in ends, return to it with: cloudfield agent login claude --attach lgn-…\n",
+	"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n",
+	"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n",
+	"turn it on with: cloudfield agent logins share console on\n",
+	"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on\n",
+	"`agent claude is not installed in your environment; run cloudfield agent add\nclaude first`",
+	"`--yes is required\nbecause cloudfield agent logins remove deletes the login's files from\nCloudfield: cloudfield agent logins remove personal --yes`",
+}
+
 // agentsElsewhere are the sections of docs/agents.md whose commands run on
 // another device, which may have no cfd of ours.
 var agentsElsewhere = []string{"## Add another laptop\n"}
 
 // agentsGuide is docs/agents.md with the commands the reader types, in
-// code spans and sh blocks, called name, and the CLI's error prefix in
-// text blocks too. The rest of text blocks, agentsQuotes and
+// code spans and sh blocks, called name, and the CLI's error prefix and
+// agentsOutput too. The rest of text blocks, agentsQuotes and
 // agentsElsewhere quote what someone else prints or types and stay as
 // written.
 func agentsGuide(guide, name string) string {
 	if name == "cloudfield" {
 		return guide
+	}
+	for _, quote := range agentsOutput {
+		guide = strings.Replace(guide, quote, commandWord.ReplaceAllString(quote, "${1}"+name+" "), 1)
 	}
 	kept := func(at int) bool {
 		for _, quote := range agentsQuotes {
