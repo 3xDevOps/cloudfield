@@ -476,12 +476,15 @@ and asserts what the release does there today:
 | `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `dca20fcfa` (schema v141, before this step), each put back by hand, refuse the database |
 | `tree-links-old-names` | on layout H with `aether-server`, `aether` and `aether-server.service` removed, the server built from the tree, started as `cloudfield-server`, links each old name to its Cloudfield file and logs the `sudo systemctl daemon-reload` systemd needs before it loads both unit names as one; after it, `systemctl restart aether-server` runs `/usr/local/bin/cloudfield-server` |
 | `guard-refusal-makes-no-old-names` | layout H with the same three names removed and `/var/lib/cloudfield` set aside: the start of the server built from the tree as `cloudfield-server` refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three old names still absent |
+| `guard-a-plain-host-new-data-dir` | on the release's plain host with `data-dir /var/lib/cloudfield`, the server built from the tree refuses to start (exit status 1, the refusal names `/var/lib/aether/aether.db` and the `config set data-dir /var/lib/aether` command), makes no `/var/lib/cloudfield` and leaves `/var/lib/aether` as it was; after that command, it serves the pinned client on the same key |
+| `guard-a-after-rmdir` | on the release's plain host with `/var/lib/aether` moved to `/var/lib/cloudfield` and no link, as the by-hand move leaves it after its `rmdir` line, the server built from the tree refuses to start (exit status 1, the refusal names `/var/lib/cloudfield/aether.db`), leaves the `/var/lib/aether` systemd makes empty and `/var/lib/cloudfield` as it was |
+| `guard-e-key-set-aside` | on layout H with the data set aside at `/var/lib/cloudfield.before-restore`, then at `/var/lib/cloudfield/.before-restore`, and the restored tree without `ssh/`: the server built from the tree refuses to start (exit status 1) and makes no host key; the copy-back line the refusal prints, run as printed, brings the key back and the server serves the pinned client on the same key |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases that need `migrate-names`, the restore steps, more of the start
 guards or a machine are added by the rows that implement them.
 
-The last seven cases run an `aether-server` built from the checkout in
+The last ten cases run an `aether-server` built from the checkout in
 place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
 `downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
 build of `dca20fcfa`, whose newest migration is v141.

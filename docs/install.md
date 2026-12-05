@@ -1940,6 +1940,23 @@ the unit, the config file or a host key, and `status`, `update`,
 `host remove`, `slack`, `dictation` and `vm install` run it before they
 open the database or the host key.
 
+For the same two `data-dir` values, whether or not `/var/lib/aether` is a
+link, the check refuses two more starts that would make a new database or
+host key:
+
+- `data-dir` holds neither `cloudfield.db` nor `aether.db`, and the other
+  of `/var/lib/aether` and `/var/lib/cloudfield`, a directory of its own,
+  holds one. The refusal names that database with its modification time
+  and the command that points the server at it:
+  `sudo cloudfield-server config set data-dir <directory> --config <file>`.
+- `data-dir` has no `ssh/host_ed25519_key`, and
+  `/var/lib/cloudfield.before-restore/ssh/host_ed25519_key` or
+  `/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key` exists: the
+  live data was set aside for a restore, and the backup lacks the host key.
+  The refusal prints the line that copies `ssh/`, `edge/`, `push/` and
+  `slack/` back from the set-aside directory where the restored tree lacks
+  them; run it, then start the server.
+
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack

@@ -33,13 +33,19 @@ func linkLayout(t *testing.T, root, target, path string) {
 	}
 }
 
-func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
+func TestCheckDataDirRefusesAStartThatWouldMakeNewData(t *testing.T) {
 	const key = "ssh/host_ed25519_key"
 	const unmounted = "refusing to start: ROOT/var/lib/aether is a link to cloudfield (ROOT/var/lib/cloudfield), and ROOT/var/lib/aether/aether.db does not exist; " +
 		"a start would make a new database and host key. Check that the data disk is mounted: findmnt ROOT/var/lib/cloudfield"
 	const ownDisk = "refusing to start: ROOT/var/lib/aether is a link to ROOT/srv/disk, and ROOT/var/lib/aether/aether.db does not exist; " +
 		"a start would make a new database and host key. Check that the data disk is mounted: findmnt ROOT/srv/disk. " +
 		"To start a new server in ROOT/srv/disk on purpose, set data-dir to it: sudo cloudfield-server config set data-dir ROOT/srv/disk --config /etc/aether/server.conf"
+	const setAsideWhole = "refusing to start: ROOT/var/lib/cloudfield/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
+		"a start would make a new one. Copy back what the restored backup lacks, then start again: " +
+		"sudo sh -c 'for d in ssh edge push slack; do if [ -d ROOT/var/lib/cloudfield.before-restore/$d ] && [ ! -e ROOT/var/lib/aether/$d ]; then cp -a ROOT/var/lib/cloudfield.before-restore/$d ROOT/var/lib/aether/; fi; done'"
+	const setAsideMount = "refusing to start: ROOT/var/lib/aether/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
+		"a start would make a new one. Copy back what the restored backup lacks, then start again: " +
+		"sudo sh -c 'for d in ssh edge push slack; do if [ -d ROOT/var/lib/cloudfield/.before-restore/$d ] && [ ! -e ROOT/var/lib/cloudfield/$d ]; then cp -a ROOT/var/lib/cloudfield/.before-restore/$d ROOT/var/lib/cloudfield/; fi; done'"
 	for _, tc := range []struct {
 		name    string
 		dataDir string
@@ -55,6 +61,46 @@ func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 		}, ""},
 		{"plain host, data-dir by the new name", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield/")
+		}, "data-dir ROOT/var/lib/cloudfield has no database, and ROOT/var/lib/aether holds ROOT/var/lib/aether/aether.db (modified "},
+		{"plain host, data-dir by the new name not made yet", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key)
+		}, "); a start would make a new database and host key. " +
+			"To serve that database, set data-dir to it: sudo cloudfield-server config set data-dir ROOT/var/lib/aether --config /etc/aether/server.conf"},
+		{"new name holds the database, empty old directory", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/", "var/lib/cloudfield/cloudfield.db")
+		}, "data-dir ROOT/var/lib/aether has no database, and ROOT/var/lib/cloudfield holds ROOT/var/lib/cloudfield/cloudfield.db"},
+		{"new name holds the database, old directory has a host key", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/aether.db")
+		}, "a start would make a new database. To serve"},
+		{"database a dangling link, other name holds one", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/", "var/lib/cloudfield/cloudfield.db")
+			linkLayout(t, root, "gone.db", "var/lib/aether/aether.db")
+		}, "data-dir ROOT/var/lib/aether has no database"},
+		{"other name holds only a host key", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/")
+		}, ""},
+		{"other name's database a directory", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db/", "var/lib/cloudfield/")
+		}, ""},
+		{"restore without the host key, data set aside whole", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield.before-restore/"+key)
+			linkLayout(t, root, "cloudfield", "var/lib/aether")
+		}, setAsideWhole},
+		{"restore without the host key, data set aside in the mount", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield/.before-restore/"+key)
+			linkLayout(t, root, "cloudfield", "var/lib/aether")
+		}, setAsideMount},
+		{"set-aside host key on a plain host", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield.before-restore/"+key)
+		}, "ROOT/var/lib/aether/ssh/host_ed25519_key does not exist, and ROOT/var/lib/cloudfield.before-restore/ssh/host_ed25519_key holds"},
+		{"restore with the host key copied back", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield/"+key,
+				"var/lib/cloudfield.before-restore/"+key, "var/lib/cloudfield/.before-restore/"+key)
+			linkLayout(t, root, "cloudfield", "var/lib/aether")
+		}, ""},
+		{"set-aside directory without a host key", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/cloudfield/cloudfield.db", "var/lib/cloudfield.before-restore/edge/", "var/lib/cloudfield/.before-restore/push/")
+			linkLayout(t, root, "cloudfield", "var/lib/aether")
 		}, ""},
 		{"other data-dir", "/srv/data", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/cloudfield/")
@@ -85,7 +131,7 @@ func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 		{"data-dir new, data behind an operator's link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "srv/disk/aether.db", "srv/disk/"+key, "var/lib/cloudfield/")
 			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
-		}, ""},
+		}, "data-dir ROOT/var/lib/cloudfield has no database, and ROOT/var/lib/aether holds ROOT/var/lib/aether/aether.db"},
 		{"data-dir new, only a host key behind an operator's link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "srv/disk/"+key, "var/lib/cloudfield/")
 			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
