@@ -293,8 +293,18 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		case limit != nil && acp:
 			s.resumeUsageMove(entry)
 		case limit != nil:
-			if err := s.ReportAgentState(ctx, entry.runID, *limit); err != nil {
-				slog.Warn("scheduler: report the usage limit a revoke recheck held", "run", entry.runID, "error", err)
+			// A report the run accepted since the release is newer.
+			current := func(e *supervised) bool { return e.usageReplay == limit }
+			taken, rerr := s.continueTerminalRun(ctx, entry.runID, *limit, current)
+			if !taken && rerr == nil {
+				var newSession *supervised
+				newSession, rerr = s.applyAgentReportIf(ctx, entry.runID, *limit, current)
+				if newSession != nil {
+					s.recordAgentSession(ctx, newSession)
+				}
+			}
+			if rerr != nil {
+				slog.Warn("scheduler: report the usage limit a revoke recheck held", "run", entry.runID, "error", rerr)
 			}
 		default:
 			if swap := s.acp.owedContinuation(entry); swap != nil {

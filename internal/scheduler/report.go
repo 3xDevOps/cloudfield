@@ -34,7 +34,7 @@ var errProvisioning = errors.New("the session is still provisioning")
 // arrives while the run is provisioning waits for that, up to reportWait.
 func (s *Scheduler) ReportAgentState(ctx context.Context, run domain.RunID, report agentstatus.Report) error {
 	if report.UsageLimit {
-		if taken, err := s.continueTerminalRun(ctx, run, report); taken {
+		if taken, err := s.continueTerminalRun(ctx, run, report, nil); taken {
 			return err
 		}
 	}
@@ -100,6 +100,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		entry.exitObserved || entry.finalizing || entry.retained || entry.destroyPending {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: the session is no longer active (%s)", run, entry.status)
 	}
+	entry.usageReplay = nil
 	// The start notice of the turn a stall parked, or of an earlier one, can
 	// arrive after the park. It says nothing new, so it neither releases the
 	// run nor counts as activity.

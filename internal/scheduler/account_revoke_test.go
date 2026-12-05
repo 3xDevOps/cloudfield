@@ -348,7 +348,8 @@ func (s *heldRecheckStore) GetRun(ctx context.Context, id domain.RunID) (*domain
 }
 
 // recheck starts a revoke recheck of entry and returns once it holds the
-// session; done lets it go and waits for it to end.
+// session; done lets it go and waits for it to end. A recheck that does not
+// claim the session fails the test and returns nil.
 func (s *heldRecheckStore) recheck(t *testing.T, sched *Scheduler, entry *supervised) (done func()) {
 	ended := make(chan struct{})
 	go func() {
@@ -357,8 +358,12 @@ func (s *heldRecheckStore) recheck(t *testing.T, sched *Scheduler, entry *superv
 	}()
 	select {
 	case <-s.held:
-	case <-time.After(waitTimeout):
+	case <-ended:
 		t.Error("the recheck did not claim the session")
+		return nil
+	case <-time.After(waitTimeout):
+		t.Error("the recheck did not reach its read of the run")
+		return nil
 	}
 	return func() {
 		s.release <- struct{}{}
@@ -478,6 +483,9 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 			e.sched.mu.Unlock()
 
 			done := st.recheck(t, e.sched, entry)
+			if done == nil {
+				t.FailNow()
+			}
 			if mode == domain.LaunchTUI {
 				if err = e.sched.ReportAgentState(t.Context(), run.ID, standardLimit(t)); err != nil {
 					t.Fatal(err)
@@ -520,6 +528,9 @@ func TestAHeldStandardLimitEndsAsOneReportedAfterTheRecheck(t *testing.T) {
 			limit.InputUpdates = []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
 
 			done := st.recheck(t, e.sched, entry)
+			if done == nil {
+				t.FailNow()
+			}
 			if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
 				t.Fatal(err)
 			}
@@ -563,6 +574,9 @@ func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 	e.sched.mu.Unlock()
 
 	first := st.recheck(t, e.sched, entry)
+	if first == nil {
+		t.FailNow()
+	}
 	e.hitLimit(entry)
 	var second func()
 	var once sync.Once
@@ -579,4 +593,108 @@ func TestAUsageLimitHeldAcrossTwoRevokeRechecksIsFollowed(t *testing.T) {
 	}
 	second()
 	e.waitRunningOnGrace(t, run, old)
+}
+
+// Reports a Standard session's agent sends while a released revoke recheck
+// still probes the container are newer than the limit report the recheck
+// held, which is dropped: the session keeps the new conversation and its
+// question, and is not moved for the earlier turn's limit.
+func TestAReportDuringTheRecheckReleaseSupersedesTheHeldLimit(t *testing.T) {
+	t.Parallel()
+	e, st := newRecheckEnv(t, false, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	limit := standardLimit(t)
+	limit.InputUpdates = []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
+
+	done := st.recheck(t, e.sched, entry)
+	if done == nil {
+		t.FailNow()
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	var reported error
+	var once sync.Once
+	e.rt.mu.Lock()
+	e.rt.waitHook = func() {
+		if calledFrom("releaseMoveClaim") {
+			once.Do(func() {
+				reported = errors.Join(
+					e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true, SessionID: "sess-2"}),
+					e.sched.ReportAgentState(t.Context(), run.ID, permissionInput("open")))
+			})
+		}
+	}
+	e.rt.mu.Unlock()
+	done()
+	if reported != nil {
+		t.Fatal(reported)
+	}
+	e.sched.mu.Lock()
+	session, mark := entry.agentSessionID, entry.usageLimit
+	e.sched.mu.Unlock()
+	if opened := e.sched.InputOpened(run.ID); session != "sess-2" || mark != "" || len(opened) != 1 {
+		t.Fatalf("session %q, usage limit %q, open requests %v; want sess-2, none and the new question", session, mark, opened)
+	}
+}
+
+// A revoke recheck that claims an Enhanced session while the move for a
+// limit another recheck held finds no account, which would refuse the stop,
+// follows the limit once it lets go: the session stops on its limit.
+func TestANoFallbackStopDuringARecheckIsFollowed(t *testing.T) {
+	t.Parallel()
+	e, st := newRecheckEnv(t, false, enhancedClaude)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+
+	first := st.recheck(t, e.sched, entry)
+	if first == nil {
+		t.FailNow()
+	}
+	e.hitLimit(entry)
+	claimed := make(chan func(), 1)
+	var once sync.Once
+	e.rt.mu.Lock()
+	e.rt.waitHook = func() {
+		if calledFrom("continueLiveRun") {
+			once.Do(func() { claimed <- st.recheck(t, e.sched, entry) })
+		}
+	}
+	e.rt.mu.Unlock()
+	first()
+	var second func()
+	select {
+	case second = <-claimed:
+	case <-time.After(waitTimeout):
+		t.Fatal("the limit's move never let go of the session")
+	}
+	if second == nil {
+		t.FailNow()
+	}
+	// The move's stop has been refused, or held, once its handler returned.
+	waitFor(t, "the limit's handler to return", func() bool {
+		buf := make([]byte, 1<<22)
+		return !strings.Contains(string(buf[:goruntime.Stack(buf, true)]), ".(*acpDriver).usageLimit(")
+	})
+	second()
+	waitFor(t, "the session stopped on its limit", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Status == domain.RunNeedsAttention &&
+			row.Reason == "Usage limit reached on Ada's account; no other account is shared to fall back on"
+	})
 }

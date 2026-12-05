@@ -187,6 +187,17 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	if finalized, _ := s.releaseMoveClaim(entry); finalized {
 		return usageEnded, ""
 	}
+	// A revoke recheck that claimed the run during the release's probe
+	// would refuse the stop; it follows the limit once it lets go.
+	s.mu.Lock()
+	reclaimed := entry.moving
+	if reclaimed {
+		entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
+	}
+	s.mu.Unlock()
+	if reclaimed {
+		return usageSkipped, ""
+	}
 	// The claim may have kept an earlier move from sending its continuation.
 	if swap := s.acp.owedContinuation(entry); swap != nil {
 		s.goMove(func() { s.acp.sendContinuation(entry, swap) })
@@ -209,6 +220,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
 		limit, entry.usageHeld = entry.usageHeld, nil
+		entry.usageReplay = limit
 		// A reader that read the run during the claim held its needs back,
 		// and cleared them. A container that exited meanwhile stays held.
 		if !entry.exitYielded {
@@ -452,11 +464,17 @@ func (s *Scheduler) goMove(move func()) {
 // on the usage limit, and reports whether it did. The move runs behind the
 // agent's hook, which must return at once; when the run is not moved, the
 // report applies as it would have without fallback. An error is the input
-// updates' alone: the move has started by then.
-func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, report agentstatus.Report) (bool, error) {
+// updates' alone: the move has started by then. A report for which current,
+// if set, does not hold under the same lock is dropped.
+func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	if current != nil && (entry == nil || !current(entry)) {
+		s.mu.Unlock()
+		return true, nil
+	}
 	if entry != nil && entry.moving {
+		entry.usageReplay = nil
 		// The move in flight replaces the agent that reported this, unless
 		// the report is the replacement's: the move follows that limit once
 		// it is done. A revoke recheck that keeps the agent follows its limit
@@ -478,6 +496,7 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 	movable := entry != nil && s.usageMovableLocked(entry, true) && !entry.finalizing && !entry.exitObserved
 	newSession := movable && s.recordReportedSessionLocked(entry, report.SessionID)
 	if movable {
+		entry.usageReplay = nil
 		s.setUsageLimitLocked(entry, report.Reason)
 	}
 	s.mu.Unlock()
