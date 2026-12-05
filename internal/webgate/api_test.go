@@ -200,7 +200,10 @@ func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	server := importTestServer(t, backend, time.Second, time.Minute)
+	server := importTestUnstarted(t, backend, time.Second, time.Minute)
+	// Refusals close their connections without going idle.
+	served := importTestServed(t, server, http.StateIdle)
+	server.Start()
 	done := make(chan int, 2)
 	for range 2 {
 		go func() {
@@ -226,6 +229,7 @@ func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 		if status := <-done; status != http.StatusOK {
 			t.Fatalf("admitted member.import = %d", status)
 		}
+		served()
 	}
 	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusOK {
 		t.Fatalf("member.import after the others finished = %d", status)
@@ -349,13 +353,13 @@ func importTestUnstarted(t *testing.T, backend Backend, idle, total time.Duratio
 }
 
 // importTestServed returns a function that waits until server, not yet
-// started, has finished one more request. net/http moves a connection to
-// idle or closed only after its handler, and so the slot release, has
-// returned.
-func importTestServed(t *testing.T, server *httptest.Server) func() {
+// started, moves one more connection into one of states. net/http moves a
+// connection to idle or closed only after its handler, and so the slot
+// release, has returned.
+func importTestServed(t *testing.T, server *httptest.Server, states ...http.ConnState) func() {
 	done := make(chan struct{}, 16)
 	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateIdle || state == http.StateClosed {
+		if slices.Contains(states, state) {
 			done <- struct{}{}
 		}
 	}
@@ -427,7 +431,7 @@ func TestConfigImportAdmissionCoversBodyAndBackend(t *testing.T) {
 		return nil, nil
 	}}
 	server := importTestUnstarted(t, backend, time.Second, time.Minute)
-	served := importTestServed(t, server)
+	served := importTestServed(t, server, http.StateIdle, http.StateClosed)
 	server.Start()
 	conns := make([]net.Conn, 2)
 	readers := make([]*bufio.Reader, 2)
@@ -556,7 +560,7 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := importTestUnstarted(t, &importTestBackend{}, tc.idle, tc.total)
-			served := importTestServed(t, server)
+			served := importTestServed(t, server, http.StateIdle, http.StateClosed)
 			server.Start()
 			readers := make([]*bufio.Reader, 2)
 			for i := range readers {
@@ -1311,7 +1315,7 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 	server := importTestUnstarted(t, backend, time.Second, time.Minute)
 	// With one slot, a single leak refuses every later import.
 	server.Config.Handler.(*Gateway).configImports = make(chan struct{}, 1)
-	served := importTestServed(t, server)
+	served := importTestServed(t, server, http.StateIdle, http.StateClosed)
 	server.Start()
 	for range 3 {
 		if status := importTestPost(t, server, "config.import", "{"); status != http.StatusBadRequest {
@@ -1352,7 +1356,7 @@ func TestConfigImportCancellationInterruptsRead(t *testing.T) {
 	}))
 	server.Config.ConnContext = g.srv.ConnContext
 	server.Listener = importListener{Listener: server.Listener, idle: g.configImportIdle}
-	served := importTestServed(t, server)
+	served := importTestServed(t, server, http.StateIdle, http.StateClosed)
 	server.Start()
 	defer server.Close()
 	for range 3 {
