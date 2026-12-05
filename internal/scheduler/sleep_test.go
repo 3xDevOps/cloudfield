@@ -127,6 +127,22 @@ func (e *testEnv) startNextACP(t *testing.T) *Scheduler {
 	return s2
 }
 
+// awaitStartupSweep returns a wait for the end of the first cache sweep of
+// the next scheduler started from e.cfg. The sweep holds each member's cache
+// lock in turn, and a launch that finds it held leaves or misses the spare.
+func (e *testEnv) awaitStartupSweep(t *testing.T) func() {
+	swept := make(chan struct{})
+	e.cfg.cachesSwept = sync.OnceFunc(func() { close(swept) })
+	return func() {
+		t.Helper()
+		select {
+		case <-swept:
+		case <-time.After(waitTimeout):
+			t.Fatal("the next server's first cache sweep did not end")
+		}
+	}
+}
+
 func (e *testEnv) container(t *testing.T, run domain.RunID) *fakeContainer {
 	t.Helper()
 	c := e.rt.byName(string(run))
