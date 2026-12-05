@@ -56,7 +56,8 @@ func New(gitPath, root string, check View) (*Git, error) {
 // Command returns git with args, to run in a view of view's paths. A view
 // that cannot be set up fails the command with the step that failed.
 func (g *Git) Command(ctx context.Context, view View, args ...string) *exec.Cmd {
-	argv := []string{Command, "--root", g.root}
+	parent, nsErr := os.Readlink("/proc/thread-self/ns/mnt")
+	argv := []string{Command, "--root", g.root, "--parent-ns", parent}
 	for _, b := range g.files {
 		argv = append(argv, "--exe", b.Target, b.Source)
 	}
@@ -73,7 +74,10 @@ func (g *Git) Command(ctx context.Context, view View, args ...string) *exec.Cmd 
 	argv = append(append(argv, "--", g.path), args...)
 	// The running binary, even after an update replaced the file.
 	cmd := exec.CommandContext(ctx, "/proc/self/exe", argv...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNET}
+	if nsErr != nil {
+		cmd.Err = fmt.Errorf("git view: read the mount namespace: %w", nsErr)
+	}
 	return cmd
 }
 

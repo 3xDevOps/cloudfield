@@ -16,13 +16,16 @@ import (
 
 // Main is the git-view subcommand:
 //
-//	git-view --root R [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS...
+//	git-view --root R --parent-ns NS [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS...
 //
-// In a mount namespace of its own, it mounts an empty tmpfs on R, binds
-// each SOURCE at TARGET beneath it, makes R its root and starts GIT. --exe
-// binds git's own files. --rw-nofollow binds a folder inside an --ro one
-// read-write, following no link; see bindNoFollow. Any failure prints the
-// step that failed and exits non-zero.
+// It must be the first process of a PID namespace of its own, and NS the
+// mount namespace of the process that started it, as
+// /proc/thread-self/ns/mnt names it. In a mount namespace of its own, it
+// mounts an empty tmpfs on R, binds each SOURCE at TARGET beneath it,
+// makes R its root and starts GIT. --exe binds git's own files.
+// --rw-nofollow binds a folder inside an --ro one read-write, following no
+// link; see bindNoFollow. Any failure prints the step that failed and
+// exits non-zero.
 func Main(args []string) int {
 	// Credentials, no_new_privs and system call filters are per thread, and
 	// execve keeps the calling thread's.
@@ -45,18 +48,21 @@ const (
 )
 
 func run(args []string) error {
+	root, parent, mounts, noFollow, argv, err := parse(args)
+	if err != nil {
+		return err
+	}
 	// Nothing may change mounts before newNamespace confirms this: in the
 	// server's own namespace every mount below would be the host's. The
 	// namespace is this thread's, which execve keeps.
-	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+	if err = unix.Unshare(unix.CLONE_NEWNS); err != nil {
 		return step("unshare", "the mount namespace", err)
 	}
-	if err := newNamespace(); err != nil {
+	if err = newNamespace(parent); err != nil {
 		return err
 	}
-	root, mounts, noFollow, argv, err := parse(args)
-	if err != nil {
-		return err
+	if os.Getpid() != 1 {
+		return step("check", "the PID namespace", errors.New("not its first process; started without a PID namespace of its own"))
 	}
 	if err = unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return step("make private", "/", err)
@@ -92,7 +98,7 @@ func run(args []string) error {
 	if err = dropPrivileges(); err != nil {
 		return err
 	}
-	if err = refuseHandles(); err != nil {
+	if err = refuseCalls(); err != nil {
 		return err
 	}
 	return step("exec", argv[0], execve(argv, os.Environ()))
@@ -119,12 +125,14 @@ func execve(argv, env []string) error {
 	return errno
 }
 
-func parse(args []string) (root string, mounts, noFollow []mount, argv []string, err error) {
+func parse(args []string) (root, parent string, mounts, noFollow []mount, argv []string, err error) {
 	flags := map[string]uintptr{"--ro": readOnly, "--rw": readWrite, "--exe": program, "--rw-nofollow": readWrite}
 	for len(args) > 0 && args[0] != "--" {
 		switch f := args[0]; {
 		case f == "--root" && len(args) > 1:
 			root, args = args[1], args[2:]
+		case f == "--parent-ns" && len(args) > 1:
+			parent, args = args[1], args[2:]
 		case flags[f] != 0 && len(args) > 2:
 			m := mount{target: args[1], source: args[2], flags: flags[f], noFollow: f == "--rw-nofollow"}
 			if m.noFollow {
@@ -134,11 +142,14 @@ func parse(args []string) (root string, mounts, noFollow []mount, argv []string,
 			}
 			args = args[3:]
 		default:
-			return "", nil, nil, nil, step("parse", f, errors.New("unknown or incomplete option"))
+			return "", "", nil, nil, nil, step("parse", f, errors.New("unknown or incomplete option"))
 		}
 	}
 	if len(args) < 2 || !absolute(root) {
-		return "", nil, nil, nil, step("parse", root, errors.New("usage: git-view --root R [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS"))
+		return "", "", nil, nil, nil, step("parse", root, errors.New("usage: git-view --root R --parent-ns NS [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS"))
+	}
+	if !strings.HasPrefix(parent, "mnt:[") || !strings.HasSuffix(parent, "]") {
+		return "", "", nil, nil, nil, step("parse", "--parent-ns", fmt.Errorf("%q is not a mount namespace", parent))
 	}
 	// git names its temporary object files from /dev/urandom.
 	for _, dev := range []string{"/dev/null", "/dev/urandom"} {
@@ -147,7 +158,7 @@ func parse(args []string) (root string, mounts, noFollow []mount, argv []string,
 	all := append(slices.Clone(mounts), noFollow...)
 	for i, m := range all {
 		if !absolute(m.target) || !absolute(m.source) {
-			return "", nil, nil, nil, step("parse", m.target+" "+m.source, errors.New("not a clean absolute path"))
+			return "", "", nil, nil, nil, step("parse", m.target+" "+m.source, errors.New("not a clean absolute path"))
 		}
 		inside := false
 		for _, other := range all[:i] {
@@ -155,14 +166,14 @@ func parse(args []string) (root string, mounts, noFollow []mount, argv []string,
 			case m.noFollow && !other.noFollow && other.flags == readOnly && within(other.target, m.target) && m.target != other.target:
 				inside = true
 			case within(m.target, other.target) || within(other.target, m.target):
-				return "", nil, nil, nil, step("parse", m.target, fmt.Errorf("overlaps %s", other.target))
+				return "", "", nil, nil, nil, step("parse", m.target, fmt.Errorf("overlaps %s", other.target))
 			}
 		}
 		if m.noFollow && !inside {
-			return "", nil, nil, nil, step("parse", m.target, errors.New("not inside an --ro folder"))
+			return "", "", nil, nil, nil, step("parse", m.target, errors.New("not inside an --ro folder"))
 		}
 	}
-	return root, mounts, noFollow, args[1:], nil
+	return root, parent, mounts, noFollow, args[1:], nil
 }
 
 func absolute(path string) bool {
@@ -175,20 +186,20 @@ func within(dir, path string) bool {
 }
 
 // newNamespace confirms this thread has a mount namespace of its own, not
-// its parent's or init's.
-func newNamespace() error {
+// parent, its starter's, nor that of init in the PID namespace /proc
+// shows, which is still the starter's.
+func newNamespace(parent string) error {
 	own, err := os.Readlink("/proc/thread-self/ns/mnt")
 	if err != nil {
 		return step("read namespace", "/proc/thread-self/ns/mnt", err)
 	}
-	for _, pid := range []int{os.Getppid(), 1} {
-		path := fmt.Sprintf("/proc/%d/ns/mnt", pid)
-		other, readErr := os.Readlink(path)
-		if readErr != nil {
-			return step("read namespace", path, readErr)
-		}
-		if other == own {
-			return step("check namespace", path, errors.New("this process shares it; started without a new mount namespace"))
+	initNS, err := os.Readlink("/proc/1/ns/mnt")
+	if err != nil {
+		return step("read namespace", "/proc/1/ns/mnt", err)
+	}
+	for _, other := range [][2]string{{"--parent-ns", parent}, {"/proc/1/ns/mnt", initNS}} {
+		if other[1] == own {
+			return step("check namespace", other[0], errors.New("this process shares it; started without a new mount namespace"))
 		}
 	}
 	return nil
@@ -258,9 +269,11 @@ func dropPrivileges() error {
 	return nil
 }
 
-// refuseHandles answers EPERM to open_by_handle_at and name_to_handle_at,
-// which git never makes, and to every call made as another architecture.
-func refuseHandles() error {
+// refuseCalls answers EPERM to calls git never makes: open_by_handle_at,
+// name_to_handle_at, ptrace, process_vm_readv, process_vm_writev,
+// pidfd_open, pidfd_getfd and pidfd_send_signal, and to every call made as
+// another architecture.
+func refuseCalls() error {
 	arch, ok := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
 	if !ok {
 		return step("filter", "system calls", fmt.Errorf("no filter for %s", runtime.GOARCH))
@@ -268,6 +281,12 @@ func refuseHandles() error {
 	denied := []unix.SockFilter{
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_OPEN_BY_HANDLE_AT},
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_NAME_TO_HANDLE_AT},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PTRACE},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PROCESS_VM_READV},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PROCESS_VM_WRITEV},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_OPEN},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_GETFD},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_SEND_SIGNAL},
 	}
 	if runtime.GOARCH == "amd64" {
 		// x32 calls carry the x86-64 architecture and this bit in the number.
