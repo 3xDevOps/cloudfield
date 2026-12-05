@@ -356,30 +356,66 @@ describe('what the session was given', () => {
     expect(screen.queryByRole('region', { name: 'Context' })).toBeNull()
   })
 
-  it('reads again, dropping what it showed, when any session is deleted or the reader\'s access changes', async () => {
+  it('reads again when any session is deleted or the reader\'s access changes, applying the reply whole', async () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
     await mount()
-    const pending = deferred<KnowledgeDeliveryResult>()
-    vi.mocked(api.knowledgeDelivery).mockClear().mockReturnValueOnce(pending.promise)
+    vi.mocked(api.knowledgeDelivery).mockClear().mockResolvedValue({ switched_on: true, delivery: delivery({ lines: [], unreadable: 1 }) })
     await act(async () => useStore.getState().noteReachChange())
     expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, false)
     expect(screen.queryByText('Run make lint before every push.')).toBeNull()
-    await act(async () => pending.resolve({ switched_on: true, delivery: delivery({ lines: [], unreadable: 1 }) }))
     expect(screen.getByText(/^1 line you cannot read/)).toBeDefined()
   })
 
-  it('shows the new owner\'s pack once a handed-off taskless session takes its first message', async () => {
-    const taskless = toRecord(run({ status: 'running', task: '', title: '', member_id: alice.id, created_at: now(), started_at: now() }))
-    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'awaiting_first_message' }) })
+  it('keeps the open pack text and the section through an unrelated re-read', async () => {
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async (_, text) => ({ switched_on: true, delivery: delivery(text ? { text: packText } : {}) }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    const pending = deferred<KnowledgeDeliveryResult>()
+    vi.mocked(api.knowledgeDelivery).mockClear().mockReturnValueOnce(pending.promise)
+    await act(async () => useStore.getState().noteReachChange())
+    expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, true)
+    expect(screen.getByRole('region', { name: 'Context' })).toBeDefined()
+    expect(screen.getByText(packText)).toBeDefined()
+    await act(async () => pending.resolve({ switched_on: true, delivery: delivery({ text: packText }) }))
+    expect(screen.getByText(packText)).toBeDefined()
+  })
+
+  it('removes the open pack text when a re-read finds the pack purged', async () => {
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async (_, text) => ({ switched_on: true, delivery: delivery(text ? { text: packText } : {}) }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async () => ({ switched_on: true, delivery: delivery({ purged: true }) }))
+    await act(async () => useStore.getState().noteMemoryChange(running.workspace_id))
+    expect(screen.queryByText(packText)).toBeNull()
+    expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
+  })
+
+  it('does not read again on a title change once the pack was given', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    const view = await mount()
+    vi.mocked(api.knowledgeDelivery).mockClear()
+    view.rerender(<RunContext run={{ ...running, title: 'Working on the release notes' }} inset={false} />)
+    await act(async () => {})
+    expect(api.knowledgeDelivery).not.toHaveBeenCalled()
+  })
+
+  it('says a first-message pack goes with that message, whatever the session\'s title, task or mode', async () => {
+    const taskless = toRecord(run({ status: 'running', task: '', title: '', acp: true, created_at: now(), started_at: now() }))
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'first_message' }) })
     const view = await mount(taskless)
-    expect(screen.getByText(/^v1 · recorded at launch, not yet given/)).toBeDefined()
-    expect(screen.getByText('The agent gets it with the session\'s first message.')).toBeDefined()
-    view.rerender(<RunContext run={{ ...taskless, member_id: bob.id }} inset={false} />)
+    const line = /^v1 · recorded at launch; it goes with the session's first message/
+    expect(screen.getByText(line)).toBeDefined()
+    expect(screen.queryByText(/given at launch|not yet given/)).toBeNull()
+    vi.mocked(api.knowledgeDelivery).mockClear()
+    // A wake that gave the brief, then a first message that titled the session; then a switch to Standard.
+    view.rerender(<RunContext run={{ ...taskless, status: 'needs-attention', title: 'fix the build' }} inset={false} />)
     await act(async () => {})
-    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 2, channel: 'first message' }) })
-    view.rerender(<RunContext run={{ ...taskless, member_id: bob.id, title: 'fix the build' }} inset={false} />)
+    view.rerender(<RunContext run={{ ...taskless, title: 'fix the build', task: 'fix the build', acp: false }} inset={false} />)
     await act(async () => {})
-    expect(screen.getByText(/^v2 · given at launch/)).toBeDefined()
+    expect(api.knowledgeDelivery).not.toHaveBeenCalled()
+    expect(screen.getByText(line)).toBeDefined()
   })
 
   it('reads again when the workspace\'s knowledge switch changes, and hides the section once it is off', async () => {

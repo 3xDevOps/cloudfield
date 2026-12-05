@@ -342,18 +342,19 @@ or its agent restarts, as with the switch off.
 In a workspace whose switch is on, a session's Details panel in the
 dashboard has a **Context** section, above the Details facts, read from
 `knowledge.delivery` when Details opens, and again when the session
-starts, changes hands or takes its first message, a note or rule is
-removed, any session is deleted, your access to any workspace changes,
+starts or changes hands, a note or rule is removed, any session is deleted, your access to any workspace changes,
 or the switch changes. With the switch off it is not there. It shows
 the session's newest pack:
 
 - **Version**: the pack's `version`, what gave it (`launch`) and when,
   and whether it reached the agent (the response's `state`): "given"
-  once its route carried it; "recorded at launch, not yet given" while
-  its write has not completed, or while a taskless Enhanced session on a
-  first-message route has not taken its first message (the session has
-  no title yet); "recorded at launch, not given" with the recorded error
-  when its write failed.
+  once a route that delivers at launch carried it; "recorded at launch,
+  not yet given" while its write has not completed; "recorded at launch,
+  not given" with the recorded error when its write failed. A pack on the
+  `first message` route reads "recorded at launch; it goes with the
+  session's first message": nothing records whether that message was
+  sent, and a wake, a resume or a switch to Standard before it gives the
+  brief instead.
 - **Route**: how the agent got it, such as `system prompt`.
 - A line naming the authority items over budget whose ids alone the
   agent got, and counting those it did not get at all. Both count only

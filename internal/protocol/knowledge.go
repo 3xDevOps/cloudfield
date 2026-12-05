@@ -267,15 +267,14 @@ const (
 	KnowledgeTextUnreadable = "unreadable"
 )
 
-// Whether a pack reached the agent: its route carried it; its write
-// failed; its write has not completed; or it waits in the instructions of
-// a taskless Enhanced session that has not taken its first message, which
-// the store knows as a session with no task and no title yet.
+// Whether a pack reached the agent: its route carried it at launch; its
+// write failed; its write has not completed; or it goes with the session's
+// first message, which the store does not record as sent.
 const (
-	KnowledgeGiven             = "given"
-	KnowledgeWriteFailed       = "failed"
-	KnowledgeNotWritten        = "not_written"
-	KnowledgeAwaitingFirstTurn = "awaiting_first_message"
+	KnowledgeGiven        = "given"
+	KnowledgeWriteFailed  = "failed"
+	KnowledgeNotWritten   = "not_written"
+	KnowledgeFirstMessage = "first_message"
 )
 
 // KnowledgeDelivery is one pack a session was given: its version (Seq),

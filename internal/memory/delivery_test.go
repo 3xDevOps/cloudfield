@@ -40,9 +40,9 @@ func (f *fixture) propose(run *domain.Run, text string) string {
 	return out.Item.ID
 }
 
-// A pack is given only once its route carried it: never while its write
-// is pending or failed, nor while a taskless Enhanced session has not
-// taken the first message that carries it.
+// A pack is given only once its route carried it at launch: never while
+// its write is pending or failed. A pack on the first-message route only
+// goes with that message, whatever the session's task, title or mode.
 func TestKnowledgeDeliveryStatesWhetherThePackReachedTheAgent(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -59,9 +59,10 @@ func TestKnowledgeDeliveryStatesWhetherThePackReachedTheAgent(t *testing.T) {
 		{name: "pending write", task: "ship", channel: "system prompt", want: protocol.KnowledgeNotWritten},
 		{name: "written", task: "ship", channel: "system prompt", written: true, want: protocol.KnowledgeGiven},
 		{name: "failed write", task: "ship", channel: "system prompt", written: true, write: errors.New("disk full"), want: protocol.KnowledgeWriteFailed},
-		{name: "taskless before its first message", channel: "first message", acp: true, written: true, want: protocol.KnowledgeAwaitingFirstTurn},
-		{name: "taskless after its first message", title: "fix the build", channel: "first message", acp: true, written: true, want: protocol.KnowledgeGiven},
-		{name: "Enhanced with a task", task: "ship", channel: "first message", acp: true, written: true, want: protocol.KnowledgeGiven},
+		{name: "taskless Enhanced before its first message", channel: "first message", acp: true, written: true, want: protocol.KnowledgeFirstMessage},
+		{name: "titled after a wake gave the brief to its first message", title: "fix the build", channel: "first message", acp: true, written: true, want: protocol.KnowledgeFirstMessage},
+		{name: "switched to Standard before its first message", channel: "first message", written: true, want: protocol.KnowledgeFirstMessage},
+		{name: "Enhanced with a task", task: "ship", channel: "first message", acp: true, written: true, want: protocol.KnowledgeFirstMessage},
 	} {
 		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: c.task, Title: c.title, Harness: "codex", ACP: c.acp,
 			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + strings.ReplaceAll(c.name, " ", "-")}

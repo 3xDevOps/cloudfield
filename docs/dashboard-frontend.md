@@ -6331,14 +6331,16 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Context**: only where the session's workspace has its knowledge switch
   on ([knowledge.md](knowledge.md#the-context-section)): the newest context
   pack the session was given, read from `knowledge.delivery` when Details
-  opens, again when the session starts, changes owner or gets its first
-  title, on a `memory.change` or knowledge switch note for its workspace,
-  on any `run.deleted`, `workspace.access`, `member.access` or
-  `workspace.deleted` (these drop the shown lines first), and every 5
-  seconds while a session started under 5 minutes ago has no pack. Each
-  read is numbered and applied whole, delivery and text together; a
-  reply a newer read made stale is dropped. Version ("given", "recorded,
-  not yet given", or "recorded, not given" with the write error in red)
+  opens, again when the session starts or changes owner, on a
+  `memory.change` or knowledge switch note for its workspace, on any
+  `run.deleted`, `workspace.access`, `member.access` or
+  `workspace.deleted`, and every 5 seconds while a session started under
+  5 minutes ago has no pack. Each read is numbered and applied whole,
+  delivery and text together; a reply a newer read made stale is
+  dropped. While the text is open each re-read asks for it too, so an
+  unchanged pack keeps it open. Version ("given", "recorded, not yet
+  given", "recorded; it goes with the session's first message", or
+  "recorded, not given" with the write error in red)
   and Route, each with a muted hint; the **Show the pack text** secondary
   button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the

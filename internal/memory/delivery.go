@@ -62,7 +62,7 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 	}
 	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
-		FileState: string(d.File), FileError: d.FileError, State: deliveryState(run, d), Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+		FileState: string(d.File), FileError: d.FileError, State: deliveryState(d), Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
@@ -159,17 +159,17 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 // (the scheduler's channelFirstMessage).
 const firstMessage = "first message"
 
-// deliveryState is whether d reached run's agent. A taskless Enhanced
-// session takes its pack with its first message, and its title stays empty
-// until the agent takes one (setProvisionalRunTitle).
-func deliveryState(run *domain.Run, d *store.KnowledgeDelivery) string {
+// deliveryState is whether d reached its session's agent. Nothing records
+// whether the first message that carries a pack was sent, so such a pack is
+// only said to go with it.
+func deliveryState(d *store.KnowledgeDelivery) string {
 	switch {
 	case d.File == store.KnowledgeFileFailed || d.FileError != "":
 		return protocol.KnowledgeWriteFailed
 	case d.File != store.KnowledgeFileWritten:
 		return protocol.KnowledgeNotWritten
-	case run.ACP && run.Task == "" && run.Title == "" && d.Channel == firstMessage:
-		return protocol.KnowledgeAwaitingFirstTurn
+	case d.Channel == firstMessage:
+		return protocol.KnowledgeFirstMessage
 	}
 	return protocol.KnowledgeGiven
 }

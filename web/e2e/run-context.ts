@@ -1,5 +1,5 @@
 // A workspace with the knowledge switch on, rules written through the real
-// `cloudfield knowledge write`, and two sessions: one launched before the
+// `cfd knowledge write`, and two sessions: one launched before the
 // switch, which got the team memory brief, and one after, which got a
 // context pack. The dashboard gateway refuses the knowledge write methods,
 // so the rules go through the CLI over the member's own SSH link.

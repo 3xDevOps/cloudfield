@@ -233,7 +233,7 @@ export interface KnowledgeDelivery {
   /** Where its context.md write stands: pending, written, failed or superseded. */
   file_state: string
   file_error?: string
-  /** Whether the pack reached the agent: given, failed, not_written, or awaiting_first_message for a taskless Enhanced session yet to take its first message. */
+  /** Whether the pack reached the agent: given at launch, failed, not_written, or first_message: it goes with the session's first message, which nothing records as sent. */
   state: string
   created_at: string
   text?: string
