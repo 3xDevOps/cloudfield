@@ -576,6 +576,9 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 		if w.State == protocol.WatchDone {
 			return protocol.WatchResult{}, invalid("watch %s is done: its target reached its final state", w.ID)
 		}
+		if w.Held && p.ExpiresAt != "" {
+			return protocol.WatchResult{}, s.heldRefusal(ctx, w, "take an end date")
+		}
 		now := s.now()
 		if len(p.Conditions) > 0 {
 			if w.Conditions, err = s.normalize(w.TargetKind, p.Conditions); err != nil {
@@ -649,11 +652,25 @@ func (s *Service) Delete(ctx context.Context, member domain.MemberID, id string)
 	if err != nil {
 		return err
 	}
+	if w.Held {
+		return s.heldRefusal(ctx, w, "be deleted")
+	}
 	if err := s.store.DeleteWatch(ctx, id); err != nil {
 		return err
 	}
 	s.changed(ctx, w, "")
 	return nil
+}
+
+// heldRefusal refuses a change to held watch w that its grant would undo,
+// naming the way out.
+func (s *Service) heldRefusal(ctx context.Context, w *store.Watch, change string) error {
+	ws, err := s.store.GetWorkspace(ctx, w.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	return invalid("watch %s follows session %s while your grant observes in workspace %s, so it cannot %s; pause the watch, "+
+		"or stop the grant with cloudfield grant pause or cloudfield grant revoke --workspace %s", w.ID, w.RunID, ws.Name, change, ws.Name)
 }
 
 // Prefs is member's notification preferences.

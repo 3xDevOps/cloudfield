@@ -56,9 +56,10 @@ const followKeyPrefix = "assistant:"
 // aether_watch made an assistant watch, is that watch too.
 //
 // On the member's own live run in a workspace where their grant observes,
-// the watch is held: it does not expire, and neither a new watch nor a
-// renewal takes the run's need as seen, since the assistant did not start
-// it. followGranted releases it when that stops holding.
+// the watch is held: followGranted keeps its expiry DefaultExpiry ahead
+// until that stops holding, and a renewal does not take the run's need as
+// seen. A new held watch does, since the session's own notification
+// already told the member, and the sweep records the need as an event.
 func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain.RunID) (protocol.WatchResult, error) {
 	held, err := s.granted(ctx, member, run)
 	if err != nil {
@@ -95,7 +96,7 @@ func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain
 			Target:         protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: string(run)},
 			Source:         protocol.WatchSourceAssistant,
 			IdempotencyKey: key,
-		}, !held)
+		}, true)
 		if err != nil {
 			return res, err
 		}

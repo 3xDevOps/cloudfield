@@ -46,8 +46,8 @@ type Watch struct {
 	// OwnerRunID is set on a run's wait condition, which RunWait describes
 	// and only the run-wait methods change.
 	OwnerRunID domain.RunID
-	// Held is set while a grant of its owner keeps it from expiring; only
-	// HoldWatch and ReleaseWatch change it.
+	// Held is set while a grant of its owner keeps its expiry moving
+	// forward; only HoldWatch and ReleaseWatch change it.
 	Held bool
 }
 
@@ -539,7 +539,7 @@ func (d *DB) ExpireWatches(ctx context.Context, now time.Time) ([]*Watch, error)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	const heldByPause = `SELECT n.id FROM watch_notifications n JOIN watches w ON w.id = n.watch_id
-		WHERE n.push_state = 'pending' AND w.state = 'paused' AND w.expires_at <= ?1 AND w.held = 0`
+		WHERE n.push_state = 'pending' AND w.state = 'paused' AND w.expires_at <= ?1`
 	if _, err = tx.ExecContext(ctx,
 		`UPDATE watch_deliveries SET status = 'cleared', detail = 'The watch was paused until it expired', at = ?1
 		 WHERE channel = 'push' AND notification_id IN (`+heldByPause+`)`, at); err != nil {
@@ -548,7 +548,7 @@ func (d *DB) ExpireWatches(ctx context.Context, now time.Time) ([]*Watch, error)
 	if _, err = tx.ExecContext(ctx,
 		`UPDATE watch_deliveries SET status = 'cleared', detail = 'The watch was paused until it expired', at = ?1, next_at = NULL
 		 WHERE channel = 'relay' AND next_at IS NOT NULL AND notification_id IN (
-		   SELECT n.id FROM watch_notifications n JOIN watches w ON w.id = n.watch_id WHERE w.state = 'paused' AND w.expires_at <= ?1 AND w.held = 0)`, at); err != nil {
+		   SELECT n.id FROM watch_notifications n JOIN watches w ON w.id = n.watch_id WHERE w.state = 'paused' AND w.expires_at <= ?1)`, at); err != nil {
 		return nil, fmt.Errorf("store: expire watches: drop paused relays: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx,
@@ -557,7 +557,7 @@ func (d *DB) ExpireWatches(ctx context.Context, now time.Time) ([]*Watch, error)
 	}
 	rows, err := tx.QueryContext(ctx,
 		`UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, version = version + 1
-		 WHERE state IN ('active', 'paused', 'error') AND expires_at <= ?1 AND owner_run_id IS NULL AND held = 0
+		 WHERE state IN ('active', 'paused', 'error') AND expires_at <= ?1 AND owner_run_id IS NULL
 		 RETURNING `+watchColumns, at)
 	if err != nil {
 		return nil, fmt.Errorf("store: expire watches: %w", err)

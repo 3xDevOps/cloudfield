@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// HoldWatch keeps watch id from expiring until ReleaseWatch.
+// HoldWatch marks watch id as kept by a grant until ReleaseWatch.
 func (d *DB) HoldWatch(ctx context.Context, id string) error {
 	if _, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0`, id); err != nil {
 		return fmt.Errorf("store: hold watch %s: %w", id, err)
@@ -30,6 +30,18 @@ func (d *DB) ReleaseWatch(ctx context.Context, id string, expires time.Time) (bo
 		return false, fmt.Errorf("store: release watch %s: %w", id, err)
 	}
 	return n == 1, nil
+}
+
+// ExtendHeldWatch has held watch id expire at expires.
+func (d *DB) ExtendHeldWatch(ctx context.Context, id string, expires time.Time) error {
+	at, err := encodeTime(expires)
+	if err != nil {
+		return fmt.Errorf("store: extend watch %s: %w", id, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `UPDATE watches SET expires_at = ?, version = version + 1 WHERE id = ? AND held = 1`, at, id); err != nil {
+		return fmt.Errorf("store: extend watch %s: %w", id, err)
+	}
+	return nil
 }
 
 // HeldWatches lists the held watches that have not ended.

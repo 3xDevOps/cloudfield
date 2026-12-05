@@ -55,9 +55,10 @@ func (s *Service) covers(ctx context.Context, member domain.MemberID, run *domai
 	return observes(ctx, member, run.WorkspaceID)
 }
 
-// followGranted releases each held watch whose run a grant no longer
-// covers, to expire DefaultExpiry from now as a renewed watch would, and
-// follows every run a grant covers that has no held watch.
+// followGranted moves each held watch's expiry to DefaultExpiry from now,
+// so it shows when the watch would end if the grant stopped; releases each
+// held watch whose run a grant no longer covers; and follows every run a
+// grant covers that has no held watch.
 func (s *Service) followGranted(ctx context.Context) error {
 	type scope struct {
 		member domain.MemberID
@@ -99,12 +100,18 @@ func (s *Service) followGranted(ctx context.Context) error {
 				continue
 			}
 		}
-		if ok {
-			kept[follow{w.MemberID, w.RunID}] = true
+		expires := s.now().Add(DefaultExpiry)
+		if !ok {
+			if _, rerr = s.store.ReleaseWatch(ctx, w.ID, expires); rerr != nil {
+				errs = append(errs, rerr)
+			}
 			continue
 		}
-		if _, rerr = s.store.ReleaseWatch(ctx, w.ID, s.now().Add(DefaultExpiry)); rerr != nil {
-			errs = append(errs, rerr)
+		kept[follow{w.MemberID, w.RunID}] = true
+		if expires.Sub(w.ExpiresAt) > heldStep {
+			if rerr = s.store.ExtendHeldWatch(ctx, w.ID, expires); rerr != nil {
+				errs = append(errs, rerr)
+			}
 		}
 	}
 	members, err := s.store.DelegateEngagedMembers(ctx)

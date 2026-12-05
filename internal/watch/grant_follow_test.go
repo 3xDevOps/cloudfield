@@ -1,6 +1,8 @@
 package watch
 
 import (
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,10 +30,11 @@ func (h *harness) heldWatch(member *domain.Member, run *domain.Run) *store.Watch
 }
 
 // While a member's grant observes, every own live session of theirs is
-// followed with no expiry, a received one they have not adopted is not,
-// and once the grant is revoked or paused the watch expires 14 days on,
-// as one Follow made without a grant.
-func TestAGrantFollowsEveryOwnLiveSessionWithNoExpiry(t *testing.T) {
+// followed with its end kept 14 days ahead and no end date of its own, a
+// received one they have not adopted is not, and once the grant is revoked
+// or paused the watch expires 14 days on, as one Follow made without a
+// grant.
+func TestAGrantFollowsEveryOwnLiveSession(t *testing.T) {
 	t.Parallel()
 	for _, end := range []string{"revoke", "pause"} {
 		t.Run(end, func(t *testing.T) {
@@ -48,10 +51,20 @@ func TestAGrantFollowsEveryOwnLiveSessionWithNoExpiry(t *testing.T) {
 				t.Fatalf("held watch = %+v; want the assistant's follow watch", w)
 			}
 
-			h.clock.advance(DefaultExpiry + time.Hour)
-			h.settle()
+			// Its end stays 14 days ahead, within heldStep, so what it shows
+			// is when it would end if the grant stopped now.
+			for _, step := range []time.Duration{7 * 24 * time.Hour, 7*24*time.Hour + 2*heldStep} {
+				h.clock.advance(step)
+				h.eventually("the held watch's end moved forward", func() bool {
+					return !h.watchState(w.ID).ExpiresAt.Before(h.clock.now().Add(DefaultExpiry - heldStep))
+				})
+			}
 			if got := h.watchState(w.ID); got.State != protocol.WatchActive || !got.Held {
 				t.Fatalf("held watch past 14 days = %s, held %v; want active and held", got.State, got.Held)
+			}
+			if _, err := h.svc.Update(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: w.ID, ExpiresAt: h.clock.now().Add(24 * time.Hour).Format(time.RFC3339)}); !errors.Is(err, ErrInvalid) ||
+				!strings.Contains(err.Error(), "cloudfield grant pause") {
+				t.Fatalf("an end date on a held watch = %v; want refused with the way out", err)
 			}
 			listed, err := h.db.ListWatches(h.ctx, store.WatchFilter{MemberID: h.ada.ID, RunID: received.ID})
 			if err != nil || len(listed) != 0 {
@@ -84,6 +97,50 @@ func TestAGrantFollowsEveryOwnLiveSessionWithNoExpiry(t *testing.T) {
 			h.clock.advance(DefaultExpiry + time.Hour)
 			h.eventually("the released watch expired", func() bool { return h.watchState(w.ID).State == protocol.WatchExpired })
 		})
+	}
+}
+
+// Deleting a held watch is refused with the reason and the way out: the
+// follow step would make it again within a tick.
+func TestDeletingAHeldWatchIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newEventsHarness(t)
+	run := h.run(h.ada, "Fix the login redirect")
+	var w *store.Watch
+	h.eventually("a held watch on Ada's session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+	err := h.svc.Delete(h.ctx, h.ada.ID, w.ID)
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "follows session "+string(run.ID)+" while your grant observes in workspace proj") ||
+		!strings.Contains(err.Error(), "pause the watch, or stop the grant with cloudfield grant pause or cloudfield grant revoke --workspace proj") {
+		t.Fatalf("deleting a held watch = %v; want refused with the reason and the way out", err)
+	}
+	if got := h.watchState(w.ID); got.State != protocol.WatchActive {
+		t.Fatalf("held watch after a refused delete = %s; want it kept", got.State)
+	}
+}
+
+// A session that already needed its owner when their grant began is not
+// announced again by the held watch: its own notification told them, and
+// the sweep records the need as an event.
+func TestAGrantDoesNotResendAStandingNeed(t *testing.T) {
+	t.Parallel()
+	h := newEventsHarness(t)
+	writer := store.GrantWriter{By: h.ada.ID, Via: "cli"}
+	revoked, err := h.db.RevokeGrant(h.ctx, h.ada.ID, h.ws.ID, writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Fix the login redirect")
+	h.status(run, domain.RunRunning, domain.ActivityNeedsYou, domain.NeedsInputReasonPrefix+"which database?")
+	h.settle()
+	if _, err = h.db.SetGrant(h.ctx, store.GrantChange{Member: h.ada.ID, Workspace: h.ws.ID, BaseVersion: revoked.Version,
+		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	var w *store.Watch
+	h.eventually("a held watch on Ada's session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+	h.settle()
+	if notes := h.notices(w.ID); len(notes) != 0 {
+		t.Fatalf("notices of the new held watch = %q; want none for the need Ada already had", bodies(notes))
 	}
 }
 

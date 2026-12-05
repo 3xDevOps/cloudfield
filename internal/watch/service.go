@@ -40,6 +40,11 @@ const (
 	// sweepEvery is how often housekeeping records the needs of members
 	// who use grants that have no event yet.
 	sweepEvery = time.Hour
+	// heldStep is how far a held watch's expiry may fall behind
+	// DefaultExpiry from now before followGranted writes it again: the
+	// dashboard shows the end date to the day, and each held watch is
+	// written at most once an hour rather than every tick.
+	heldStep = time.Hour
 	// maxBackoff caps the wait between failing evaluations.
 	maxBackoff = 15 * time.Minute
 	// maxPushAttempts bounds the pushes of one notice.
@@ -61,6 +66,7 @@ type Store interface {
 	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
 	HoldWatch(ctx context.Context, id string) error
 	ReleaseWatch(ctx context.Context, id string, expires time.Time) (bool, error)
+	ExtendHeldWatch(ctx context.Context, id string, expires time.Time) error
 	HeldWatches(ctx context.Context) ([]*store.Watch, error)
 	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
 	ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error)
@@ -482,6 +488,9 @@ func (s *Service) background(ctx context.Context) {
 }
 
 func (s *Service) housekeep(ctx context.Context) {
+	// Held watches' expiry moves forward before anything expires, so a
+	// restart after a long stop does not expire them.
+	s.keepEvents(ctx)
 	now := s.now()
 	expired, err := s.store.ExpireWatches(ctx, now)
 	if err != nil {
@@ -509,7 +518,6 @@ func (s *Service) housekeep(ctx context.Context) {
 	for _, id := range unsaved {
 		s.recheck(ctx, id)
 	}
-	s.keepEvents(ctx)
 	s.deliverDue(ctx)
 	s.deliverAssistant(ctx)
 	s.deliverWaits(ctx)
