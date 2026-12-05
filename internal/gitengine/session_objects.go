@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -43,26 +42,65 @@ func (e *Engine) refuseUnheld(ctx context.Context, s sessionObjects, dir string,
 	return unheldError(s.run, rest[0])
 }
 
-// unheld lists in dir, read with env, every object tips reach, leaving none
-// out, and returns those that are none of: in the shared set, which
-// sharedObjects lists in the workspace repository itself; in sent, indexed
+// unheld lists every object tips reach that the shared set, what s.given
+// reaches, does not, and returns those that are none of: in sent, indexed
 // from the session's bytes; in one of own, object folders the server's git
 // wrote from the session's bytes; held by the session under its own content
-// (sessionHolds).
+// (sessionHolds). The objects tips reach in dir, read with env, are indexed
+// by their content into a scratch repository that borrows only the
+// workspace repository, and the listing is made there, so it reads no
+// object under an id its content does not hash to. An object neither holds
+// fails the listing.
 func (e *Engine) unheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool, own ...string) ([]string, error) {
-	listed := make(map[string]bool)
-	err := e.eachObject(ctx, dir, env, tips, func(id string) {
-		if !sent[id] {
-			listed[id] = true
-		}
-	})
-	if err == nil {
-		err = e.sharedObjects(ctx, s.repo, s.given, func(id string) { delete(listed, id) })
-	}
+	scratch, err := e.scratchBeside(s.run, "reach")
 	if err != nil {
 		return nil, err
 	}
-	rest := slices.Sorted(maps.Keys(listed))
+	defer func() { _ = os.RemoveAll(scratch) }()
+	format, err := e.git(ctx, s.repo, "rev-parse", "--show-object-format")
+	if err != nil {
+		return nil, err
+	}
+	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, scratch); err != nil {
+		return nil, err
+	}
+	if _, err = borrowObjects(scratch, filepath.Join(s.repo, "objects"), s.run); err != nil {
+		return nil, err
+	}
+	// A shallow dir's history ends where its shallow file says; the listing
+	// ends there too.
+	if shallow, readErr := os.ReadFile(filepath.Join(dir, "shallow")); readErr == nil {
+		if err = os.WriteFile(filepath.Join(scratch, "shallow"), shallow, 0o600); err != nil {
+			return nil, fmt.Errorf("gitengine: copy shallow: %w", err)
+		}
+	} else if !errors.Is(readErr, fs.ErrNotExist) {
+		return nil, fmt.Errorf("gitengine: read shallow: %w", readErr)
+	}
+	gone, err := e.missingObjects(ctx, s.repo, s.given)
+	if err != nil {
+		return nil, err
+	}
+	revs := slices.Clone(tips)
+	for _, id := range s.given {
+		if !gone[id] {
+			revs = append(revs, "^"+id)
+		}
+	}
+	var reached []string
+	if err = e.eachObject(ctx, dir, env, revs, func(id string) { reached = append(reached, id) }, "--ignore-missing"); err != nil {
+		return nil, err
+	}
+	if _, _, err = e.packOwn(ctx, dir, env, scratch, reached); err != nil {
+		return nil, err
+	}
+	var rest []string
+	if err = e.eachObject(ctx, scratch, e.gitEnv(), revs, func(id string) {
+		if !sent[id] {
+			rest = append(rest, id)
+		}
+	}); err != nil {
+		return nil, err
+	}
 	held := make(map[string]bool)
 	for _, dir := range own {
 		if err = ownObjects(ctx, e.cfg.GitPath, dir, rest, held); err != nil {

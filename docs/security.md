@@ -298,14 +298,15 @@ written outside a view, from the tree and parents git wrote in one, because
 `.git` are written by the server through handles that follow no link.
 For a checkout on the server, before the session-end commit, a publish
 of the session's branch or an evidence capture moves a ref, the server
-lists every object the new commit reaches (for a capture, its tree),
-leaving none out. Each must be among the objects the workspace repository
-itself lists from what the session was given (the fork point, the tips of
-its refs the session holds with content that hashes to their ids and, for
-a publish, the branch's tip), have come from the session as bytes the
-server indexed, be in the session's own objects with content that hashes
-to its id, or, for the commit, be what the file or link the index names
-it for hashes to. Otherwise the server refuses with `session <id> names
+indexes the objects the new commit reaches (for a capture, its tree) by
+their content into a scratch repository that borrows only the workspace
+repository's objects. There it lists every object the commit reaches that
+what the session was given does not: the fork point, the tips of the
+workspace repository's refs the session holds with content that hashes to
+their ids and, for a publish, the branch's tip. Each listed object must
+have come from the session as bytes the server indexed, be in the
+session's own objects with content that hashes to its id, or, for the
+commit, be what the file or link the index names it for hashes to. Otherwise the server refuses with `session <id> names
 object <id>, which it does not hold under that id`, and no ref moves.
 When a checkout is removed, its history borrows the workspace
 repository's objects for the fork point only if its own pack, indexed by

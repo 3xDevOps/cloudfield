@@ -221,29 +221,29 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 	return true, nil
 }
 
-// packOwn writes into store one pack of the objects ids names that store
-// reads, and returns its name, "" when ids is empty, and which of ids it
+// packOwn writes into to one pack of the objects ids names that from reads
+// with env, and returns its name, "" when ids is empty, and which of ids it
 // holds. index-pack names each object by its content, so the pack holds no
-// object under an id a borrowed file claims. One thread each: this runs in
-// the background, on hosts short of memory too.
-func (e *Engine) packOwn(ctx context.Context, store string, ids []string) (name string, held map[string]bool, err error) {
+// object under an id a borrowed file claims. One thread each, for hosts short
+// of memory.
+func (e *Engine) packOwn(ctx context.Context, from string, env []string, to string, ids []string) (name string, held map[string]bool, err error) {
 	held = make(map[string]bool)
 	if len(ids) == 0 {
 		return "", held, nil
 	}
-	pack, err := e.repoCommand(ctx, store, "-C", store, "-c", "safe.directory=*", "pack-objects", "--stdout", "--threads=1", "-q")
+	pack, err := e.repoCommand(ctx, from, "-C", from, "-c", "safe.directory=*", "pack-objects", "--stdout", "--threads=1", "-q")
 	if err != nil {
 		return "", nil, err
 	}
-	index, err := e.repoCommand(ctx, store, "-C", store, "-c", "safe.directory=*", "index-pack", "--stdin", "--threads=1")
+	index, err := e.repoCommand(ctx, to, "-C", to, "-c", "safe.directory=*", "index-pack", "--stdin", "--threads=1")
 	if err != nil {
 		return "", nil, err
 	}
 	reader, writer := io.Pipe()
 	var packErr, indexErr bytes.Buffer
-	pack.Env, pack.Stdin, pack.Stdout, pack.Stderr = e.gitEnv(), strings.NewReader(strings.Join(ids, "\n")+"\n"), writer, &packErr
+	pack.Env, pack.Stdin, pack.Stdout, pack.Stderr = env, strings.NewReader(strings.Join(ids, "\n")+"\n"), writer, &packErr
 	if err = pack.Start(); err != nil {
-		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w", err)
+		return "", nil, fmt.Errorf("gitengine: copy objects from %s: %w", from, err)
 	}
 	packed := make(chan error, 1)
 	go func() {
@@ -255,14 +255,14 @@ func (e *Engine) packOwn(ctx context.Context, store string, ids []string) (name 
 	out, err := index.Output()
 	_ = reader.Close()
 	if waitErr := <-packed; err == nil && waitErr != nil {
-		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w: %s", waitErr, strings.TrimSpace(packErr.String()))
+		return "", nil, fmt.Errorf("gitengine: copy objects from %s: %w: %s", from, waitErr, strings.TrimSpace(packErr.String()))
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("gitengine: repack snapshot store: %w: %s %s", err, strings.TrimSpace(indexErr.String()), strings.TrimSpace(packErr.String()))
+		return "", nil, fmt.Errorf("gitengine: copy objects from %s: %w: %s %s", from, err, strings.TrimSpace(indexErr.String()), strings.TrimSpace(packErr.String()))
 	}
 	_, name, _ = strings.Cut(strings.TrimSpace(string(out)), "\t")
 	if !validObjectID(name) {
-		return "", nil, fmt.Errorf("gitengine: repack snapshot store: index-pack said %q", out)
+		return "", nil, fmt.Errorf("gitengine: copy objects from %s: index-pack said %q", from, out)
 	}
 	wanted := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -272,7 +272,7 @@ func (e *Engine) packOwn(ctx context.Context, store string, ids []string) (name 
 	if len(ids[0]) == 64 {
 		format = "sha256"
 	}
-	err = packHolds(ctx, e.cfg.GitPath, filepath.Join(store, "objects", "pack", "pack-"+name+".idx"), format, wanted, held)
+	err = packHolds(ctx, e.cfg.GitPath, filepath.Join(to, "objects", "pack", "pack-"+name+".idx"), format, wanted, held)
 	return name, held, err
 }
 
@@ -313,7 +313,7 @@ func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store stri
 		}
 		return shared[id]
 	})
-	name, held, err := e.packOwn(ctx, store, own)
+	name, held, err := e.packOwn(ctx, store, e.gitEnv(), store, own)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -331,7 +331,7 @@ func (e *Engine) repackHistory(ctx context.Context, key domain.RunID, store stri
 	}
 	first := name
 	own = slices.DeleteFunc(own, func(id string) bool { return !held[id] })
-	if name, _, err = e.packOwn(ctx, store, append(own, fork...)); err != nil || first == name {
+	if name, _, err = e.packOwn(ctx, store, e.gitEnv(), store, append(own, fork...)); err != nil || first == name {
 		return name, "", "", err
 	}
 	return name, "", first, nil
