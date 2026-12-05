@@ -39,10 +39,26 @@ var (
 	_ sshdGitTransport   = (*Engine)(nil)
 )
 
+// newConfiguredEngine is New with the view on when AETHER_TEST_GIT_VIEW is 1,
+// as TestKVMGitEngineInAView runs this package. There a GitPath, a test's
+// script, is set after New, as a view starts only a program.
+func newConfiguredEngine(cfg Config) (*Engine, error) {
+	if os.Getenv("AETHER_TEST_GIT_VIEW") != "1" {
+		return New(cfg)
+	}
+	git := cfg.GitPath
+	cfg.GitView, cfg.GitPath = true, ""
+	e, err := New(cfg)
+	if err == nil && git != "" {
+		e.cfg.GitPath = git
+	}
+	return e, err
+}
+
 func newUnitEngine(t *testing.T) *Engine {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -782,7 +782,7 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 	for _, l := range stored {
 		s.mu.Lock()
 		sign := s.loginSignIns[l.ID]
-		running := sign != nil && !sign.ended
+		running := (sign != nil && !sign.ended) || s.loginImports[l.ID]
 		s.mu.Unlock()
 		if running {
 			continue

@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
@@ -359,7 +359,12 @@ func (e *Engine) attributeSource(ctx context.Context, workTree, gitDir, objects 
 // fsmonitor, filters, external diff, textconv, pagers, and inherited Git
 // command variables cannot influence the process.
 func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	argv, env, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"))
+	return e.gitWorktreeIn(ctx, true, workTree, gitDir, index, limit, args...)
+}
+
+// gitWorktreeIn is gitWorktree, in a view of workTree when confined.
+func (e *Engine) gitWorktreeIn(ctx context.Context, confined bool, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
+	call, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"), confined)
 	if err != nil {
 		return "", false, err
 	}
@@ -378,13 +383,13 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 	}
 	var gitlinks []string
 	if len(args) > 0 && args[0] == "add" {
-		if args, gitlinks, err = e.leaveOutGitlinks(ctx, workTree, argv, env, worktrees, args); err != nil {
+		if args, gitlinks, err = e.leaveOutGitlinks(ctx, workTree, call, worktrees, args); err != nil {
 			return "", false, err
 		}
 	}
-	out, over, err := e.runGitWith(ctx, argv, env, nil, limit, args...)
+	out, over, err := e.runGitWith(ctx, call, nil, limit, args...)
 	if err == nil {
-		err = e.recordGitlinks(ctx, argv, env, gitlinks)
+		err = e.recordGitlinks(ctx, call, gitlinks)
 	}
 	if err != nil {
 		return "", false, err
@@ -392,12 +397,17 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 	return out, over, nil
 }
 
-// runGitWith runs git with the leading arguments argv, environment env and
-// standard input input, keeping limit bytes of its output as gitWorktree
-// does.
-func (e *Engine) runGitWith(ctx context.Context, argv, env []string, input []byte, limit int, args ...string) (string, bool, error) {
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, args)...)
-	cmd.Env = env
+// gitCall is the leading arguments, environment and view a git runs with.
+type gitCall struct {
+	argv, env []string
+	view      *gitview.View
+}
+
+// runGitWith runs git as call says, with standard input input, keeping
+// limit bytes of its output as gitWorktree does.
+func (e *Engine) runGitWith(ctx context.Context, call gitCall, input []byte, limit int, args ...string) (string, bool, error) {
+	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, args)...)
+	cmd.Env = call.env
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
@@ -413,19 +423,25 @@ func (e *Engine) runGitWith(ctx context.Context, argv, env []string, input []byt
 }
 
 // worktreeGit prepares gitDir for a git command over workTree and returns
-// the leading arguments and environment gitWorktree runs git with.
-func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string) (argv, env []string, err error) {
-	if err = e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
-		return nil, nil, err
+// how gitWorktree runs git: in a view of workTree when confined.
+func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string, confined bool) (gitCall, error) {
+	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
+		return gitCall{}, err
 	}
-	if err = e.syncCheckoutExclude(workTree, gitDir); err != nil {
-		return nil, nil, err
+	if err := e.syncCheckoutExclude(workTree, gitDir); err != nil {
+		return gitCall{}, err
 	}
 	attributes, err := e.attributeSource(ctx, workTree, gitDir, objects)
 	if err != nil {
-		return nil, nil, err
+		return gitCall{}, err
 	}
-	argv = []string{
+	var view *gitview.View
+	if confined {
+		if view, err = e.checkoutView(workTree, gitDir, objects, index); err != nil {
+			return gitCall{}, err
+		}
+	}
+	argv := []string{
 		"--git-dir", gitDir,
 		"--work-tree", workTree,
 		"-c", "safe.directory=*",
@@ -437,7 +453,7 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 		"-c", "diff.ignoreSubmodules=dirty",
 		"-c", "submodule.recurse=false",
 	}
-	env = append(e.gitEnv(),
+	env := append(e.gitEnv(),
 		"GIT_INDEX_FILE="+index,
 		"GIT_OBJECT_DIRECTORY="+objects,
 		"GIT_ATTR_SOURCE="+attributes,
@@ -448,7 +464,7 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 		"GIT_EXEC_PATH="+e.noExecDir,
 		"PATH="+e.noExecDir,
 	)
-	return argv, env, nil
+	return gitCall{argv: argv, env: env, view: view}, nil
 }
 
 // gitCheckout is the read-only form used by diff watching and checkout file
@@ -481,26 +497,26 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 // checkoutGit is gitCheckoutBounded's setup: the arguments and environment
 // it runs git with, over a copy of the checkout's index that release
 // removes.
-func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout string) (argv, env []string, release func(), err error) {
+func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout string) (call gitCall, release func(), err error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
-		return nil, nil, nil, err
+		return gitCall{}, nil, err
 	}
 	if _, err = e.scratchObjects(store, checkout, run); err != nil {
-		return nil, nil, nil, err
+		return gitCall{}, nil, err
 	}
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
-		return nil, nil, nil, err
+		return gitCall{}, nil, err
 	}
 	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
-		return nil, nil, nil, err
+		return gitCall{}, nil, err
 	}
-	if argv, env, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects")); err != nil {
+	if call, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects"), true); err != nil {
 		release()
-		return nil, nil, nil, err
+		return gitCall{}, nil, err
 	}
-	return argv, env, release, nil
+	return call, release, nil
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,

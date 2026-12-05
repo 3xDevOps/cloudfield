@@ -25,7 +25,8 @@ func setKnowledgeState(ctx context.Context, tx *sql.Tx, id string, state Knowled
 
 // changeKnowledge reads item id in one transaction, lets change move it,
 // and returns it as stored after. Memory notes keep the memory table as the
-// store they are written in, so their copies are refused here.
+// store they are written in, so their copies are refused here, and so is a
+// session outcome, which only its session's reports write.
 func (d *DB) changeKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, change func(*sql.Tx, *KnowledgeItem) error) (*KnowledgeItem, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -37,6 +38,13 @@ func (d *DB) changeKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 		return nil, err
 	}
 	if item.NoteKind != "" {
+		var noted bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM memory WHERE id = ?)`, id).Scan(&noted); err != nil {
+			return nil, fmt.Errorf("store: change knowledge item %s: %w", id, err)
+		}
+		if !noted {
+			return nil, fmt.Errorf("%w: %s is a session outcome; only its session's reports change it", ErrConflict, id)
+		}
 		return nil, fmt.Errorf("%w: %s is a team memory note; change it with cloudfield memory", ErrConflict, id)
 	}
 	if err = change(tx, item); err != nil {

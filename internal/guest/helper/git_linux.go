@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/mdlayher/vsock"
@@ -99,7 +100,7 @@ func serveGit() error {
 	if err = os.Setenv("MUTAGEN_DATA_DIRECTORY", filepath.Join(gitDir, "mutagen")); err != nil {
 		return err
 	}
-	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits}, cfg.Checkouts)
+	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, GitView: true}, cfg.Checkouts)
 	if err != nil {
 		return err
 	}
@@ -112,6 +113,24 @@ func serveGit() error {
 	server := newGRPCServer(8<<20, time.Minute)
 	guestpb.RegisterGitServer(server, svc)
 	return server.Serve(hostOnly{listener})
+}
+
+// checkGitView starts git once in a view of dir, as the git service's engine
+// does before it serves, so that a kernel that cannot make the view fails
+// the boot with the view's own error. PID 1 runs it before it reaps its
+// children, whose exits would otherwise not reach this wait.
+func checkGitView(dir string) error {
+	git, err := lookPath("git", defaultPath, "/")
+	if err != nil {
+		return err
+	}
+	root, err := os.MkdirTemp(filepath.Dir(dir), ".git-view-check-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(root) }()
+	_, err = gitview.New(git, root, gitview.View{Binds: []gitview.Bind{{Target: dir, Source: dir}}})
+	return err
 }
 
 // endSession kills every process left in the session cgroup once the main

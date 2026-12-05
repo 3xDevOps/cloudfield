@@ -38,6 +38,9 @@ func statusCmd(args []string) error {
 	machine := scheduler.MeasureMachine(pid, *o.dataDir, *o.minFreeDisk, saveMemory)
 	vms, counted, vmsErr, hours, countsErr := statusHistory(context.Background(), server.StorePath(*o.dataDir), now)
 	printStatus(os.Stdout, sshd.CapacityResult(machine, vms, hours, now), counted, now, vmsErr, countsErr)
+	if !*o.gitView {
+		_, _ = fmt.Fprintln(os.Stdout, "\ngit      staging git is not confined: git-view is false")
+	}
 	_, _ = fmt.Fprintf(os.Stdout, "\nMeasured by this command with the options in %s: a server started before they changed still runs with its own.\n", configPath)
 	return nil
 }

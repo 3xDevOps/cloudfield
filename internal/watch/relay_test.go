@@ -248,3 +248,61 @@ func TestASavedWatchOfASessionNoLongerReachedHidesWhatItRead(t *testing.T) {
 		}
 	}
 }
+
+// TestTheAssistantsRelayStopsWhilePausedAndAtAnotherOwner: once Ada uses
+// grants, her Assistant's watch relays nothing while she is paused, and
+// never into a session that is no longer hers; before, it relays as it did.
+func TestTheAssistantsRelayStopsWhilePausedAndAtAnotherOwner(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	writer := store.GrantWriter{By: h.ada.ID, Via: "phone"}
+	relay := func(target *domain.Run) (string, *domain.Run) {
+		t.Helper()
+		build := h.run(h.ada, "Build")
+		res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(build), Conditions: []string{protocol.WatchFinished},
+			RelayTo: []string{string(target.ID)}, Source: protocol.WatchSourceAssistant})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		h.status(build, domain.RunFailed, "", "tests failed")
+		h.eventually("the relay settled", func() bool {
+			notes := h.notices(res.Watch.ID)
+			return len(notes) == 1 && relayOf(notes[0], target.ID).Status != protocol.WatchStatusPending
+		})
+		return res.Watch.ID, target
+	}
+
+	id, target := relay(h.run(h.ada, "Integrate"))
+	if d := relayOf(h.notices(id)[0], target.ID); d.Status != protocol.WatchStatusDelivered {
+		t.Fatalf("relay with no grants = %+v, want it delivered", d)
+	}
+
+	if _, err := h.db.PauseDelegates(h.ctx, h.ada.ID, writer); err != nil {
+		t.Fatal(err)
+	}
+	id, target = relay(h.run(h.ada, "Integrate"))
+	if d := relayOf(h.notices(id)[0], target.ID); d.Status != protocol.WatchStatusFailed || !strings.Contains(d.Detail, "Not relayed: paused at ") {
+		t.Fatalf("relay while paused = %+v, want it refused", d)
+	}
+	if got := h.watchState(id).RelayTo; len(got) != 1 {
+		t.Fatalf("relay_to after a paused relay = %v, want it kept", got)
+	}
+	if n := len(h.inbox.messages(target.ID)); n != 0 {
+		t.Fatalf("%d messages written while paused", n)
+	}
+
+	if _, err := h.db.ResumeDelegates(h.ctx, h.ada.ID, writer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.SetGrant(h.ctx, store.GrantChange{Member: h.ada.ID, Workspace: h.ws.ID,
+		Capabilities: []store.GrantCapability{store.CapObserve}, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	id, target = relay(h.run(h.bob, "Bob's review"))
+	if d := relayOf(h.notices(id)[0], target.ID); d.Status != protocol.WatchStatusFailed || !strings.Contains(d.Detail, "is another member's") {
+		t.Fatalf("relay into another member's session = %+v, want it refused", d)
+	}
+	if got := h.watchState(id).RelayTo; len(got) != 0 {
+		t.Fatalf("relay_to after the refusal = %v, want none", got)
+	}
+}

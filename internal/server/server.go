@@ -150,6 +150,10 @@ type Config struct {
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
+	// GitView runs the git that stages or reads a session checkout in a
+	// view of that checkout alone; serve sets it from git-view, on by
+	// default.
+	GitView bool
 	// WhoIs overrides tailnet identity resolution; nil keeps the default
 	// (the local tailscaled socket when present). The E2E suite stubs it
 	// so join and fallback scenarios need no real tailnet.
@@ -397,6 +401,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		EventLog:       s.log,
 		RemoveCheckout: removeAgentFiles,
 		VM:             vmCheckouts,
+		GitView:        cfg.GitView,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return
@@ -421,6 +426,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return notifyErr
 		},
 	}); err != nil {
+		if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
+			err = fmt.Errorf("%w; to run git without a view, set git-view false: cloudfield-server config set git-view false", err)
+		}
 		return nil, err
 	}
 	if s.pty, err = ptyhost.New(ptyhost.Config{
@@ -621,6 +629,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
+		QuestionScopes:  sshd.QuestionAnswerScopes,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

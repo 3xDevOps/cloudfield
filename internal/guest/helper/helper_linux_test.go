@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -782,5 +783,48 @@ func TestNewestRecordsStayWhileOlderOnesAreUnread(t *testing.T) {
 	// A Wait retried after a lost reply still finds the recent exit.
 	if code, err := recent.Wait(testContext(t)); err != nil || code != 5 {
 		t.Fatalf("a retried wait on one of the newest records = %d, %v", code, err)
+	}
+}
+
+// A boot whose git cannot start in a view reports the view's own error and
+// leaves no scratch folder. Without the right to make namespaces the view
+// fails as it does on a guest kernel that lacks an option it needs. The check
+// runs in a child of the helper: this process may already reap every child,
+// as PID 1 does only after its boot.
+func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may make the view's namespaces")
+	}
+	if dir := os.Getenv("AETHER_GIT_VIEW_CHECK_DIR"); dir != "" {
+		fmt.Printf("check=%v\n", checkGitView(dir))
+		return
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "git")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, client := startHelper(t)
+	p := spawn(t, client, guest.ProcessSpec{
+		ID:   rand.Text(),
+		Argv: []string{exe, "-test.run", "^TestTheBootCheckReportsWhyGitCannotStartInAView$"},
+		Env:  []string{"AETHER_GIT_VIEW_CHECK_DIR=" + dir, "PATH=" + os.Getenv("PATH")},
+	})
+	a := p.Attach(true)
+	defer func() { _ = a.Close() }()
+	out, _ := io.ReadAll(a.Stdout())
+	stderr, _ := io.ReadAll(a.Stderr())
+	if code, err := p.Wait(testContext(t)); err != nil || code != 0 {
+		t.Fatalf("check child: exit %d, %v\n%s%s", code, err, out, stderr)
+	}
+	if !strings.Contains(string(out), "check=git view: start ") || !strings.Contains(string(out), "--version in a view: ") {
+		t.Fatalf("check child printed %q, want the view's start error", out)
+	}
+	if entries, readErr := os.ReadDir(parent); readErr != nil || len(entries) != 1 {
+		t.Fatalf("the check left %v behind (%v)", entries, readErr)
 	}
 }

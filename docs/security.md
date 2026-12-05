@@ -258,6 +258,32 @@ for each other member who messaged or typed into the session.
 > so otherwise root in a session or environment can plant a setuid binary through
 > a writable mount and have it survive on the host.
 
+The server runs the git that stages or reads a session checkout (the
+snapshot watch, change counts, live patch and file diff) in a confined view
+of that one checkout: its own mount namespace with no network, whose root
+holds only the checkout read-only but for its `.git/objects`, the checkout's
+history store and the command's scratch folders read-write, the workspace
+repository's objects read-only once that history borrows them as its
+checkout is removed, git with its loader and libraries, `/dev/null` and
+`/dev/urandom`. On Linux 5.14 or newer the checkout's `.git/objects` is
+read-write and follows no link, so git refreshes the time of an object the
+checkout holds; on an older kernel it stays read-only and git writes a copy
+of that object into the history store instead, which counts against the
+snapshot size limit. That git runs with `no_new_privs` and no capability but
+`CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, gets `EPERM` from
+`open_by_handle_at` and `name_to_handle_at`, and reads no system or user git
+configuration. A view that cannot be set up refuses the command with the
+step that failed, for example `git view: bind <path>: <error>`; it is never
+run again without one. The server starts git in a view of its checkouts
+folder at startup and does not start when that fails, so an update that
+cannot set it up rolls back. Each view copies the host's mounts as it
+starts, so on a host with more than 3,000 mounts every start logs `serve:
+this host has <n> mounts`. A server that does not run as root, or runs in a
+container whose profile forbids mounts, cannot set up a view and needs
+`cloudfield-server config set git-view false`. With it off, every start logs
+`staging git is not confined` and `cloudfield-server status` says so. A
+session VM's git service runs its git the same way inside the VM.
+
 ## Permission tiers
 
 Every session has a permission tier. Pick it under **Permission** at the top of
@@ -445,7 +471,8 @@ What it does not protect:
   Your sessions hold your home: a `cloudfield` CLI login or a connector token
   an agent finds there is yours, and the server cannot tell its call from one
   you made. With a CLI login it can also export your sign-ins with a
-  passphrase it picks, your Linear key and added Claude Code logins included
+  passphrase it picks, your Linear key and added Claude Code logins included,
+  and import a login of its own into your login places
   ([privacy.md](privacy.md#sign-ins)). Keep CLI logins and connector tokens
   out of the homes and workspace secrets your sessions mount.
 - Any program on a tailnet device the server knows as yours, including
@@ -692,7 +719,10 @@ home's login, which it already held: Cloudfield then still shows the
 session on the added login, and the session reaches no other member's
 login.
 
-Only the member signs a login in. `agent.login.add`, `agent.login.result`,
+Only the member signs a login in, or imports one from a sign-ins file
+they made (`cloudfield import --logins`,
+[privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off
+for shares, and refuses anything but a subscription sign-in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
 assistant cannot`, and its tools offer no `agent.login` method. No connector

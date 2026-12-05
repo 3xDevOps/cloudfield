@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
@@ -45,6 +47,9 @@ func main() {
 	// First, so every argument list of a run's sudo reaches the shim.
 	if filepath.Base(os.Args[0]) == "sudo" {
 		os.Exit(coordcli.Sudo(os.Args[1:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == gitview.Command {
+		os.Exit(gitview.Main(os.Args[2:]))
 	}
 	// The lifecycle helper must precede the aether-internal basename dispatch:
 	// every run receives that read-only, version-matched staged binary.
@@ -322,6 +327,7 @@ type serveOptions struct {
 	edgeReviewer         *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
+	gitView              *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -374,6 +380,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"with cloudfield member link --reviewer; needs edge-access account; changed only on this host")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
+	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -453,6 +460,13 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !*o.gitView {
+		slog.Warn("serve: staging git is not confined: git-view is false")
+	} else if mountinfo, mountsErr := os.ReadFile("/proc/self/mountinfo"); mountsErr == nil {
+		if warning := manyMounts(mountinfo); warning != "" {
+			slog.Warn(warning)
+		}
+	}
 	vmSleepAfter := scheduler.DefaultVMSleepAfter
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "run-sleep-after" {
@@ -491,6 +505,8 @@ func serve(args []string) error {
 		CoordinationDisabled: !*o.conflictCoordination,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
+
+		GitView: *o.gitView,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
@@ -764,4 +780,14 @@ func warnIfUnitOutdated() {
 		slog.Warn("the systemd slice for session containers is missing or differs from this release's; apply it, without a restart, with: " +
 			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload")
 	}
+}
+
+// manyMounts is the line serve logs when mountinfo lists more than 3,000
+// mounts, or "": a staging git's view copies every mount as it starts.
+func manyMounts(mountinfo []byte) string {
+	n := bytes.Count(mountinfo, []byte("\n"))
+	if n <= 3000 {
+		return ""
+	}
+	return fmt.Sprintf("serve: this host has %d mounts; each staging git call copies them as it sets up its view, which takes longer with each mount", n)
 }

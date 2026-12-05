@@ -96,7 +96,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}()
 	entry.killActor = actor
 	entry.killBy = by
-	workspace, cid := entry.workspaceID, entry.containerID
+	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
@@ -104,6 +104,13 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	// No container yet (still provisioning): the provisioning checkpoints
 	// see killRequested and abort. Not-found means the desired state is gone.
 	if cid != "" {
+		// Nothing of a spare is kept, so its sandbox ends without a word
+		// from its guest, whose vCPUs are stopped while it waits.
+		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && spare {
+			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				return err
+			}
+		}
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
 		}

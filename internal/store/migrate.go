@@ -3214,6 +3214,75 @@ UPDATE workspaces SET (questions_set_at, questions_set_by) =
 	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
 UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
 `,
+	// v139: context packs and their deliveries. A delivery is one pack
+	// given to a session, in id order per session; seq is the session's
+	// context version. Its lines name every item version and session the
+	// pack shows, in order, and outlive the pack: deleting a version, or a
+	// session, deletes every pack that names it, since its text is in the
+	// pack, and keeps the text-free delivery and lines. AUTOINCREMENT keeps
+	// a deleted session's delivery id from naming another's. attempt names
+	// the launch or open that gave the pack, so its retries find it.
+	// knowledge_resolves marks a session whose context must be resolved
+	// again: generation counts marks, resolved is the newest one a recorded
+	// pack covers, recorded the newest generation that recorded a pack,
+	// error the last failed resolve's. A purged line names a version or
+	// session already gone when the pack was rendered, and shows no text.
+	`
+CREATE TABLE knowledge_deliveries (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	seq          INTEGER NOT NULL CHECK (seq > 0),
+	hash         TEXT NOT NULL,
+	event        TEXT NOT NULL CHECK (event IN ('launch', 'open', 'update')),
+	channel      TEXT NOT NULL,
+	attempt      TEXT NOT NULL DEFAULT '',
+	file_state   TEXT NOT NULL CHECK (file_state IN ('pending', 'written', 'failed', 'superseded')),
+	file_error   TEXT NOT NULL DEFAULT '',
+	notice_state TEXT NOT NULL CHECK (notice_state IN ('none', 'owed', 'sent', 'retired')),
+	notice_key   TEXT NOT NULL DEFAULT '',
+	notice_error TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL,
+	written_at   INTEGER,
+	noticed_at   INTEGER
+);
+CREATE INDEX idx_knowledge_deliveries_run ON knowledge_deliveries(run_id, id);
+CREATE INDEX idx_knowledge_deliveries_attempt ON knowledge_deliveries(run_id, attempt) WHERE attempt <> '';
+CREATE TABLE knowledge_resolves (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	resolved   INTEGER NOT NULL DEFAULT 0,
+	recorded   INTEGER NOT NULL DEFAULT 0,
+	cause      TEXT NOT NULL,
+	error      TEXT NOT NULL DEFAULT '',
+	marked_at  INTEGER NOT NULL
+);
+CREATE TABLE knowledge_packs (
+	delivery_id INTEGER PRIMARY KEY REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	body        TEXT NOT NULL
+);
+CREATE TABLE knowledge_delivery_items (
+	delivery_id INTEGER NOT NULL REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	position    INTEGER NOT NULL,
+	item_id     TEXT NOT NULL DEFAULT '',
+	version     INTEGER NOT NULL DEFAULT 0,
+	run_id      TEXT NOT NULL DEFAULT '',
+	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
+	why         TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (delivery_id, position),
+	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
+);
+CREATE INDEX idx_knowledge_delivery_items_version ON knowledge_delivery_items(item_id, version);
+CREATE INDEX idx_knowledge_delivery_items_run ON knowledge_delivery_items(run_id);
+CREATE TRIGGER knowledge_packs_version_purge AFTER DELETE ON knowledge_versions BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = old.item_id AND version = old.version);
+END;
+CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

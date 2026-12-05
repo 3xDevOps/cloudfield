@@ -24,6 +24,7 @@ Put -- before text that starts with a dash. Guide: docs/knowledge.md
 commands:
   ls         [--type T] [--state S] [--limit N]                 list items, newest first; --type preference lists your own
   search     [--type T] [--limit N] WORDS                       list active items matching any word, best first
+  search     --sessions [--limit N] WORDS                       search sessions' success and failure reports instead
   show       ID                                                 print an item and every version of it
   write      [--scope S [--ref R]] [--directive --expires D] TEXT
                                                                 write a rule: active if you may make it so, else a proposal
@@ -43,7 +44,7 @@ func init() {
 		short:    "write, approve and withdraw the rules sessions follow",
 		unlisted: true,
 		usage: "cloudfield knowledge ls [--workspace <name>] [--type <type>] [--state <state>] [--limit <n>]\n" +
-			"cloudfield knowledge search [--workspace <name>] [--type <type>] [--limit <n>] <words...>\n" +
+			"cloudfield knowledge search [--workspace <name>] [--type <type>] [--sessions] [--limit <n>] <words...>\n" +
 			"cloudfield knowledge show [--workspace <name>] <id>\n" +
 			"cloudfield knowledge write [--workspace <name>] [--scope <scope>] [--ref <ref>] [--directive --expires <duration>] <text...>\n" +
 			"cloudfield knowledge propose [--workspace <name>] [--scope <scope>] [--ref <ref>] [--directive --expires <duration>] <text...>\n" +
@@ -98,9 +99,11 @@ func parseKnowledge(args []string) (memoryCall, error) {
 	switch name {
 	case "ls", "search":
 		typ := fs.String("type", "", "rule, knowledge, lesson, decision or preference")
-		state := ""
+		state, sessions := "", false
 		if name == "ls" {
 			fs.StringVar(&state, "state", "", "active (default), proposed, superseded, invalidated or expired")
+		} else {
+			fs.BoolVar(&sessions, "sessions", false, "search sessions' success and failure reports instead")
 		}
 		limit := fs.Int("limit", 0, "most items to list")
 		words, err := memoryArgs(fs, args[1:])
@@ -120,7 +123,7 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			}, &res, print), nil
 		}
 		return call(protocol.MethodKnowledgeSearch, func(ws string) any {
-			return protocol.KnowledgeSearchParams{WorkspaceID: ws, Words: strings.Join(words, " "), Type: *typ, Limit: *limit}
+			return protocol.KnowledgeSearchParams{WorkspaceID: ws, Words: strings.Join(words, " "), Type: *typ, Sessions: sessions, Limit: *limit}
 		}, &res, print), nil
 	case "show", "restore", "withdraw", "activate":
 		var reason string

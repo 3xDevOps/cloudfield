@@ -94,6 +94,12 @@ describe('assistantView', () => {
     const namedMessage = { id: '1:t1', name: 'aether_message_session', status: 'failed' as const, input: { run_id: 'r1' } }
     const firstDeclined = new Map([['ev:9', record({ method: 'run.inject', outcome: 'declined', approval: undefined })]])
     expect(assistantView([block(cutMessage, namedMessage), notice(9, firstDeclined.get('ev:9')!)], [], { records: firstDeclined, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined', 'failed'])
+    // An acknowledged close refused over the session's boot error never ran: a later close that did owns the record.
+    const bootRefused = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1', outcome: 'abandoned', acknowledge: true },
+      result: 'closing session r1 over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close r1 --outcome abandoned --force\n{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"not captured","boot_error":"work in the VM was not captured: no boot"}]}}' }
+    const closedLater = { id: '1:t1', name: 'aether_stop_session', status: 'done' as const, input: { run_id: 'r1', outcome: 'abandoned', acknowledge: true } }
+    const closeRecords = new Map([['ev:9', record({ method: 'run.close', summary: 'Close r1' })], ['ev:10', record({ method: 'run.close', summary: 'Close r1', outcome: 'succeeded' })]])
+    expect(assistantView([block(bootRefused, closedLater), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records: closeRecords, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])
@@ -112,6 +118,11 @@ describe('assistantView', () => {
     const both = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
       { records, calls: new Map([['1:t0', asError], ['1:t1', again]]) })
     expect(both.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // So is one Codex reports refused over the boot error as its error.
+    const bootAsError: SessionToolCall = { ...codex, raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: bootRefused.input }, raw_output: { result: null, error: { message: bootRefused.result } } }
+    const closedAgain: SessionToolCall = { ...again, raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: closedLater.input } }
+    expect(assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
+      { records: closeRecords, calls: new Map([['1:t0', bootAsError], ['1:t1', closedAgain]]) }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     const twoLines = { ...refused, result: 'command failed\n[exit status 1]' }
     expect(assistantView([block(twoLines)], []).actions[0]!.error).toBe('command failed\n[exit status 1]')
 

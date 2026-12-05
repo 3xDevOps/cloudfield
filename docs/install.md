@@ -68,6 +68,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   an older kernel the lookup answers `home.locks needs a host kernel of Linux
   5.14 or newer; this host runs Linux <release>`, the release read from
   `/proc/sys/kernel/osrelease`.
+  The view staging git runs in (`git-view`, on by default) needs Linux 5.6
+  or newer, for `openat2`; on an older kernel the server does not start
+  until you run `sudo cloudfield-server config set git-view false`. Its
+  read-write checkout objects need Linux 5.14 or newer
+  ([security.md](security.md#the-agent-container)).
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in
@@ -862,6 +867,7 @@ after the key and value of `config set`.
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
+| `git-view` | on | Run the git that stages or reads a session checkout in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then every start logs `staging git is not confined` and `cloudfield-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cloudfield-server config path)"`. |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
 unit loads. A member's agent logins live in their home
@@ -1880,8 +1886,9 @@ What you leave out is recreated on start, with these effects:
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
 > ([security.md](security.md#github-credentials-and-signing-keys)). To move one
-> member's sign-ins instead, they run `cloudfield export --logins`
-> ([privacy.md](privacy.md#sign-ins)).
+> member's Claude Code logins instead, they run `cloudfield export --logins`,
+> then `cloudfield import --logins` on the new server, and sign Codex and
+> GitHub in again there ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

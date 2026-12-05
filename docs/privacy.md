@@ -956,8 +956,8 @@ passphrase (scrypt at work factor 18), ASCII-armored, written by
 `age -d cloudfield-logins-<YYYY-MM-DD>.age` opens it without Cloudfield. It
 decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
 `agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
-an added login's name), `account` and `fields`. Cloudfield does not import
-it yet.
+an added login's name), `account` and `fields`. `cloudfield import --logins`
+adds its Claude Code logins on another server ([Import sign-ins](#import-sign-ins)).
 
 Only you export your sign-ins, from the `cloudfield` CLI, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
@@ -1006,6 +1006,117 @@ SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
 the release the client gives when that is a release tag of at most 40
 bytes, and none of its content; a dry run and a refused
 export are recorded with no target.
+
+#### Import sign-ins
+
+`cloudfield import --logins cloudfield-logins-<YYYY-MM-DD>.age` adds each
+Claude Code sign-in of a file `cloudfield export --logins` made as an added
+login on this server ([agents.md](agents.md#several-logins)). It writes
+nothing in your home: no session, terminal or teammate's session that
+mounts a home login file sees an imported sign-in. It asks for the file's
+passphrase on the terminal, under the same rule as the export (stdin and
+stderr must both be terminals), and prints what it would do before it
+asks:
+
+```console
+$ cloudfield import --logins cloudfield-logins-2026-12-03.age
+Passphrase (input hidden): 
+from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
+claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
+claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
+codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
+github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
+linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear
+sign in again here: codex, github
+Import only a file you made: a sign-in from someone else runs your sessions on their account.
+Import 2 sign-ins? [y/N]: 
+```
+
+`--dry-run` stops after the preview and `--yes` skips the question;
+`--overwrite` does not apply. A plan, email and organisation are what the file
+says; nothing proves whose account a subscription login is.
+
+The server reads a file of at most 1 MiB, encrypted at scrypt work factor
+18 and no other, and opens one file at a time, sharing that turn with
+exports. A wrong passphrase and a damaged file give the same error,
+`the passphrase is wrong or the file is damaged`. A file that names an
+agent, slot or field outside the table above, holds a field of another
+type, a sign-in with no key or token, one sign-in twice, or more than 64
+sign-ins (remove logins you no longer use on the server it came from with `cloudfield agent logins remove <login>`, then export again), is refused whole
+before anything is added; the error names the field, never a value. So
+is a file in which one JSON object names a member twice, at any depth, or
+that holds anything after its sign-ins. Each login file is built from the
+named fields alone, encoded anew.
+
+What happens to each sign-in:
+
+- **Claude Code**, the file's default login included, is only ever added,
+  as a sign-in adds one: its kind is read from its bytes and must be a
+  subscription, it records the account the file says, it is off for shares
+  and last in the order, and the audit history records `agent.login.added`
+  with its id. The file's default login is added as `imported`; an added
+  login keeps its name. A login you have with that name keeps it out
+  (`you have a login named "imported": ...`): rename an added login of
+  yours with `cloudfield agent logins rename` and import again (the
+  default login cannot be renamed). A login you have of the email and
+  organisation the file gives it keeps it out too (`your login "work" is
+  the account the file says this one is: ...`): that account is already
+  here, so use the login you have. Within the file, the first sign-in
+  takes a name and an account, and a later one under that name or of that
+  account previews as a skip. A login whose plan, email or organisation in
+  the file is over 256 bytes or holds a control character is skipped too,
+  without showing it. No home is needed.
+- **Codex and GitHub** are left out, to be signed in again here: a Codex
+  ChatGPT sign-in with `cloudfield agent login codex`, a Codex API key with
+  `codex login --with-api-key` in `cloudfield terminal`
+  ([harnesses.md](harnesses.md#codex)), and GitHub with
+  `cloudfield github connect`.
+- **Linear**: the file carries your Linear key, but an import does not
+  write it yet (`Linear keys are not imported yet; connect it in Settings,
+  Connections, Linear`).
+
+An added login is never your default login, the one in your home. To have
+it tried first, put it first in your order, naming every login once, as in
+`cloudfield agent logins order imported default work`
+([agents.md](agents.md#manage-logins)); a launch then starts on it when it
+can serve that launch, while a workspace or server variable, or
+`~/.claude/settings.json`, that signs Claude Code in starts it on the
+default login
+([Which login a session starts on](agents.md#which-login-a-session-starts-on)).
+To move the default login
+itself to that account, sign it in again with `cloudfield agent login
+claude` ([agents.md](agents.md#switch-the-default-logins-account)).
+
+The import does what its preview showed: the confirming call carries the
+preview's plan, which holds the file's SHA-256 and what would be done with
+each sign-in. When that has changed meanwhile it adds nothing and says
+`what this server would do changed since the preview, so nothing was
+imported; run the import again to see the new preview`. When the import
+starts, before adding anything, the server tells you on your devices and
+in Slack, as it does of an export: "Your sign-ins were imported", the
+time, how the call came, and what to do if it was not you; then it writes
+the security entry. Both mark the import starting, not finished. When it
+cannot look up your devices, or cannot write the audit entry, nothing is
+imported; when Slack refuses the notice the import goes on and
+`cloudfield import --logins` prints `slack notice failed: <error>`. Then,
+under the lock a role change and a removal take, the server checks again
+that you may launch sessions; when you no longer may it adds nothing, and
+that refusal is in the audit history too, after the security entry. Then
+each login is added or fails alone, and a failure undoes none before it.
+`cloudfield import --logins` prints each, then the logins it added
+(`added as logins: imported (claude), work (claude)`), those that move
+(`moved here: ...`, stop using them on the old server), and the agents to
+sign in again (`sign in again here: codex, github`), and fails naming how
+many failed, were added and were skipped.
+
+Only you import your sign-ins, as only you export them, with the right to
+launch sessions; viewers, the assistant and connected apps cannot, and no
+session tool offers it. Whatever the server takes for you, as listed above,
+can also import a login of its own as one of your added logins, which can
+then run your sessions on its account. Each
+import is in the audit history with the file's SHA-256 as its target and
+none of its content: the one that added as a security entry, written before anything else, and a preview or a
+refused import as a plain entry.
 
 ## Agent logins
 

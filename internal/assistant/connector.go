@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -274,7 +276,8 @@ func (s *Service) GrantTurn(ctx context.Context, member domain.MemberID, grant, 
 
 // grantGate refuses the calls that pass without a card, the reversible
 // ones, in a connector turn whose grant was revoked, no longer acts for the
-// member, or does not cover the method. A call the approver passed, such as
+// member, or does not cover the method, and, for a member who uses grants,
+// every one no running turn vouches for. A call the approver passed, such as
 // a relaying watch whose card was approved, is held and goes through: the
 // approver judged it, and the turn running when a parked card runs may be
 // another.
@@ -286,14 +289,21 @@ type grantGate struct {
 
 func (g grantGate) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if tools.Reversible(method) && !g.m.actions.holds(method, params) {
-		origin, _ := g.m.turn()
+		origin, entry := g.m.turn()
 		live, err := g.s.liveOrigin(ctx, g.m.id, origin)
 		if err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + err.Error()}
 		}
-		if !live.Covers(method, g.s.cfg.ConnectorScopes) {
+		d, err := g.s.grants.Decide(ctx, grant.Call{Origin: live.ForGrant(entry != ""), Member: g.m.id, Method: method, Params: params})
+		if err != nil {
+			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", g.m.id, "method", method, "error", err)
+		}
+		switch d.Kind {
+		case grant.CardOnly:
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"%s was not run: %s connector %s may not call it; ask the member to do it in Cloudfield", method, live.Client, live.Grant)}
+		case grant.Park, grant.Refuse:
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + d.Reason}
 		}
 	}
 	return g.Caller.Call(ctx, method, params)

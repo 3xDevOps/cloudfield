@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 )
 
 // movedCheckout seeds a run checkout and copies it to new inodes, as a VM
@@ -80,13 +81,8 @@ func freshInode(t *testing.T, checkout, index string) bool {
 // dir/started and waits for dir/release.
 func wrapGit(t *testing.T, e *Engine) string {
 	t.Helper()
-	real, err := exec.LookPath(e.cfg.GitPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
-	script := fmt.Sprintf(`#!/bin/sh
-d=%q
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`d=%q
 for a in "$@"; do
 	case "$a" in
 	add) PATH=/usr/bin:/bin cp "$GIT_INDEX_FILE" "$d/seeded-$$" 2>/dev/null
@@ -96,15 +92,29 @@ for a in "$@"; do
 		while [ ! -e "$d/release" ]; do PATH=/usr/bin:/bin sleep 0.05; done
 	fi ;;
 	esac
-done
-exec %q "$@"
-`, dir, real)
-	wrapper := filepath.Join(dir, "git")
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+done`, dir))
+	return dir
+}
+
+// useGitWrapper makes e start git through a shell script at path that runs
+// before first. A git in a view starts through it as the view's helper, so
+// before runs outside the view.
+func useGitWrapper(t *testing.T, e *Engine, path, before string) {
+	t.Helper()
+	real, err := exec.LookPath(e.cfg.GitPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	e.cfg.GitPath = wrapper
-	return dir
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\n%s\n[ \"$1\" = %s ] && exec %q \"$@\"\nexec %q \"$@\"\n", before, gitview.Command, self, real)
+	if err = os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = path
+	e.viewWrapper = path
 }
 
 func TestDiffsKeepTheIndexRefreshInTheStore(t *testing.T) {

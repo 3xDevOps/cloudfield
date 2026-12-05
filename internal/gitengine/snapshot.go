@@ -48,7 +48,7 @@ func (e *Engine) checkStagedBounds(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return err
 	}
-	return e.checkStagedTree(ctx, checkout, filepath.Dir(index), held, strings.TrimSpace(tree), MaxSnapshotInputBytes, ErrSnapshotStorageLimit, true)
+	return e.checkStagedTree(ctx, checkout, filepath.Dir(index), held, strings.TrimSpace(tree), MaxSnapshotInputBytes, ErrSnapshotStorageLimit, true, 0)
 }
 
 // snapshotStorePath validates run and returns its snapshot store path
@@ -256,13 +256,18 @@ func (e *Engine) checkTreeBounds(ctx context.Context, dir string, env []string, 
 
 // checkStagedTree is checkTreeBounds for a tree just staged from checkout
 // into dir, counting regular files only when regular is set, as main's
-// staged check did. It refuses when the bytes it counts pass the checkout's
-// free disk.
-func (e *Engine) checkStagedTree(ctx context.Context, checkout, dir string, held heldContent, tree string, limit uint64, limitErr error, regular bool) error {
+// staged check did. copied, the bytes of copies staging wrote of objects
+// already held (copiedBytes), counts against limit beside them. It refuses
+// when the bytes it counts pass the checkout's free disk.
+func (e *Engine) checkStagedTree(ctx context.Context, checkout, dir string, held heldContent, tree string, limit uint64, limitErr error, regular bool, copied uint64) error {
 	need, err := e.treeNeed(ctx, dir, nil, held, tree, limit, limitErr, regular)
 	if err != nil {
 		return err
 	}
+	if need+copied > limit {
+		return fmt.Errorf("%w: retained Git input exceeds %d bytes", limitErr, limit)
+	}
+	need += copied
 	free, err := disk.Free(checkout)
 	if err != nil {
 		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
@@ -487,6 +492,10 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 			return "", false, err
 		}
 	}
+	before, err := storeLooseObjects(store)
+	if err != nil {
+		return "", false, err
+	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
 		return "", false, addErr
 	}
@@ -495,6 +504,10 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	out, _, err := e.gitStaged(ctx, checkout, index, 256, "write-tree")
 	if err != nil {
 		return "", false, err
+	}
+	copied, err := e.copiedBytes(ctx, store, held, before)
+	if err != nil {
+		return "", false, unanswered(err, limitErr, limit)
 	}
 	tree := strings.TrimSpace(out)
 	if !validObjectID(tree) {
@@ -505,13 +518,77 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	// same set here refuses before the tree is retained. The server counts a
 	// VM's tree again the same way.
 	everyBlob := held.relay != "" || held.repo != "" && limitErr == ErrEvidenceStorageLimit
-	if err = e.checkStagedTree(ctx, checkout, store, held, tree, limit, limitErr, !everyBlob); err != nil {
+	if err = e.checkStagedTree(ctx, checkout, store, held, tree, limit, limitErr, !everyBlob, copied); err != nil {
 		return "", false, err
 	}
 	if fresh, err = e.retainSnapshot(ctx, store, tree); err != nil {
 		return "", false, err
 	}
 	return tree, fresh, nil
+}
+
+// storeLooseObjects is the size of each loose object in store, by id.
+func storeLooseObjects(store string) (map[string]int64, error) {
+	objects := filepath.Join(store, "objects")
+	sizes := map[string]int64{}
+	folders, err := os.ReadDir(objects)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: list the objects of %s: %w", store, err)
+	}
+	for _, folder := range folders {
+		if len(folder.Name()) != 2 || !folder.IsDir() {
+			continue
+		}
+		files, readErr := os.ReadDir(filepath.Join(objects, folder.Name()))
+		if readErr != nil {
+			return nil, fmt.Errorf("gitengine: list the objects of %s: %w", store, readErr)
+		}
+		for _, file := range files {
+			if info, infoErr := file.Info(); infoErr == nil && info.Mode().IsRegular() {
+				sizes[folder.Name()+file.Name()] = info.Size()
+			}
+		}
+	}
+	return sizes, nil
+}
+
+// copiedBytes is the size of the loose objects staging wrote into store
+// since before that held's repository already holds: copies git writes
+// when a view keeps the checkout's objects read-only, which the count of
+// new content does not see. With nothing held, every staged file was
+// counted already. Without a view git writes no such copies; a server that
+// cannot say what it holds leaves them uncounted rather than refusing.
+func (e *Engine) copiedBytes(ctx context.Context, store string, held heldContent, before map[string]int64) (uint64, error) {
+	if e.view == nil || held.none() {
+		return 0, nil
+	}
+	after, err := storeLooseObjects(store)
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for id := range after {
+		if _, ok := before[id]; !ok && validObjectID(id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	missing, err := e.lacked(ctx, held, ids)
+	if errors.Is(err, ErrServerOutdated) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var copied uint64
+	for _, id := range ids {
+		if !missing[id] {
+			copied += uint64(after[id])
+		}
+	}
+	return copied, nil
 }
 
 // lastSnapshotTree reads the published boundary, including legacy stores.
