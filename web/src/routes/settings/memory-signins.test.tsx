@@ -38,6 +38,8 @@ function sealedResult(over: Partial<MemberSignInsExportResult> = {}): MemberSign
   return signInsList({ content_base64: b64(sealed), size: sealed.length, sha256: sealedSum, ...over })
 }
 
+/** The made passphrase, set in one code element with a break chance after each hyphen. */
+const madeWords = (_: string, el: Element | null) => el?.tagName === 'CODE' && /^[a-z]+(-[a-z]+){9}$/.test(el.textContent ?? '')
 const exported = /^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/
 const logins = /^cloudfield-logins-\d{4}-\d{2}-\d{2}\.age$/
 
@@ -94,17 +96,19 @@ describe('sign-ins export', () => {
     expect(memberSignInsExport).toHaveBeenCalledWith({ dry_run: true })
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
-      'claude · defaultsubscription, max, ada@example.com2 other fields of its file left out, never copiedMOVES',
-      'codex · defaultAPI keycopy',
+      'claude · defaultsubscription, max, ada@example.com2 other fields of its file left out, never copiedMoves',
+      'codex · defaultAPI keyCopy',
     ])
-    expect(dialog.textContent).toContain('copilot: no list of its fields exists yet; sign in again on the other server')
+    expect(within(dialog).getByText('copilot: no list of its fields exists yet; sign in again on the other server').tagName).toBe('LI')
     expect(dialog.textContent).toContain("Never included: accounts teammates share with you, workspace secrets, the server's keys.")
     expect(dialog.textContent).toContain('Cloudfield cannot check whose account a subscription login is.')
     expect(within(dialog).getByText('Type a passphrase twice, or select Make one for me.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Download both files' }).hasAttribute('disabled')).toBe(true)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make one for me' }))
-    const made = within(dialog).getByText(/^[a-z]+(-[a-z]+){9}$/).textContent!
+    const words = within(dialog).getByText(madeWords)
+    const made = words.textContent!
+    expect(words.querySelectorAll('wbr')).toHaveLength(9)
     expect(dialog.textContent).toContain('Write it down. Without it the file cannot be opened, by you or by Cloudfield.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
 
@@ -326,9 +330,10 @@ describe('sign-ins import', () => {
     expect(memberSignInsImport).toHaveBeenCalledWith({ content_base64: b64(sealed), passphrase: pass, dry_run: true }, expect.any(AbortSignal))
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
-      'claude · importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMOVES',
+      'claude · importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMoves',
       'codex · defaultAPI keyWould skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin',
     ])
+    expect([...rows.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield terminal', 'codex login --with-api-key'])
     expect(dialog.textContent).toContain('From cloudfield-logins-2026-12-03.age, exported 2026-12-03, format 1.')
     expect(dialog.textContent).toContain(`SHA-256 ${sealedSum}`)
     expect(dialog.textContent).toContain('Sign in again here: codex.')
@@ -527,7 +532,7 @@ describe('a passphrase', () => {
     let dialog = await screen.findByRole('dialog', { name: 'Export' })
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Sign-ins/ }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
-    const made = within(dialog).getByText(/^[a-z]+(-[a-z]+){9}$/).textContent!
+    const made = within(dialog).getByText(madeWords).textContent!
     await userEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
     rejectCopy(new Error(`denied ${made}`))
     await within(dialog).findByText('Selected; press Ctrl+C to copy.')
@@ -592,7 +597,7 @@ describe('last sign-ins export and import', () => {
     }))
     render(<PortableSection client={fakeApi({ auditList })} onImported={() => {}} />)
     const when = new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-    expect(await screen.findByText(`Last sign-ins export: ${when}, from a cloudfield client at release v1.2.3`)).toBeDefined()
+    expect(await screen.findByText(`Last sign-ins export: ${when}, from a Cloudfield client at release v1.2.3`)).toBeDefined()
     expect(screen.getByText('Last sign-ins import: none')).toBeDefined()
     expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.export', security: true, mine: true, limit: 1 })
     expect(auditList).toHaveBeenCalledWith({ method: 'member.signins.import', security: true, mine: true, limit: 1 })

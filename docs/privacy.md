@@ -1007,7 +1007,7 @@ the release the client gives when that is a release tag of at most 40
 bytes, and none of its content; a dry run and a refused
 export are recorded with no target. **Settings → Memory** shows the
 newest such entry of an export and of an import as one line each:
-`Last sign-ins export: <time>, from a cloudfield client at release <tag>`,
+`Last sign-ins export: <time>, from a Cloudfield client at release <tag>`,
 or `from the dashboard this server hosts`. The dashboard of `cloudfield
 gui` and the desktop app is a `cloudfield` client here.
 

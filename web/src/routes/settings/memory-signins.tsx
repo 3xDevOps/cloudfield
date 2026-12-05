@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code, CodeBlock } from '@/components/ui/code'
+import { Code } from '@/components/ui/code'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -23,7 +24,7 @@ const maxSignInsBytes = 1 << 20
 const codeConflict = -32003
 
 export const signInsConsequences = [
-  'MOVES: the vendor replaces this login at each refresh, so it works on one server at a time. Stop using it here before you use it there. Import soon: once a session here refreshes it, the copy in the file is dead.',
+  'Moves: the vendor replaces this login at each refresh, so it works on one server at a time. Stop using it here before you use it there. Import soon: once a session here refreshes it, the copy in the file is dead.',
   'Cloudfield cannot check whose account a subscription login is. If a teammate typed /login in a session on your shared account, it is theirs.',
 ]
 
@@ -76,7 +77,7 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
                     <span className="text-ui-sm break-words text-muted">{visible(s.account ? `${s.kind}, ${s.account}` : s.kind)}</span>
                     {(s.dropped ?? 0) > 0 && <span className="text-ui-sm text-muted">{counted(s.dropped!, 'other field')} of its file left out, never copied</span>}
                   </span>
-                  <Badge tone={s.moves ? 'needs-you' : 'neutral'}>{s.moves ? 'MOVES' : 'copy'}</Badge>
+                  <Badge tone={s.moves ? 'needs-you' : 'neutral'}>{s.moves ? 'Moves' : 'Copy'}</Badge>
                 </InsetListItem>
               ))}
             </InsetList>
@@ -84,7 +85,9 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
       {plan.left_out.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
-          <CodeBlock>{plan.left_out.map((l) => `${escapeInvisible(l.item)}: ${escapeInvisible(l.reason)}`).join('\n')}</CodeBlock>
+          <ul className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
+            {plan.left_out.map((l, n) => <li key={n} className="break-words">{escapeInvisible(l.item)}: {escapeInvisible(l.reason)}</li>)}
+          </ul>
         </div>
       )}
       <div className="flex flex-col gap-1 text-ui-sm text-muted">
@@ -136,7 +139,14 @@ export function PassphraseFields({ value, disabled, onChange }: { value: Passphr
       <div className="flex min-w-0 flex-col gap-2">
         <p className="text-ui font-medium text-text">Passphrase</p>
         <p className="flex min-w-0 flex-wrap items-center gap-2">
-          <Code ref={words} className="min-w-0 break-all">{value.made}</Code>
+          <Code ref={words} className="min-w-0">
+            {value.made.split('-').map((word, n) => (
+              <Fragment key={n}>
+                {n > 0 && <>-<wbr /></>}
+                <span className="whitespace-nowrap">{word}</span>
+              </Fragment>
+            ))}
+          </Code>
           <CopyWords text={value.made} source={words} />
         </p>
         <p className="text-ui-sm text-text">Write it down. Without it the file cannot be opened, by you or by Cloudfield. It is shown only until this dialog closes.</p>
@@ -166,8 +176,22 @@ const outcomeWords: Record<MemberSignInImport['outcome'], [string, string]> = {
   failed: ['Failed', 'Failed'],
 }
 
+/** The server's reason as it sent it, with each command it names (after "run ", or "in cloudfield <command>,") set as code. */
+function Reason({ text }: { text: string }) {
+  const parts: React.ReactNode[] = []
+  let at = 0
+  for (const m of text.matchAll(/\b(?:run ([^,]+)|in (cloudfield [a-z]+)(?=,))/g)) {
+    const command = m[1] ?? m[2]
+    const start = m.index + m[0].length - command.length
+    parts.push(escapeInvisible(text.slice(at, start)), <Code key={start}>{escapeInvisible(command)}</Code>)
+    at = start + command.length
+  }
+  parts.push(escapeInvisible(text.slice(at)))
+  return <>{parts}</>
+}
+
 function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
-  const action = s.outcome === 'add' ? `as login ${quoted(s.login)}, not shared` : escapeInvisible(s.reason ?? '')
+  const action = s.outcome === 'add' ? `as login ${quoted(s.login)}, not shared` : <Reason text={s.reason ?? ''} />
   return (
     <InsetListItem className="flex-wrap items-start">
       <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
@@ -175,7 +199,7 @@ function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
         <span className="text-ui-sm break-words text-muted">{visible(s.kind)}{s.account && <>; the file says {visible(s.account)}</>}</span>
         <span className="text-ui-sm break-words text-muted">{outcomeWords[s.outcome][done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
       </span>
-      {s.moves && s.outcome === 'add' && <Badge tone="needs-you">MOVES</Badge>}
+      {s.moves && s.outcome === 'add' && <Badge tone="needs-you">Moves</Badge>}
     </InsetListItem>
   )
 }
@@ -202,6 +226,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const previewAbort = useRef<AbortController | null>(null)
   const open = useRef(true)
   const fileName = visible(file.name)
+  const helpId = useId()
 
   useEffect(() => {
     open.current = true
@@ -284,11 +309,14 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         </DialogHeader>
         {!preview && !tooLarge && insecurePage() && <Callout tone="failed" role="alert">{insecureWords}</Callout>}
         {!preview && !tooLarge && !insecurePage() && (
-          <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void look() }}>
-            <FormField label="Passphrase" className="min-w-0 flex-[1_1_14rem]" help="The one the file was exported with. The server uses it in memory and never stores it.">
-              <Input type="password" autoComplete="off" autoFocus disabled={busy !== null} value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
-            </FormField>
-            <Button type="submit" variant="secondary" disabled={busy !== null || content === null || passphrase === ''}>{busy ? 'Opening…' : 'Preview'}</Button>
+          <form className="flex min-w-0 flex-col gap-1" onSubmit={(event) => { event.preventDefault(); void look() }}>
+            <div className="flex min-w-0 flex-wrap items-end gap-2">
+              <FormField label="Passphrase" className="min-w-0 flex-[1_1_14rem]">
+                <Input type="password" autoComplete="off" autoFocus aria-describedby={helpId} disabled={busy !== null} value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
+              </FormField>
+              <Button type="submit" disabled={busy !== null || content === null || passphrase === ''}>{busy ? 'Opening…' : 'Preview'}</Button>
+            </div>
+            <p id={helpId} className="text-ui-sm text-muted">The one the file was exported with. The server uses it in memory and never stores it.</p>
           </form>
         )}
         {shown && <p className="text-ui-sm break-all text-muted">SHA-256 {shown.sha256}</p>}
@@ -296,7 +324,12 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
           ? <p className="text-ui text-muted">The file holds no sign-ins.</p>
           : <InsetList aria-label="Sign-ins in the file">{shown.sign_ins.map((s, n) => <SignInRow key={n} s={s} done={done !== null} />)}</InsetList>)}
         {shown && (shown.sign_in_again?.length ?? 0) > 0 && <p className="text-ui-sm text-muted">Sign in again here: {shown.sign_in_again!.map(visible).join(', ')}.</p>}
-        {preview && !done && <Callout tone="needs-you" role="status">Import only a file you made: a sign-in from someone else runs your sessions on their account.</Callout>}
+        {preview && !done && (
+          <p role="status" className="flex gap-2 text-ui text-text">
+            <TriangleAlert aria-hidden className="mt-1 size-3.5 shrink-0 text-state-needs-you" />
+            Import only a file you made: a sign-in from someone else runs your sessions on their account.
+          </p>
+        )}
         {done && importedLines(done).map((line) => <p key={line} className="text-ui text-text">{line}</p>)}
         {done?.slack_error && <Callout tone="failed" role="alert">Slack notice failed: {done.slack_error}</Callout>}
         {busy === 'preview' && <Skeleton className="h-10" />}
@@ -327,7 +360,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
 /** How the call an audit entry records came, in the words the server's notice uses (callerText in internal/sshd/signins.go). */
 function caller(e: AuditEntry): string {
   if (e.via === 'dashboard') return 'from the dashboard this server hosts'
-  return e.client ? `from a cloudfield client at release ${visible(e.client)}` : 'from a cloudfield client'
+  return e.client ? `from a Cloudfield client at release ${visible(e.client)}` : 'from a Cloudfield client'
 }
 
 type Last = { entry: AuditEntry | null } | { error: string } | { unavailable: true }

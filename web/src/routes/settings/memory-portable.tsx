@@ -390,7 +390,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         )}
         {plan && (
           <div className="flex flex-col gap-1 text-ui-sm text-muted">
-            <p>Never included: {plan.never_included.join(', ')}.</p>
+            <p>Never in the JSON file: {plan.never_included.join(', ')}.</p>
             <p>Secret scan: {`${plan.scan.scanner} ${plan.scan.version}`.trim()}, {counted(secrets, 'item')} left out. It finds what its rules find, not every secret.</p>
             {!empty && <p className="break-all">{name} · {formatBytes(plan.size)}</p>}
           </div>
@@ -437,8 +437,8 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           {signInsBlocked && signInsBlocked !== insecureWords && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
-              <Button variant="secondary" onClick={done}>Done</Button>
-              <Button onClick={saveSealed}>{sealed.requested ? 'Save the sign-ins file again' : 'Save the sign-ins file'}</Button>
+              <Button variant={sealed.requested ? 'primary' : 'secondary'} onClick={done}>Done</Button>
+              <Button variant={sealed.requested ? 'secondary' : 'primary'} onClick={saveSealed}>{sealed.requested ? 'Save the sign-ins file again' : 'Save the sign-ins file'}</Button>
             </>
           ) : (
             <>
