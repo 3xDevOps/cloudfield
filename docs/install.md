@@ -1983,9 +1983,11 @@ directories holds: its database with the modification time, and whether
 client reports a host key change and the edge sees a new server. It also
 says when a start on the database under the other name would make a new
 host key. A lookup that fails for another reason than a missing file
-refuses with its error, unless `data-dir` holds both the database and the
-key, or the user may not search `data-dir` at all, such as a non-root
-`status` on the mode 0700 directory: nothing can be made there.
+refuses with its error where its answer could make one of these refusals,
+unless `data-dir` holds both the database and the key, or the user may
+not search `data-dir` at all, such as a non-root `status` on the mode
+0700 directory: nothing can be made there, so these refusals pass and
+the check for an unmounted data disk above still runs.
 
 Do not start the server, and do not point `data-dir` at whichever
 directory holds a database, until the refusal's cause is undone. systemd
@@ -1998,10 +2000,12 @@ directory from the unit and its config as they were when the server last
 ran, not from which directory looks right: `data-dir` is `--data-dir` on
 the unit's `ExecStart` line (`systemctl cat cloudfield-server`), else
 `data-dir` in the file its `--config` names, `/etc/aether/server.conf` in
-the shipped unit, else `/var/lib/aether`. The database stores each
-session's checkout under that path, so the same database served from the
-other path points every earlier session at a missing checkout. Restore
-that tree from a backup taken while it ran, or undo what moved it.
+the shipped unit (with no `--config`, `/etc/cloudfield/server.conf` where
+it existed, else `/etc/aether/server.conf`), else `/var/lib/aether`. The
+database stores each session's checkout under that path, so the same
+database served from the other path points every earlier session at a
+missing checkout. Restore that tree from your last backup of it, taken
+with the server stopped as described above, or undo what moved it.
 
 Two layouts have a block. Each block first finds the name systemd loaded
 the unit under:
@@ -2037,8 +2041,14 @@ wrote there, so look at it before you remove anything.
 
 The refusal says `data-dir` holds the restored database and no
 `ssh/host_ed25519_key`, and one set-aside directory holds the key: the
-archive you restored had no host key. The first path is that set-aside
-directory, the second `data-dir`:
+archive you restored had no host key. Use it only where the restore is
+otherwise complete: an archive made from an older backup list, such as
+v0.9.0's, also lacks `edge/` and `push/`, and a start without them makes
+a new push key and leaves the edge with no owner (see what a left-out
+directory does, above); compare `sudo ls -A` of
+both directories, and where anything besides `ssh/` is only in the
+set-aside directory, restore the whole tree instead. The first path is
+that set-aside directory, the second `data-dir`:
 
 ```sh
 unit=$(systemctl show -p Id --value cloudfield-server)
