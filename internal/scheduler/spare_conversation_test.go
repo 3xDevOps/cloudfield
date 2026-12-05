@@ -2,16 +2,20 @@ package scheduler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // heard returns every request the server wrote to the agent, as its method
@@ -115,6 +119,55 @@ func TestAClaimWhoseWaitingAgentRefusesAConversationStartsTheAgentAgain(t *testi
 		t.Fatalf("the claim started %d agents, want one more in the spare's sandbox", len(execs)-agents)
 	}
 	if prompts := execs[agents].wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
+		t.Fatalf("the new agent was prompted %v, want the launch's task", prompts)
+	}
+}
+
+// A waiting agent that dies after the claim's open found it, and before the
+// open asks it for the conversation, is started again in the spare's sandbox
+// like one that refuses, and the new one gets the task.
+func TestAClaimWhoseWaitingAgentDiesUnderItStartsTheAgentAgain(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	cid, agents := e.cid(t, spare), rt.all()
+	waiting := agents[len(agents)-1]
+	if waiting.identity.ContainerID != cid {
+		t.Fatalf("the last agent started in %s, want the spare's sandbox %s", waiting.identity.ContainerID, cid)
+	}
+	d := e.sched.acp
+	var once sync.Once
+	rt.fakeRuntime.mu.Lock()
+	// The open inspects the sandbox under the run's op lock, after it found
+	// the waiting agent.
+	rt.inspectHook = func(id runtime.ID) {
+		d.mu.Lock()
+		opening := d.ops[spare] != nil
+		d.mu.Unlock()
+		if id != cid || !opening {
+			return
+		}
+		once.Do(func() {
+			waiting.exitCode.Store(137)
+			_, _ = waiting.Stop(context.Background(), 0)
+			for gone := false; !gone; time.Sleep(time.Millisecond) {
+				d.mu.Lock()
+				gone = d.runs[spare] == nil || d.runs[spare].session == nil
+				d.mu.Unlock()
+			}
+		})
+	}
+	rt.fakeRuntime.mu.Unlock()
+	if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
+		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
+	}
+	waitItems(t, e.sched, spare, "the task's turn", turnEnded("end_turn", 1))
+	execs := rt.all()
+	if len(execs) != len(agents)+1 || execs[len(agents)].identity.ContainerID != cid {
+		t.Fatalf("the claim started %d agents, want one more in the spare's sandbox", len(execs)-len(agents))
+	}
+	if prompts := execs[len(agents)].wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
 		t.Fatalf("the new agent was prompted %v, want the launch's task", prompts)
 	}
 }

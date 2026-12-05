@@ -216,7 +216,7 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	entry := s.runs[sp.run]
 	live := entry != nil && entry.spare == sp && !entry.status.Terminal() && !entry.paused && !entry.killRequested && !entry.finalizing
 	s.mu.Unlock()
-	if !run.Spare || !live || s.acp.holds(sp.run) == nil {
+	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil {
 		return nil, nil, nil, "its session ended"
 	}
 	switch {
