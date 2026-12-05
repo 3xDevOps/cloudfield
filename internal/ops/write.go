@@ -92,10 +92,10 @@ type decideInput struct {
 }
 
 type stopInput struct {
-	RunID       string `json:"run_id"`
-	Outcome     string `json:"outcome,omitempty"`
-	Acknowledge bool   `json:"acknowledge,omitempty"`
-	BootError   string `json:"boot_error,omitempty"`
+	RunID       string  `json:"run_id"`
+	Outcome     string  `json:"outcome,omitempty"`
+	Acknowledge bool    `json:"acknowledge,omitempty"`
+	BootError   *string `json:"boot_error,omitempty"`
 }
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
@@ -926,6 +926,9 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		}
 		perr := &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 		errors.As(err, &perr)
+		if acknowledged {
+			return &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf("closing session %s: its close warnings could not be read, so nothing was ended: ", id) + perr.Message}
+		}
 		if !kill || perr.Code == protocol.CodeNotFound || perr.Code == protocol.CodeDenied || perr.Code == protocol.CodeInvalidParams {
 			return err
 		}
@@ -1177,14 +1180,14 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if in.Outcome == "" {
 		doing, do = "killing", "kill it"
 	}
-	if in.Outcome == "" && in.BootError != "" {
+	if in.Outcome == "" && in.BootError != nil {
 		return "", nil, invalid("boot_error acknowledges a close, so it needs outcome; without one this stop is a kill")
 	}
 	var shown *string
 	if in.Outcome != "" {
 		shown = new(string)
-		if in.Acknowledge {
-			*shown = in.BootError
+		if in.Acknowledge && in.BootError != nil {
+			*shown = *in.BootError
 		}
 	}
 	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge, shown); err != nil {

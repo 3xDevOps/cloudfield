@@ -99,6 +99,9 @@ describe('assistantView', () => {
     const corrected = { id: '1:t1', name: 'aether_stop_session', status: 'done' as const, input: { run_id: 'r1', outcome: 'abandoned', acknowledge: true, boot_error: 'new' } }
     const closeRecords = new Map([['ev:9', record({ method: 'run.close', summary: 'Close r1' })], ['ev:10', record({ method: 'run.close', summary: 'Close r1', outcome: 'succeeded' })]])
     expect(assistantView([block(stale, corrected), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records: closeRecords, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // So is one whose warnings could not be read before it ran.
+    const unreadClose = { ...stale, result: 'closing session r1: its close warnings could not be read, so nothing was ended: disk I/O error' }
+    expect(assistantView([block(unreadClose, corrected), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records: closeRecords, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])
@@ -117,6 +120,11 @@ describe('assistantView', () => {
     const both = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
       { records, calls: new Map([['1:t0', asError], ['1:t1', again]]) })
     expect(both.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // An acknowledged close Codex reports refused for a stale boot_error never ran either.
+    const staleAsError: SessionToolCall = { ...codex, raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: stale.input }, raw_output: { result: null, error: { message: stale.result } } }
+    const closedAgain: SessionToolCall = { ...again, raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: corrected.input } }
+    expect(assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...closeRecords].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
+      { records: closeRecords, calls: new Map([['1:t0', staleAsError], ['1:t1', closedAgain]]) }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     const twoLines = { ...refused, result: 'command failed\n[exit status 1]' }
     expect(assistantView([block(twoLines)], []).actions[0]!.error).toBe('command failed\n[exit status 1]')
 

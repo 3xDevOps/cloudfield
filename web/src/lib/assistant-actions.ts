@@ -365,10 +365,9 @@ function unacknowledged(d: Draft): boolean {
   if (d.entry.status !== 'failed' || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
   // An acknowledged close is refused, with the warnings, when its boot_error is not the session's.
   if (Array.isArray(record(record(result).untrusted).warnings)) return true
-  if (input.acknowledge === true) return false
   // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
   // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
-  if (result === undefined) return tool === 'aether_stop_session' && text(input.run_id) !== undefined && !text(input.outcome)
+  if (result === undefined) return tool === 'aether_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
   const said = errorText(result)
   return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
 }

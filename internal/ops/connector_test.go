@@ -1296,7 +1296,7 @@ func TestConnectorCloseWithUnreadWarnings(t *testing.T) {
 		t.Fatalf("an acknowledged close with unread warnings called %+v, want run.close with %s", got, want)
 	}
 	f.calls = nil
-	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": testBootError}); !failed || !strings.Contains(text, "disk I/O error") {
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": testBootError}); !failed || !strings.Contains(text, "its close warnings could not be read, so nothing was ended: read a subsession: disk I/O error") {
 		t.Fatalf("a close acknowledging a boot error with unread warnings = %q, want the read error", text)
 	}
 	for _, call := range f.calls {
@@ -1312,8 +1312,10 @@ func TestConnectorStopRefusesABootErrorWithoutAnOutcome(t *testing.T) {
 	f, _ := bootErrorFake(t, testBootError)
 	f.answers[protocol.MethodRunKill] = returns(struct{}{})
 	cs := connectorSession(t, f, ScopeControl)
-	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true, "boot_error": testBootError}); !failed || !strings.Contains(text, "needs outcome") {
-		t.Fatalf("a stop with boot_error and no outcome = %q, want a refusal", text)
+	for _, given := range []string{testBootError, ""} {
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true, "boot_error": given}); !failed || !strings.Contains(text, "needs outcome") {
+			t.Fatalf("a stop with boot_error %q and no outcome = %q, want a refusal", given, text)
+		}
 	}
 	for _, call := range f.calls {
 		if call.scope != ScopeRead {
