@@ -233,8 +233,8 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 }
 
 // stopped decides a call a rule or auto-approval could pass: CardOnly
-// while the member is paused or their grant in the call's workspace is
-// revoked, else Rules. A store fault leaves it to a card.
+// while the member is paused or their grant in any workspace the call acts
+// in is revoked, else Rules. A store fault leaves it to a card.
 func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 	engaged, err := d.Store.DelegateEngaged(ctx, c.Member)
 	if err != nil {
@@ -250,36 +250,54 @@ func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 	if pause != nil {
 		return paused(pause), nil
 	}
-	var p struct {
-		RunID       domain.RunID       `json:"run_id"`
-		WorkspaceID domain.WorkspaceID `json:"workspace_id"`
-	}
-	_ = json.Unmarshal(c.Params, &p)
-	ws := p.WorkspaceID
-	if p.RunID != "" {
-		run, err := d.Store.GetRun(ctx, p.RunID)
-		if errors.Is(err, store.ErrNotFound) {
-			return rules("session " + string(p.RunID) + " not found"), nil
-		}
-		if err != nil {
-			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read session %s: %w", p.RunID, err)
-		}
-		ws = run.WorkspaceID
-	}
-	if ws == "" {
-		return rules("the call names no workspace"), nil
-	}
-	a, err := d.Store.DelegateAuthority(ctx, c.Member, ws)
-	if errors.Is(err, store.ErrNotFound) {
-		return rules("workspace " + string(ws) + " not found"), nil
-	}
+	workspaces, err := d.workspaces(ctx, c)
 	if err != nil {
-		return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the grant in %s: %w", ws, err)
+		return Decision{Kind: CardOnly}, err
 	}
-	if a.Grant != nil && a.Grant.Revoked {
-		return revoked(ws), nil
+	for _, ws := range workspaces {
+		a, aerr := d.Store.DelegateAuthority(ctx, c.Member, ws)
+		if errors.Is(aerr, store.ErrNotFound) {
+			continue
+		}
+		if aerr != nil {
+			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the grant in %s: %w", ws, aerr)
+		}
+		if a.Grant != nil && a.Grant.Revoked {
+			return revoked(ws), nil
+		}
 	}
 	return rules("the grant is not paused or revoked"), nil
+}
+
+// workspaces are those c acts in: a launch's workspace and extra
+// workspaces, or those of the session it names. An unknown session acts in
+// none; its handler refuses it.
+func (d *Decider) workspaces(ctx context.Context, c Call) ([]domain.WorkspaceID, error) {
+	if c.Method == protocol.MethodRunLaunch {
+		p, err := protocol.DecodeParams[protocol.RunLaunchParams](c.Params)
+		if err != nil {
+			return nil, nil
+		}
+		out := []domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}
+		for _, id := range p.ExtraWorkspaceIDs {
+			out = append(out, domain.WorkspaceID(id))
+		}
+		return out, nil
+	}
+	var p struct {
+		RunID domain.RunID `json:"run_id"`
+	}
+	if json.Unmarshal(c.Params, &p) != nil || p.RunID == "" {
+		return nil, nil
+	}
+	run, err := d.Store.GetRun(ctx, p.RunID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("grant: read session %s: %w", p.RunID, err)
+	}
+	return append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...), nil
 }
 
 func paused(p *store.Pause) Decision {

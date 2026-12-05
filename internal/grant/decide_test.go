@@ -17,6 +17,9 @@ var now = time.Date(2026, 12, 5, 3, 20, 0, 0, time.UTC)
 
 type fakeStore struct {
 	authority *store.Authority
+	// revokedIn are workspaces whose grant is revoked, whatever authority
+	// says for the others.
+	revokedIn []domain.WorkspaceID
 	authErr   error
 	engaged   bool
 	pause     *store.Pause
@@ -35,10 +38,13 @@ func (f *fakeStore) GetPause(context.Context, domain.MemberID) (*store.Pause, er
 	return f.pause, nil
 }
 
-func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, _ domain.WorkspaceID) (*store.Authority, error) {
+func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
 	f.reads++
 	if f.authErr != nil {
 		return nil, f.authErr
+	}
+	if slices.Contains(f.revokedIn, ws) {
+		return &store.Authority{Grant: &store.Grant{ID: "grant-" + string(ws), Version: 3, Revoked: true}, Ceiling: f.authority.Ceiling}, nil
 	}
 	return f.authority, nil
 }
@@ -159,6 +165,20 @@ func TestDecideComposition(t *testing.T) {
 			func(f *fakeStore) { f.engaged = true; f.authority.Grant.Revoked = true }, CardOnly},
 		{"revoked in the session's workspace", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false,
 			func(f *fakeStore) { f.engaged = true; f.authority.Grant.Revoked = true }, CardOnly},
+		{"launch with a revoked extra workspace", person, protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`, false,
+			func(f *fakeStore) { f.engaged = true; f.revokedIn = []domain.WorkspaceID{"ws-2"} }, CardOnly},
+		{"kill a session whose extra workspace is revoked", person, protocol.MethodRunKill, `{"run_id":"run-1"}`, false, func(f *fakeStore) {
+			f.engaged = true
+			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
+			f.revokedIn = []domain.WorkspaceID{"ws-2"}
+		}, CardOnly},
+		{"inject into a session whose extra workspace is revoked", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false, func(f *fakeStore) {
+			f.engaged = true
+			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
+			f.revokedIn = []domain.WorkspaceID{"ws-2"}
+		}, CardOnly},
+		{"launch whose extra workspace's grant stands", person, protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`, false,
+			func(f *fakeStore) { f.engaged = true; f.revokedIn = []domain.WorkspaceID{"ws-3"} }, Rules},
 		{"engaged, grant not revoked, rule may cover", person, protocol.MethodRunInject, `{"run_id":"run-1"}`, false,
 			func(f *fakeStore) { f.engaged = true }, Rules},
 		{"engaged, no grant in the session's workspace", person, protocol.MethodRunKill, `{"run_id":"run-1"}`, false,
