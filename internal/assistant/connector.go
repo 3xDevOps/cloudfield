@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -286,12 +288,16 @@ type grantGate struct {
 
 func (g grantGate) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if tools.Reversible(method) && !g.m.actions.holds(method, params) {
-		origin, _ := g.m.turn()
+		origin, entry := g.m.turn()
 		live, err := g.s.liveOrigin(ctx, g.m.id, origin)
 		if err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + err.Error()}
 		}
-		if !live.Covers(method, g.s.cfg.ConnectorScopes) {
+		d, err := g.s.grants.Decide(ctx, grant.Call{Origin: live.ForGrant(entry != ""), Member: g.m.id, Method: method, Params: params})
+		if err != nil {
+			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", g.m.id, "method", method, "error", err)
+		}
+		if d.Kind == grant.CardOnly {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"%s was not run: %s connector %s may not call it; ask the member to do it in Cloudfield", method, live.Client, live.Grant)}
 		}

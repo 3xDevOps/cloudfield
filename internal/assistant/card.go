@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -85,15 +86,14 @@ func (o Origin) String() string {
 // nobody watches a connector turn in the panel.
 func (o Origin) parks() bool { return o.Door == protocol.AssistantDoorConnector }
 
-// Covers reports whether a turn from o may pass method without a card:
-// any Aether door, or a connector whose grant holds one of the scopes
-// method needs, which scopes names (no scope for a method no connector may
-// call).
-func (o Origin) Covers(method string, scopes func(method string) []string) bool {
-	if o.Door != protocol.AssistantDoorConnector {
-		return true
+// ForGrant is o as grant.Decide reads it; running is whether a queued turn
+// runs. Its name is what the server knows: person for a member's own turn,
+// whatever door the client named, or connector:<id>.
+func (o Origin) ForGrant(running bool) grant.Origin {
+	if o.Door == protocol.AssistantDoorConnector {
+		return grant.Origin{Name: "connector:" + o.ConnectorID, Connector: true, Scopes: o.Scopes, Running: running}
 	}
-	return scopes != nil && slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(o.Scopes, s) })
+	return grant.Origin{Name: "person", Running: running}
 }
 
 // Card is one of a member's approval cards and the origin of the turn that
@@ -614,7 +614,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		}
 		return
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil)
 	_, _ = srv.Call(ctx, c.Method, c.Params)
 }
 

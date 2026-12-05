@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
@@ -299,11 +300,20 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
 }
 
+// QuestionAnswerScopes are the connector scopes, any one of which lets a
+// connector answer q: write for one a needs-input report asked, as for
+// that report today, control for any other blocking one, as for a
+// permission request.
+func QuestionAnswerScopes(q *store.Question) []string {
+	if q.Source != store.QuestionFromNeedsInput && q.Urgency == protocol.QuestionUrgencyBlocking {
+		return slices.Clone(scopeControl)
+	}
+	return slices.Clone(scopeWrite)
+}
+
 // connectorQuestionRefusal refuses a connector's answer to an in-person
-// question, and to a question it lacks the scope for: write for one a
-// needs-input report asked, as for that report today, control for any
-// other blocking one, as for a permission request. It names the
-// connector in a's Through.
+// question, and to a question it lacks the scope for (QuestionAnswerScopes).
+// It names the connector in a's Through.
 func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question, a *store.QuestionAnswer) *protocol.Error {
 	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
 	if !ok || id.connector == "" {
@@ -314,12 +324,8 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: question %s is for a person in the Cloudfield app or CLI, so %s cannot answer it", protocol.MethodQuestionAnswer, q.ID, label)}
 	}
-	need := scopeWrite
-	if q.Source != store.QuestionFromNeedsInput && q.Urgency == protocol.QuestionUrgencyBlocking {
-		need = scopeControl
-	}
 	a.Through = label
-	return scopeRefusal(id, protocol.MethodQuestionAnswer, need)
+	return scopeRefusal(id, protocol.MethodQuestionAnswer, QuestionAnswerScopes(q))
 }
 
 // connDevice is the device the call behind ctx came from, "" when the
