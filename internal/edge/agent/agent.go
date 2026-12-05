@@ -79,9 +79,6 @@ const (
 	// directoryRefresh is how often the agent re-reads the directory for
 	// changes made on the machine by another process.
 	directoryRefresh = time.Minute
-	// claimResultsQueued bounds the claim answers a session queues: the
-	// edge answers the reports of the one claim waiting.
-	claimResultsQueued = 8
 )
 
 // Agent keeps one server's control connection to an edge.
@@ -126,9 +123,6 @@ type Agent struct {
 	// edgeReports counts the states recorded, so a claim records its own
 	// only when none followed the session it reported on.
 	edgeReports uint64
-	// claimWaits holds, by claim connection id, each claim waiting for
-	// the edge to confirm it.
-	claimWaits map[string]chan error
 	// edgeStateMu orders the records of edgeState in the state directory.
 	// It is taken before mu and the state lock, never under either.
 	edgeStateMu sync.Mutex
@@ -182,7 +176,6 @@ func New(cfg Config) (*Agent, error) {
 		conns:            make(map[*relayConn]struct{}),
 		seen:             make(map[string]time.Time),
 		relayed:          make(map[string]context.CancelFunc),
-		claimWaits:       make(map[string]chan error),
 		liveChanged:      make(chan struct{}),
 		edgeState:        edgeState,
 	}, nil

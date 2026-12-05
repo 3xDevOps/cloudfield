@@ -87,6 +87,33 @@ func (h *harness) claimAsync(c *client, code string) <-chan error {
 	return done
 }
 
+// advice is the line a claim whose answer was lost ends with, from the
+// server or the client.
+const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+
+// notConfirmed fails unless err is a claim that ended with advice.
+func notConfirmed(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.HasSuffix(err.Error(), advice) {
+		t.Fatalf("claim whose answer was lost: %v, want it to end with %q", err, advice)
+	}
+}
+
+// claimAgain waits for s to be connected, then claims it as c with code,
+// as running the same command again does.
+func (h *harness) claimAgain(t *testing.T, c *client, s *serverNode, code string) {
+	t.Helper()
+	eventually(t, "the server connected", func() error {
+		if !s.agent.Connected() {
+			return errors.New("not connected")
+		}
+		return nil
+	})
+	if res, err := h.claim(c, code); err != nil || res.Config.ServerID != s.id {
+		t.Fatalf("the same command again: %+v, %v", res.Config, err)
+	}
+}
+
 func waitFor[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
 	select {
@@ -208,23 +235,23 @@ func holdEnrollments(t *testing.T, h *harness) *enrollHold {
 
 // A move probe replaces the server's control connection while the claim
 // report is on its way, and the report is lost with that connection. The
-// server reports the claim again on its next connection, the edge
-// records it, and the claim succeeds without the claimant doing anything.
-func TestClaimSurvivesAMoveProbe(t *testing.T) {
+// claimant is told to run the same command again, and it claims.
+func TestClaimLostInAMoveProbeRunsAgain(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
 	al := h.login(alice)[0]
 	seen, decide := holdFirstReport(t, h, s)
-	done := h.claimAsync(al, s.claimCode(t, time.Now()))
+	code := s.claimCode(t, time.Now())
+	done := h.claimAsync(al, code)
 	reported(t, seen, done)
 
 	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
 		t.Fatal("move to an address the edge does not serve succeeded")
 	}
 	decide <- drop
-	if err := waitFor(t, "claim result", done); err != nil {
-		t.Fatalf("claim across the move probe: %v", err)
-	}
+	notConfirmed(t, waitFor(t, "claim result", done))
+	h.agreeOn(t, s, nil)
+	h.claimAgain(t, al, s, code)
 	h.agreeOn(t, s, &alice)
 	codeSpent(t, s)
 	h.mustDial(al, s)
@@ -232,13 +259,14 @@ func TestClaimSurvivesAMoveProbe(t *testing.T) {
 
 // A move probe replaces the server's control connection while the claim
 // is in SSH authentication, once the server admitted the claimant and
-// before it reports the claim, so the server has no live control
-// connection when it goes on. The claim waits, is reported on the next
-// connection, and succeeds without the claimant doing anything.
+// before it reports the claim, so the connection the claim came through
+// is gone when it goes on. The claimant is told to run the same command
+// again, and it claims.
 func TestClaimDisplacedDuringAuthentication(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
 	al := h.login(alice)[0]
+	code := s.claimCode(t, time.Now())
 	admitted, proceed := make(chan struct{}), make(chan struct{})
 	var held, released sync.Once
 	release := func() { released.Do(func() { close(proceed) }) }
@@ -250,7 +278,7 @@ func TestClaimDisplacedDuringAuthentication(t *testing.T) {
 		})
 	}
 	s.admitted.Store(&hold)
-	done := h.claimAsync(al, s.claimCode(t, time.Now()))
+	done := h.claimAsync(al, code)
 	waitFor(t, "the claimant admitted", admitted)
 
 	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
@@ -263,9 +291,8 @@ func TestClaimDisplacedDuringAuthentication(t *testing.T) {
 		return nil
 	})
 	release()
-	if err := waitFor(t, "claim result", done); err != nil {
-		t.Fatalf("claim displaced during authentication: %v", err)
-	}
+	notConfirmed(t, waitFor(t, "claim result", done))
+	h.claimAgain(t, al, s, code)
 	h.agreeOn(t, s, &alice)
 	codeSpent(t, s)
 	h.mustDial(al, s)
@@ -350,10 +377,9 @@ func TestLeaveBeforeTheClaimIsRecorded(t *testing.T) {
 }
 
 // The edge records the claim, but its answer is lost, and the owner
-// removes the server at the edge while the server is offline. The report
-// the server sends again as it comes back is refused and recreates
-// nothing.
-func TestLateClaimReportAfterTheServerWasRemoved(t *testing.T) {
+// removes the server at the edge while the server is offline. The server
+// comes back with no owner, and nothing recreates the edge's record.
+func TestRemovalWhileTheClaimsAnswerIsLost(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
 	al := h.login(alice)[0]
@@ -388,54 +414,51 @@ func TestLateClaimReportAfterTheServerWasRemoved(t *testing.T) {
 }
 
 // The server process stops while its claim report is on the way, and the
-// report is lost. The next process reports the claim it finds pending,
-// the edge records it, and the claimant links without claiming again.
-func TestPendingClaimCompletesAfterAServerRestart(t *testing.T) {
+// report is lost. The next process drops the claim it finds waiting, and
+// the same command claims.
+func TestClaimLostInAServerRestartRunsAgain(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
 	al := h.login(alice)[0]
 	seen, decide := holdFirstReport(t, h, s)
-	done := h.claimAsync(al, s.claimCode(t, time.Now()))
+	code := s.claimCode(t, time.Now())
+	done := h.claimAsync(al, code)
 	reported(t, seen, done)
 	decide <- drop
 	s.restart(s.policy)
+	notConfirmed(t, waitFor(t, "claim result", done))
+	h.agreeOn(t, s, nil)
+	h.claimAgain(t, al, s, code)
 	h.agreeOn(t, s, &alice)
 	codeSpent(t, s)
 	h.mustDial(al, s)
-	// The restart ended the claim connection, or the new process's answer
-	// reached it.
-	_ = waitFor(t, "claim result", done)
 }
 
 // The edge records the claim and its answer is lost: the claimant is told
-// the claim is not confirmed yet, and the server, which has not spent its
-// code, restarts and is told it is claimed. It reports
-// the pending claim instead of reporting itself ownerless, the edge
-// answers from its record, and the server spends the code. A restart
-// after that leaves both as they are.
-func TestAnsweredClaimAfterAServerRestart(t *testing.T) {
+// to run the same command again, and the server, which has not spent its
+// code, keeps it for that account. The edge answers the same command from
+// its record, and the server spends the code. A restart after that leaves
+// both as they are.
+func TestLostAnswerThenTheSameCommandClaims(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
 	al := h.login(alice)[0]
 	answered := dropFirstAnswer(t, h, s)
-	done := h.claimAsync(al, s.claimCode(t, time.Now()))
+	code := s.claimCode(t, time.Now())
+	done := h.claimAsync(al, code)
 	waitFor(t, "the edge's answer", answered)
 	h.waitEdgeOwner(t, s, &alice)
-	if p, err := s.state().PendingClaim(); err != nil || p == nil || p.Owner.Login != alice.Login {
-		t.Fatalf("pending claim before the restart: %+v, %v", p, err)
+	err := waitFor(t, "claim result", done)
+	notConfirmed(t, err)
+	if !strings.Contains(err.Error(), "the edge did not answer the claim within 10s") {
+		t.Fatalf("claim whose answer was lost: %v, want the timeout named", err)
 	}
-	if err := waitFor(t, "claim result", done); err == nil || !strings.Contains(err.Error(), "the edge has not confirmed the claim within") {
-		t.Fatalf("claim whose answer was lost: %v, want it not confirmed yet", err)
+	if p, err := s.state().PendingClaim(); err != nil || p != nil {
+		t.Fatalf("claim still waiting after the timeout: %+v, %v", p, err)
 	}
-	from := h.proxy.mark()
-	s.restart(s.policy)
+	h.claimAgain(t, al, s, code)
 	h.agreeOn(t, s, &alice)
 	codeSpent(t, s)
-	for _, e := range h.proxy.since(from) {
-		if _, ok := e.msg.(edgeproto.Ownerless); ok && e.serverID == s.id {
-			t.Fatal("the restarted server reported itself ownerless")
-		}
-	}
 
 	s.restart(s.policy)
 	h.agreeOn(t, s, &alice)
@@ -443,10 +466,9 @@ func TestAnsweredClaimAfterAServerRestart(t *testing.T) {
 }
 
 // The edge restarts after the claim report reached it and before it
-// stored the claim: the edge lost the claim connection's grant, so it
-// refuses the report the server sends again. The claimant is told to run
-// the same command again; the server forgets the pending claim and keeps
-// the code with the attempt spent, and the same command claims.
+// stored the claim. The claimant is told to run the same command again;
+// the server forgets the waiting claim and keeps the code with the
+// attempt spent, and the same command claims.
 func TestClaimLostInAnEdgeRestart(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
@@ -458,11 +480,7 @@ func TestClaimLostInAnEdgeRestart(t *testing.T) {
 	decide <- drop
 	h.stopEdge()
 	h.startEdge()
-	err := waitFor(t, "claim result", done)
-	const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
-	if err == nil || !strings.HasSuffix(err.Error(), "\n"+advice) {
-		t.Fatalf("claim across an edge restart: %v, want the error, then %q", err, advice)
-	}
+	notConfirmed(t, waitFor(t, "claim result", done))
 	h.agreeOn(t, s, nil)
 	if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts-1 {
 		t.Fatalf("%d claim attempts left, want %d", left, edgeproto.ClaimCodeAttempts-1)
@@ -473,17 +491,15 @@ func TestClaimLostInAnEdgeRestart(t *testing.T) {
 		}
 		return nil
 	})
-	if res, err := h.claim(al, code); err != nil || res.Config.ServerID != s.id {
-		t.Fatalf("the same command again: %+v, %v", res.Config, err)
-	}
+	h.claimAgain(t, al, s, code)
 	h.agreeOn(t, s, &alice)
 }
 
 // An edge that does not offer to confirm claims, as an edge before this
 // version, gets the report without Confirm, and the server records the
-// owner once it is sent, as before. A claim left pending by an edge that
-// confirmed claims, rolled back meanwhile, is dropped as the server
-// connects to it, and the claimant claims again.
+// owner once it is sent, as before. A claim waiting for an edge that
+// confirmed claims, rolled back meanwhile, is dropped as the connection
+// ends, and the claimant claims again.
 func TestClaimWithAnEdgeThatDoesNotConfirm(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)

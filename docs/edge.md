@@ -368,58 +368,48 @@ reserved it for and the claim waiting for the edge in one file,
 admits the claimant: a server stopped during the claim keeps the code for that
 account only. Until the edge answers, `cloudfield link --claim` waits, up to 10
 seconds, and `edge status` shows `owner  none; the claim by github <login>
-(subject <id>) waits for the edge to confirm it (since <time>)`. The server
-reports that claim again on each new control connection and every minute, so a
-dropped connection, an `edge move` probe or a server restart does not lose it. A
-database fault at the edge closes the control connection with `ownership report
-refused: internal error`, which `edge status` shows, and the claim completes once
-the edge stores it. If no answer comes in time, the claim fails with `the claim
-failed on the server: the edge has not confirmed the claim within 10s; the
-server reports it again as it reconnects and every 1m0s. Check with `cloudfield
-link <server id>` in a minute`. Meanwhile another claim is refused with `a claim
-of this server waits for the edge to confirm it; retry in a minute`, and `edge
-claim-code --admin <member id>` with `the claim by github account <login> waits
-for the edge to confirm it (since <time>), so no new code is issued`. Without
-`--admin` it is refused first with `the server has members, so a claim without
---admin would be refused`: the waiting claim already made the claimant an admin.
-`edge leave`, and the owner removing the server at the edge, cancel the claim
-code and the waiting claim, which fails with `the claim no longer waits for the
-edge: ...; no owner is recorded`.
+(subject <id>) waits for the edge to confirm it (since <time>)`. Meanwhile
+another claim is refused with `a claim of this server waits for the edge to
+confirm it; retry in a minute`, and `edge claim-code --admin <member id>` with
+`the claim by github account <login> waits for the edge to confirm it (since
+<time>), so no new code is issued`. Without `--admin` it is refused first with
+`the server has members, so a claim without --admin would be refused`: the
+waiting claim already made the claimant an admin.
 
-If the server stopped after it recorded the owner and before the claim stopped
-waiting, `edge status` shows `owner  github <login> (subject <id>), until the
-edge answers the claim the server reports to it again (since <time>); a refusal
-removes this owner`.
-
-The edge keeps what it needs to record a claim for 60 seconds from when the
-claim connection opened. A claim it has not stored by then, because the server
-was stopped that long or the edge's database kept failing, is refused when the
-server reports it again, as below with `no claim grant remains for connection
-<id>; the owner was not recorded`; `edge status` then shows the claim code again
-instead of the waiting claim.
+The edge answers on the control connection that carried the claim, so the
+answer is lost when that connection ends first: an `edge move` probe, a dropped
+connection, a database fault at the edge, which closes it with `ownership report
+refused: internal error`, or no answer within 10 seconds, after which the server
+reconnects. The claim then fails with what happened, then `no owner is recorded,
+and the claim code stays reserved for this account. The claim was not confirmed.
+If the edge restarted before storing it, run the same command again.` When the
+server or the edge restarts instead, the claim connection ends with it, and
+`cloudfield link --claim` prints the connection error, such as `ssh handshake
+with <server id>.edge.aether.invalid: ssh: handshake failed: failed to get
+reader: received close frame: status = StatusPolicyViolation and reason =
+"server is not connected to the edge"` from an edge that stopped, or one ending
+in `EOF`, then the same last line. In each case run the same `cloudfield link
+--claim` command again once `edge status` shows the server connected. The server
+stops waiting for the lost answer by its next control connection, and an edge
+that stored the claim is told then that the server has no owner, so the same
+code claims again. The server does not report a lost claim again by itself.
 
 If the edge refuses the claim, the server logs, and the claim fails with, `the
 edge did not record the claim: ownership report refused: <reason>. The server
 stays unclaimed; claim again with the same code while it is valid, otherwise
 with a new one from `sudo cloudfield-server edge claim-code --admin <member
 id>``. The server already made the claimant an admin, so a new code needs
-`--admin`. The code keeps the attempt spent, and claims again, while it has
-attempts left, only for the same account: another account is refused with `this
-claim code was already used by github account <subject>, whose claim the edge
-did not record, so only that account claims with it again; another account
-needs a new code from ...`.
+`--admin`.
 
-One case always needs a second claim: the edge restarts after the report reached
-it and before it stored the claim. The edge holds claim connections in memory
-only, so the claim fails as the edge stops, and `cloudfield link --claim` prints
-the connection error, `ssh handshake with <server id>.edge.aether.invalid: ssh:
-handshake failed: failed to get reader: received close frame: status =
-StatusPolicyViolation and reason = "server is not connected to the edge"` (or
-one ending in `EOF` when the connection dropped without a close), then `The claim
-was not confirmed. If the edge restarted before storing it, run the same
-command again.` The edge refuses the report the server sends again with `no
-claim grant remains for connection <id>; the owner was not recorded`, which the
-server logs as above. Run the same `cloudfield link --claim` command again.
+After a lost answer or a refusal, the code keeps the attempt spent, and claims
+again, while it has attempts left, only for the same account: another account is
+refused with `this claim code was already used by github account <subject>,
+whose claim the edge did not record, so only that account claims with it again;
+another account needs a new code from ...`.
+
+`edge leave`, and the owner removing the server at the edge, cancel the claim
+code and the waiting claim, which fails with `the claim no longer waits for the
+edge: ...; no owner is recorded`, and a later claim with that code is refused.
 
 A claim is bound to the edge key pinned when it came in. `sudo
 cloudfield-server edge trust` pinning another key cancels the claim code and a
@@ -430,12 +420,7 @@ claim-code` once the server is connected to the edge holding the pinned key`.
 
 An edge from before claim confirmation does not offer it in its `ready`: the
 server records the owner as soon as it has sent the report, as earlier servers
-did. A claim still waiting when the server connects to such an edge, as after
-the edge is rolled back, is dropped with a warning in the server's log, and
-fails with `the edge no longer confirms claims, as after it was rolled back, so
-the claim waiting for it is dropped; claim again with the same code while it is
-valid`.
-
+did.
 
 ### Checking the connection
 

@@ -3,7 +3,6 @@ package edgeagent
 import (
 	"crypto/ed25519"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -87,22 +86,6 @@ func pendingAt(t *testing.T, s *State, key ed25519.PublicKey) *PendingClaim {
 		return nil
 	}
 	return c.Pending
-}
-
-// eventually fails t unless check passes within waitFor.
-func eventually(t *testing.T, what string, check func() error) {
-	t.Helper()
-	deadline := time.Now().Add(waitFor)
-	for {
-		err := check()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v", what, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // ownerAt is the owner recorded for the edge holding key.
@@ -209,35 +192,6 @@ func TestRefusedClaimCodeClaimsOnlyForItsAccount(t *testing.T) {
 	}
 }
 
-// A crash after the owner of a confirmed claim was written, and before
-// the claim stopped waiting, leaves both. The edge, whose owner removed
-// the server meanwhile, refuses the claim reported again: the server
-// forgets that owner along with the claim.
-func TestRefusedClaimTakesTheOwnerACrashLeft(t *testing.T) {
-	dir := t.TempDir()
-	state := OpenState(dir)
-	connID := edgeproto.NewConnID()
-	// The claimant is a member, as the claim made it.
-	sshd := newFakeSSH()
-	sshd.entries = []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: testOwner.Provider, Subject: testOwner.Subject, Role: "super_admin"}}
-	edge, _, ec := confirmingAgent(t, dir, sshd, func(edge *fakeEdge, _ *Agent) {
-		setOwner(t, state, edge.pub, testOwner)
-		writePending(t, state, edge.pub, PendingClaim{ConnID: connID, Owner: testOwner, Since: time.Now()})
-	})
-	report := expect[edgeproto.Claimed](t, ec)
-	if report.ConnID != connID || !report.Confirm {
-		t.Fatalf("report %+v, want the pending claim on %s", report, connID)
-	}
-	ec.send(edgeproto.ClaimResult{ConnID: connID, Owner: report.Owner,
-		Error: "ownership report refused: no claim grant remains for connection " + connID + "; the owner was not recorded"})
-	eventually(t, "the refusal applied", func() error {
-		if o, p := ownerAt(t, state, edge.pub), pendingAt(t, state, edge.pub); o != nil || p != nil {
-			return fmt.Errorf("owner %+v, pending claim %+v", o, p)
-		}
-		return nil
-	})
-}
-
 // No claim code replaces the one a claim waiting for the edge will
 // spend.
 func TestNoClaimCodeIsIssuedWhileAClaimWaits(t *testing.T) {
@@ -247,40 +201,6 @@ func TestNoClaimCodeIsIssuedWhileAClaimWaits(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "waits for the edge to confirm it") {
 		t.Fatalf("claim code while a claim waits: %v", err)
 	}
-}
-
-// A pending claim is reported again every directoryRefresh on the same
-// control connection, however often the directory changes meanwhile.
-func TestPendingClaimIsReportedAgainWhileTheDirectoryChanges(t *testing.T) {
-	dir := t.TempDir()
-	state := OpenState(dir)
-	sshd := newFakeSSH()
-	_, _, ec := confirmingAgent(t, dir, sshd, func(edge *fakeEdge, a *Agent) {
-		if err := trustKey(state, edge.pub); err != nil {
-			t.Fatal(err)
-		}
-		writePending(t, state, edge.pub, PendingClaim{ConnID: edgeproto.NewConnID(), Owner: testOwner, Since: time.Now()})
-		a.directoryRefresh = 200 * time.Millisecond
-	})
-	expect[edgeproto.Claimed](t, ec)
-	// A change waits whenever the agent looks for one.
-	stop := make(chan struct{})
-	changing := make(chan struct{})
-	go func() {
-		defer close(changing)
-		for {
-			select {
-			case sshd.changed <- struct{}{}:
-			case <-stop:
-				return
-			}
-		}
-	}()
-	defer func() {
-		close(stop)
-		<-changing
-	}()
-	expect[edgeproto.Claimed](t, ec)
 }
 
 var mallory = edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2002", Login: "mallory"}
@@ -359,47 +279,6 @@ func TestAFailedClaimRecordWriteAdmitsNobody(t *testing.T) {
 	}
 }
 
-// A transfer holds the state lock while it waits for the edge's answer.
-// A claim answer the edge sent first, for a claim a crash left pending
-// beside its owner, does not hold up that answer, and once applied it
-// keeps the newer owner the transfer recorded.
-func TestATransferIsAnsweredBehindAClaimAnswer(t *testing.T) {
-	dir := t.TempDir()
-	state := OpenState(dir)
-	connID := edgeproto.NewConnID()
-	grace := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "3003", Login: "grace"}
-	sshd := newFakeSSH()
-	for _, m := range []edgeproto.Account{testOwner, grace} {
-		sshd.entries = append(sshd.entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: m.Provider, Subject: m.Subject, Role: "super_admin"})
-	}
-	edge, a, ec := confirmingAgent(t, dir, sshd, func(edge *fakeEdge, _ *Agent) {
-		setOwner(t, state, edge.pub, testOwner)
-		writePending(t, state, edge.pub, PendingClaim{ConnID: connID, Owner: testOwner, Since: time.Now()})
-	})
-	expect[edgeproto.Claimed](t, ec)
-	// The pending claim is reported before the connection goes live.
-	eventually(t, "the connection live", func() error {
-		if !a.Connected() {
-			return errors.New("not connected")
-		}
-		return nil
-	})
-	done := make(chan error, 1)
-	go func() { done <- a.TransferOwner(grace) }()
-	tr := expect[edgeproto.OwnerTransferred](t, ec)
-	ec.send(edgeproto.ClaimResult{ConnID: connID, Owner: edgeproto.AccountPrincipal(testOwner)})
-	ec.send(edgeproto.OwnerTransferResult{ID: tr.ID, Owner: tr.Owner})
-	if err := outcome(t, done); err != nil {
-		t.Fatalf("transfer answered behind a claim answer: %v", err)
-	}
-	eventually(t, "the claim answer applied", func() error {
-		if o, p := ownerAt(t, state, edge.pub), pendingAt(t, state, edge.pub); p != nil || o == nil || *o != grace {
-			return fmt.Errorf("owner %+v, pending claim %+v", o, p)
-		}
-		return nil
-	})
-}
-
 // `edge trust` pinning another key cancels the claim record, with the
 // claim waiting for the edge it replaces: that edge's answer then records
 // nothing and touches no code issued since, and a record left for a key
@@ -445,7 +324,8 @@ func TestEdgeTrustCancelsTheClaimRecord(t *testing.T) {
 }
 
 // The owner removing the server at the edge while a claim waits ends
-// the wait at once and cancels the claim code with the claim.
+// the wait at once and cancels the claim code with the claim: the
+// claimant's code is refused afterwards.
 func TestRemovalAtTheEdgeCancelsTheWaitingClaim(t *testing.T) {
 	sshd := newFakeSSH()
 	edge, a, ec := confirmingAgent(t, t.TempDir(), sshd, nil)
@@ -460,26 +340,126 @@ func TestRemovalAtTheEdgeCancelsTheWaitingClaim(t *testing.T) {
 	if rec, ok, err := a.state.ClaimCode(); err != nil || ok {
 		t.Fatalf("claim record after the removal: %+v, %v, %v", rec, ok, err)
 	}
+	ec = edge.nextControl(t)
+	c, _ = openClaim(t, edge, sshd, a, ec, testOwner)
+	ran := false
+	if err := c.attempt(code, func(string) error { ran = true; return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) || ran {
+		t.Fatalf("the removed claimant's code again: %v, admitted %v", err, ran)
+	}
 }
 
-// An edge rolled back while a claim waits for it drops the claim as the
-// server reconnects, and the claimant is told so at once.
-func TestARolledBackEdgeEndsTheWaitingClaim(t *testing.T) {
+// The control connection that carried the claim's report ends before the
+// edge answers: the answer is lost. The claimant is told to run the same
+// command again, the claim stops waiting with the code kept for that
+// account, and the same command on the next connection is confirmed.
+func TestALostAnswerThenTheSameCommandClaims(t *testing.T) {
 	sshd := newFakeSSH()
 	edge, a, ec := confirmingAgent(t, t.TempDir(), sshd, nil)
 	code := issueFor(t, a)
 	c, _ := openClaim(t, edge, sshd, a, ec, testOwner)
 	done := attemptAsync(c, code)
 	expect[edgeproto.Claimed](t, ec)
-	edge.mu.Lock()
-	edge.confirmsClaims = false
-	edge.mu.Unlock()
 	_ = ec.c.CloseNow()
-	if err := outcome(t, done); !errors.Is(err, errNoConfirm) {
-		t.Fatalf("claim waiting for the rolled-back edge: %v, want %v", err, errNoConfirm)
+	if err := outcome(t, done); err == nil || !strings.HasSuffix(err.Error(), ". "+claimNotConfirmed) {
+		t.Fatalf("claim whose answer was lost: %v, want it to end with %q", err, claimNotConfirmed)
 	}
-	if rec, ok, err := a.state.ClaimCode(); err != nil || !ok || rec.Pending != nil || rec.AttemptsLeft != edgeproto.ClaimCodeAttempts-1 {
-		t.Fatalf("claim record after the drop: %+v, %v, %v", rec, ok, err)
+	principal := edgeproto.AccountPrincipal(testOwner)
+	if rec, ok, err := a.state.ClaimCode(); err != nil || !ok || rec.Pending != nil || rec.Claimant == nil || *rec.Claimant != principal ||
+		rec.AttemptsLeft != edgeproto.ClaimCodeAttempts-1 {
+		t.Fatalf("claim record after the lost answer: %+v, %v, %v", rec, ok, err)
+	}
+
+	ec = edge.nextControl(t)
+	c, _ = openClaim(t, edge, sshd, a, ec, mallory)
+	ran := false
+	if err := c.attempt(code, func(string) error { ran = true; return nil }); err == nil || ran ||
+		!strings.Contains(err.Error(), "already used by github account 1001") {
+		t.Fatalf("another account with the code: %v, admitted %v", err, ran)
+	}
+	c, connID := openClaim(t, edge, sshd, a, ec, testOwner)
+	done = attemptAsync(c, code)
+	report := expect[edgeproto.Claimed](t, ec)
+	if report.ConnID != connID || !report.Confirm {
+		t.Fatalf("report %+v, want the claim on %s", report, connID)
+	}
+	ec.send(edgeproto.ClaimResult{ConnID: connID, Owner: report.Owner})
+	if err := outcome(t, done); err != nil {
+		t.Fatalf("the same command again: %v", err)
+	}
+	if o := ownerAt(t, a.state, edge.pub); o == nil || *o != testOwner {
+		t.Fatalf("owner %+v", o)
+	}
+	if rec, ok, err := a.state.ClaimCode(); err != nil || ok {
+		t.Fatalf("claim record after the claim: %+v, %v, %v", rec, ok, err)
+	}
+}
+
+// A claim a stopped process left waiting, with its answer lost, is not
+// reported on the next connection: it stops waiting, and the code stays
+// reserved for its account. One a crash left beside the owner its
+// confirmation wrote is finished: the owner stays and the code is gone.
+func TestAClaimLeftWaitingIsDroppedAtTheNextConnection(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		dir := t.TempDir()
+		state := OpenState(dir)
+		connID := edgeproto.NewConnID()
+		sshd := newFakeSSH()
+		sshd.entries = []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: testOwner.Provider, Subject: testOwner.Subject, Role: "super_admin"}}
+		var code string
+		edge, a, ec := confirmingAgent(t, dir, sshd, func(edge *fakeEdge, a *Agent) {
+			if err := trustKey(state, edge.pub); err != nil {
+				t.Fatal(err)
+			}
+			code = issueFor(t, a)
+			c, _, err := state.ClaimCode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			principal := edgeproto.AccountPrincipal(testOwner)
+			c.Claimant, c.AttemptsLeft = &principal, c.AttemptsLeft-1
+			if err := state.write(claimFile, c); err != nil {
+				t.Fatal(err)
+			}
+			writePending(t, state, edge.pub, PendingClaim{ConnID: connID, Owner: testOwner, Since: time.Now()})
+			if owned {
+				setOwner(t, state, edge.pub, testOwner)
+				edge.state = edgeproto.StateClaimed
+			}
+		})
+		// The claim, were it reported, would come before the directory.
+		for m := range ec.msgs {
+			if r, ok := m.(edgeproto.Claimed); ok {
+				t.Fatalf("claim left waiting reported again: %+v", r)
+			}
+			if _, ok := m.(edgeproto.Directory); ok {
+				break
+			}
+		}
+		rec, ok, err := state.ClaimCode()
+		switch {
+		case err != nil:
+			t.Fatal(err)
+		case owned && ok:
+			t.Fatalf("claim record beside the owner its confirmation wrote: %+v", rec)
+		case !owned && (!ok || rec.Pending != nil || rec.Claimant == nil):
+			t.Fatalf("claim record left waiting, at the next connection: %+v, %v", rec, ok)
+		}
+		if owned {
+			if o := ownerAt(t, state, edge.pub); o == nil || *o != testOwner {
+				t.Fatalf("owner %+v", o)
+			}
+			continue
+		}
+		c, connID := openClaim(t, edge, sshd, a, ec, testOwner)
+		done := attemptAsync(c, code)
+		report := expect[edgeproto.Claimed](t, ec)
+		ec.send(edgeproto.ClaimResult{ConnID: connID, Owner: report.Owner})
+		if err := outcome(t, done); err != nil {
+			t.Fatalf("the same command again: %v", err)
+		}
+		if o := ownerAt(t, state, edge.pub); o == nil || *o != testOwner {
+			t.Fatalf("owner %+v", o)
+		}
 	}
 }
 

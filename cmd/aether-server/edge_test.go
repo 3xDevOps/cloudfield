@@ -113,17 +113,6 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		since.Local().Format(time.DateTime) + ")\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("status with a pending claim lacks %q:\n%s", want, out.String())
 	}
-
-	// A crash after the claim's owner was recorded, before the claim
-	// stopped waiting, leaves both.
-	keyDir := filepath.Join(dir, "edge", "keys", "sha256-"+strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:")))
-	writeJSON(filepath.Join(keyDir, "owner.json"), owner)
-	out.Reset()
-	_ = edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
-	if want := "owner        github octo (subject 1001), until the edge answers the claim the server reports to it again (since " +
-		since.Local().Format(time.DateTime) + "); a refusal removes this owner\n"; !strings.Contains(out.String(), want) {
-		t.Errorf("status with an owner and a pending claim lacks %q:\n%s", want, out.String())
-	}
 }
 
 // TestEdgeStatusReportsAStaleConnection reads status.json as a server

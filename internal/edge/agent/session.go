@@ -61,8 +61,6 @@ type session struct {
 	since time.Time
 	// confirmsClaims is set when Ready offered to confirm claims.
 	confirmsClaims bool
-	// claimResults queues the edge's answers to claims for resolveClaims.
-	claimResults chan edgeproto.ClaimResult
 	// beats holds the latest answered ping recordBeats has not written, and
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
@@ -76,6 +74,9 @@ type session struct {
 	// transfers holds, by report id, each transfer waiting for the edge's
 	// answer.
 	transfers map[string]chan edgeproto.OwnerTransferResult
+	// claims holds, by claim connection id, each claim waiting for the
+	// edge's answer.
+	claims map[string]chan edgeproto.ClaimResult
 	// regional is the latest measurement of the edge and its regional
 	// relays, nil before the first. excluded are the relays the server
 	// could not attach a connection at since chooseRegional began its
@@ -85,16 +86,11 @@ type session struct {
 }
 
 func (s *session) send(m edgeproto.Message) error {
-	return s.sendBy(time.Now().Add(writeTimeout), m)
-}
-
-// sendBy sends m, giving up at deadline.
-func (s *session) sendBy(deadline time.Time, m edgeproto.Message) error {
 	data, err := edgeproto.EncodeControl(m)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	if err := s.c.Write(ctx, websocket.MessageText, data); err != nil {
 		return fmt.Errorf("edgeagent: send: %w", err)
@@ -460,8 +456,8 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, confirmsClaims: ready.ConfirmsClaims,
-		claimResults: make(chan edgeproto.ClaimResult, claimResultsQueued), beats: make(chan time.Time, 1),
-		measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{}}
+		beats: make(chan time.Time, 1), measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{},
+		claims: map[string]chan edgeproto.ClaimResult{}}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
 	}
@@ -488,10 +484,6 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go a.pushDirectory(sctx, s)
-	if s.confirmsClaims {
-		go a.replayPending(sctx, s)
-		go a.resolveClaims(sctx, s)
-	}
 	go a.ping(sctx, s)
 	go a.chooseRegional(sctx, s, ready.RegionalRelays)
 	recorded := make(chan struct{})
@@ -515,25 +507,11 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 // edge recording an owner the server does not have is told the server is
 // ownerless, so a claim code can claim it: the server keeps its owner per
 // edge key, and has none for a key `aether-server edge trust` pinned in
-// place of another. A pending claim is reported again instead, and its
-// answer settles the owner; an edge that does not confirm claims, as
-// after a rollback of the edge, never answers, so the claim is dropped.
+// place of another. A claim left waiting for the edge is dropped first:
+// its answer could only have come on the connection it was reported on.
 func (a *Agent) reconcileOwner(s *session, state string) error {
-	switch p, err := a.state.waitingFor(s.edgeKey); {
-	case err != nil:
+	if err := a.dropLostClaim(s); err != nil {
 		return err
-	case p != nil && s.confirmsClaims:
-		return a.reportPending(s)
-	case p != nil:
-		slog.Warn("edge: "+errNoConfirm.Error(),
-			"edge", a.origin, "owner_provider", p.Owner.Provider, "owner_subject", p.Owner.Subject)
-		removed, err := a.state.removePendingIf(s.edgeKey, p.ConnID)
-		if err != nil {
-			return err
-		}
-		if removed {
-			a.settleClaim(p.ConnID, errNoConfirm)
-		}
 	}
 	if state == edgeproto.StateUnclaimed {
 		return a.forgetOwner()
@@ -806,11 +784,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
 		case edgeproto.ClaimResult:
-			select {
-			case s.claimResults <- m:
-			default:
-				slog.Warn("edge: too many claim answers queued; this one is dropped, and the edge answers the claim reported again", "conn", m.ConnID)
-			}
+			s.claimAnswerArrived(m)
 		case edgeproto.AccountDeleted:
 			// Unanswered, the edge sends the deletion again at the next
 			// enrollment.
@@ -822,11 +796,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			}
 		case edgeproto.Unenroll:
 			a.closeRelayed()
-			p, err := a.state.forgetClaim(s.edgeKey, false)
-			if p != nil {
-				a.settleClaim(p.ConnID, errClaimDropped)
-			}
-			if err = errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), err); err != nil {
+			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(s.edgeKey, false)); err != nil {
 				return err
 			}
 			return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
@@ -854,8 +824,7 @@ func (a *Agent) Leave(ctx context.Context) error {
 		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-	_, ferr := a.state.forgetClaim(e.ready.EdgeKey, true)
-	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), ferr)
+	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(e.ready.EdgeKey, true))
 }
 
 // maxDialMessage bounds the refusal text a DialError keeps.

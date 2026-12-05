@@ -271,9 +271,6 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 		_, _ = fmt.Fprintln(tw, "edge key\tnot pinned yet; the server pins it when it first connects")
 	}
 	switch {
-	case owner != nil && pending != nil:
-		_, _ = fmt.Fprintf(tw, "owner\t%s, until the edge answers the claim the server reports to it again (since %s); a refusal removes this owner\n",
-			describeAccount(*owner), pending.Since.Local().Format(time.DateTime))
 	case owner != nil:
 		_, _ = fmt.Fprintf(tw, "owner\t%s\n", describeAccount(*owner))
 	case pending != nil:
