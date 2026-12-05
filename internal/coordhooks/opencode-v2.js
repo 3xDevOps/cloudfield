@@ -211,8 +211,10 @@ export default {
       try {
         content = await helper('context', {}, activity.signal)
       } catch (error) {
-        if (!current() || epoch !== generation) return
-        throw error
+        // The helper only reads status, so the mail stays unread for the next
+        // call; a slow or failed read must not fail the member's turn.
+        if (current() && epoch === generation) report(error)
+        return
       }
       if (!current() || epoch !== generation || event.sessionID !== state.root) return
       // Only the canonical helper pointer is system context. Peer bodies stay
