@@ -2482,7 +2482,8 @@ is neither counted nor packed until its other links are gone. A pack that a
 stopped start moved in without its index is removed at the next start,
 whatever the time in `repos/.compacted`. It deletes no object, packs no refs
 and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))
-deletes objects, and its `git gc` folds the packs together. The remaining
+deletes objects, and its `git gc` folds the packs together; it too keeps
+the loose files of objects it keeps that have more than one link. The remaining
 loose objects, and repositories the 10 seconds did not reach, wait for the
 next day's start; the server logs
 `gitengine: the start's compaction time is spent; a later day's start compacts the rest`
