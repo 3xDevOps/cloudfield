@@ -84,7 +84,8 @@ func trustCommand(_ *testing.T, dir, url string, out io.Writer) error {
 }
 
 // serveThenStatus runs the server's edge connection until it records
-// how the edge ended it, then runs edge status.
+// how the edge ended it, then runs edge status while the server waits to
+// reconnect: a stopped server records its own reason instead.
 func serveThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 	path, _ := withConfig(t, dir, url)
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dir))
@@ -101,20 +102,22 @@ func serveThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 		defer close(done)
 		agent.Run(ctx)
 	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		st, ran, err := edgeagent.OpenState(dir).Status()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ran && st.Error != "" {
+		if ran && strings.Contains(st.Error, "edge-said") {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the server recorded no end of its edge connection")
 		}
 	}
-	cancel()
-	<-done
 	return edgeStatus(out, dir, url, path, edgeproto.PolicyAccount, time.Now())
 }
 
@@ -157,7 +160,8 @@ func certificateNamed(t *testing.T, name string) tls.Certificate {
 // Text an edge, a server behind it or a TLS certificate supplies reaches
 // no output of an edge command, nor the server's log, with a line break
 // or escape sequence in it. Each row is one place such text comes in; a
-// new place is a new row.
+// new place is a new row. A row passes only if the text reaches stdout or
+// the returned error, so a row that misses its print site fails.
 func TestEdgeCommandsCleanTextFromTheEdge(t *testing.T) {
 	closing := func(w http.ResponseWriter, r *http.Request) {
 		if c, err := websocket.Accept(w, r, nil); err == nil {
@@ -214,15 +218,13 @@ func TestEdgeCommandsCleanTextFromTheEdge(t *testing.T) {
 			if err != nil {
 				errText = err.Error()
 			}
-			shown := false
 			for _, text := range []struct{ what, text string }{{"stdout", out.String()}, {"error", errText}, {"log", logs.String()}} {
-				shown = shown || strings.Contains(text.text, "edge-said")
 				if strings.Contains(text.text, "\x1b") || strings.Contains(text.text, "edge-said\n") {
 					t.Errorf("%s holds the edge's text as sent: %q", text.what, text.text)
 				}
 			}
-			if !shown {
-				t.Errorf("no output holds the edge's text; stdout %q, error %q, log %q", out.String(), errText, logs.String())
+			if !strings.Contains(out.String()+errText, "edge-said") {
+				t.Errorf("neither stdout nor the error holds the edge's text; stdout %q, error %q", out.String(), errText)
 			}
 		})
 	}
