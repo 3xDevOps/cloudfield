@@ -28,10 +28,11 @@ type Runs interface {
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ReserveSpare returns the session ID of a spare session of member that
-	// a subsession LaunchWithOptions is about to be called for with the same
-	// arguments can start as, for it to be reserved under, or "".
-	// DropReservedSpare removes one no subsession starts as.
-	ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) domain.RunID
+	// a subsession can start as, for it to be reserved under, or "". launch
+	// gives the account and the options LaunchWithOptions is then called
+	// with, and is asked only while member has a spare. DropReservedSpare
+	// removes one no subsession starts as.
+	ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, task, harness string, mode domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID
 	DropReservedSpare(member domain.MemberID, run domain.RunID)
 	// SpareMissed reports whether a launch failed only because the spare
 	// session the subsession was reserved under differs from it and is

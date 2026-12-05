@@ -56,7 +56,9 @@ func TestASubsessionThatStartsOnAnAddedLoginIsReservedUnderNoSpare(t *testing.T)
 		}
 	}
 	reserve := func(c *domain.ChildReservation, opts domain.LaunchOptions) domain.RunID {
-		return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.AccountID, c.Task, c.Harness, c.Mode, opts)
+		return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+			return c.AccountID, opts, nil
+		})
 	}
 	c, opts := dispatched(work, domain.DefaultLogin)
 	if got := reserve(c, opts); got != "" {

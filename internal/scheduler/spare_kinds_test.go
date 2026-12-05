@@ -158,7 +158,9 @@ func (e *testEnv) reserveFor(t *testing.T, parent *domain.Run, c *domain.ChildRe
 	for _, extra := range parent.Extras {
 		opts.ExtraWorkspaces = append(opts.ExtraWorkspaces, extra.WorkspaceID)
 	}
-	return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.AccountID, c.Task, c.Harness, c.Mode, opts)
+	return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+		return c.AccountID, opts, nil
+	})
 }
 
 // subsession reserves a subsession of parent under the session ID id, a

@@ -179,10 +179,9 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	// spare would be kept from the member's other sessions until then.
 	var spare domain.RunID
 	if counts.Busy+counts.Queued < p.limits.MaxLive {
-		// A launch that cannot be chosen now is refused when it is started.
-		if account, opts, launchErr := s.launchOf(ctx, p, c, func() (*domain.Run, error) { return p.parent, nil }); launchErr == nil {
-			spare = s.cfg.Runs.ReserveSpare(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, opts)
-		}
+		spare = s.cfg.Runs.ReserveSpare(ctx, c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+			return s.launchOf(ctx, p, c, func() (*domain.Run, error) { return p.parent, nil })
+		})
 	}
 	c.RunID = spare
 	reserved, replay, err := s.cfg.Store.ReserveChild(ctx, c)

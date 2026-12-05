@@ -420,13 +420,22 @@ func (s *Scheduler) takeSpare(member domain.MemberID, target spareTarget, reserv
 }
 
 // ReserveSpare returns the session ID of a ready spare of member that a
-// subsession about to be launched with these arguments, those of
-// LaunchWithOptions, can start as: the subsession is then reserved under it
-// so its launch claims that spare. It returns "" when they have none of
-// that kind, or when no spare stands in for the launch, which would remove
-// the one it was reserved under. It builds the run the launch builds and
-// asks spareTargetOf as the launch does, so the two decide alike.
-func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) domain.RunID {
+// subsession about to be launched can start as: the subsession is then
+// reserved under it so its launch claims that spare. launch gives the
+// account and the options LaunchWithOptions is called with, and is asked
+// only while member has a spare. ReserveSpare returns "" when they have
+// none of that kind, or when no spare stands in for the launch, which would
+// remove the one it was reserved under. It builds the run the launch builds
+// and asks spareTargetOf as the launch does, so the two decide alike.
+func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, task, harness string, mode domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID {
+	if !s.spareReady(member) {
+		return ""
+	}
+	// A launch that cannot be chosen now is refused when it is started.
+	account, opts, err := launch()
+	if err != nil {
+		return ""
+	}
 	// No spare stands in for any of these, and the launch captures a base
 	// or checks an added login for them first.
 	if opts.FromCommit == "" || len(opts.ExtraWorkspaces) > 0 || opts.AccountLogin.Added() {
@@ -445,11 +454,11 @@ func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.Workspace
 	if err != nil {
 		return ""
 	}
-	launch, err := s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, nil, opts)
+	run, err := s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, nil, opts)
 	if err != nil {
 		return ""
 	}
-	target, spareable := spareTargetOf(launch, ws, opts, profile, true)
+	target, spareable := spareTargetOf(run, ws, opts, profile, true)
 	if !spareable {
 		return ""
 	}

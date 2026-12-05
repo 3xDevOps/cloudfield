@@ -174,7 +174,11 @@ type reservedLaunch struct {
 	opts    domain.LaunchOptions
 }
 
-func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _, account domain.MemberID, _, _ string, _ domain.LaunchMode, opts domain.LaunchOptions) domain.RunID {
+func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domain.MemberID, _, _ string, _ domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID {
+	account, opts, err := launch()
+	if err != nil {
+		return ""
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reserved = append(f.reserved, reservedLaunch{account, opts})
