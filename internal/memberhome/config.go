@@ -517,6 +517,9 @@ func (m *Manager) ConfigWrite(ctx context.Context, member domain.MemberID, harne
 	if err != nil {
 		return ConfigRead{}, err
 	}
+	if m.homePinned(path.Join(rootRel, rel)) {
+		return ConfigRead{}, refusePinned(path.Join(rootRel, rel), "edit")
+	}
 	if profilesvc.DeniedBasename(rel, deny) || isDefaultIgnored(harnessName, rel) {
 		return ConfigRead{}, ErrConfigDenied
 	}
@@ -614,6 +617,10 @@ func (m *Manager) ConfigImport(ctx context.Context, member domain.MemberID, harn
 		}
 		if profilesvc.DeniedBasename(rel, deny) {
 			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "credential file excluded"})
+			continue
+		}
+		if m.homePinned(path.Join(rootRel, rel)) {
+			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login that sessions use excluded"})
 			continue
 		}
 		if rel == ".aether-profile-ignore" || isDefaultIgnored(harnessName, rel) {

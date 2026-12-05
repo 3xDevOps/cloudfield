@@ -22,6 +22,26 @@ type SlackService interface {
 	// Unlink removes member's link and returns it, or returns
 	// store.ErrNotFound.
 	Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error)
+	// Farewell posts the last message of member's Slack link, saying it
+	// ends because of why, done from from; with devices non-nil, only to a
+	// link made from one of them. No such link is no error.
+	Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error
+}
+
+// endSlackLink sends the last message of member's Slack link before what
+// why names ends or replaces it; with devices non-nil, only a link made
+// from one of them. Every path that ends or replaces a link calls it
+// first and goes ahead whatever it returns; the error, the message's, is
+// for the caller to see.
+func (s *Server) endSlackLink(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
+	svc := s.cfg.Services.Slack
+	if svc == nil {
+		return nil
+	}
+	if err := svc.Farewell(ctx, member, devices, why, from); err != nil {
+		return fmt.Errorf("the last message to your Slack link failed: %w", err)
+	}
+	return nil
 }
 
 func init() {
@@ -76,6 +96,7 @@ func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json
 	if perr != nil {
 		return nil, perr
 	}
+	sendErr := s.endSlackLink(ctx, member, nil, "you unlinked it", s.callerText(ctx))
 	link, err := svc.Unlink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
@@ -86,5 +107,9 @@ func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json
 	}
 	noteChange(ctx)
 	slog.Info("sshd: slack unlinked", "member", member, "slack_user", link.UserID)
-	return protocol.SlackUnlinkResult{Link: link}, nil
+	out := protocol.SlackUnlinkResult{Link: link}
+	if sendErr != nil {
+		out.LastMessageError = sendErr.Error()
+	}
+	return out, nil
 }

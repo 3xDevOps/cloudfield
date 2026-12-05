@@ -243,8 +243,8 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 	if claimed.ID != spare {
 		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
 	}
-	// The claim returns the row as it reads after the agent took the task,
-	// and the fake agent's turn can have ended by then.
+	// The claim returns the row as it reads then, and the fake agent's turn
+	// can have ended by then.
 	turnOver := claimed.Status == domain.RunNeedsAttention && claimed.Reason == turnEndedReason
 	if claimed.Task != "say pong again" || claimed.Status != domain.RunRunning && !turnOver || claimed.Spare || !slices.Equal(created, []domain.RunID{spare}) {
 		t.Fatalf("claimed session = %+v, created %v", claimed, created)
@@ -261,6 +261,7 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 		t.Fatalf("claimed session's branch = %q, renamed in its VM by %+v; want %q", claimed.Branch, renames, named)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	e.opened(t, spare)
 	wire := &rt.all()[agents-1].wire
 	if prompts := wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
 		t.Fatalf("the spare's agent was prompted %v, want the launch's task alone", prompts)
@@ -786,10 +787,14 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 		t.Fatal("the waiting spare's VM is not halted")
 	}
 	sub := e.subscribe(t)
+	agents := len(rt.all())
 	next := e.restartACP(t)
 	// Before anything is asked of its guest, which answers nothing halted.
 	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 {
 		t.Fatalf("recovery left the spare's VM halted, after %d unhalts", rt.halts.unhalts.Load())
+	}
+	if started := len(rt.all()) - agents; started != 0 {
+		t.Fatalf("recovery started %d agents, want none for a spare it removes", started)
 	}
 	waitFor(t, "the leftover spare to go", func() bool {
 		spares, err := next.cfg.Store.ListSpareRuns(t.Context())
@@ -905,14 +910,6 @@ func TestARestartInTheMiddleOfAClaimStillDeliversTheTask(t *testing.T) {
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	st := e.sched.cfg.Store
-	e.sched.mu.Lock()
-	entry := e.sched.runs[spare]
-	entry.agentSessionID = ""
-	err := e.sched.writeSidecar(entry.sidecar())
-	e.sched.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
 	row, err := st.GetRun(t.Context(), spare)
 	if err != nil {
 		t.Fatal(err)

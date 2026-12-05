@@ -30,15 +30,17 @@ type Store interface {
 	InsertMemory(ctx context.Context, m *store.Memory, workspaces []domain.WorkspaceID) (bool, error)
 	SupersedeMemory(ctx context.Context, old string, m *store.Memory, agent bool, vet func(old *store.Memory) error, workspaces []domain.WorkspaceID) (duplicate, movedPin bool, err error)
 	SearchMemory(ctx context.Context, q store.MemoryQuery) ([]*store.Memory, error)
-	TypedMemory(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.Memory, error)
+	TypedKnowledge(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.KnowledgeItem, error)
+	MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, body string, workspaces []domain.WorkspaceID) (*store.KnowledgeMatch, error)
 	DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error)
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
 	UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) (*store.Memory, error)
-	DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) error
-	DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, vet func(*store.Memory) error) ([]string, error)
+	DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, vet func(*store.Memory) error) error
+	DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, by domain.MemberID, vet func(*store.Memory) error) ([]string, error)
 	CountAgentNotesByRun(ctx context.Context, run domain.RunID) (int, error)
 	ReadMemoryBrief(ctx context.Context, q store.MemoryBriefQuery) (*store.MemoryBrief, error)
+	KnowledgeStore
 }
 
 type Config struct {
@@ -136,9 +138,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	}
 	var warnings []string
 	tell := func(run domain.RunID, action events.MemoryAction, id, what string) {
-		if pubErr := s.changed(ctx, workspace, run, member, action, id); pubErr != nil {
-			warnings = append(warnings, fmt.Sprintf("Activity does not show that %s: %v", what, errors.Unwrap(pubErr)))
-		}
+		warnings = append(warnings, s.changed(ctx, workspace, run, member, action, id, what)...)
 	}
 	if !duplicate {
 		tell(runID, events.MemoryActionAdd, note.ID, note.ID+" was added")
@@ -438,14 +438,24 @@ func (s *Service) Show(ctx context.Context, member domain.MemberID, p protocol.M
 	return protocol.MemoryShowResult{Item: protocol.MemoryItemFromStore(note), Chain: items(chain)}, nil
 }
 
-// Typed is the live notes member typed in the workspaces they reach,
-// oldest first, read as Search reads them.
-func (s *Service) Typed(ctx context.Context, member domain.MemberID) ([]*store.Memory, error) {
+// Typed is the live items member typed in the workspaces they reach,
+// oldest first, read as Search reads notes.
+func (s *Service) Typed(ctx context.Context, member domain.MemberID) ([]*store.KnowledgeItem, error) {
 	reach, err := s.reach(ctx, member)
 	if err != nil {
 		return nil, err
 	}
-	return s.cfg.Store.TypedMemory(ctx, member, reach)
+	return s.cfg.Store.TypedKnowledge(ctx, member, reach)
+}
+
+// Match is the knowledge item or removal record member can see that a
+// note of text in workspace would duplicate or bring back, nil for none.
+func (s *Service) Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error) {
+	reach, err := s.reach(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	return s.cfg.Store.MatchKnowledge(ctx, workspace, member, text, reach)
 }
 
 // Pin puts a note into briefs: every member's, or with scope member only
@@ -455,10 +465,8 @@ func (s *Service) Pin(ctx context.Context, member domain.MemberID, p protocol.Me
 	if err != nil {
 		return protocol.MemoryPinResult{}, err
 	}
-	if err := s.changed(ctx, domain.WorkspaceID(p.WorkspaceID), note.RunID, member, events.MemoryActionPin, note.ID); err != nil {
-		return protocol.MemoryPinResult{}, fail(protocol.MethodMemoryPin, err)
-	}
-	return protocol.MemoryPinResult{Item: protocol.MemoryItemFromStore(note)}, nil
+	warnings := s.changed(ctx, domain.WorkspaceID(p.WorkspaceID), note.RunID, member, events.MemoryActionPin, note.ID, note.ID+" was pinned")
+	return protocol.MemoryPinResult{Item: protocol.MemoryItemFromStore(note), Warnings: warnings}, nil
 }
 
 // pin stores the pin without publishing its memory.change event.
@@ -504,10 +512,8 @@ func (s *Service) Unpin(ctx context.Context, member domain.MemberID, p protocol.
 	if err != nil {
 		return protocol.MemoryUnpinResult{}, fail(method, err)
 	}
-	if err := s.changed(ctx, workspace, note.RunID, member, events.MemoryActionUnpin, note.ID); err != nil {
-		return protocol.MemoryUnpinResult{}, fail(method, err)
-	}
-	return protocol.MemoryUnpinResult{Item: protocol.MemoryItemFromStore(note)}, nil
+	warnings := s.changed(ctx, workspace, note.RunID, member, events.MemoryActionUnpin, note.ID, note.ID+" was unpinned")
+	return protocol.MemoryUnpinResult{Item: protocol.MemoryItemFromStore(note), Warnings: warnings}, nil
 }
 
 // Remove deletes one note, or every note p.RunID wrote, and returns the
@@ -529,9 +535,9 @@ func (s *Service) Remove(ctx context.Context, member domain.MemberID, p protocol
 	// those who reach it, as the notes did.
 	ids, source, may := []string{p.ID}, domain.RunID(p.RunID), mayChange(method, "remove", actor)
 	if p.RunID != "" {
-		ids, err = s.cfg.Store.DeleteMemoryByRun(ctx, workspace, source, may)
+		ids, err = s.cfg.Store.DeleteMemoryByRun(ctx, workspace, source, member, may)
 	} else {
-		err = s.cfg.Store.DeleteMemory(ctx, workspace, p.ID, func(n *store.Memory) error {
+		err = s.cfg.Store.DeleteMemory(ctx, workspace, p.ID, member, func(n *store.Memory) error {
 			source = n.RunID
 			return may(n)
 		})
@@ -542,10 +548,11 @@ func (s *Service) Remove(ctx context.Context, member domain.MemberID, p protocol
 	if ids == nil {
 		ids = []string{}
 	}
-	if err := s.changed(ctx, workspace, source, member, events.MemoryActionRm, ids...); err != nil {
-		return protocol.MemoryRmResult{}, fail(method, err)
+	var warnings []string
+	for _, id := range ids {
+		warnings = append(warnings, s.changed(ctx, workspace, source, member, events.MemoryActionRm, id, id+" was removed")...)
 	}
-	return protocol.MemoryRmResult{IDs: ids}, nil
+	return protocol.MemoryRmResult{IDs: ids, Warnings: warnings}, nil
 }
 
 // authorize re-reads member on every write, so a role change applies to
@@ -611,14 +618,15 @@ func (s *Service) reach(ctx context.Context, members ...domain.MemberID) ([]doma
 	return out, nil
 }
 
-// changed records each note's change for the activity feed. run is the
-// run whose agent acted, empty for a member.
-func (s *Service) changed(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, action events.MemoryAction, ids ...string) error {
-	for _, id := range ids {
-		if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
-			Payload: events.MemoryChangePayload{Action: action, NoteID: id, ActorID: actor}}); err != nil {
-			return fmt.Errorf("%s %s is done, but its memory.change event was not published: %w", action, id, err)
-		}
+// changed records a stored change of note id for the activity feed. run is
+// the run whose agent acted, empty for a member. The change is already
+// stored, so a failed publish comes back as a warning, never as an error
+// that invites a retry. The warning says "may": a publish can fail after
+// its event row committed, so Activity may still show the change.
+func (s *Service) changed(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, action events.MemoryAction, id, what string) []string {
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.MemoryChangePayload{Action: action, NoteID: id, ActorID: actor}}); err != nil {
+		return []string{fmt.Sprintf("Activity may not show that %s: %v", what, err)}
 	}
 	return nil
 }

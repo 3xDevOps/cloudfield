@@ -59,6 +59,10 @@ const (
 	// PromptAskForm makes the agent ask a form question and reply with the
 	// answer: "form: <action> <content as JSON>".
 	PromptAskForm = "ask form"
+	// PromptAskAsync asks two questions the way codex-acp 2.13.0 sends
+	// Codex's async questions, a form marked _meta.codex.delivery "async",
+	// and replies with the answer: "async: <action>".
+	PromptAskAsync = "ask an async question"
 	// PromptRefuse makes the agent refuse the prompt with authRequired.
 	PromptRefuse = "refuse"
 	// PromptUsageLimit makes the agent fail the prompt as Claude's adapter
@@ -175,6 +179,11 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
+	// many session/new, then accept.
+	RefuseSessionsNext *atomic.Int32 `json:"-"`
+	// SessionNewDelay is how long the agent takes to answer session/new.
+	SessionNewDelay time.Duration `json:"-"`
 	// Timing, when set, gets a timing line at every session/new, as
 	// Claude Code's adapter writes them to its stderr.
 	Timing io.Writer `json:"-"`
@@ -344,9 +353,10 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	case acp.AgentMethodInitialize:
 		return a.fix.Initialize, nil
 	case acp.AgentMethodSessionNew:
-		if a.fix.RefuseSessions {
+		if a.fix.RefuseSessions || a.fix.RefuseSessionsNext != nil && a.fix.RefuseSessionsNext.Add(-1) >= 0 {
 			return nil, acp.NewAuthRequired(nil)
 		}
+		time.Sleep(a.fix.SessionNewDelay)
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = a.fix.SessionID(), p.Cwd, frames
 		a.mu.Unlock()
@@ -555,6 +565,26 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		}
 		content, _ := json.Marshal(res.Content)
 		a.text(ctx, "form: "+res.Action+" "+string(content))
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptAskAsync:
+		a.mu.Lock()
+		session := a.session
+		a.mu.Unlock()
+		question := func(title string) map[string]any { return map[string]any{"type": "string", "title": title} }
+		res, err := acp.SendRequest[struct {
+			Action string `json:"action"`
+		}](a.conn, ctx, acp.ClientMethodElicitationCreate, map[string]any{
+			"sessionId": session, "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"question_0": question("Which environment should I deploy this release to: staging, which mirrors production data from last night, or the preview environment that the design team reviews?"),
+				"question_1": question("Should I run the pending database migrations before deploying, given that two of them rewrite large tables and may lock writes for several minutes?"),
+			}},
+			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
+		})
+		if err != nil {
+			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+		}
+		a.text(ctx, "async: "+res.Action)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
 		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil

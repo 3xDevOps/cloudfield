@@ -314,6 +314,13 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 			return nil, rpcError(err)
 		}
 	}
+	// The absorbed member's Slack link goes when the kept one has its own.
+	var slackErr error
+	if links, ok := s.cfg.Store.(store.SlackStore); ok {
+		if _, kept := links.GetSlackLink(ctx, other); kept == nil {
+			slackErr = s.endSlackLink(ctx, absorbed, nil, fmt.Sprintf("your member was merged into member %s, which keeps its own Slack link", other), s.callerText(ctx))
+		}
+	}
 	var merge *store.MemberMerge
 	apply := func() error {
 		if merge != nil {
@@ -359,7 +366,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	s.publishDroppedDevices(ctx, member, ids, before)
-	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept)); err != nil {
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept), slackErr); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)

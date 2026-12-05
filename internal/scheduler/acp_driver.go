@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -110,6 +111,9 @@ type acpRun struct {
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
+	// held is a spare's agent: initialized, with no conversation until the
+	// launch that claims the spare opens one.
+	held bool
 }
 
 func newACPDriver(s *Scheduler) *acpDriver {
@@ -189,6 +193,11 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openContinue)
 		d.sendContinuation(entry, swap)
 	default:
+		// A spare the last server left is removed once recovery is done,
+		// and holds no conversation to take up.
+		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && run.Spare {
+			return nil
+		}
 		d.connect(ctx, entry, openRestore)
 	}
 	return nil
@@ -393,7 +402,7 @@ func (d *acpDriver) liveNow(run domain.RunID) (*acphost.Session, error, bool) {
 	defer d.mu.Unlock()
 	r := d.runs[run]
 	switch {
-	case r == nil:
+	case r == nil || r.held && r.session != nil:
 		return nil, ErrACPNotRunning, false
 	case r.session != nil && !r.ended:
 		return r.session, nil, true
@@ -401,6 +410,17 @@ func (d *acpDriver) liveNow(run domain.RunID) (*acphost.Session, error, bool) {
 		return nil, fmt.Errorf("%w: %w", ErrACPNotRunning, r.err), true
 	}
 	return nil, ErrACPNotRunning, true
+}
+
+// holds returns run's agent and its session while it waits initialized with
+// no conversation. watch clears the agent's session when it ends.
+func (d *acpDriver) holds(run domain.RunID) (*acpRun, *acphost.Session) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.runs[run]; r != nil && r.held && r.session != nil && !r.ended {
+		return r, r.session
+	}
+	return nil, nil
 }
 
 // openError is the failure the run's last open recorded, nil when it opened.
@@ -421,7 +441,7 @@ func (d *acpDriver) openError(run domain.RunID) error {
 func (d *acpDriver) started(run domain.RunID) (*acphost.Session, <-chan struct{}, func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if r := d.runs[run]; r != nil && r.session != nil {
+	if r := d.runs[run]; r != nil && r.session != nil && !r.held {
 		return r.session, nil, func() {}
 	}
 	w := d.waiters[run]
@@ -512,13 +532,25 @@ func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acp
 // about the keeper, which stays recorded, and its agent running, for the
 // next open. An open has acpConnectTimeout; a wake's reattach has
 // acpReattachTimeout instead, and what follows it acpConnectTimeout anew.
+//
+// A spare's open stops once its agent is initialized. The openNew of the
+// launch that claims the spare goes on from there as a new session's does:
+// the agent hears of its first conversation then, in the checkout and with
+// the instructions of that launch. An agent that refuses it is started again.
 func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
 	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
 	defer cancel()
 	ahead := d.takeKeeperAhead(entry.runID)
 	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
-	if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
-		slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", err)
+	var held *acpRun
+	var sess *acphost.Session
+	if how == openNew {
+		held, sess = d.holds(entry.runID)
+	}
+	if held == nil {
+		if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
+			slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", err)
+		}
 	}
 
 	d.s.mu.Lock()
@@ -598,6 +630,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var stdout io.Reader
 	var stdin io.WriteCloser
 	switch {
+	case held != nil:
+		exec, keeper, bridge, stderr = held.exec, held.keeper, held.bridge, held.stderr
 	case keeper != nil:
 		_, _ = stderr.Write([]byte(keeper.State().Stderr))
 	default:
@@ -657,19 +691,26 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var mcp []acp.McpServer
 	if coordDir != "" {
 		// Set either way: a container first launched for Standard has it.
-		card := acp.EnvVariable{Name: coordtransport.RoleCardEnv}
+		card := ""
 		if systemPrompt != "" {
-			card.Value = "1"
+			card = "1"
+		}
+		var env []acp.EnvVariable
+		for _, name := range envname.Names(coordtransport.RoleCardEnv) {
+			env = append(env, acp.EnvVariable{Name: name, Value: card})
 		}
 		mcp = []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: []acp.EnvVariable{card},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
 		}}}
 	}
-	r := &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr}
+	r := held
+	if r == nil {
+		r = &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr}
+	}
 	// The keeper's replay can end a turn before setRun, and turnState needs
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
-	sess, err := acphost.Start(ctx, stdout, stdin, acphost.Config{
+	cfg := acphost.Config{
 		LogPath:        d.s.cfg.PTY.ItemLogPath(runID),
 		Cwd:            d.s.cfg.WorktreeMount,
 		MCPServers:     mcp,
@@ -680,10 +721,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
-		SystemPrompt: systemPrompt,
-		ClaudeCode:   profile.Capabilities.BackgroundTasks,
-		AgentCommand: adapter[0],
-		TitleLookup:  titleLookup,
+		SystemPrompt:    systemPrompt,
+		ClaudeCode:      profile.Capabilities.BackgroundTasks,
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+		AgentCommand:    adapter[0],
+		TitleLookup:     titleLookup,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports
@@ -748,7 +790,19 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		},
 		OnPart: func(name string) { runtime.Part(ctx, name) },
 		Adopt:  adopt,
-	})
+		Hold:   run.Spare,
+	}
+	if held != nil {
+		if err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart); err != nil {
+			slog.Warn("scheduler: the waiting agent opened no conversation; starting the agent again", "run", runID, "error", err)
+			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
+				slog.Warn("scheduler: stop the previous ACP server", "run", runID, "error", stopErr)
+			}
+			return d.open(parent, entry, how)
+		}
+	} else {
+		sess, err = acphost.Start(ctx, stdout, stdin, cfg)
+	}
 	if adopt != nil {
 		runtime.Part(ctx, "adopt")
 	}
@@ -761,6 +815,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.forget(entry, exec)
 		}
 		return adapterError(fmt.Errorf("open the agent conversation: %w", err), stderr)
+	}
+	if run.Spare {
+		r.session, r.held = sess, true
+		d.setRun(runID, r)
+		close(published)
+		go d.watch(entry, r)
+		return nil
 	}
 	// An adopted session keeps the mode, model and effort it had.
 	if adopt != nil {
@@ -797,20 +858,30 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	d.record(entry, func() { entry.agentSessionID = sess.SessionID() })
-	r.session = sess
 	// A session that started anew, here or after a failed restore, or
 	// refused its prompts so far has not had them yet.
+	if held == nil {
+		r.session = sess
+	}
 	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
+		// Under the lock: a spare's agent is published while it waits.
+		d.mu.Lock()
 		r.instructions = instructions
+		d.mu.Unlock()
 	}
 	if !oneShot {
 		// Before the watch starts, so its first turn state is not
 		// overwritten.
 		d.reconnected(entry)
 	}
+	d.mu.Lock()
+	r.held = false
+	d.mu.Unlock()
 	d.setRun(runID, r)
 	close(published)
-	go d.watch(entry, r)
+	if held == nil {
+		go d.watch(entry, r)
+	}
 	c := d.s.coordinationSeam()
 	if c != nil && c.enabled && !oneShot {
 		c.svc.EnhancedSessionOpened(runID)

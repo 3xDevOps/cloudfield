@@ -418,6 +418,9 @@ func configError(err error) *protocol.Error {
 	case errors.Is(err, memberhome.ErrConfigBinary):
 		return invalidParams("config: binary or invalid UTF-8 files cannot be saved")
 	case errors.Is(err, memberhome.ErrConfigDenied):
+		if refusal, ok := errors.AsType[*memberhome.HomeError](err); ok {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: "config: " + refusal.Reason}
+		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "config: path is not available"}
 	default:
 		// Preserve useful operating-system reasons without returning absolute

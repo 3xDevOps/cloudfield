@@ -86,7 +86,8 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 		// Claude Code's profile, so the session is set up as one of its
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
-			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) + ` exec "$HOME/.local/bin/acp-mock"`}},
+			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) +
+				` ACP_MOCK_SESSION_NEW_MS=` + strconv.Quote(os.Getenv("ACP_MOCK_SESSION_NEW_MS")) + ` exec "$HOME/.local/bin/acp-mock"`}},
 		}
 		for _, m := range mutate {
 			m(cfg)

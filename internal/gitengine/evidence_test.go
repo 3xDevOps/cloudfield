@@ -881,3 +881,58 @@ func TestEvidencePruneWaitingForEngineLocksHoldsNoClone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A loose file with more than one link keeps its name after an evidence
+// prune, as the startup compaction does (#1811); the loose files of the
+// other packed objects go, and so does an object gc prunes even when its
+// file has more than one link.
+func TestEvidencePruneKeepsAHardlinkedLooseFile(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 200)
+	file := filepath.Join(repo, "objects", commit[:2], commit[2:])
+	other := filepath.Join(filepath.Dir(repo), "other-link")
+	if err = os.Link(file, other); err != nil {
+		t.Fatal(err)
+	}
+	unreachable, err := e.gitInput(t.Context(), repo, e.gitEnv(), []byte("no ref names this\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachableFile := filepath.Join(repo, "objects", unreachable[:2], unreachable[2:])
+	if err = os.Link(unreachableFile, filepath.Join(filepath.Dir(repo), "unreachable-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.pruneEvidence(t.Context(), "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, catErr := e.git(t.Context(), repo, "cat-file", "-e", unreachable); catErr == nil {
+		t.Error("an unreachable object with a second link was not pruned")
+	}
+	if exists(unreachableFile) {
+		t.Error("the repository's name of a pruned object with a second link was restored")
+	}
+	if exists(filepath.Join(repo, evidencePruneKeep)) {
+		t.Error("the evidence prune left its keep directory")
+	}
+	kept, err := os.Stat(file)
+	if err != nil {
+		t.Fatalf("the repository's name of a hard-linked loose object was deleted: %v", err)
+	}
+	if linked, statErr := os.Stat(other); statErr != nil || !os.SameFile(kept, linked) {
+		t.Fatalf("the kept loose file is not the hard-linked one (%v)", statErr)
+	}
+	if n := looseObjects(t, e, repo); n != 1 {
+		t.Fatalf("%d loose objects after the evidence prune, want only the hard-linked one", n)
+	}
+	if out, revErr := e.git(t.Context(), repo, "rev-parse", "refs/heads/loose"); revErr != nil || out != commit {
+		t.Fatalf("refs/heads/loose reads %q (%v), want %s", out, revErr, commit)
+	}
+	if out, fsckErr := e.git(t.Context(), repo, "fsck", "--no-dangling"); fsckErr != nil {
+		t.Fatalf("fsck after the evidence prune: %v: %s", fsckErr, out)
+	}
+}

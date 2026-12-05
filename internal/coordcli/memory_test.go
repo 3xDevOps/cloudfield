@@ -87,7 +87,7 @@ func TestMemoryAddSendsTheNoteAndPrintsTheReceipt(t *testing.T) {
 		return memoryResult(t, protocol.MemoryAddResult{
 			Item:     protocol.MemoryItem{ID: "note-new0000000", Kind: "gotcha", Source: "agent", CreatedAt: ago(0)},
 			Similar:  []protocol.MemoryItem{{ID: "note-sim0000000", Kind: "gotcha", Source: "agent", AuthorName: "ben", Body: "Close the pool first.", CreatedAt: ago(5 * time.Minute)}},
-			Warnings: []string{"Activity does not show that note-new0000000 was added: bus down"},
+			Warnings: []string{"Activity may not show that note-new0000000 was added: bus down"},
 		})
 	})
 	code, out, errOut := runMemoryCLI(t, s.path, "add", "--kind", "gotcha", "--file", "a.go", "Close", "the", "pool", "--file", "b.go", "--supersedes", "note-old0000000", "--scope", "me", "--", "--before", "exit")
@@ -107,7 +107,7 @@ func TestMemoryAddSendsTheNoteAndPrintsTheReceipt(t *testing.T) {
 		"note-new0000000 saved, replacing note-old0000000.\n",
 		"Searchable now; reaches new sessions only after a member pins it: cloudfield memory pin note-new0000000\n",
 		"Similar notes:\nnote-sim0000000 gotcha agent ben 5m: Close the pool first.\n",
-		"warning: Activity does not show that note-new0000000 was added: bus down\n",
+		"warning: Activity may not show that note-new0000000 was added: bus down\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("receipt lacks %q:\n%s", want, out)

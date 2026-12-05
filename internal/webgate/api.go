@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -66,7 +67,9 @@ func requestBodyLimit(method string) int64 {
 // handleAPI serves POST /api/v1/{method}: the path segment is the
 // control-channel method name and the body is its params. There is no
 // method allowlist: the backend carries the caller's own authority, and
-// every call still passes the server's capability checks.
+// every call still passes the server's capability checks. The knowledge
+// methods alone are refused until the dashboard's Release 1 of the
+// knowledge layer switches them on.
 //
 // The body must be declared application/json. A cross-site page can post
 // a text/plain body without a CORS preflight, and on the server gateway
@@ -93,6 +96,11 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	var err error
 	writeError := WriteError
 	method := r.PathValue("method")
+	if strings.HasPrefix(method, "knowledge.") {
+		WriteError(w, StatusFor(protocol.CodeMethodNotFound), &protocol.Error{Code: protocol.CodeMethodNotFound,
+			Message: "method not found: " + method + "; the dashboard does not serve the knowledge methods yet (docs/knowledge.md)"})
+		return
+	}
 	what, admitted := importMethods[method]
 	if admitted {
 		conn, ok := r.Context().Value(connKey{}).(*importConn)

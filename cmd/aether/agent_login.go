@@ -26,8 +26,9 @@ const loginExitMark = "cloudfield-login-exit"
 var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {
-	const usage = "usage: cloudfield agent login <name> [--as <login> | --attach <login-id>]"
+	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
+	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
 	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")
 	attach := fs.String("attach", "", "return to the sign-in of a login --as started and did not finish, by the login id it printed")
 	name, err := parseLeadingArg(fs, args)
@@ -47,6 +48,8 @@ func agentLogin(args []string) error {
 		return errors.New("--as needs a name: cloudfield agent login " + shellquote.Quote(name) + " --as <name>")
 	case attaching && *attach == "":
 		return errors.New("--attach needs the login id cloudfield agent login " + shellquote.Quote(name) + " --as printed")
+	case attaching && *console:
+		return errors.New("--attach returns to a sign-in that already runs the command it started with; leave out --console")
 	case (adding || attaching) && name != addedLoginsAgent:
 		return fmt.Errorf("only Claude Code keeps added logins, so %s has none; cloudfield agent login %s signs in its one login", name, shellquote.Quote(name))
 	}
@@ -73,29 +76,67 @@ func agentLogin(args []string) error {
 		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal", agent.Name)
 	case !agent.Installed:
 		return fmt.Errorf("agent %s is not installed in your environment; run cloudfield agent add %s first", agent.Name, agent.Name)
+	case *console && agent.ConsoleLoginCommand == "":
+		return fmt.Errorf("--console: the server lists no Anthropic Console sign-in for %s (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update", agent.Name)
+	}
+	command := loginCommand(agent, *console)
+	flags := ""
+	if *console {
+		flags = " --console"
 	}
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			command := signInCommand(agent.Name, "--as", *as)
 			if attaching {
-				command = attachCommand(agent.Name, *attach)
+				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand(agent.Name, *attach))
 			}
-			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, agent.LoginCommand, command)
+			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, signInCommand(agent.Name, "--as", *as)+flags)
 		}
 		if attaching {
 			return attachLogin(os.Stdout, agent, *attach)
 		}
-		return addLogin(os.Stdout, agent, *as)
+		return signInOnTerminal(os.Stdout, agent, *as, *console)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return typeInTerminal(agent.LoginCommand)
+		return signInOnTerminal(os.Stdout, agent, "", *console)
 	}
 	if agent.LoginKind != "device" {
 		return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n"+
-			"  cloudfield agent login %s\n"+
-			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, agent.LoginCommand, agent.Name)
+			"  cloudfield agent login %s%s\n"+
+			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, command, agent.Name, flags)
 	}
 	return deviceLogin(os.Stdout, agent)
+}
+
+// loginCommand is the sign-in command of agent: its Anthropic Console one
+// when console is set.
+func loginCommand(agent protocol.AgentInfo, console bool) string {
+	if console {
+		return agent.ConsoleLoginCommand
+	}
+	return agent.LoginCommand
+}
+
+// signInOnTerminal runs a sign-in on this terminal: of a new login named as,
+// or of the default login when as is empty, with the Anthropic Console
+// sign-in when console is set.
+func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, console bool) error {
+	if err := subscriptionNote(out, agent, console); err != nil {
+		return err
+	}
+	if as != "" {
+		return addLogin(out, agent, as, console)
+	}
+	return typeInTerminal(loginCommand(agent, console))
+}
+
+// subscriptionNote says, before a sign-in of an agent that offers the
+// Anthropic Console starts without it, which account it signs in to.
+func subscriptionNote(out io.Writer, agent protocol.AgentInfo, console bool) error {
+	if console || agent.ConsoleLoginCommand == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(out, "%s signs in with a Claude subscription; add --console to sign in with an Anthropic Console account (API usage billing) instead\n", agent.LoginCommand)
+	return err
 }
 
 // loginAgent looks up the agent to sign in. The sign-in of an added login,

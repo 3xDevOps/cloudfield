@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -37,6 +38,9 @@ func (s *Service) HandleAgent(ctx context.Context, id domain.RunID, method strin
 	run, err := s.cfg.Self(ctx, id)
 	if err != nil {
 		return nil, fail(method, err)
+	}
+	if strings.HasPrefix(method, "knowledge.") {
+		return s.handleKnowledge(ctx, run, method, params)
 	}
 	workspace := string(run.WorkspaceID)
 	switch method {

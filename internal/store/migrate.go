@@ -3105,6 +3105,27 @@ CREATE INDEX idx_questions_open ON questions(workspace_id, owner_member_id) WHER
 CREATE INDEX idx_questions_due ON questions(deadline) WHERE state = 'open' AND deadline IS NOT NULL;
 CREATE INDEX idx_questions_run ON questions(run_id, state);
 `,
+	// v133: who last moved an item out of active or proposed, and why, and
+	// the expiries the sweep has yet to mark. A purge tombstone keeps the
+	// item's stored reach, the hash of its normalized text, never the text,
+	// and the member who removed it, so an import can tell a removed note.
+	`
+ALTER TABLE knowledge_items ADD COLUMN state_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_items ADD COLUMN state_reason TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE expires_at IS NOT NULL AND state IN ('active', 'proposed');
+ALTER TABLE knowledge_purges ADD COLUMN hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
+`,
+	// v134: Needs you lists the questions of a member's sessions that took
+	// their default since the member last looked, live or ended.
+	`
+CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id, closed_at) WHERE state = 'defaulted';
+`,
+	// v135: the most live sessions, subsessions included, one member may
+	// own; 0 is no limit.
+	`
+ALTER TABLE server_run_limits ADD COLUMN max_live_sessions_per_member INTEGER NOT NULL DEFAULT 0 CHECK (max_live_sessions_per_member >= 0);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

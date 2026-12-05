@@ -324,6 +324,20 @@ func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 	}
 }
 
+// A reason longer than the status column widens it for every line, so
+// each note's text starts in the same column.
+func TestImportPreviewLinesUpLongReasons(t *testing.T) {
+	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
+		{Item: "note 1", Text: "Run make check before every push.", Kind: protocol.MemoryKindConvention, Outcome: protocol.ImportSkip, Reason: "invalidated on 2026-12-05 (outdated)"},
+		{Item: "note 2", Text: "Use SQLite in WAL mode.", Kind: protocol.MemoryKindDecision, Outcome: protocol.ImportSkip, Reason: "already a note"},
+	}}
+	want := "note 1         would skip: invalidated on 2026-12-05 (outdated) convention: \"Run make check before every push.\"\n" +
+		"note 2         would skip: already a note                       decision: \"Use SQLite in WAL mode.\"\n"
+	if got, _ := renderImport(res, true, nil); got != want {
+		t.Errorf("preview =\n%s\nwant\n%s", got, want)
+	}
+}
+
 // A reason is server text whose file values the server already quoted,
 // so it is shown with its invisible runes escaped and its backslashes as
 // they are: each file value reads as Go wrote it, escaped once.

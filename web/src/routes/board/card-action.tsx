@@ -53,6 +53,9 @@ const targetView: Partial<Record<NeedsYouTarget, RunView>> = { changes: 'changes
 
 // The view that shows a request depends on the run's mode, unknown until its record loads.
 export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: NeedsYouTarget | undefined): Route {
+  // A question is answered where Needs you shows it, the only place with its answers.
+  const question = target === 'question' ? useStore.getState().askItems?.[run.id]?.question : undefined
+  if (question) return { name: 'needs-you', params: { question } }
   const view = target === 'request' ? ('mode' in run ? defaultView(run) : undefined) : target && targetView[target]
   return runRoute(run.id, view)
 }

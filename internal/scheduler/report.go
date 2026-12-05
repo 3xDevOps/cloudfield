@@ -310,6 +310,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		s.startReportedFinishLocked(entry)
 	}
 	refreshErr := s.refreshActivityLocked(ctx, entry)
+	if clearsIdle && strings.HasPrefix(priorIdle, needsInputReasonPrefix) {
+		refreshErr = errors.Join(refreshErr, s.inputAnswered(ctx, run, entry.workspaceID))
+	}
 	var newSession *supervised
 	if s.recordReportedSessionLocked(entry, report.SessionID) {
 		newSession = entry

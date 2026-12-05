@@ -35,7 +35,7 @@ func served(t *testing.T, s *server) guestpb.HomeClient {
 		t.Fatal(err)
 	}
 	k := newKept()
-	g := newGRPC(s, k, k.intercept)
+	g := newGRPC(s, k, s.gate(k.service), k.intercept)
 	go func() { _ = g.Serve(l) }()
 	t.Cleanup(g.Stop)
 	var n atomic.Uint64
