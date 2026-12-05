@@ -8,18 +8,25 @@ ARG BASE=ghcr.io/3xdevops/aether-standard:latest
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=2.1.308
 ARG CODEX_VERSION=0.173.0
+ARG OPENCODE_VERSION=1.19.6
+ARG OPENCODE2_VERSION=2.4.5
 
 # A run mounts the member's home over $HOME and sets its own PATH, so the
-# CLIs go where that PATH looks: /usr/local/bin.
+# CLIs go where that PATH looks: /usr/local/bin. Both OpenCode majors install
+# an opencode executable, so OpenCode 2 goes to /opt/opencode-2, which the
+# suite links into the home of the member whose sessions run it.
 COPY internal/harness/acpregistry.json /tmp/acpregistry.json
 RUN npm install -g --prefix /usr/local --no-fund --no-audit \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
+        "opencode-ai@${OPENCODE_VERSION}" \
         $(node -p 'require("/tmp/acpregistry.json").agents.filter(a => ["claude-acp", "codex-acp"].includes(a.id)).map(a => a.distribution.npx.package).join(" ")') \
+    && npm install -g --prefix /opt/opencode-2 --no-fund --no-audit "@opencode/cli@${OPENCODE2_VERSION}" \
     && rm /tmp/acpregistry.json
 
 # Claude Code would otherwise update itself into ~/.local/bin, which is ahead
 # of the pinned CLI on a run's PATH.
 ENV DISABLE_AUTOUPDATER=1
 
-RUN claude --version && codex --version && command -v claude-agent-acp codex-acp
+RUN claude --version && codex --version && command -v claude-agent-acp codex-acp \
+    && opencode --version && /opt/opencode-2/bin/opencode --version

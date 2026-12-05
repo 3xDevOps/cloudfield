@@ -58,6 +58,9 @@ done
 
 pin "$image" 'ARG CLAUDE_CODE_VERSION=' "$(npm view @anthropic-ai/claude-code version)" "Claude Code in the real-agent suite"
 pin "$image" 'ARG CODEX_VERSION=' "$(npm view @openai/codex version)" "Codex in the real-agent suite"
+# opencode-ai carries only OpenCode 1; OpenCode 2 is @opencode/cli.
+pin "$image" 'ARG OPENCODE_VERSION=' "$(npm view opencode-ai version)" "OpenCode 1 in the real-agent suite"
+pin "$image" 'ARG OPENCODE2_VERSION=' "$(npm view @opencode/cli version)" "OpenCode 2 in the real-agent suite"
 
 omp=$repo/internal/serversetup/omp.go
 release=$(curl -fsSL --retry 3 https://api.github.com/repos/can1357/oh-my-pi/releases/latest)
