@@ -436,7 +436,7 @@ func caseGuardCLinkWithoutData(t *testing.T, h *systemdHost, bin systemdBinaries
 	h.must("test ! -e /var/lib/cloudfield/aether.db && test ! -e /var/lib/cloudfield/ssh")
 }
 
-const guardCRefusal = "refusing to start: /var/lib/aether is a link to cloudfield, and /var/lib/aether/aether.db does not exist; " +
+const guardCRefusal = "refusing to start: /var/lib/aether is a link to cloudfield (/var/lib/cloudfield), and /var/lib/aether/aether.db does not exist; " +
 	"a start would make a new database and host key. Check that the data disk is mounted: findmnt /var/lib/cloudfield"
 
 // caseGuardRefusalWritesNothing: the released layout without the second

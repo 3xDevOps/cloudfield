@@ -84,7 +84,7 @@ func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveO
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if err := server.CheckDataDir(hostRoot, *o.dataDir); err != nil {
+	if err := server.CheckDataDir(hostRoot, *o.dataDir, *configPath); err != nil {
 		return nil, "", nil, err
 	}
 	o.config = config

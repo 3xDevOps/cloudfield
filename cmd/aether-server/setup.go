@@ -20,6 +20,7 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"golang.org/x/term"
 )
@@ -119,7 +120,14 @@ func askWithoutDocker(p *prompter) error {
 // code's 30 minutes start when the person can use it. Without Docker the
 // server cannot start, so it issues none and next: says how to get one.
 func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, tailnetHost string) error {
-	if err := writeAndReport(w, unitPath, configPath, values, force); err != nil {
+	_, _, dataDir, err := installsVMs(configPath, values, force)
+	if err != nil {
+		return err
+	}
+	if err = server.CheckDataDir(hostRoot, dataDir, configPath); err != nil {
+		return err
+	}
+	if err = writeAndReport(w, unitPath, configPath, values, force); err != nil {
 		return err
 	}
 	if sysbox {
