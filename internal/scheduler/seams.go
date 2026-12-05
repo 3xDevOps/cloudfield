@@ -44,11 +44,11 @@ type TeamMemory interface {
 }
 
 type GitEngine interface {
-	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error)
+	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error)
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.
-	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (checkoutPath, branch string, err error)
+	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error)
 	// AdvanceSpareBase brings the checkout of spare session run, in its
 	// VM, the commits from its base up to commit, a descendant of it on
 	// its base branch.

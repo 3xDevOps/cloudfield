@@ -148,7 +148,7 @@ func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	}
 	launch := func(run domain.RunID, base, from string) string {
 		t.Helper()
-		checkout, branch, createErr := e.CreateRunCheckoutAt(ctx, ws, run, base, from, "a task", "")
+		checkout, branch, createErr := e.CreateRunCheckoutAt(ctx, ws, run, base, from, "a task", "", false)
 		if createErr != nil {
 			t.Fatal(createErr)
 		}
