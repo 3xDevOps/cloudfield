@@ -784,3 +784,24 @@ func TestNewestRecordsStayWhileOlderOnesAreUnread(t *testing.T) {
 		t.Fatalf("a retried wait on one of the newest records = %d, %v", code, err)
 	}
 }
+
+// A boot whose git cannot start in a view reports the view's own error and
+// leaves no scratch folder. Without the right to make namespaces the view
+// fails as it does on a guest kernel that lacks an option it needs.
+func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may make the view's namespaces")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "git")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := checkGitView(dir)
+	if err == nil || !strings.HasPrefix(err.Error(), "git view: start ") || !strings.Contains(err.Error(), "--version in a view: ") {
+		t.Fatalf("check = %v, want the view's start error", err)
+	}
+	if entries, readErr := os.ReadDir(parent); readErr != nil || len(entries) != 1 {
+		t.Fatalf("the check left %v behind (%v)", entries, readErr)
+	}
+}
