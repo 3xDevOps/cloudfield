@@ -651,13 +651,13 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 		return err
 	}
 	if _, err = os.Stat(checkout); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: session %s has no checkout", ErrNothingToPublish, r.Key)
+		return e.nothingToPublish(ctx, r, "has no checkout")
 	} else if err != nil {
 		return fmt.Errorf("gitengine: retry the publish of session %s: %w", r.Key, err)
 	}
 	meta, err := e.readRunMeta(r.Key)
 	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && meta.Spare) {
-		return fmt.Errorf("%w: session %s has no identity record", ErrNothingToPublish, r.Key)
+		return e.nothingToPublish(ctx, r, "has no identity record")
 	}
 	if err != nil {
 		return err
@@ -722,6 +722,19 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 	}
 	_, err = e.importVMHead(ctx, r.Key, meta, repo, store, head, tip, bound)
 	return err
+}
+
+// nothingToPublish is ErrNothingToPublish for r's session, which lacks
+// what, or nil when r's branch already holds the refused HEAD: checkout
+// cleanup publishes a HEAD before it removes the checkout.
+func (e *Engine) nothingToPublish(ctx context.Context, r domain.PublishRefusal, what string) error {
+	if repo, err := e.existingRepoPath(r.Workspace); err == nil && e.checkBranchName(ctx, r.Branch) == nil {
+		tip, tipErr := e.refTip(ctx, repo, "refs/heads/"+r.Branch)
+		if tipErr == nil && tip != "" && (tip == r.Head || e.isAncestor(ctx, repo, r.Head, tip)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: session %s %s", ErrNothingToPublish, r.Key, what)
 }
 
 // publishedTip is run's workspace repository and its branch's tip there, ""

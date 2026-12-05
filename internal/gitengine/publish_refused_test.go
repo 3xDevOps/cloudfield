@@ -162,6 +162,40 @@ func TestARetryFailsWhenTheCheckoutCannotBeRead(t *testing.T) {
 	}
 }
 
+// A retry after checkout cleanup published the refused HEAD and removed the
+// checkout finds it published; one after the checkout went unpublished
+// finds nothing to publish.
+func TestARetryAfterTheCheckoutIsGone(t *testing.T) {
+	t.Run("published by cleanup", func(t *testing.T) {
+		e, _, repo := boundEngine(t)
+		refusal := refusedPublish(t, e, repo)
+		runCheckoutGit(t, repo, "config", boundKey, "10m")
+		if err := e.RemoveRunCheckout(t.Context(), "run1"); err != nil {
+			t.Fatalf("RemoveRunCheckout = %v", err)
+		}
+		if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+refusal.Branch); tip != refusal.Head {
+			t.Fatalf("%s = %s after cleanup, want %s", refusal.Branch, tip, refusal.Head)
+		}
+		if err := e.RetryRefusedPublish(t.Context(), refusal, "ws1"); err != nil {
+			t.Fatalf("RetryRefusedPublish = %v, want nil: the branch holds the refused HEAD", err)
+		}
+	})
+	t.Run("removed unpublished", func(t *testing.T) {
+		e, _, repo := boundEngine(t)
+		refusal := refusedPublish(t, e, repo)
+		checkout, err := e.checkoutPath("run1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.RemoveAll(checkout); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.RetryRefusedPublish(t.Context(), refusal, "ws1"); !errors.Is(err, ErrNothingToPublish) {
+			t.Fatalf("RetryRefusedPublish = %v, want ErrNothingToPublish", err)
+		}
+	})
+}
+
 // After a restart, a retry of an extra repository's refused publish sends
 // the branch's event to the stream of the workspace the session runs in.
 func TestARetryOfAnExtraRepositoryTellsTheOwnerWorkspace(t *testing.T) {
