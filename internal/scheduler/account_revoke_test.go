@@ -475,6 +475,16 @@ func TestAUsageLimitDuringARevokeRecheckIsFollowed(t *testing.T) {
 				if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
 					t.Fatal(err)
 				}
+			case domain.LaunchHeadless:
+				// The limit ends a turn that has started: the turn's start,
+				// accepted after the recheck lets go, would be a newer report
+				// that drops the held limit.
+				waitFor(t, "the task's turn started", func() bool {
+					e.sched.mu.Lock()
+					defer e.sched.mu.Unlock()
+					entry := e.sched.runs[run.ID]
+					return entry != nil && entry.agentReport.State == agentstatus.Working
+				})
 			default:
 				waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 			}
