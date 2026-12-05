@@ -277,7 +277,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'run.retention': retentionLine,
   'run.input': (p) => Array.isArray(p.pending_inputs) && p.pending_inputs.length > 0
     ? `The agent is waiting on ${p.pending_inputs.length === 1 ? 'an answer' : `${p.pending_inputs.length} answers`}`
-    : "The agent's questions were answered",
+    : 'No questions are waiting',
   'run.deleted': () => 'Session deleted',
   'workspace.deleted': () => 'Workspace deleted',
   'workspace.access': () => 'Workspace access changed',
