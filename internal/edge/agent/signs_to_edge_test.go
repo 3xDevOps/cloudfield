@@ -182,6 +182,63 @@ func TestSigningWaitsForTheCommit(t *testing.T) {
 	}
 }
 
+// Signing goes out at the next ping after the commit while the work that
+// follows the first message is still waiting.
+func TestSigningDoesNotWaitForSlowSetup(t *testing.T) {
+	edge := askingEdge(t)
+	var committed atomic.Bool
+	a, err := New(Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), HostKey: newHostKey(t), Committed: committed.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.pingInterval = 20 * time.Millisecond
+	a.edgeStateMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			a.edgeStateMu.Unlock()
+		}
+	}()
+	run(t, a)
+	ec := edge.nextControl(t)
+	if m := nextMessage(t, ec); m != (edgeproto.Ping{}) {
+		t.Fatalf("first message = %#v, want ping", m)
+	}
+	committed.Store(true)
+	for {
+		m := nextMessage(t, ec)
+		if m == (edgeproto.Signing{}) {
+			break
+		}
+		if m != (edgeproto.Ping{}) {
+			t.Fatalf("message %#v before signing, while the setup waits", m)
+		}
+	}
+	held = false
+	a.edgeStateMu.Unlock()
+	expect[edgeproto.Directory](t, ec)
+}
+
+// A refusal before the ready reads as one after it, with the edge's
+// status and reason, and a refused signature is still an enrollment
+// that got no ready.
+func TestRefusalBeforeTheReadyNamesTheReason(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.refusal = "relay: server is blocked at this edge"
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	run(t, a)
+	want := "the edge closed the control connection (status 1008): " + edge.refusal
+	waitStatus(t, a.state, func(st Status) bool { return st.Error == want })
+
+	edge = newFakeEdge(t)
+	edge.refusal = edgeproto.ErrEnrollmentSignature.Error() + ": test"
+	a = newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	_, _, _, err := a.enroll(t.Context(), a.origin, nil)
+	if want := "the edge closed the control connection (status 1008): " + edge.refusal; err == nil || err.Error() != want || !errors.Is(err, errNoReady) {
+		t.Fatalf("refused signature: %v; want %q, an enrollment without a ready", err, want)
+	}
+}
+
 func newDSAHostKey(t *testing.T) ssh.Signer {
 	t.Helper()
 	var key dsa.PrivateKey

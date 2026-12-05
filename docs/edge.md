@@ -126,8 +126,13 @@ join links. To move it, at a quiet time:
    control connection at the edge; the server dials again within 1 to 3
    seconds. Relayed connections already open stay open; a new one in that
    gap can fail with `server is not connected to the edge`. A status run in
-   those seconds can say `disconnected since <time>: ... reason = "replaced by
-   a newer connection of this server"`.
+   those seconds can say `disconnected since <time>: the edge closed the
+   control connection (status 1008): replaced by a newer connection of this
+   server`. For a claimed server the edge records
+   as signing ([Checking the connection](#checking-the-connection)), each
+   enrollment instead closes at the `ready`, before the edge counts it: the
+   running server's connection stays, and new relayed connections fail only
+   during the restart in step 3.
 3. Apply it. The restart ends every relayed connection, and new ones fail
    until the server is back:
 
@@ -170,6 +175,10 @@ An enrollment that proves the edge key can still record the first such proof,
 `signs.json` ([Checking the connection](#checking-the-connection)). Each enrollment replaces the running server's control connection at
 the edge, which the server dials again within seconds, and states the
 server's `edge-access`, so the edge's record of the server stays as it was.
+For a claimed server the edge records as signing, an enrollment closes at the
+`ready` and the edge does not count it, so the running server's connection
+stays. Either way, only the restart that applies the move ends relayed
+connections.
 
 | Check | Refusal |
 | --- | --- |

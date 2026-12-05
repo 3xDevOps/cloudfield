@@ -39,7 +39,8 @@ import (
 // it passes or injects to the server, so dropped, altered and injected
 // messages keep the numbering the server checks. The same holds the other
 // way: a server's signed message must verify as its next one, for the
-// challenge, hello and ready the server saw, and the proxy signs what it
+// challenge, hello and ready the server saw, an unsigned one after it
+// fails the test, and the proxy signs what it
 // passes or injects to the edge again with the server's host key, given
 // to addServerKey, for those the edge saw.
 type proxy struct {
@@ -221,10 +222,9 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 			return
 		}
 		raw := data
-		switch {
-		case fromEdge:
+		if fromEdge {
 			data, err = p.verifyFromEdge(l, data)
-		case edgeproto.IsSignedFrame(data):
+		} else {
 			data, err = p.verifyFromServer(l, data)
 		}
 		if err != nil {
@@ -275,12 +275,7 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 			l.toServer.Unlock()
 		}
 		if fromEdge {
-			var written []byte
-			if written, err = p.writeToServer(ctx, l, typ, data); err == nil && ready {
-				l.toServer.Lock()
-				l.serverReady = written
-				l.toServer.Unlock()
-			}
+			err = p.writeToServer(ctx, l, typ, data, ready)
 		} else {
 			err = p.writeToEdge(ctx, l, typ, data, raw, changed)
 		}
@@ -298,11 +293,19 @@ func (p *proxy) addServerKey(key ssh.Signer) {
 	p.mu.Unlock()
 }
 
-// verifyFromServer returns the frame inside data, which must verify as
-// the server's next signed message on l.
+// verifyFromServer returns the message data the server sent on l. A
+// signed one must verify as the server's next signed message, and
+// verifyFromServer returns the frame inside; once one has, an unsigned
+// one is a fault.
 func (p *proxy) verifyFromServer(l *controlLink, data []byte) ([]byte, error) {
 	l.toServer.Lock()
 	defer l.toServer.Unlock()
+	if !edgeproto.IsSignedFrame(data) {
+		if l.serverSigns {
+			return nil, fmt.Errorf("the server's message after %d signed ones to the edge came unsigned", l.fromServer)
+		}
+		return data, nil
+	}
 	if l.hostKey == nil {
 		return nil, errors.New("a signed message from a server before its hello")
 	}
@@ -375,29 +378,32 @@ func (p *proxy) verifyFromEdge(l *controlLink, data []byte) ([]byte, error) {
 }
 
 // writeToServer writes frame to l's server. When l's Hello asked the edge
-// to sign, it signs frame as the edge's next message. It returns what it
-// wrote.
-func (p *proxy) writeToServer(ctx context.Context, l *controlLink, typ websocket.MessageType, frame []byte) ([]byte, error) {
+// to sign, it signs frame as the edge's next message. A ready's bytes, as
+// written, are the server's for its transcript.
+func (p *proxy) writeToServer(ctx context.Context, l *controlLink, typ websocket.MessageType, frame []byte, ready bool) error {
 	l.toServer.Lock()
 	defer l.toServer.Unlock()
 	if l.signs {
 		serverID, err := p.signer(l)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		env, err := edgeproto.SignFrame(l.key, serverID, l.origin, l.nonce, l.protocol, l.seq, frame)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		typ, frame = websocket.MessageText, env
 	}
+	if ready {
+		l.serverReady = frame
+	}
 	if err := l.agent.Write(ctx, typ, frame); err != nil {
-		return nil, err
+		return err
 	}
 	if l.signs {
 		l.seq++
 	}
-	return frame, nil
+	return nil
 }
 
 // signer loads the edge's key into l, held by l.toServer, and returns
@@ -509,7 +515,7 @@ func (p *proxy) inject(t *testing.T, serverID string, m edgeproto.Message, toSer
 	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 	defer cancel()
 	if toServer {
-		_, err = p.writeToServer(ctx, l, websocket.MessageText, data)
+		err = p.writeToServer(ctx, l, websocket.MessageText, data, false)
 	} else {
 		err = p.writeToEdge(ctx, l, websocket.MessageText, data, nil, true)
 	}

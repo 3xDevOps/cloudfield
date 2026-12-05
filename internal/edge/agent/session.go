@@ -260,7 +260,31 @@ func readData(ctx context.Context, c *websocket.Conn, timeout time.Duration) ([]
 	if rctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("edge silent for %s", timeout)
 	}
+	var closed websocket.CloseError
+	if errors.As(err, &closed) && closed.Reason != "" {
+		return nil, edgeClosed{closed}
+	}
 	return data, err
+}
+
+// edgeClosed is a close the edge sent with a reason, before the ready or
+// after it.
+type edgeClosed struct{ websocket.CloseError }
+
+func (e edgeClosed) Error() string {
+	return fmt.Sprintf("the edge closed the control connection (status %d): %s", int(e.Code), e.Reason)
+}
+
+func (e edgeClosed) Unwrap() error { return e.CloseError }
+
+// during is err from a read on the control connection, prefixed with
+// what, unless it is a close the edge gave a reason for, which reads the
+// same at every step.
+func during(what string, err error) error {
+	if errors.As(err, new(edgeClosed)) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 // frames reads the control messages of one enrollment. Once the ready
@@ -323,7 +347,7 @@ func readChallenge(ctx context.Context, c *websocket.Conn) (edgeproto.Challenge,
 	for {
 		data, err := readData(ctx, c, handshakeTimeout)
 		if err != nil {
-			return edgeproto.Challenge{}, nil, fmt.Errorf("read challenge: %w", err)
+			return edgeproto.Challenge{}, nil, during("read challenge", err)
 		}
 		m, err := edgeproto.DecodeControl(data)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
@@ -474,10 +498,10 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 	// A bare EOF is the one ambiguous case: an edge that drops the
 	// connection without a close frame may have refused the signature.
 	if err != nil && ctx.Err() == nil && (refusedSignature || websocket.CloseStatus(err) == -1 && errors.Is(err, io.EOF)) {
-		return enrollment{}, fmt.Errorf("read ready: %w", noReady{err})
+		return enrollment{}, noReady{during("read ready", err)}
 	}
 	if err != nil {
-		return enrollment{}, fmt.Errorf("read ready: %w", err)
+		return enrollment{}, during("read ready", err)
 	}
 	if ready.ServerID != a.serverID {
 		return enrollment{}, fmt.Errorf("edge enrolled server %s, this server is %s", ready.ServerID, a.serverID)
@@ -556,6 +580,11 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 			return time.Since(start), err
 		}
 	}
+	// The ping also sends Signing once the start commits, which must not
+	// wait for the work below.
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go a.ping(sctx, s)
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
 	}
@@ -579,10 +608,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	heartbeat := time.Now()
 	a.state.writeStatus(a.connected(s, heartbeat))
 	slog.Info("edge: connected", "edge", a.origin, "server_id", a.serverID, "state", ready.State)
-	sctx, stop := context.WithCancel(ctx)
-	defer stop()
 	go a.pushDirectory(sctx, s)
-	go a.ping(sctx, s)
 	go a.chooseRegional(sctx, s, ready.RegionalRelays)
 	recorded := make(chan struct{})
 	go func() {
@@ -853,12 +879,8 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 		if errors.As(err, new(badFrame)) {
 			return fmt.Errorf("closed the control connection: %w", err)
 		}
-		var closed websocket.CloseError
-		if errors.As(err, &closed) && closed.Reason != "" {
-			return fmt.Errorf("the edge closed the control connection (status %d): %s", int(closed.Code), closed.Reason)
-		}
 		if err != nil {
-			return fmt.Errorf("control connection: %w", err)
+			return during("control connection", err)
 		}
 		// Ending run closes the relayed connections, and the edge can send
 		// an open in their place before ctx, derived from run, ends. Their

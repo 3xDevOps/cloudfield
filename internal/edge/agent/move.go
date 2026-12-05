@@ -90,7 +90,10 @@ func (s *State) WhilePinned(held *HeldPin, write func() error) error {
 // which a probe can make as any connection can: the edge key stays
 // pinned, and the owner and claim code are kept per edge key. Each probe replaces the
 // running server's control connection at the edge, which the running
-// server dials again. Every probe enrolls only while held, the pin the
+// server dials again, unless the edge records the server, claimed, as
+// signing: the probe then closes at the ready, which the edge does not
+// count, and the running connection stays until the service restarts to
+// apply the move. Every probe enrolls only while held, the pin the
 // caller opened before, is in place, and never pins one; the caller
 // writes edge-url with WhilePinned on the same held pin.
 //
