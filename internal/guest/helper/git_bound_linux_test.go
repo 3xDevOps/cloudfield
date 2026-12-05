@@ -809,3 +809,18 @@ func TestAStoppedVMAtItsForkPointLetsItsDiskGo(t *testing.T) {
 		t.Fatalf("RemoveRunCheckout: %v", err)
 	}
 }
+
+// A VM's publish works with a data directory whose path holds ':', which git
+// splits an object-directory list on.
+func TestAVMPublishesUnderADataDirectoryWithAColon(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cf:data")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := newGitPairIn(t, root, nil, nil)
+	ctx := testContext(t)
+	head := commitRandomIn(t, p.checkout, "small.bin", 100)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, head)
+	}
+}
