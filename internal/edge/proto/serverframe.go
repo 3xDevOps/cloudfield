@@ -128,8 +128,8 @@ func VerifyServerFrame(hostKey ssh.PublicKey, origin string, nonce, transcript [
 		return nil, err
 	}
 	// ssh.Unmarshal keeps trailing bytes in Rest, which the key types a
-	// server holds do not verify; refused so that one signature has one
-	// spelling.
+	// server holds do not verify; refused so a signature carries no extra
+	// bytes.
 	if len(sig.Rest) != 0 {
 		return nil, errors.New("edgeproto: the frame signature has bytes after it")
 	}
