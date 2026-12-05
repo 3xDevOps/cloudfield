@@ -19,7 +19,7 @@ func TestACaptureBootThatCommitsLeavesNoBootErrorStanding(t *testing.T) {
 	t.Parallel()
 	e, vr, _, run, advance, _ := closeAVMThatCannotBoot(t)
 	e.sched.cfg.captureAnswer = 5 * time.Second
-	vg := e.sched.cfg.Git.(*vmCheckoutGit)
+	vg := e.sched.cfg.Git.(refusalRecordingGit).GitEngine.(*vmCheckoutGit)
 	release := make(chan struct{})
 	vg.mu.Lock()
 	vg.publishHook = func(ctx context.Context) error {
@@ -100,7 +100,7 @@ func TestADeleteDuringTheCheckoutSweepsCaptureBootKeepsTheSession(t *testing.T) 
 	e.sched.mu.Unlock()
 	e.sched.removeSidecar(run)
 	capture := e.sched.evidence.(*schedulerEvidenceCapture)
-	vg := e.sched.cfg.Git.(*vmCheckoutGit)
+	vg := e.sched.cfg.Git.(refusalRecordingGit).GitEngine.(*vmCheckoutGit)
 	reached, hold := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	capture.mu.Lock()
