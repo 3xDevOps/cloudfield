@@ -9,6 +9,7 @@ Each member has an environment: a sandbox of their own on the server, opened fro
 - `env-save` saves the environment as the image new sessions start from.
 - `env-actions` offers `Forward port`, `Stop environment…` and, once saved, `Reset to standard…`.
 - `env-cli` does the same with `cloudfield terminal exec`, `cloudfield terminal status` and `cloudfield env save`.
+- `env-home-locks` lists the locks on a file in the home and who holds them with `cloudfield home locks <path>`.
 
 ## How to get to it (user POV)
 
@@ -30,6 +31,7 @@ Preconditions:
 - **CLI.** `$H cli <run> -- cloudfield terminal exec uname -a` prints the sandbox's `uname -a`; it starts the environment if it is stopped. `$H cli <run> -- cloudfield terminal status` prints `status	running`, `image	busybox:1.36`, `saved image	aether/member-<member-id>:<tag>` once saved, `started` and `tabs	main`. `$H cli <run> -- cloudfield env save` prints `saved aether/member-<member-id>:<tag>` and `new sessions and terminals start from this environment`.
 - **Stop and reset.** `Environment actions` > `Stop environment…` > `Stop environment`: `terminal.status` answers `running: false`, and the menu holds only `Reset to standard…`. `Environment actions` > `Reset to standard…` > `Reset to standard`: `saved_image` is gone and `cloudfield terminal status` prints only `status	stopped`. From the terminal: `$H cli <run> -- cloudfield env reset --yes` prints `environment reset to the standard image`.
 - **Second view.** `docker images --filter reference=aether/member-<member-id>` lists the saved image, and nothing after a reset.
+- **Home locks.** Launch a session with `$H cli <run> -- cloudfield session "<task>" --agent mock --no-wait`, then send it `run: touch ~/lockme ~/free; (flock -x ~/lockme sleep 300 >/dev/null 2>&1 &)` with `cloudfield message <run-id>` and `cloudfield wait <run-id>`. `$H cli <run> -- cloudfield home locks lockme` prints a table whose row reads `flock  write  whole file  your session  <run-id>  <state>`; `home locks free` prints `no lock on free`; `home locks ../x` exits 1 with `cloudfield: rpc error -32001: "../x" is not a path inside the home`. A session launched from the CLI on the mock has no title, so the holder reads `your session`.
 - **Proof.** `shot` the terminal with the typed output, the saved status, the stopped and the reset page; the CLI calls are in `cli-transcript.txt`.
 
 ## Gotchas

@@ -1851,6 +1851,39 @@ delivered** and sends nothing again: send the session a message if it waits.
 One whose conversation went on before the prompt was sent shows **Continuation
 prompt not sent**.
 
+## A lock in your home does not come free
+
+An agent that waits on a `flock` or `fcntl` lock on a file in your home, such
+as a SQLite database, waits for whoever holds it. Run
+`cloudfield home locks <path>` with the path relative to your home
+([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)):
+
+- A session holds the lock until the process that took it lets go or exits.
+  A `paused` session's processes do not run: resume it with
+  `cloudfield resume <session-id>` so they can let go, or end it for good
+  with `cloudfield kill <session-id>`, which removes its sandbox.
+- A session shown with a closed status (`completed`, `merged`, `abandoned`,
+  `failed`, `interrupted`) still holds the lock while its sandbox is kept
+  paused: closing a Standard session on a Docker host keeps its container
+  paused with its memory, 7 days by default
+  ([What stays after a session ends](#what-stays-after-a-session-ends)).
+  **Free sandbox…** removes that sandbox.
+- `unknown holder` is a lock the server cannot name: another member's
+  Environment terminal, a session not related to you, a process outside every
+  session, a `flock` whose taker has exited, an OFD lock a container session
+  holds, or a lock the server could not read within its limits. Only its
+  kind, mode and range are shown.
+- A session in a virtual machine, and the Environment terminal on a server
+  whose sessions run in VMs, hold their locks only inside the VM: the command
+  lists none of them, and they do not block your other sessions
+  ([vm-guest.md](vm-guest.md#the-file-service)).
+- `cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14
+  or newer; this host runs Linux <release>` means the server's host cannot
+  name lock holders until its kernel is upgraded
+  ([install.md](install.md#server-prerequisites)).
+- `cloudfield: rpc error -32603: could not read the host's locks; the server
+  log has the cause` needs an admin, who reads the cause in the server log.
+
 ## Raise file-watch limits
 
 Cloudfield watches each session's checkout for changes with inotify. The kernel
