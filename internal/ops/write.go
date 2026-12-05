@@ -92,10 +92,9 @@ type decideInput struct {
 }
 
 type stopInput struct {
-	RunID       string  `json:"run_id"`
-	Outcome     string  `json:"outcome,omitempty"`
-	Acknowledge bool    `json:"acknowledge,omitempty"`
-	BootError   *string `json:"boot_error,omitempty"`
+	RunID       string `json:"run_id"`
+	Outcome     string `json:"outcome,omitempty"`
+	Acknowledge bool   `json:"acknowledge,omitempty"`
 }
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
@@ -890,7 +889,7 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s has no reported success awaiting review (review %q); to end it, aether_stop_session, which needs the control scope", r.ID, r.Review)}
 		}
-		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge, nil); err != nil {
+		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge, false); err != nil {
 			return "", nil, err
 		}
 	}
@@ -904,31 +903,25 @@ const killLoses = "killing session %s ends it for good: normally a live session 
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as
 // closing and close. A kill is refused with what it loses even without
-// warnings.
-//
-// shown is nil for an act that cannot acknowledge a boot error. For a close
-// that can, it holds the boot_error the person was shown: an acknowledged
-// close goes ahead only while the session holds that error or none, and
-// leaves in shown the one to acknowledge.
-func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged bool, shown *string) error {
-	if acknowledged && shown == nil {
+// warnings. A close that guards a boot error is refused while the session's
+// own cleanup_pending warning carries one, acknowledged or not: closing over
+// it gives up work Cloudfield could not capture, which only the person may
+// choose (tools.Prepare refuses run.close's acknowledged from an assistant).
+func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged, guarded bool) error {
+	if acknowledged && !guarded {
 		return nil
 	}
-	// An acknowledged close given no boot error goes ahead unread, as a
-	// plain close that the server never lets give a capture up.
 	// A kill says what it loses also when its warnings could not be read,
 	// since the caller may answer that error by acknowledging. A session
 	// that is not there or not the caller's, and a call that is malformed,
-	// fail as they are.
+	// fail as they are. An acknowledged close goes ahead unread, as the
+	// plain close that never gives a capture up.
 	unread := func(err error) error {
-		if acknowledged && shown != nil && *shown == "" {
+		if acknowledged {
 			return nil
 		}
 		perr := &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 		errors.As(err, &perr)
-		if acknowledged {
-			return &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf("closing session %s: its close warnings could not be read, so nothing was ended: ", id) + perr.Message}
-		}
 		if !kill || perr.Code == protocol.CodeNotFound || perr.Code == protocol.CodeDenied || perr.Code == protocol.CodeInvalidParams {
 			return err
 		}
@@ -945,23 +938,16 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		return unread(res.Runs[0].Error)
 	}
 	warnings := res.Runs[0].Warnings
-	held, with, changed := "", "", ""
-	if shown != nil {
-		for _, w := range warnings {
-			if w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" {
-				held = w.BootError
-			}
+	for _, w := range warnings {
+		if guarded && w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" && w.BootError != "" {
+			return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+				"closing session %s over its boot error gives up the work Cloudfield could not capture, which only the user can choose, so nothing was closed, and acknowledge true is refused the same way. "+
+					"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; they close it without that work with Close session… on the session in the Cloudfield dashboard, or with cloudfield close %s --outcome %s --force",
+				id, id, outcome)}}
 		}
-	}
-	if held != "" {
-		with = " and boot_error, its cleanup_pending warning's boot_error word for word,"
 	}
 	if acknowledged {
-		if held == "" || held == *shown {
-			*shown = held
-			return nil
-		}
-		changed = "its boot error is not the boot_error given, so nothing was closed; "
+		return nil
 	}
 	if len(warnings) == 0 && kill {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
@@ -979,8 +965,8 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		lost = fmt.Sprintf(killLoses+"; ", id)
 	}
 	return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s%s session %s has warnings (%s), listed under untrusted.warnings; %sshow them to the user, then retry with acknowledge true%s to %s anyway",
-		lost, doing, id, strings.Join(slices.Compact(kinds), ", "), changed, with, do)}}
+		"%s%s session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to %s anyway",
+		lost, doing, id, strings.Join(slices.Compact(kinds), ", "), do)}}
 }
 
 // decidable refuses a request whose text the caller cannot show it was
@@ -1180,17 +1166,7 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if in.Outcome == "" {
 		doing, do = "killing", "kill it"
 	}
-	if in.Outcome == "" && in.BootError != nil {
-		return "", nil, invalid("boot_error acknowledges a close, so it needs outcome; without one this stop is a kill")
-	}
-	var shown *string
-	if in.Outcome != "" {
-		shown = new(string)
-		if in.Acknowledge && in.BootError != nil {
-			*shown = *in.BootError
-		}
-	}
-	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge, shown); err != nil {
+	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge, in.Outcome != ""); err != nil {
 		return "", nil, err
 	}
 	if in.Outcome == "" {
@@ -1198,5 +1174,5 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 		// read back can still be the old one.
 		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Kill accepted for", protocol.RunIDParams{RunID: in.RunID})
 	}
-	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome, Acknowledged: *shown})
+	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
 }

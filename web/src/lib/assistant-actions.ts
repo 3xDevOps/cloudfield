@@ -356,20 +356,21 @@ function prKey(pr: string | undefined): string | undefined {
 }
 
 /**
- * A stop or close the tool refused until it is acknowledged never reached its
- * method, so no record is its. The refusal is its text, or with close
- * warnings the warnings alone, since a result's first line is dropped.
+ * A stop or close the tool refused until it is acknowledged, or a close it
+ * refused over a boot error even acknowledged, never reached its method, so
+ * no record is its. The refusal is its text, or with close warnings the
+ * warnings alone, since a result's first line is dropped.
  */
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
-  // An acknowledged close is refused, with the warnings, when its boot_error is not the session's.
   if (Array.isArray(record(record(result).untrusted).warnings)) return true
   // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
   // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
   if (result === undefined) return tool === 'aether_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
   const said = errorText(result)
-  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
+  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended') ||
+    said.includes('so nothing was closed, and acknowledge true is refused the same way')
 }
 
 /**

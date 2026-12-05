@@ -895,20 +895,23 @@ good: ...` says what a kill loses and names the close and the pause.
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
 The exception is a close of a session whose own `cleanup_pending` warning
-carries a `boot_error`, the error of a failed boot of its VM to commit its
-work: the refusal asks for that text word for word in `boot_error`, and the
-close sends it as `cloudfield close --force` does, so the session closes
-without that work
+carries a `boot_error`: Cloudfield could not capture its work, and closing
+over that error gives the work up, which only you choose. The close is
+refused with or without `acknowledge`, as `closing session <id> over its boot
+error gives up the work Cloudfield could not capture, ...`, with the warnings
+and the boot error in full under `untrusted.warnings`, and names your two ways
+to close it: **Close session…** in the dashboard, or `cloudfield close <id>
+--outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-A close with `acknowledge: true` reads the warnings again first, and when
-the session's boot error is not the `boot_error` given it is refused with
-`its boot error is not the boot_error given, so nothing was closed` and the
-warnings as they are now. A session that no longer holds a boot error closes
-as a plain close. `boot_error` without `outcome` is refused: that stop would
-be a kill. When the warnings cannot be read, a call without `acknowledge`, or
-a close with `boot_error`, fails with that error and ends nothing, while an
-acknowledged close without `boot_error` goes ahead as a plain close; a stop without `outcome` then still says what a kill loses,
-unless the session is missing, not yours to see, or the call is malformed. The warnings sit under
+So `aether_stop_session` reads `run.close_check` before an acknowledged close
+too; when those warnings cannot be read, the close goes ahead as a plain one,
+which never gives a capture up. When the warnings cannot be read, a call
+without `acknowledge` fails with that error and ends nothing; a stop without
+`outcome` then still says what a kill loses, unless the session is missing,
+not yours to see, or the call is malformed. A close of a sleeping session
+answers with `run.close`'s own error when the server cannot end it in time,
+such as `... Cloudfield has been waking the VM since <time> to end it, and
+gives up by <time>`. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one

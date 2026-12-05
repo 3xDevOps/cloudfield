@@ -2414,10 +2414,12 @@ with the VM's monitor and console log tails.
 
 To close it without that work, close it again over that warning: answer `y`
 to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
-abandoned --force`, pick **Close as abandoned** or **Close as merged** in
-**Close session…** while it shows the error, or have a connector call
-`aether_stop_session` with `outcome`, `acknowledge: true` and the warning's
-`boot_error` ([connectors.md](connectors.md)). The close sends the boot error
+abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
+**Close session…** while it shows the error. A connector or the dashboard
+assistant cannot do this for you: `aether_stop_session` refuses such a close,
+also with `acknowledge: true`, and names **Close session…** and
+`cloudfield close <session-id> --outcome <outcome> --force`
+([connectors.md](connectors.md)). The close sends the boot error
 it showed; when that is still the session's stored error, Cloudfield gives
 the capture up without booting the VM, as the sixth failed try does above,
 and the close succeeds: `cloudfield close` prints `work in the VM was not
