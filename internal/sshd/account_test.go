@@ -411,20 +411,22 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	case perr := <-relaunchDone:
 		t.Fatalf("relaunch returned before the guard resolved its target: %+v", perr)
 	}
-
-	revoked := make(chan *protocol.Error, 1)
-	go func() {
-		_, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams)
-		revoked <- perr
-	}()
-	select {
-	case perr := <-revoked:
-		if perr != nil {
-			t.Fatalf("account revoke: %+v", perr)
+	parked := true
+	defer func() {
+		if parked {
+			close(releaseLookup)
+			<-relaunchDone
 		}
-	case <-time.After(time.Second):
-		t.Fatal("account revoke did not complete before fresh relaunch check")
+	}()
+
+	if !e.srv.authorizationMu.TryLock() {
+		t.Fatal("relaunch holds the authorization lock before its fresh check")
 	}
+	e.srv.authorizationMu.Unlock()
+	if _, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams); perr != nil {
+		t.Fatalf("account revoke: %+v", perr)
+	}
+	parked = false
 	close(releaseLookup)
 
 	if perr := <-relaunchDone; perr == nil ||
