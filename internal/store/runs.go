@@ -760,6 +760,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	if err = dropTransferredEvents(ctx, tx, id, to, time.Now()); err != nil {
 		return fmt.Errorf("store: transfer session events: %w", err)
 	}
+	if err = endTransferredHolds(ctx, tx, id, to, time.Now()); err != nil {
+		return fmt.Errorf("store: transfer session held watches: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}

@@ -100,6 +100,33 @@ func TestAGrantFollowsEveryOwnLiveSession(t *testing.T) {
 	}
 }
 
+// A session handed to another member ends its earlier owner's held watch
+// in the handoff itself, so the new owner's needs never reach them.
+func TestAHandoffEndsTheEarlierOwnersHeldWatch(t *testing.T) {
+	t.Parallel()
+	h := newEventsHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login redirect")
+	var w *store.Watch
+	h.eventually("a held watch on Ada's session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+	if err := h.db.TransferRunWithHandoff(h.ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: h.ws.ID, RunID: run.ID,
+		ActorID: h.ada.ID, FromMemberID: h.ada.ID, ToMemberID: h.bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.watchState(w.ID); got.State != protocol.WatchExpired || got.Held {
+		t.Fatalf("Ada's watch right after the handoff = %s, held %v; want ended and not held", got.State, got.Held)
+	}
+	h.runs.ask(run.ID, "p1", "Run the migration?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if notes := h.notices(w.ID); len(notes) != 0 || phone.received.Load() != 0 {
+		t.Fatalf("Ada after Bob's session asked = notices %q, %d pushes; want none", bodies(notes), phone.received.Load())
+	}
+	if err := h.svc.Delete(h.ctx, h.ada.ID, w.ID); err != nil {
+		t.Fatalf("deleting the ended watch = %v; want it deleted", err)
+	}
+}
+
 // Deleting a held watch is refused with the reason and the way out: the
 // follow step would make it again within a tick.
 func TestDeletingAHeldWatchIsRefused(t *testing.T) {
