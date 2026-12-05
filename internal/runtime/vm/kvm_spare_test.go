@@ -78,7 +78,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumed := time.Since(began)
-	if err = h.git.SwitchSpareBase(t.Context(), key, later, "main"); err != nil {
+	if _, err = h.git.SwitchSpareBase(t.Context(), key, later, "main"); err != nil {
 		t.Fatal(err)
 	}
 	advanced := time.Since(began) - resumed

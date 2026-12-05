@@ -165,7 +165,7 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare,
 	}
 }
 

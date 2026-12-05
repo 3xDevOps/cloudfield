@@ -1757,9 +1757,32 @@ sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) t
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> base_check=<duration> base_stop_watch=<duration> ...
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
+
+A claim that switched the checkout adds one `base_<step>` field for each
+step of the switch, in the order the steps ended. Together they are `base`,
+and the `base_guest_*` fields are the parts of `base_guest`:
+
+| Field | Where | What it times |
+|---|---|---|
+| `base_check` | Server | Reading the spare's record, checking that the workspace's repository has the launch's commit and reaching the VM's git service. |
+| `base_stop_watch` | Server | Stopping the spare's diff watch. |
+| `base_pack` | Server | `git pack-objects` of what the launch's commit has and the spare's base lacks. The VM stores the objects as they arrive. |
+| `base_install` | VM | What storing the objects took after the pack ended ([`Install`](vm-guest.md#the-git-service)). |
+| `base_guest` | VM | The whole [`Switch`](vm-guest.md#the-git-service) call. The VM times its parts; a VM whose helper is older than the fields sends none. |
+| `base_guest_head` | VM | Checking that the checkout is on its branch at the spare's commit and holds the launch's commit. |
+| `base_guest_status` | VM | `git status --porcelain --ignored --untracked-files=all`, the check that nothing wrote to the checkout. It reads a file's content only when the index lacks the file's stat data, which a spare's first boot records. |
+| `base_guest_diff` | VM | Listing the files that differ between the two commits. |
+| `base_guest_forget` | VM | Stopping the VM's diff watch and deleting its snapshot store. |
+| `base_guest_checkout` | VM | `git checkout -B` at the launch's commit, which writes the files that differ. |
+| `base_guest_attributes` | VM | Checking every file out again. Only when a `.gitattributes` differs between the two commits. |
+| `base_guest_identity` | VM | Setting `origin/<base branch>` and `aether.base` and recording the checkout's new identity. |
+| `base_guest_watch` | VM | Starting the VM's diff watch. |
+| `base_history` | Server | Deleting the pins and the snapshot store of the old base. |
+| `base_ref` | Server | Moving the spare's hidden ref and rewriting its metadata. |
+| `base_watch` | Server | Starting the diff watch again. |
 
 `reason` is one of `its session ended`, `its session is busy`, `another
 kind of launch`, `another member or account`, `another workspace`, `another
