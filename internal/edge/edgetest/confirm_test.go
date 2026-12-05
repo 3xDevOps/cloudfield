@@ -17,6 +17,7 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // The tests here hold a claim connection open while the server waits up
@@ -535,4 +536,49 @@ func TestClaimWithAnEdgeThatDoesNotConfirm(t *testing.T) {
 		t.Errorf("%d claim reports to the edge that does not confirm, want 1", reports)
 	}
 	h.mustDial(al, s)
+}
+
+// The claimant's device is revoked while the edge records an --admin
+// claim, so the admission after the edge's answer refuses it. The
+// client shows the refusal inside what happened to the claim, and that
+// the code is gone: the --admin code was destroyed before admission.
+func TestRevokedDuringTheClaimSaysTheCodeIsGone(t *testing.T) {
+	h := newHarness(t)
+	s := h.newServer(edgeproto.PolicyAccount)
+	al := h.login(alice)[0]
+	h.claimServer(al, s)
+	if err := moveAgent(t, s, h.relayURL).Leave(t.Context()); err != nil {
+		t.Fatalf("leave: %v", err)
+	}
+	h.agreeOn(t, s, nil)
+	eventually(t, "the server connected again", func() error {
+		if !s.agent.Connected() {
+			return errors.New("not connected")
+		}
+		return nil
+	})
+	member := s.memberOf(t, alice)
+	seen, decide := holdFirstReport(t, h, s)
+	done := h.claimAsync(al, s.recoveryCode(t, member.ID))
+	reported(t, seen, done)
+	devices := s.devicesOf(t, member.ID)
+	if len(devices) != 1 {
+		t.Fatalf("alice's devices: %+v", devices)
+	}
+	if err := s.local(t, member.ID, protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(devices[0].ID)}, nil); err != nil {
+		t.Fatalf("revoke alice's device: %v", err)
+	}
+	decide <- func(e logEntry) (edgeproto.Message, bool) { return e.msg, true }
+	err := waitFor(t, "claim result", done)
+	for _, want := range []string{
+		"the claim failed on the server: the edge recorded the claim, and the server did not admit the claimant: device ",
+		"was revoked on this server; claim from another device",
+		"Claim with a new code from `sudo cloudfield-server edge claim-code --admin <member id>`",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("claim whose device was revoked while the edge recorded it: %v, want %q in it", err, want)
+		}
+	}
+	codeSpent(t, s)
+	h.agreeOn(t, s, nil)
 }

@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -63,3 +64,26 @@ func TestClaimCheckPassesADeviceWaitingOnTheLinkItUses(t *testing.T) {
 	}
 }
 
+// A refusal that an admission after the edge recorded the claim returns
+// shows inside the agent's whole text: what happened to the claim and
+// the code stays in front of the claimant.
+func TestClaimRefusalKeepsTheTextAroundAWrappedRefusal(t *testing.T) {
+	t.Parallel()
+	revoked := refusal(errors.New("sshd: claim: device revoked"),
+		&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: "laptop"})
+	const next = "Claim with a new code."
+	err := claimRefusal(fmt.Errorf("the edge recorded the claim, and the server did not admit the claimant: %w. %s", revoked, next))
+	var banner *ssh.BannerError
+	if !errors.As(err, &banner) {
+		t.Fatalf("claim refusal %v is no banner", err)
+	}
+	r, ok := edgeproto.ParseRefusedBanner(banner.Message)
+	want := "the claim failed on the server: the edge recorded the claim, and the server did not admit the claimant: " +
+		"device \"laptop\" was revoked on this server; claim from another device. " + next
+	if !ok || r.Error() != want {
+		t.Fatalf("wrapped refusal shows %q, want %q", banner.Message, want)
+	}
+	if got := claimRefusal(revoked); got != error(revoked) {
+		t.Fatalf("a refusal on its own became %v", got)
+	}
+}

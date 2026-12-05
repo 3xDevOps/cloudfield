@@ -224,16 +224,26 @@ func refusal(err error, r *edgeproto.Refused) *ssh.BannerError {
 	return &ssh.BannerError{Err: err, Message: r.Banner()}
 }
 
+// claimRefusal is the refusal the claimant sees for err. A refusal err
+// only wraps, such as an admission the edge already recorded the claim
+// for, shows as part of err's whole text: the client shows only the
+// outermost banner, and the text around it says what happened to the
+// claim and the code.
 func claimRefusal(err error) error {
+	switch e := err.(type) {
+	case *ssh.BannerError:
+		return e
+	case edgeproto.Refusal:
+		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(e))
+	}
+	detail := err.Error()
 	var banner *ssh.BannerError
 	if errors.As(err, &banner) {
-		return err
+		if r, ok := edgeproto.ParseRefusedBanner(banner.Message); ok {
+			detail = strings.Replace(detail, banner.Err.Error(), r.Error(), 1)
+		}
 	}
-	var refused edgeproto.Refusal
-	if errors.As(err, &refused) {
-		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(refused))
-	}
-	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: err.Error()})
+	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: detail})
 }
 
 // admitRefusal shows the client an error admitEdge reached no refusal
