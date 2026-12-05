@@ -513,6 +513,35 @@ func TestCommitRecordsAResolvedCherryPick(t *testing.T) {
 	}
 }
 
+// A signed commit is authored only by the author it is given, or Cloudfield
+// without one, never by the commit the checkout's cherry-pick took.
+func TestASignedCherryPickCommitIsNotAuthoredByThePick(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen is not on PATH")
+	}
+	keyPath := filepath.Join(t.TempDir(), "signing")
+	gen := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", keyPath)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, checkout := writeCheckout(t, "ws-signed-pick", "run-signed-pick")
+	pickConflict(t, checkout, "1000000000 +0200")
+	commit, err := e.CommitAll(t.Context(), "run-signed-pick", "wip: pick", domain.GitIdentity{}, key)
+	if err != nil {
+		t.Fatalf("CommitAll: %v", err)
+	}
+	if got := runCheckoutGit(t, checkout, "log", "-1", "--format=%an <%ae>", commit); got != committerName+" <"+committerEmail+">" {
+		t.Fatalf("author = %q, want %s <%s>", got, committerName, committerEmail)
+	}
+	if raw := runCheckoutGit(t, checkout, "cat-file", "commit", commit); !strings.Contains(raw, "\ngpgsig ") {
+		t.Fatalf("commit is not signed:\n%s", raw)
+	}
+}
+
 // pickConflict leaves the checkout in a cherry-pick of a commit by Picked
 // One at date that conflicted and has been resolved in the worktree.
 func pickConflict(t *testing.T, checkout, date string) {

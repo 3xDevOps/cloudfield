@@ -461,8 +461,9 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	// A resolved cherry-pick keeps the picked commit's author and date, or
-	// its date alone when the author is given.
+	// A resolved cherry-pick keeps the picked commit's date, and its author
+	// too when none is given and the commit is unsigned: a signature
+	// vouches for the given author alone.
 	var authorDate string
 	if pick != "" {
 		ident, identErr := e.git(ctx, work, "show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad", commits[len(commits)-1])
@@ -471,7 +472,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		}
 		name, rest, _ := strings.Cut(ident, "\x00")
 		email, date, _ := strings.Cut(rest, "\x00")
-		if author.Name == "" || author.Email == "" {
+		if (author.Name == "" || author.Email == "") && len(signingKey) == 0 {
 			author = domain.GitIdentity{Name: name, Email: email}
 		}
 		authorDate = "@" + date
