@@ -46,7 +46,7 @@ func issueAdmin(t *testing.T, s *State, admin string, at time.Time) string {
 	return code
 }
 
-func claimOK(string) error { return nil }
+func claimOK(_ string, admit func() error) error { return admit() }
 
 func wrongCode(code string) string {
 	last := "a"
@@ -61,7 +61,7 @@ func TestClaimCodeAllowsFiveAttempts(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	claims := 0
-	claim := func(string) error { claims++; return nil }
+	claim := func(string, func() error) error { claims++; return nil }
 	for i := 1; i <= edgeproto.ClaimCodeAttempts; i++ {
 		want := edgeproto.RefusalClaimWrong
 		if i == edgeproto.ClaimCodeAttempts {
@@ -108,7 +108,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 		t.Fatal("the claim code's secret is stored in the clear")
 	}
 	var admin string
-	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a string) error { admin = a; return nil }); err != nil {
+	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a string, _ func() error) error { admin = a; return nil }); err != nil {
 		t.Fatalf("right code as a person typed it: %v", err)
 	}
 	if admin != "m-1" {
@@ -130,7 +130,7 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	boom := errors.New("store is read-only")
-	if err := s.attemptClaim(code, testOwner, now, func(string) error { return boom }); !errors.Is(err, boom) {
+	if err := s.attemptClaim(code, testOwner, now, func(string, func() error) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 	c, ok, _ := s.ClaimCode()
@@ -139,6 +139,129 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	}
 	if owner, _ := s.Owner(); owner != nil {
 		t.Fatal("a failed claim recorded an owner")
+	}
+}
+
+// An admin code is gone once admit succeeded, before the claim binds
+// anything: a claim that fails after admit leaves no code to claim with.
+func TestClaimFailingAfterAdmitSpendsAnAdminCode(t *testing.T) {
+	s := pinnedState(t)
+	now := time.Now()
+	code := issueAdmin(t, s, "m-1", now)
+	boom := errors.New("sshd: claim: approve device: database is locked")
+	if err := s.attemptClaim(code, testOwner, now, func(_ string, admit func() error) error {
+		if err := admit(); err != nil {
+			return err
+		}
+		if _, ok, _ := s.ClaimCode(); ok {
+			t.Error("admit kept the admin code")
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok, _ := s.ClaimCode(); ok {
+		t.Error("the code was kept after admit")
+	}
+	if err := s.attemptClaim(code, testOwner, now, func(string, func() error) error {
+		t.Fatal("the spent code ran the claim")
+		return nil
+	}); !errors.Is(err, edgeproto.RefusalClaimWrong) {
+		t.Fatalf("second claim with the code: %v, want refused", err)
+	}
+	if owner, _ := s.Owner(); owner != nil {
+		t.Fatal("a failed claim recorded an owner")
+	}
+}
+
+// The code is removed before the owner is written: a stop between the two
+// leaves neither, and a stop after both leaves the owner alone.
+func TestClaimStopsLeaveNoUsableCode(t *testing.T) {
+	s := pinnedState(t)
+	now := time.Now()
+	code := issue(t, s, now)
+	stop := errors.New("stopped")
+	s.beforeOwnerWrite = func() { panic(stop) }
+	func() {
+		defer func() {
+			if r := recover(); r != stop {
+				t.Fatalf("recovered %v, want the stop", r)
+			}
+		}()
+		_ = s.attemptClaim(code, testOwner, now, claimOK)
+	}()
+	if _, ok, _ := s.ClaimCode(); ok {
+		t.Error("a stop before the owner write kept the code")
+	}
+	if owner, _ := s.Owner(); owner != nil {
+		t.Errorf("a stop before the owner write left owner %+v", owner)
+	}
+
+	s.beforeOwnerWrite = nil
+	code = issue(t, s, now)
+	if err := s.attemptClaim(code, testOwner, now, claimOK); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.ClaimCode(); ok {
+		t.Error("a claim kept its code")
+	}
+	if owner, _ := s.Owner(); owner == nil || *owner != testOwner {
+		t.Errorf("owner = %+v", owner)
+	}
+}
+
+// A claim records no owner unless the code was removed first: a failed
+// removal is returned and leaves no owner.
+func TestClaimRecordsNoOwnerWhenTheCodeRemovalFails(t *testing.T) {
+	s := pinnedState(t)
+	now := time.Now()
+	code := issue(t, s, now)
+	err := s.attemptClaim(code, testOwner, now, func(string, func() error) error {
+		if err := os.Remove(s.path(claimFile)); err != nil {
+			return err
+		}
+		return os.MkdirAll(filepath.Join(s.path(claimFile), "keep"), 0o700)
+	})
+	if err == nil {
+		t.Fatal("a claim whose code could not be removed succeeded")
+	}
+	if owner, _ := s.Owner(); owner != nil {
+		t.Fatalf("a claim whose code could not be removed recorded owner %+v", owner)
+	}
+}
+
+// The control connection is checked when the claim admits the account, not
+// when the code matched: once it ended while the claim waited, the claim
+// is refused, records no owner and the code stays for another attempt.
+func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
+	edge, sshd, a, ec := enrolled(t)
+	code := issueFor(t, a)
+	connID := edgeproto.NewConnID()
+	edge.openKind(ec, edgeproto.KindClaim, connID, edge.grant(t, claimGrant(t, a, connID)))
+	expect[edgeproto.OpenResult](t, ec)
+	data := edge.nextData(t)
+	t.Cleanup(func() { _ = data.CloseNow() })
+	c := nextClaim(t, sshd)
+	admitted := false
+	err := c.attempt(code, func(_ string, admit func() error) error {
+		a.setLive(nil)
+		if err := admit(); err != nil {
+			return err
+		}
+		admitted = true
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("claim after the control connection ended = %v", err)
+	}
+	if admitted {
+		t.Error("the claim admitted its account without a control connection")
+	}
+	if owner, _ := a.state.Owner(); owner != nil {
+		t.Fatalf("an unreported claim recorded owner %+v", owner)
+	}
+	if c, ok, _ := a.state.ClaimCode(); !ok || !c.Usable(time.Now()) {
+		t.Fatalf("claim code after the refused claim: %+v, %v", c, ok)
 	}
 }
 
@@ -179,11 +302,11 @@ func TestClaimOverTheEdge(t *testing.T) {
 	if c.grant.ConnID != connID || c.grant.Kind != edgeproto.KindClaim {
 		t.Fatalf("sshd got claim grant %+v", c.grant)
 	}
-	if err := c.attempt(wrongCode(code), func(string) error { t.Fatal("a wrong code ran the claim"); return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) {
+	if err := c.attempt(wrongCode(code), func(string, func() error) error { t.Fatal("a wrong code ran the claim"); return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	claimed := false
-	if err := c.attempt(code, func(string) error { claimed = true; return nil }); err != nil || !claimed {
+	if err := c.attempt(code, func(_ string, admit func() error) error { claimed = true; return admit() }); err != nil || !claimed {
 		t.Fatalf("right code: %v, claimed %v", err, claimed)
 	}
 	got := expect[edgeproto.Claimed](t, ec)
@@ -220,8 +343,8 @@ func TestClaimIsReportedOnTheLiveControlConnection(t *testing.T) {
 	}
 }
 
-// A claim the edge cannot be told about records no owner and keeps the
-// code for another attempt.
+// A claim the edge cannot be told about admits nobody, records no owner
+// and keeps the code for another attempt.
 func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
@@ -229,9 +352,19 @@ func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := issueFor(t, a)
-	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK)
+	admitted := false
+	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, func(_ string, admit func() error) error {
+		if err := admit(); err != nil {
+			return err
+		}
+		admitted = true
+		return nil
+	})
 	if err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("claim while not connected = %v", err)
+	}
+	if admitted {
+		t.Error("a claim with no control connection admitted its account")
 	}
 	if owner, _ := a.state.Owner(); owner != nil {
 		t.Fatalf("an unreported claim recorded owner %+v", owner)
