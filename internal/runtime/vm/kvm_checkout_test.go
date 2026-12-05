@@ -66,9 +66,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	h.diffs = sub.Events()
 	h.e = newEngine(Config{
 		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
-		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
-			return h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
-		},
+		CheckoutDisks: hostCheckouts{h},
 	}, SystemdUnits{}, dialHelper)
 	vms := &Runtime{vms: h.e}
 	h.newGit = func() (*gitengine.Engine, error) {
@@ -82,6 +80,18 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	}
 	t.Cleanup(func() { _ = h.git.Close() })
 	return h
+}
+
+// hostCheckouts is the git engine h has now, which is made after the VM
+// engine and again for a server restart.
+type hostCheckouts struct{ h *checkoutHost }
+
+func (c hostCheckouts) VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+	return c.h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
+}
+
+func (c hostCheckouts) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	return c.h.git.VMCheckout(key, uid, gid)
 }
 
 func hostGit(t *testing.T, dir string, args ...string) string {
