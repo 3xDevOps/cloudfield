@@ -96,13 +96,13 @@ func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgepr
 	var storedPolicy edgeproto.AccessPolicy
 	var storedOrigin, storedBuild sql.NullString
 	var storedAt sql.NullInt64
-	if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
-		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil &&
-		storedName == name && storedPolicy == policy &&
+	read := s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
+		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil
+	if read && storedName == name && storedPolicy == policy &&
 		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
 		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nil
 	}
-	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
+	err = oneRow(s.exec(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy), enrollQuery, name, policy, origin, build, at, id))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return false, false, nil
@@ -129,7 +129,7 @@ func (s *Store) RefreshEnrolled(ctx context.Context, seen []Seen) error {
 	if len(seen) == 0 {
 		return nil
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wRefreshEnrolled)
 	if err != nil {
 		return fmt.Errorf("edgestore: refresh enrollment times: %w", err)
 	}
@@ -184,7 +184,7 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // records nothing and returns nil, so a repeated report succeeds.
 func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgeproto.AccessPolicy,
 	owner edgeproto.Principal, e Enrollment, now time.Time) error {
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wRecordClaim)
 	if err != nil {
 		return fmt.Errorf("edgestore: record claim: %w", err)
 	}
@@ -249,7 +249,7 @@ func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Pr
 			return nil
 		}
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wTransferOwner)
 	if err != nil {
 		return fmt.Errorf("edgestore: transfer owner: %w", err)
 	}
@@ -281,7 +281,7 @@ func (s *Store) DropOwner(ctx context.Context, id string) error {
 	if s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NULL FROM servers WHERE id = ?`, id).Scan(&ownerless) == nil && ownerless {
 		return nil
 	}
-	err := oneRow(s.exec(ctx, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, wDropOwner, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: drop owner: %w", err)
 	}
@@ -304,7 +304,7 @@ func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 
 // DeleteServer forgets a server with its directory.
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
-	err := oneRow(s.exec(ctx, `DELETE FROM servers WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, wDeleteServer, `DELETE FROM servers WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: delete server: %w", err)
 	}
@@ -315,7 +315,7 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 // owner owns it. It fails, forgetting nothing, with ErrNotFound for a
 // server that is not claimed and ErrNotOwner for one owner does not own.
 func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeproto.Account) error {
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wDeleteOwned)
 	if err != nil {
 		return fmt.Errorf("edgestore: delete server: %w", err)
 	}
@@ -374,7 +374,7 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 	if s.directoryTx != nil {
 		s.directoryTx()
 	}
-	tx, end, err := s.begin(ctx)
+	tx, end, err := s.begin(ctx, wReplaceDirectory)
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}

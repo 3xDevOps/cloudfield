@@ -130,10 +130,8 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
-	// indexCopyLocks, under mu, are held for reading by every git that reads
-	// one of a run's checkout index copies; older copies go only under a
-	// write lock that TryLock got.
-	indexCopyLocks map[domain.RunID]*sync.RWMutex
+	// runStoreLocks holds, under mu, each run's snapshot store locks.
+	runStoreLocks map[domain.RunID]*storeLocks
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.
@@ -160,9 +158,6 @@ type Engine struct {
 	// recordedPinned names, under mu, by directory name, the workspace
 	// repositories whose histories' recorded trees this engine has pinned.
 	recordedPinned map[string]bool
-	// alternatesMu makes a snapshot store's alternates check and rewrite one
-	// step, so a checkout read cannot undo the switch that shares a store.
-	alternatesMu sync.Mutex
 	// vmReceiveMu guards vmReceiveReserved, the bytes concurrent receives of
 	// VM objects have promised to write but not yet freed. Each receive counts
 	// against it so several at once cannot jointly spend past the free-disk
