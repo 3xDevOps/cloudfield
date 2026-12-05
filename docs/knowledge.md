@@ -150,5 +150,32 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 | `knowledge.supersede` | `id`, `text`, `directive`, `expires_at` | Replace an active rule with a new one in its scope, such as a hold with a go |
 | `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
 | `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
+| `knowledge.context` | `run_id` | The context pack that session would get now, and why each line is in it; reading it records nothing |
 
-Every method takes `workspace_id`; a session's calls use its own workspace.
+Every method but `knowledge.context` takes `workspace_id`; a session's
+calls use its own workspace. `knowledge.context` needs permission to view
+the session, and no session can call it.
+
+## The context pack
+
+The **context pack** is the text that will replace the team memory brief
+in a session's instructions. Nothing hands it to a session yet;
+`knowledge.context` shows what it would hold. It has two blocks:
+
+- `<cloudfield-context>`: the active rules, directives and decisions a
+  person approved whose scope covers the session, each in full with its
+  id, version, approver and scope. A `path` rule counts once a file it
+  matches is in the session's latest diff of any of its repositories, or
+  its task names one. Directives come first, then decisions, then path
+  rules, then the rest. Past 8 KiB the rest are listed by id with
+  `cloudfield-internal knowledge show <id>`, and the pack is marked
+  `overflow`. The `hash` is the SHA-256 of this block.
+- `<cloudfield-reference>`: data, not instructions, framed as team memory
+  is today: pinned notes by title, the session's own proposals, up to 10
+  recorded decisions (decision notes nobody approved), and the sessions
+  that finished in the last 48 hours. It holds at most 2 KiB, dropping
+  session lines first.
+
+Text from items, notes and tasks cannot open or close either block: every
+pack tag in it is broken, and control characters are removed, keeping line
+breaks and tabs in a rule's text.
