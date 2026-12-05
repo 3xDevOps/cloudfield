@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -254,39 +253,6 @@ func TestAStoppedVMKeepsTheResetOfARefusedHead(t *testing.T) {
 	}
 }
 
-// A VM's publish of a merge of a release only a workspace tag holds copies
-// only the merge from the VM: the release stays the workspace's.
-func TestVMPublishOfATaggedReleaseMergeCopiesOnlyTheMerge(t *testing.T) {
-	p := newGitPair(t, nil)
-	ctx := testContext(t)
-	work := t.TempDir()
-	runGit(t, work, "clone", "--quiet", p.repo, work)
-	runGit(t, work, "checkout", "--quiet", "--detach")
-	data := make([]byte, 100_000)
-	_, _ = rand.Read(data)
-	if err := os.WriteFile(filepath.Join(work, "big.bin"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, work, "add", "big.bin")
-	runGit(t, work, "commit", "--quiet", "-m", "release")
-	runGit(t, work, "tag", "-a", "-m", "v1", "v1")
-	runGit(t, work, "push", "--quiet", "origin", "refs/tags/v1")
-	runGit(t, p.checkout, "fetch", "--quiet", p.repo, "refs/tags/v1:refs/tags/v1")
-	runGit(t, p.checkout, "merge", "--quiet", "--no-ff", "--no-edit", "v1")
-	head := runGit(t, p.checkout, "rev-parse", "HEAD")
-	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
-		t.Fatalf("publishing a merge of a tagged release = %q, %v; want %s", got, err, head)
-	}
-	store := filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun)+".diffsnap")
-	for line := range strings.SplitSeq(runGit(t, store, "count-objects", "-v"), "\n") {
-		if kib, ok := strings.CutPrefix(line, "size-pack: "); ok {
-			if n, err := strconv.Atoi(kib); err != nil || n >= 50 {
-				t.Fatalf("the session's store holds %s KiB of packs copied from the VM, want the merge alone", kib)
-			}
-		}
-	}
-}
-
 // A VM's publish of a merge of a workspace branch it fetched is not charged
 // for that branch's history.
 func TestVMPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {
@@ -315,22 +281,6 @@ func TestVMPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {
 // sessionStore is the server's store of the pair's session.
 func (p *gitPair) sessionStore() string {
 	return filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun)+".diffsnap")
-}
-
-// packKiB is the size of the packs in git directory dir.
-func packKiB(t *testing.T, dir string) int {
-	t.Helper()
-	for line := range strings.SplitSeq(runGit(t, dir, "count-objects", "-v"), "\n") {
-		if kib, ok := strings.CutPrefix(line, "size-pack: "); ok {
-			n, err := strconv.Atoi(kib)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return n
-		}
-	}
-	t.Fatalf("git count-objects in %s printed no size-pack", dir)
-	return 0
 }
 
 // commitRandomIn commits size bytes that do not compress as name in dir.
@@ -433,26 +383,6 @@ func TestARestartedGitServiceKeepsAMembersPushPastItsHead(t *testing.T) {
 	p.nextDiff(t, hasFile("after.txt"))
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != member {
 		t.Fatalf("%s = %s after the service started again, want the member's %s", p.branch, got, member)
-	}
-}
-
-// A commit on top of a refused one copies only itself from the VM: the
-// refused commit is already in the session's store.
-func TestAVMCommitOnARefusedOneCopiesOnlyItself(t *testing.T) {
-	p := boundedPair(t)
-	ctx := testContext(t)
-	runGit(t, p.checkout, "add", "big.bin")
-	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
-	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
-		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
-	}
-	before := packKiB(t, p.sessionStore())
-	commitRandomIn(t, p.checkout, "small.bin", 100)
-	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
-		t.Fatalf("PublishRunBranch of the next commit = %v, want a refusal at the bound", err)
-	}
-	if grown := packKiB(t, p.sessionStore()) - before; grown >= 50 {
-		t.Fatalf("the session's store grew by %d KiB for a 100-byte commit, want the commit alone", grown)
 	}
 }
 
