@@ -168,6 +168,8 @@ func TestKVMSlowWriteBackBeforeAnUnlock(t *testing.T) {
 				t.Fatalf("the host file holds %q before the downgrade, want it unchanged", got)
 			}
 			release := make(chan struct{})
+			let := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(let)
 			writes.set(release, 0)
 			send("LOCK_SH")
 			select {
@@ -207,7 +209,7 @@ func TestKVMSlowWriteBackBeforeAnUnlock(t *testing.T) {
 				t.Errorf("the host file holds %q while the Write is held, want it unchanged", got)
 			}
 			writes.set(nil, 0)
-			close(release)
+			let()
 			if got := answer("LOCK_SH"); got != "ok" {
 				t.Fatalf("the downgrade = %s, want ok", got)
 			}
