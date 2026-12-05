@@ -231,6 +231,7 @@ func TestMemberImportSharesTheImportAdmission(t *testing.T) {
 		}
 		served()
 	}
+	importTestSlotsFree(t, server.Config.Handler.(*Gateway))
 	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusOK {
 		t.Fatalf("member.import after the others finished = %d", status)
 	}
@@ -373,6 +374,13 @@ func importTestServed(t *testing.T, server *httptest.Server, states ...http.Conn
 	}
 }
 
+func importTestSlotsFree(t *testing.T, g *Gateway) {
+	t.Helper()
+	if n := len(g.configImports); n != 0 {
+		t.Fatalf("%d import slots still held with no import in flight", n)
+	}
+}
+
 func importTestConn(t *testing.T, server *httptest.Server) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, err := net.Dial("tcp", server.Listener.Addr().String())
@@ -492,6 +500,7 @@ func TestConfigImportAdmissionCoversBodyAndBackend(t *testing.T) {
 	for range 5 {
 		served()
 	}
+	importTestSlotsFree(t, server.Config.Handler.(*Gateway))
 	// A third admitted request demonstrates release after completion.
 	release <- struct{}{}
 	if status := importTestPost(t, server, "config.import", "{}"); status != http.StatusOK {
@@ -581,6 +590,7 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 			// would spend the next read's deadline.
 			served()
 			served()
+			importTestSlotsFree(t, server.Config.Handler.(*Gateway))
 			if status := importTestPost(t, server, "config.import", "{}"); status != http.StatusOK {
 				t.Fatalf("import after timed-out bodies = %d", status)
 			}
@@ -1372,6 +1382,7 @@ func TestConfigImportCancellationInterruptsRead(t *testing.T) {
 		importTestResponse(t, reader, http.StatusRequestTimeout)
 		_ = conn.Close()
 		served()
+		importTestSlotsFree(t, g)
 	}
 }
 
