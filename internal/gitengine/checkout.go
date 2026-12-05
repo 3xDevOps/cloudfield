@@ -751,6 +751,12 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 		lock := e.repoLock(meta.Workspace)
 		lock.RLock()
 		if err = e.sendObjects(ctx, scratch, repo, []string{head}, haves); err == nil {
+			// index-pack checks no links, so the objects the commit reaches
+			// beyond the workspace's refs must all be here before a ref
+			// names it.
+			_, err = e.git(ctx, repo, "rev-list", "--objects", "--quiet", head, "--not", "--all")
+		}
+		if err == nil {
 			_, err = e.git(ctx, repo, "update-ref", ref, head)
 		}
 		lock.RUnlock()

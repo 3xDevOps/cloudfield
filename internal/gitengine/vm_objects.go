@@ -717,16 +717,25 @@ func (e *Engine) PackNewObjects(ctx context.Context, run domain.RunID, wants, ha
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	git := func(stderr *bytes.Buffer, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, e.cfg.GitPath, append([]string{"-C", store, "-c", "safe.directory=*"}, args...)...)
+	git := func(stderr *bytes.Buffer, args ...string) (*exec.Cmd, error) {
+		cmd, cmdErr := e.repoCommand(ctx, store, append([]string{"-C", store, "-c", "safe.directory=*"}, args...)...)
+		if cmdErr != nil {
+			return nil, cmdErr
+		}
 		cmd.Env = e.gitEnv()
 		cmd.Stderr = stderr
-		return cmd
+		return cmd, nil
 	}
 	var listErr, typeErr, packErr bytes.Buffer
-	list := git(&listErr, "rev-list", "--objects", "--stdin")
+	list, err := git(&listErr, "rev-list", "--objects", "--stdin")
+	if err != nil {
+		return err
+	}
 	list.Stdin = strings.NewReader(revs.String())
-	types := git(&typeErr, "cat-file", "--batch-check=%(objecttype) %(objectname) %(rest)")
+	types, err := git(&typeErr, "cat-file", "--batch-check=%(objecttype) %(objectname) %(rest)")
+	if err != nil {
+		return err
+	}
 	if types.Stdin, err = list.StdoutPipe(); err != nil {
 		return err
 	}
@@ -734,7 +743,10 @@ func (e *Engine) PackNewObjects(ctx context.Context, run domain.RunID, wants, ha
 	if err != nil {
 		return err
 	}
-	pack := git(&packErr, "pack-objects", "--stdout", "-q")
+	pack, err := git(&packErr, "pack-objects", "--stdout", "-q")
+	if err != nil {
+		return err
+	}
 	pack.Stdout = w
 	input, err := pack.StdinPipe()
 	if err != nil {
@@ -752,11 +764,12 @@ func (e *Engine) PackNewObjects(ctx context.Context, run domain.RunID, wants, ha
 	}
 	errs := []error{filterErr}
 	for _, step := range []struct {
+		name   string
 		cmd    *exec.Cmd
 		stderr *bytes.Buffer
-	}{{list, &listErr}, {types, &typeErr}, {pack, &packErr}} {
+	}{{"rev-list", list, &listErr}, {"cat-file", types, &typeErr}, {"pack-objects", pack, &packErr}} {
 		if waitErr := step.cmd.Wait(); waitErr != nil && filterErr == nil {
-			errs = append(errs, fmt.Errorf("gitengine: pack new objects: git %s: %w: %s", step.cmd.Args[5], waitErr, strings.TrimSpace(step.stderr.String())))
+			errs = append(errs, fmt.Errorf("gitengine: pack new objects: git %s: %w: %s", step.name, waitErr, strings.TrimSpace(step.stderr.String())))
 		}
 	}
 	return errors.Join(errs...)

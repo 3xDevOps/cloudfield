@@ -1,6 +1,10 @@
 package gitengine
 
 import (
+	"bytes"
+	"compress/zlib"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -547,5 +551,54 @@ func TestLaunchCloneDoesNotRetryOtherErrors(t *testing.T) {
 	}
 	if n := clones(); n != 1 {
 		t.Fatalf("clone of a missing repository ran %d times, want 1", n)
+	}
+}
+
+// TestPublishRefusesABranchTheWorkspaceCannotRead commits a new file in a
+// checkout whose fork-point tree object was rewritten to list that file:
+// the branch is not published, and the workspace repository stays whole.
+func TestPublishRefusesABranchTheWorkspaceCannotRead(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "publish", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")
+	putFile(t, filepath.Join(checkout, "y.txt"), "new\n")
+	runCheckoutGit(t, checkout, "add", "y.txt")
+	runCheckoutGit(t, checkout, "-c", "user.name=In", "-c", "user.email=in@example.test", "commit", "-q", "-m", "y")
+	commit := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	tree, err := exec.Command("git", "-C", checkout, "cat-file", "tree", "HEAD^{tree}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loose bytes.Buffer
+	z := zlib.NewWriter(&loose)
+	_, err = fmt.Fprintf(z, "tree %d\x00%s", len(tree), tree)
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	object := filepath.Join(checkout, ".git", "objects", base[:2], base[2:])
+	if _, err = os.Stat(object); err != nil {
+		t.Fatalf("the fork-point tree is not a loose object of the checkout: %v", err)
+	}
+	if err = errors.Join(os.WriteFile(object+".tmp", loose.Bytes(), 0o444), os.Rename(object+".tmp", object)); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip, err := e.PublishRunBranch(ctx, "run1")
+	if err == nil {
+		t.Errorf("published %s, which names an object the workspace repository lacks", tip)
+	}
+	if _, err = e.git(ctx, repo, "rev-list", "--objects", "--all"); err != nil {
+		t.Fatalf("the workspace repository is incomplete: %v", err)
+	}
+	if got, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); got == commit {
+		t.Fatal("the session branch names the new commit")
 	}
 }
