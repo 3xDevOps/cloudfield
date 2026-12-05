@@ -149,7 +149,7 @@ var agentsQuotes = []string{
 	"prints the\n`cloudfield device approve` command",
 	"prints\n`cloudfield agent logins remove: nothing was removed`",
 	"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
-	"the teammate runs `cloudfield link <host>:2222`; **Human:** run the\n`cloudfield member approve <member-id>` it prints",
+	"the teammate runs `cloudfield link <host>:2222`",
 }
 
 // agentsElsewhere are the sections of docs/agents.md whose commands run on
