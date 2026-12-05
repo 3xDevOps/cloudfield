@@ -197,6 +197,19 @@ func dropSudoLocked(entry *supervised, why string) bool {
 	return true
 }
 
+// stopSandbox stops entry's sandbox cid, ending its processes. Only a stop
+// that succeeded withdraws their sudo requests: after a failed one, the
+// processes that asked can still be running.
+func (s *Scheduler) stopSandbox(ctx context.Context, entry *supervised, cid runtime.ID) error {
+	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.sandboxStoppedLocked(ctx, entry)
+	s.mu.Unlock()
+	return nil
+}
+
 // sandboxStoppedLocked withdraws the sudo requests of entry, whose sandbox
 // stopped, and publishes the emptied set. The caller holds s.mu.
 func (s *Scheduler) sandboxStoppedLocked(ctx context.Context, entry *supervised) {

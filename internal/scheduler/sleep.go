@@ -575,7 +575,7 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	entry.sleepGen++
 	entry.agentExec, entry.agentKeeper = nil, nil
 	s.mu.Unlock()
-	return s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace)
+	return s.stopSandbox(ctx, entry, cid)
 }
 
 func (s *Scheduler) publishSleep(entry *supervised) {
@@ -1050,10 +1050,9 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 	cid := entry.containerID
 	entry.sleepGen++
 	s.mu.Unlock()
-	stopErr := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace)
+	stopErr := s.stopSandbox(ctx, entry, cid)
 	s.mu.Lock()
 	entry.agentExec, entry.agentKeeper = nil, nil
-	s.sandboxStoppedLocked(ctx, entry)
 	s.mu.Unlock()
 	s.endSleep(entry, true)
 	if stopErr != nil {

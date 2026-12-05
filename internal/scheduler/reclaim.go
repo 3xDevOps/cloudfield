@@ -359,7 +359,7 @@ func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (stri
 	if refusal, err := s.coldStartRefusal(ctx, entry); refusal != "" || err != nil {
 		return "", nil
 	}
-	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
+	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return "", err
 	}
 	if err := s.recordSaved(entry, false); err != nil {

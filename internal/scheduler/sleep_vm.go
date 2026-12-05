@@ -464,12 +464,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		how.restoreErr = restoreErr
 	}
 	// Stop discards the saved state and a half-restored VM alike.
-	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
+	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))
 	}
-	s.mu.Lock()
-	s.sandboxStoppedLocked(ctx, entry)
-	s.mu.Unlock()
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		return woke{}, fmt.Errorf("record the terminals the cold start ended: %w", err)
 	}

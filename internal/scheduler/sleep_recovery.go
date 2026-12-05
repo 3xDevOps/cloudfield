@@ -106,5 +106,5 @@ func (s *Scheduler) stopLeftoverAsleep(ctx context.Context, entry *supervised) e
 		entry.browserLeft = true
 		s.mu.Unlock()
 	}
-	return s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace)
+	return s.stopSandbox(ctx, entry, cid)
 }

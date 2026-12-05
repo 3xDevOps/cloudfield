@@ -556,6 +556,134 @@ func TestASudoRequestWhileTheSandboxKeepsRunningIsAsked(t *testing.T) {
 	}
 }
 
+func newSudoSleepEnv(t *testing.T) (*testEnv, *acpSudoRuntime, *domain.Run) {
+	t.Helper()
+	var rt *acpSudoRuntime
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = rt
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	return e, rt, run
+}
+
+// A sleep whose stop failed left the sandbox's processes running, so a
+// request one of them raised as the stop began still waits.
+func TestASudoRequestOutlivesASleepWhoseStopFailed(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoSleepEnv(t)
+	var request domain.RunInputRequest
+	var done <-chan sudoOutcome
+	var once sync.Once
+	e.rt.stopErr = errors.New("docker: inspect the container: connection refused")
+	e.rt.stopHook = func() {
+		once.Do(func() {
+			request, done = startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"})
+		})
+	}
+	e.sleepRun(t, run.ID)
+	e.rt.stopErr, e.rt.stopHook = nil, nil
+	select {
+	case got := <-done:
+		t.Fatalf("after a sleep whose stop failed: Sudo = %d, %v, pending %+v; want its request still waiting", got.code, got.err, e.sched.PendingInputs(run.ID))
+	default:
+	}
+	if err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || rt.ran.Load() != 1 {
+		t.Fatalf("Sudo = %+v, %d commands ran; want it run", got, rt.ran.Load())
+	}
+}
+
+// A wake whose reattach fails stops the sandbox it started, so a request
+// raised from that sandbox is withdrawn.
+func TestASudoRequestFromAWakeWhoseReattachFailedIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoSleepEnv(t)
+	e.sleepRun(t, run.ID)
+	done := make(chan sudoOutcome, 1)
+	var once sync.Once
+	e.rt.mu.Lock()
+	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+		once.Do(func() {
+			go func() {
+				code, err := e.sched.Sudo(t.Context(), run.ID, time.Now(), protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}, nil, io.Discard, io.Discard)
+				done <- sudoOutcome{code: code, err: err}
+			}()
+			for deadline := time.Now().Add(waitTimeout); len(e.sched.PendingInputs(run.ID)) == 0 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+		})
+		return nil, errors.New("fake runtime: attach refused")
+	}
+	e.rt.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake did not fail")
+	}
+	select {
+	case got := <-done:
+		if msg := refusal(t, got.err); msg != sudoRestarted || rt.ran.Load() != 0 {
+			t.Fatalf("refusal = %q, %d commands ran; want %q and none", msg, rt.ran.Load(), sudoRestarted)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatalf("after the failed wake stopped the sandbox: pending = %+v; want the request withdrawn", e.sched.PendingInputs(run.ID))
+	}
+	if inputs := e.sched.PendingInputs(run.ID); len(inputs) != 0 {
+		t.Fatalf("pending = %+v, want none", inputs)
+	}
+}
+
+// saveSudoRuntime is a saving runtime that counts the sudo commands it runs.
+type saveSudoRuntime struct {
+	*saveRuntime
+	ran atomic.Int32
+}
+
+func (r *saveSudoRuntime) SettingUp(runtime.ID) bool { return false }
+
+func (r *saveSudoRuntime) ExecAttached(context.Context, runtime.ID, runtime.AttachedExec) (int, error) {
+	r.ran.Add(1)
+	return 0, nil
+}
+
+// A disk reclaim that drops a sleeping VM's saved state ends the processes
+// the save kept, so their request is withdrawn before the next wake.
+func TestASudoRequestIsWithdrawnWhenADiskReclaimDropsTheSavedState(t *testing.T) {
+	t.Parallel()
+	var rt *saveSudoRuntime
+	e, _, _ := newSaveEnv(t, true, func(cfg *Config) {
+		rt = &saveSudoRuntime{saveRuntime: cfg.Runtime.(*saveRuntime)}
+		cfg.Runtime = rt
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"})
+	saved := e.sched.savedByAge()
+	if len(saved) != 1 {
+		t.Fatalf("saved sessions = %d, want 1", len(saved))
+	}
+	waitFor(t, "the saved state dropped", func() bool {
+		note, err := e.sched.dropSavedState(t.Context(), saved[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return note != ""
+	})
+	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	got := <-done
+	if !errors.Is(err, ErrSudoNotPending) || rt.ran.Load() != 0 {
+		t.Fatalf("after the saved state was dropped: decision = %v, Sudo = %+v, %d commands ran; want no request and nothing run", err, got, rt.ran.Load())
+	}
+	if msg := refusal(t, got.err); msg != sudoRestarted {
+		t.Fatalf("refusal = %q, want %q", msg, sudoRestarted)
+	}
+}
+
 // A decision sent while the close pauses the agent would take the request
 // the Relaunch shows.
 func TestASudoDecisionDuringTheCloseIsRefused(t *testing.T) {
