@@ -1234,6 +1234,71 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 	}
 }
 
+// bootErrorFake serves a close check whose session holds bootError on its
+// own cleanup_pending warning, with the warning's JSON as a refusal shows it.
+func bootErrorFake(t *testing.T, bootError string) (*fakeServer, string) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+		{Kind: protocol.CloseWarningCleanupPending, Detail: "Its work was not captured", BootError: bootError}}}}})
+	return f, `{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Its work was not captured","boot_error":"` + bootError + `"}]}}`
+}
+
+const testBootError = domain.WorkNotCapturedPrefix + "the VM did not boot"
+
+// A close acknowledging the boot error the person was shown sends it, as
+// cloudfield close --force does, so the server closes it over that error.
+func TestConnectorCloseAcknowledgesTheBootErrorShown(t *testing.T) {
+	f, _ := bootErrorFake(t, testBootError)
+	cs := connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": testBootError})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned","acknowledged":"`+testBootError+`"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close called %+v, want run.close with %s", got, want)
+	}
+	f, _ = bootErrorFake(t, "")
+	cs = connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": testBootError})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.params != want {
+		t.Fatalf("an acknowledged close of a session no longer holding a boot error called %+v, want run.close with %s", got, want)
+	}
+}
+
+// A close never acknowledges a boot error the person was not shown: one
+// given none, or another, is refused with the session's warnings as they
+// are now, and nothing is closed.
+func TestConnectorCloseRefusesABootErrorNotShown(t *testing.T) {
+	f, warning := bootErrorFake(t, testBootError)
+	cs := connectorSession(t, f, ScopeControl)
+	for _, given := range []string{"", domain.WorkNotCapturedPrefix + "an earlier error"} {
+		f.calls = nil
+		text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true, "boot_error": given})
+		if want := "closing session run-1 has warnings (cleanup_pending), listed under untrusted.warnings; its boot error is not the boot_error given, so nothing was closed; show them to the user, then retry with acknowledge true and boot_error, its cleanup_pending warning's boot_error word for word, to close anyway\n" + warning; !failed || text != want {
+			t.Fatalf("a close acknowledging %q = %q, want %q", given, text, want)
+		}
+		for _, call := range f.calls {
+			if call.scope != ScopeRead {
+				t.Fatalf("a close acknowledging %q made %+v", given, call)
+			}
+		}
+	}
+}
+
+// A close without acknowledge returns the warnings, and says how to
+// acknowledge the boot error among them.
+func TestConnectorCloseShowsTheBootError(t *testing.T) {
+	f, warning := bootErrorFake(t, testBootError)
+	cs := connectorSession(t, f, ScopeControl)
+	text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"})
+	if want := "closing session run-1 has warnings (cleanup_pending), listed under untrusted.warnings; show them to the user, then retry with acknowledge true and boot_error, its cleanup_pending warning's boot_error word for word, to close anyway\n" + warning; !failed || text != want {
+		t.Fatalf("a close without acknowledge = %q, want %q", text, want)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a close without acknowledge made %+v", call)
+		}
+	}
+}
+
 // An assistant meant to park a session and called a plain stop, which kills
 // it. A plain stop is refused first, also for a session with no close
 // warning, with what it loses; nothing is called until it is acknowledged.

@@ -893,8 +893,19 @@ whether or not the session has warnings: `killing session <id> ends it for
 good: ...` says what a kill loses and names the close and the pause.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
-returned, so a first call with `acknowledge: true` kills or closes at once. When the
-warnings cannot be read, a call without `acknowledge` fails with that error
+returned, so a first call with `acknowledge: true` kills or closes at once.
+The exception is a close of a session whose own `cleanup_pending` warning
+carries a `boot_error`, the error of a failed boot of its VM to commit its
+work: the refusal asks for that text word for word in `boot_error`, and the
+close sends it as `cloudfield close --force` does, so the session closes
+without that work
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+A close with `acknowledge: true` reads the warnings again first, and when
+the session's boot error is not the `boot_error` given it is refused with
+`its boot error is not the boot_error given, so nothing was closed` and the
+warnings as they are now. A session that no longer holds a boot error closes
+as a plain close. When the warnings cannot be read, a call without
+`acknowledge`, or a close with it, fails with that error
 and ends nothing; a stop without `outcome` then still says what a kill loses,
 unless the session is missing, not yours to see, or the call is malformed. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard

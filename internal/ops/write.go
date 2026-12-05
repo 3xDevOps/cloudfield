@@ -95,6 +95,7 @@ type stopInput struct {
 	RunID       string `json:"run_id"`
 	Outcome     string `json:"outcome,omitempty"`
 	Acknowledge bool   `json:"acknowledge,omitempty"`
+	BootError   string `json:"boot_error,omitempty"`
 }
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
@@ -889,7 +890,7 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s has no reported success awaiting review (review %q); to end it, aether_stop_session, which needs the control scope", r.ID, r.Review)}
 		}
-		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge); err != nil {
+		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge, nil); err != nil {
 			return "", nil, err
 		}
 	}
@@ -904,8 +905,13 @@ const killLoses = "killing session %s ends it for good: normally a live session 
 // did not acknowledge, naming each one. doing and do name the act, such as
 // closing and close. A kill is refused with what it loses even without
 // warnings.
-func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged bool) error {
-	if acknowledged {
+//
+// shown is nil for an act that cannot acknowledge a boot error. For a close
+// that can, it holds the boot_error the person was shown: an acknowledged
+// close goes ahead only while the session holds that error or none, and
+// leaves in shown the one to acknowledge.
+func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged bool, shown *string) error {
+	if acknowledged && shown == nil {
 		return nil
 	}
 	// A kill says what it loses also when its warnings could not be read,
@@ -931,6 +937,24 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		return unread(res.Runs[0].Error)
 	}
 	warnings := res.Runs[0].Warnings
+	held, with, changed := "", "", ""
+	if shown != nil {
+		for _, w := range warnings {
+			if w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" {
+				held = w.BootError
+			}
+		}
+	}
+	if held != "" {
+		with = " and boot_error, its cleanup_pending warning's boot_error word for word,"
+	}
+	if acknowledged {
+		if held == "" || held == *shown {
+			*shown = held
+			return nil
+		}
+		changed = "its boot error is not the boot_error given, so nothing was closed; "
+	}
 	if len(warnings) == 0 && kill {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			killLoses+"; tell the user, and retry with acknowledge true only if they want it killed, not parked", id)}
@@ -947,8 +971,8 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		lost = fmt.Sprintf(killLoses+"; ", id)
 	}
 	return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s%s session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to %s anyway",
-		lost, doing, id, strings.Join(slices.Compact(kinds), ", "), do)}}
+		"%s%s session %s has warnings (%s), listed under untrusted.warnings; %sshow them to the user, then retry with acknowledge true%s to %s anyway",
+		lost, doing, id, strings.Join(slices.Compact(kinds), ", "), changed, with, do)}}
 }
 
 // decidable refuses a request whose text the caller cannot show it was
@@ -1148,7 +1172,14 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if in.Outcome == "" {
 		doing, do = "killing", "kill it"
 	}
-	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge); err != nil {
+	var shown *string
+	if in.Outcome != "" {
+		shown = new(string)
+		if in.Acknowledge {
+			*shown = in.BootError
+		}
+	}
+	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge, shown); err != nil {
 		return "", nil, err
 	}
 	if in.Outcome == "" {
@@ -1156,5 +1187,5 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 		// read back can still be the old one.
 		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Kill accepted for", protocol.RunIDParams{RunID: in.RunID})
 	}
-	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
+	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome, Acknowledged: *shown})
 }
