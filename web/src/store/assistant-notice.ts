@@ -29,8 +29,9 @@ export function applyAssistantNotice(store: RootStore, ev: Event): void {
   state.noteAssistantNotice()
   if (Date.now() + serverOffset(store) - Date.parse(ev.time) > liveWindowMs) return
   const show = p.kind === 'finished' ? toast : toast.warning
+  const runId = p.run_id
   show(p.title, {
     description: p.body || undefined,
-    action: { label: 'Open session', onClick: () => store.getState().navigate('run', { runId: p.run_id }) },
+    action: runId ? { label: 'Open session', onClick: () => store.getState().navigate('run', { runId }) } : undefined,
   })
 }

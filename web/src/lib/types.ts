@@ -2641,7 +2641,8 @@ export interface ServerUpdatePayload {
 
 export interface AssistantNoticePayload {
   member_id: string
-  run_id: string
+  /** Absent for a notice about no session, such as one of an export of sign-ins. */
+  run_id?: string
   watch_id?: string
   kind: 'finished' | 'needs_input' | 'needs_approval' | 'needs_attention'
   title: string

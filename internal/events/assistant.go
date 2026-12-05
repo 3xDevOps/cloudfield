@@ -12,7 +12,8 @@ const (
 
 type AssistantNoticePayload struct {
 	MemberID domain.MemberID `json:"member_id"`
-	RunID    domain.RunID    `json:"run_id"`
+	// RunID is empty for a notice about no session.
+	RunID domain.RunID `json:"run_id,omitempty"`
 	// WatchID is the watch that recorded the notice.
 	WatchID string `json:"watch_id,omitempty"`
 	Kind    string `json:"kind"`

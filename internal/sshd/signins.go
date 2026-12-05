@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -421,20 +422,40 @@ func accountText(a signinfile.Account) string {
 }
 
 // tellSignInsExported tells member, on each of their devices and in Slack
-// when linked, that their sign-ins were exported, when and how. err is a
-// failure to reach their devices from the server's own store; slackErr is
-// Slack's, which does not hold the export back. A server without the push
-// service, and so without Slack, tells nobody.
+// when linked, and in the assistant panel when they have an assistant
+// conversation, that their sign-ins were exported, when and how. err is a
+// failure to reach their devices from the server's own store or to publish
+// the panel notice; slackErr is Slack's, which does not hold the export
+// back. A server without the push service, and so without Slack, tells no
+// device.
 func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID) (slackErr, err error) {
-	svc := s.cfg.Services.Push
-	if svc == nil {
-		return nil, nil
-	}
-	return svc.Inform(ctx, member, "sign-ins", push.Notice{
+	return s.tellSignIns(ctx, member, push.Notice{
 		Title: "Your sign-ins were exported",
 		Body: fmt.Sprintf("At %s from %s. Not you? Revoke the API keys and GitHub token at their providers and sign out of the agents; signing in again does not end a copied key.",
 			time.Now().UTC().Format("2006-01-02 15:04 UTC"), s.callerText(ctx)),
 	})
+}
+
+// tellSignIns tells member n on their devices and in Slack, then in the
+// assistant panel as a notice with no session, when they have an assistant
+// conversation.
+func (s *Server) tellSignIns(ctx context.Context, member domain.MemberID, n push.Notice) (slackErr, err error) {
+	if svc := s.cfg.Services.Push; svc != nil {
+		if slackErr, err = svc.Inform(ctx, member, "sign-ins", n); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = s.cfg.Store.GetAssistantSession(ctx, member); errors.Is(err, store.ErrNotFound) {
+		return slackErr, nil
+	} else if err != nil {
+		return slackErr, fmt.Errorf("look up the assistant conversation: %w", err)
+	}
+	_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: events.ServerScope, ActorID: member,
+		Payload: events.AssistantNoticePayload{MemberID: member, Kind: events.AssistantNoticeNeedsAttention, Title: n.Title, Body: n.Body}})
+	if err != nil {
+		return slackErr, fmt.Errorf("publish the assistant panel notice: %w", err)
+	}
+	return slackErr, nil
 }
 
 // callerText is how the call behind ctx came, as a person reads it: the

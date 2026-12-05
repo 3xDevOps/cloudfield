@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
 import { AssistantButton } from '@/components/assistant/button'
@@ -23,7 +23,7 @@ function notice(over: Partial<AssistantNoticePayload> = {}, ev: Partial<Event> =
     seq: 7,
     time: now.toISOString(),
     workspace_id: workspace.id,
-    run_id: payload.run_id,
+    run_id: payload.run_id ?? '',
     actor_id: '',
     type: 'assistant.notice',
     payload,
@@ -65,6 +65,13 @@ describe('assistant.notice', () => {
     expect(screen.getByText('Tests pass.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
+  })
+
+  it('toasts a notice with no session without an Open session button', async () => {
+    await deliver(notice({ run_id: undefined, kind: 'needs_attention', title: 'Your sign-ins were exported', body: 'At 2026-10-15 12:00 UTC.' }))
+    const toast = (await screen.findByText('Your sign-ins were exported')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(within(toast).getByText('At 2026-10-15 12:00 UTC.')).toBeTruthy()
+    expect(within(toast).queryByRole('button', { name: 'Open session' })).toBeNull()
   })
 
   it('uses the warning style for needs_* kinds only', async () => {

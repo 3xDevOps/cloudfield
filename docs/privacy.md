@@ -987,6 +987,9 @@ hours: "Your sign-ins were exported", the time, whether the call came
 through a `cloudfield` client or the server's dashboard, and what to do if
 it was not you: revoke the API keys and GitHub token at their providers and
 sign out of the agents, since signing in again does not end a copied key.
+When you have an assistant conversation, the dashboard's assistant panel
+shows the same text as a toast with no **Open session** button
+(`assistant.notice` with no `run_id`; an import is told the same way).
 The client's release is named only when it is a release tag such as
 `v1.2.3`, not a local build's, since the client itself reports it.
 When the server cannot look up your devices in its own store, no file is
