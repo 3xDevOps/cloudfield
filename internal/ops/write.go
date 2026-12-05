@@ -953,7 +953,8 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		if err != nil {
 			return err
 		}
-		if !relabels(r.Status, outcome) {
+		// A close to another outcome only relabels a closed session.
+		if status := domain.RunStatus(r.Status); !status.Terminal() || string(status) == outcome {
 			return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"closing session %s over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. "+
 					"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; "+finishOverBootError, id, id, outcome)}}
@@ -1192,19 +1193,12 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if !errors.As(err, &perr) || !strings.Contains(perr.Message, domain.CaptureBootFailed) {
 		return text, out, err
 	}
-	// A relabel gives nothing up: its error is the capture job's it waited
-	// for, and a retry once that job ends relabels.
-	if r, rerr := getRunRecord(ctx, c.read, in.RunID); rerr != nil || relabels(r.Status, in.Outcome) {
-		return text, out, err
+	// Only a boot error the session holds can be closed over: before it is
+	// stored, while Cloudfield stops the VM, or on a session whose removal
+	// is pending, nothing acknowledges it, and a relabel gives nothing up.
+	var refused *untrustedError
+	if werr := closeWarned(ctx, c.read, in.RunID, in.Outcome, "closing", "close", false, true, true); errors.As(werr, &refused) {
+		return "", nil, werr
 	}
-	return "", nil, &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf(
-		"closing session %s could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. "+
-			"Show the user the error in full; "+finishOverBootError+". The error: ", in.RunID, in.RunID, in.Outcome) + perr.Message}
-}
-
-// relabels reports that a close to outcome of a session stored as status
-// only relabels it, a closed session, and so gives no capture up.
-func relabels(status, outcome string) bool {
-	s := domain.RunStatus(status)
-	return s.Terminal() && string(s) != outcome
+	return text, out, err
 }

@@ -1312,40 +1312,60 @@ func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
 	}
 }
 
-// A close whose own boot of the stopped VM failed says, with the error, how
-// a person closes over it. A relabel that waited for the scheduler's own
-// capture job, whose boot failed, gives nothing up, and its error passes on
-// as it is, as does one whose session could not be read back.
+// A close whose own boot of the stopped VM failed answers, once the session
+// holds that boot error, as a close over it does: a person closes over it.
+// Before the error is stored, as while Cloudfield still stops the VM, or
+// when it cannot be acknowledged, as for a session whose removal is
+// pending, and for a relabel, which gives nothing up, run.close's error
+// passes on as it is, as it does when the session cannot be read back.
 func TestConnectorCloseHitsABootError(t *testing.T) {
+	bootError := domain.WorkNotCapturedPrefix + "scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
 	boot := "scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
 	held := "scheduler: session run-1: guest: the VM is not running; the boot failed: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded; Cloudfield is stopping the VM"
-	refusal := func(outcome, err string) string {
-		return "closing session run-1 could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. " +
-			"Show the user the error in full; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + outcome + " --force. The error: " + err
-	}
 	for _, c := range []struct {
-		status, outcome, err, want string
-		unread                     bool
+		name, status, outcome, err, after string
+		refused                           bool
 	}{
-		{"running", "abandoned", boot, refusal("abandoned", boot), false},
-		{"abandoned", "abandoned", held, refusal("abandoned", held), false},
-		{"merged", "merged", boot, refusal("merged", boot), false},
-		{"completed", "merged", held, held, false},
-		{"failed", "abandoned", held, held, false},
-		{"merged", "abandoned", held, held, false},
-		{"running", "abandoned", boot, boot, true},
+		{"own boot failed", "running", "abandoned", boot, "boot", true},
+		{"own boot failed after closing", "merged", "merged", boot, "boot", true},
+		{"VM still stopping", "abandoned", "abandoned", held, "none", false},
+		{"removal pending", "abandoned", "abandoned", boot, "unacknowledgeable", false},
+		{"relabel", "completed", "merged", held, "boot", false},
+		{"relabel of failed", "failed", "abandoned", held, "boot", false},
+		{"relabel of merged", "merged", "abandoned", held, "boot", false},
+		{"warnings unread", "running", "abandoned", boot, "unread", false},
+		{"session unread", "running", "abandoned", boot, "boot", false},
 	} {
-		f := newFake(t)
-		stored := testRun
-		stored.Status = c.status
-		f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: stored})
-		if c.unread {
+		f, warnings := bootErrorFake(t, c.status, bootError)
+		stored := f.answers[protocol.MethodRunCloseCheck]
+		checks := 0
+		f.answers[protocol.MethodRunCloseCheck] = func(params json.RawMessage) (any, error) {
+			if checks++; checks == 1 {
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			}
+			switch c.after {
+			case "none":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			case "unacknowledgeable":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+					{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + bootError}}}}}, nil
+			case "unread":
+				return nil, errors.New("read a subsession: disk I/O error")
+			}
+			return stored(params)
+		}
+		if c.name == "session unread" {
 			f.answers[protocol.MethodRunGet] = failsWith(errors.New("read the session: disk I/O error"))
 		}
 		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
+		want := c.err
+		if c.refused {
+			want = "closing session run-1 over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. " +
+				"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force\n" + warnings
+		}
 		cs := connectorSession(t, f, ScopeControl)
-		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != c.want {
-			t.Fatalf("a close of a %s session as %s failing with %q (session unread %v) = %q, want %q", c.status, c.outcome, c.err, c.unread, text, c.want)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != want {
+			t.Errorf("%s: a close of a %s session as %s = %q, want %q", c.name, c.status, c.outcome, text, want)
 		}
 	}
 }

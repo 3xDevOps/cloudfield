@@ -38,9 +38,8 @@ func (f *fakeRuns) closes() []string {
 // check: a close of a session holding a boot error to its stored outcome
 // is refused, acknowledged or not, with how a person closes it; any other
 // close answers with what run.close said, such as a sleeping session still
-// waking, unless that is a failed boot of the VM to commit its work, which a
-// close to the stored outcome answers with how a person closes over it, and
-// a relabel, which gives nothing up, as it is.
+// waking, or a failed boot of the VM to commit its work that the session
+// does not hold as its boot error yet.
 func TestConnectorCloseOverABootError(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -96,8 +95,8 @@ func TestConnectorCloseOverABootError(t *testing.T) {
 	if got := stop("merged", true); got != boot {
 		t.Fatalf("an acknowledged relabel held by a failed capture boot = %q, want run.close's own error", got)
 	}
-	if got := stop("abandoned", true); !strings.HasPrefix(got, "closing session "+string(r.ID)+" could not boot its stopped VM to commit its work;") || !strings.HasSuffix(got, "--outcome abandoned --force. The error: "+boot) {
-		t.Fatalf("an acknowledged close whose capture boot failed = %q, want how a person closes over it", got)
+	if got := stop("abandoned", true); got != boot {
+		t.Fatalf("an acknowledged close whose capture boot failed before the session held its error = %q, want run.close's own error", got)
 	}
 	e.runs.mu.Lock()
 	e.runs.closeErr = nil
