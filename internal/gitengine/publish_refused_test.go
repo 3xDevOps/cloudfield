@@ -220,7 +220,7 @@ func TestARetryOfAnExtraRepositoryTellsTheOwnerWorkspace(t *testing.T) {
 	}
 	runCheckoutGit(t, extra, "config", boundKey, "20000")
 	commitRandom(t, checkout, "big.bin", 100_000)
-	_, err = first.publishRunBranch(t.Context(), key)
+	_, err = first.publishRunBranch(t.Context(), key, "")
 	found := PublishRefusals(err)
 	if len(found) != 1 || found[0].Run != "run-1" {
 		t.Fatalf("publish = %v, refusals %+v; want the extra repository's", err, found)
