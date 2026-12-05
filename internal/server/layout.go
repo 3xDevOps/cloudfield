@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 const newDataDir = "/var/lib/cloudfield"
@@ -15,8 +17,9 @@ const newDataDir = "/var/lib/cloudfield"
 // neither dataDir nor the directory the link leads to holds a database or a
 // host key: a data disk that is not mounted. The start would make a new
 // database and host key, which every member's client sees as a host key
-// change. A data directory under any other path is not checked.
-func CheckDataDir(root, dataDir string) error {
+// change. A data directory under any other path is not checked. configPath
+// is the config file whose data-dir the refusal tells the operator to set.
+func CheckDataDir(root, dataDir, configPath string) error {
 	oldDir, newDir := filepath.Join(root, DefaultDataDir), filepath.Join(root, newDataDir)
 	if dataDir == "" {
 		dataDir = oldDir
@@ -48,8 +51,20 @@ func CheckDataDir(root, dataDir string) error {
 		return fmt.Errorf("check data-dir: %w", lookErr)
 	}
 	target, _ := os.Readlink(oldDir)
-	return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
-		"Check that the data disk is mounted: findmnt %s", oldDir, target, StorePath(dataDir), newDataDir)
+	link := target
+	resolved, evalErr := filepath.EvalSymlinks(oldDir)
+	if evalErr != nil {
+		resolved = target
+	} else if resolved != target {
+		link += " (" + resolved + ")"
+	}
+	msg := fmt.Sprintf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
+		"Check that the data disk is mounted: findmnt %s", oldDir, link, StorePath(dataDir), shellquote.Quote(resolved))
+	if evalErr == nil && resolved != oldDir && resolved != newDir {
+		msg += fmt.Sprintf(". To start a new server in %s on purpose, set data-dir to it: sudo cloudfield-server config set data-dir %s --config %s",
+			resolved, shellquote.Quote(resolved), shellquote.Quote(configPath))
+	}
+	return errors.New(msg)
 }
 
 // absent reports a lookup that found nothing: no such file, or a link that

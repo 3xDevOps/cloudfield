@@ -35,8 +35,11 @@ func linkLayout(t *testing.T, root, target, path string) {
 
 func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 	const key = "ssh/host_ed25519_key"
-	const unmounted = "ROOT/var/lib/aether is a link to cloudfield, and ROOT/var/lib/aether/aether.db does not exist; " +
-		"a start would make a new database and host key. Check that the data disk is mounted: findmnt /var/lib/cloudfield"
+	const unmounted = "refusing to start: ROOT/var/lib/aether is a link to cloudfield (ROOT/var/lib/cloudfield), and ROOT/var/lib/aether/aether.db does not exist; " +
+		"a start would make a new database and host key. Check that the data disk is mounted: findmnt ROOT/var/lib/cloudfield"
+	const ownDisk = "refusing to start: ROOT/var/lib/aether is a link to ROOT/srv/disk, and ROOT/var/lib/aether/aether.db does not exist; " +
+		"a start would make a new database and host key. Check that the data disk is mounted: findmnt ROOT/srv/disk. " +
+		"To start a new server in ROOT/srv/disk on purpose, set data-dir to it: sudo cloudfield-server config set data-dir ROOT/srv/disk --config /etc/aether/server.conf"
 	for _, tc := range []struct {
 		name    string
 		dataDir string
@@ -95,10 +98,18 @@ func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 			mkLayout(t, root, "var/lib/cloudfield/")
 			linkLayout(t, root, "cloudfield", "var/lib/aether")
 		}, unmounted},
+		{"operator's link, data disk not mounted", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "srv/disk/", "var/lib/")
+			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
+		}, ownDisk},
+		{"operator's link, data-dir set to its target", "/srv/disk", func(t *testing.T, root string) {
+			mkLayout(t, root, "srv/disk/", "var/lib/")
+			linkLayout(t, root, filepath.Join(root, "srv/disk"), "var/lib/aether")
+		}, ""},
 		{"link, data disk not mounted, data-dir by the new name", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/cloudfield/")
 			linkLayout(t, root, "cloudfield", "var/lib/aether")
-		}, "ROOT/var/lib/aether is a link to cloudfield, and ROOT/var/lib/cloudfield/aether.db does not exist; a start would make a new database and host key"},
+		}, "ROOT/var/lib/aether is a link to cloudfield (ROOT/var/lib/cloudfield), and ROOT/var/lib/cloudfield/aether.db does not exist; a start would make a new database and host key"},
 		{"dangling link", "/var/lib/cloudfield", func(t *testing.T, root string) {
 			mkLayout(t, root, "var/lib/")
 			linkLayout(t, root, "cloudfield", "var/lib/aether")
@@ -115,7 +126,7 @@ func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			tc.setup(t, root)
-			err := CheckDataDir(root, filepath.Join(root, tc.dataDir))
+			err := CheckDataDir(root, filepath.Join(root, tc.dataDir), "/etc/aether/server.conf")
 			if tc.refusal == "" {
 				if err != nil {
 					t.Fatalf("refused: %v", err)
@@ -123,7 +134,8 @@ func TestCheckDataDirRefusesOnlyALinkWithNothingBehindIt(t *testing.T) {
 				return
 			}
 			want := strings.ReplaceAll(tc.refusal, "ROOT", root)
-			if err == nil || !strings.Contains(err.Error(), want) {
+			whole := strings.HasPrefix(want, "refusing to start: ")
+			if err == nil || whole && err.Error() != want || !whole && !strings.Contains(err.Error(), want) {
 				t.Fatalf("got %v, want a refusal containing %q", err, want)
 			}
 		})
@@ -143,7 +155,7 @@ func TestCheckDataDirReportsALookupThatFailed(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	want := "check data-dir: stat " + filepath.Join(root, "var/lib/aether/cloudfield.db") + ": permission denied"
-	if err := CheckDataDir(root, filepath.Join(root, "var/lib/aether")); err == nil || err.Error() != want {
+	if err := CheckDataDir(root, filepath.Join(root, "var/lib/aether"), "/etc/aether/server.conf"); err == nil || err.Error() != want {
 		t.Fatalf("got %v, want %q", err, want)
 	}
 }
@@ -162,8 +174,8 @@ func TestCheckDataDirChecksARelativeOrEmptyDataDir(t *testing.T) {
 		"./cloudfield//":    "var/lib/cloudfield/aether.db",
 		"../lib/cloudfield": "var/lib/cloudfield/aether.db",
 	} {
-		want := filepath.Join(root, "var/lib/aether") + " is a link to cloudfield, and " + filepath.Join(root, missing) + " does not exist"
-		if err := CheckDataDir(root, dataDir); err == nil || !strings.Contains(err.Error(), want) {
+		want := filepath.Join(root, "var/lib/aether") + " is a link to cloudfield (" + filepath.Join(root, "var/lib/cloudfield") + "), and " + filepath.Join(root, missing) + " does not exist"
+		if err := CheckDataDir(root, dataDir, "/etc/aether/server.conf"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("data-dir %q: got %v, want a refusal containing %q", dataDir, err, want)
 		}
 	}
