@@ -37,7 +37,8 @@ error a malformed one gives. A pull request opened by a linked session gets a
    the keys are.
 
 The server checks the key with Linear's `viewer` query before it saves it, and
-returns Linear's own error if Linear refuses it. Disconnecting deletes the
+returns Linear's own error if Linear refuses it. A key Linear accepted stays
+saved if your connection drops before the reply. Disconnecting deletes the
 key. Revoke the key in Linear as well if it leaked.
 
 The key belongs to you. Each member's key is separate, and the server reads
