@@ -34,10 +34,10 @@ credentials out of the report.
 | [Assistant](#the-assistant) | Its own sandbox, home and sign-in, which your sessions and account share recipients cannot see or change. Launching, messaging and stopping sessions and saving the environment wait for your click. | A prompt that steers it can redirect the rest of its running session. Starting it needs the vendor's sign-in service. Auto-approve removes the click, and an approval rule removes it for one kind of action. |
 | [Remote development and browser companion](#remote-development-and-browser-isolation) | Terminals, the app browser and captures need permission to steer the session. Chromium mounts none of your files. | Pages and captures can contain secrets. Anyone who can view the session can read a retained capture. |
 | [Workspace mirrors](#workspace-source-mirrors) | Nobody can push to a mirrored base. A failed refresh blocks the launch instead of using stale code. | The configuring admin's gh token or the deploy key sits on the server, readable by the server administrator. |
-| [Dashboard gateways](#the-dashboard-gateways) | `cloudfield gui` listens on loopback with a per-process token. The server's dashboard is tailnet-only HTTPS with per-request identity. | Any process on the server host that connects to the host's own tailnet address is served as the node's owner. |
+| [Dashboard gateways](#the-dashboard-gateways) | `cfd gui` listens on loopback with a per-process token. The server's dashboard is tailnet-only HTTPS with per-request identity. | Any process on the server host that connects to the host's own tailnet address is served as the node's owner. |
 | [Dictation](#dictation) | The speech-to-text engine runs in a sandbox with no network and a memory cap, as an unprivileged user, reachable only through a Unix socket in a `0700` directory. Only approved members call it, never connectors, one clip at a time. Audio stays in memory. | The engine and model are third-party binaries, checked only against pinned SHA-256 sums. |
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) on your device. |
-| [Agent configuration and Files](#agent-configuration-and-files) | `cloudfield config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
+| [Agent configuration and Files](#agent-configuration-and-files) | `cfd config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
 | [Hosts](#hosts) | A machine joins only with a single-use code printed by root on the server, after proving its key. It pins the server's key, signs in as a reserved user no member can use, and reaches only its heartbeat and report calls. | Whoever is root on a host holds its key. Compare its fingerprint before turning it on. |
 | [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership. By default a person approves every new device. | Under `edge-access account`, a taken-over GitHub account or edge admits a device. The edge sees connection metadata. |
@@ -47,7 +47,7 @@ credentials out of the report.
 | [Coordination](#coordination-between-sessions) | Sessions message only allowed peers in their workspace. A message grants no control. | Sessions in one workspace share a repository and can influence each other through files. |
 | [Team memory](#team-memory) | Only members pin notes into briefs. Notes with secrets are refused. Agents cannot delete. | A note can be wrong or planted. It is data, never an instruction. |
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
-| [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cloudfield gui build --zip` checks only the app layout of a local zip. |
+| [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cfd gui build --zip` checks only the app layout of a local zip. |
 | [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
 | [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` scans each change in the merge queue, and `main` nightly; pull requests skip it. | It is advisory: a finding does not fail the build. |
 
@@ -126,8 +126,8 @@ limits what a flaw in them reaches:
   be read, naming that VM. A VM launched or woken by a server still
   running after its binary was replaced fails until that server restarts.
   A session whose launch failed then stays failed; launch a new one with
-  `cloudfield session` after the restart. A sleeping session whose wake
-  failed then stays asleep; `cloudfield resume <session-id>` wakes it after
+  `cfd session` after the restart. A sleeping session whose wake
+  failed then stays asleep; `cfd resume <session-id>` wakes it after
   the restart. A VM's `/proc` lists only the processes it may trace
   (`ProtectProc=invisible`). Not being root, it cannot grow a disk image
   into the blocks ext4 reserves for root.
@@ -138,8 +138,8 @@ limits what a flaw in them reaches:
   over when it sleeps and wakes, which an idle session does after
   `--run-sleep-after` ([Sessions in
   VMs](failure-handling.md#sessions-in-vms)), or when you close and reopen
-  it: `cloudfield close <session-id> --outcome <merged|abandoned>`, then
-  `cloudfield reopen <session-id>`. A server restart does not move it. On
+  it: `cfd close <session-id> --outcome <merged|abandoned>`, then
+  `cfd reopen <session-id>`. A server restart does not move it. On
   the host, this lists the units still running as root:
 
   ```sh
@@ -248,7 +248,7 @@ flowchart LR
 
 Your home is mounted only into your environment and the sessions you launch; an
 [account share](#account-sharing) is the one exception. Your git name and
-email (set with `cloudfield member git`) are the author and committer in those
+email (set with `cfd member git`) are the author and committer in those
 sessions, and `/run/aether/co-authors` holds a `Co-authored-by: Name <email>` line
 for each other member who messaged or typed into the session.
 
@@ -293,7 +293,7 @@ session VM's git service runs its git the same way inside the VM.
 
 Every session has a permission tier. Pick it under **Permission** at the top of
 the launch form, which remembers your last choice, or with
-`cloudfield session --permission root|default|isolated`. The assistant and
+`cfd session --permission root|default|isolated`. The assistant and
 connectors launch at the tier they pass as `permission`, or else at your saved
 tier, as the launch form preselects it. Everything else launches at Default:
 the CLI without the flag and Slack. A subsession gets its parent's tier. Any
@@ -391,7 +391,7 @@ prevents sudo from running as root.`
 The shim sends the command to the server and waits. The session shows **Needs
 you** with `Run as root in <directory>: <command>` wherever permission requests show: the
 session's **Needs you** panel, the Needs you list, push and Slack notifications,
-`cloudfield answer` and the connectors' `aether_decide_approval`. The command text
+`cfd answer` and the connectors' `aether_decide_approval`. The command text
 is the agent's: read it before you allow it.
 
 - Only the session's owner or an admin of its workspace may allow it, because root in the
@@ -491,7 +491,7 @@ What it does not protect:
   losing a device, revoke it on the server and the edge
   ([edge.md](edge.md#revoking-access)), then rotate your Linear key and the
   API keys and GitHub token an export carries.
-- The server cannot tell the dashboard `cloudfield gui` serves from the CLI
+- The server cannot tell the dashboard `cfd gui` serves from the CLI
   on the same device, so "only from the dashboard" for the member setting is
   kept by the CLI offering no command for it, not enforced against that
   device's login.
@@ -514,11 +514,11 @@ In a workspace they reach, the default role, collaborator, can view, steer (type
 into the terminal, message, approve, pause) and kill every other member's
 session. A viewer can only watch ([roles](teams.md#roles)). A session's sandbox mounts its launcher's home,
 so steering someone's session acts with their home, gh login and signing key. A
-handoff (`cloudfield handoff`) changes the owner but not the home.
+handoff (`cfd handoff`) changes the owner but not the home.
 
-To narrow it, `cloudfield workspace settings --message-others admins-only` limits
-messaging, steering and killing others' sessions to owners and admins. `cloudfield
-protect <session>` does the same for one session; `cloudfield unprotect <session>` lifts it.
+To narrow it, `cfd workspace settings --message-others admins-only` limits
+messaging, steering and killing others' sessions to owners and admins. `cfd
+protect <session>` does the same for one session; `cfd unprotect <session>` lifts it.
 
 Development terminals, the app browser, captures and SSH into a session need
 permission to steer it even to read, because the app browser can already be
@@ -529,9 +529,9 @@ that loses that permission drops to read-only.
 
 Sharing your agent account lets another member session tasks on your agent
 subscription. Turn on **Share my account** on their row in **Members**, or
-run `cloudfield account share <member-id>`; turn it off again, or run `cloudfield
+run `cfd account share <member-id>`; turn it off again, or run `cfd
 account revoke <member-id>`, to revoke. The other member picks your account in
-the launch dialog's **Account** picker, or with `cloudfield session --account
+the launch dialog's **Account** picker, or with `cfd session --account
 <your-member-id>`. They stay the session's owner; usage and cost count against your
 account. Their agents can use it too: a subsession running the same agent as a
 session they launched on your account starts on it, up to the workspace's
@@ -650,14 +650,14 @@ instead of your login.
     for example `the session is paused`
   - `account share revoked: <owner> revoked access to their account; continuing on <account>'s account failed: <error>`
 
-  `cloudfield account revoke` returns once the moves start. The server checks
+  `cfd account revoke` returns once the moves start. The server checks
   again every 30 seconds (`cloudfield-server --poll-interval`) and after a
   restart. A session still preparing when you revoke fails with `check the
   account share: ...` before its agent starts; one whose container had
   started, or that was moving onto your account, checks the share once it
   runs and then moves or stops, its agent having started with your login. A
   closed session's paused container cannot reopen on it. Only the
-  launcher's share counts: a session handed to another member (`cloudfield
+  launcher's share counts: a session handed to another member (`cfd
   handoff`) stays on the launcher's account.
 - [Usage fallback](teams.md#usage-fallback) can move their session onto your
   account when theirs runs out, without them picking it: your share is the
@@ -677,7 +677,7 @@ instead of your login.
 > your whole home, gh token and signing key. Share `omp` only with someone
 > you would give your home to.
 
-A member's own agent definition (`cloudfield agent add`) is refused on a shared
+A member's own agent definition (`cfd agent add`) is refused on a shared
 account:
 
 ```
@@ -693,7 +693,7 @@ runtime: docker engine API "1.44" cannot mount a path beneath a member home; tha
 
 After you first share a `claude` or `gemini` account, restart your environment
 (**Stop environment** in **Profile**, then **Open** on **Environment**, or
-`cloudfield terminal stop` and `cloudfield terminal`) so recipients get your refreshes.
+`cfd terminal stop` and `cfd terminal`) so recipients get your refreshes.
 
 ### Several logins
 
@@ -725,7 +725,7 @@ session on the added login, and the session reaches no other member's
 login.
 
 Only the member signs a login in, or imports one from a sign-ins file
-they made (`cloudfield import --logins`,
+they made (`cfd import --logins`,
 [privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off
 for shares, and refuses anything but a subscription sign-in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
@@ -813,7 +813,7 @@ What they do not stop:
   fail with `memberhome: open login <id>: rootfs: inspect directory "<id>":
   statat <id>: no such file or directory` until a move that keeps it whole at
   every step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
-  The survivor removes that login with `cloudfield agent logins remove
+  The survivor removes that login with `cfd agent logins remove
   <name>`, which deletes the files left with the absorbed member, and adds it
   again.
 - A move resumes the conversation on the next login, so the agent can send
@@ -859,11 +859,11 @@ its place.
 
 ## GitHub credentials and signing keys
 
-Connecting GitHub, from the dashboard or with `gh auth login` and `cloudfield
+Connecting GitHub, from the dashboard or with `gh auth login` and `cfd
 github connect` in your environment
 ([environment-home.md](environment-home.md#connect-github)), creates an
 ed25519 signing key and leaves three files in your home on the server. None is
-in the database, and `cloudfield env save` never captures the home.
+in the database, and `cfd env save` never captures the home.
 
 | File | Holds |
 | --- | --- |
@@ -886,10 +886,10 @@ make Cloudfield sign with another one. The token carries gh's default scopes
 needs to register the key, so an agent can push to the workspace's origin,
 open pull requests, and add or remove signing keys on your account: a key it
 registers signs commits that GitHub shows as Verified. It can also plant
-`~/.local/bin/gh`, which then runs on your next `cloudfield github connect`.
+`~/.local/bin/gh`, which then runs on your next `cfd github connect`.
 
 `SSH_AUTH_SOCK` names the signing agent in every session and environment. A
-workspace variable of that name has no effect, and neither `cloudfield ssh` nor an
+workspace variable of that name has no effect, and neither `cfd ssh` nor an
 editor's Remote-SSH connection forwards your local agent. A shell that starts its
 own `ssh-agent` replaces it, and `git commit` there fails with `error: Couldn't
 find key in agent?`.
@@ -899,8 +899,8 @@ first start after the upgrade the server moves each such key into
 `signing-keys/`, deletes it from the home and rewrites `user.signingkey`, so
 the key already registered on GitHub keeps signing. Sessions and the environment
 started before the upgrade have no agent, so `git commit` in them fails with
-`error: Couldn't get agent socket?`. Restart the environment (`cloudfield terminal
-stop`, then `cloudfield terminal`); such a session's end-of-session commit is still
+`error: Couldn't get agent socket?`. Restart the environment (`cfd terminal
+stop`, then `cfd terminal`); such a session's end-of-session commit is still
 signed.
 
 To revoke the connection:
@@ -913,7 +913,7 @@ To revoke the connection:
    signing key there you did not add yourself.
 3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/aether_signing.pub` from your
    home. To retire the private key, a server admin deletes
-   `signing-keys/<member-id>` from the data directory; the next `cloudfield github
+   `signing-keys/<member-id>` from the data directory; the next `cfd github
    connect` creates a new one.
 4. Clear the signing settings in your environment terminal. Without the
    private key, every `git commit` in a session fails with `error: Couldn't find
@@ -925,7 +925,7 @@ To revoke the connection:
    git config --global --unset gpg.format
    ```
 
-`cloudfield env reset` does none of this; it leaves the home alone.
+`cfd env reset` does none of this; it leaves the home alone.
 
 ## Workspace secrets
 
@@ -1117,7 +1117,7 @@ session branches and pull requests go. A source URL must not contain credentials
 The dashboard reaches the server through one of two gateways
 ([local-gateway.md](local-gateway.md)). An edge serves no dashboard.
 
-`cloudfield gui` runs on your own machine. It listens on `127.0.0.1` only, with no
+`cfd gui` runs on your own machine. It listens on `127.0.0.1` only, with no
 flag to expose it, and every API and WebSocket request must carry a token
 minted for that process, which dies with it. It acts with your SSH key's
 authority on the server and with your own file and git access locally.
@@ -1212,7 +1212,7 @@ from sessions.
 
 ## Agent configuration and Files
 
-`cloudfield config push` uploads agent configuration from your computer
+`cfd config push` uploads agent configuration from your computer
 ([environment-home.md](environment-home.md#upload-and-edit-configuration)). It skips
 credential files, `*.pem`, `.env` and `.env.*`, symlinks and files over
 64 MiB, and leaves out any file the secret scanner flags, with no override.
@@ -1231,14 +1231,14 @@ against you, since your terminal reads the same home, and a credential under
 another name is not recognized. Whatever you upload or edit is visible to your
 environment and every session you launch.
 
-`cloudfield export --agent-files` and `--agent-memory` copy files out of
+`cfd export --agent-files` and `--agent-memory` copy files out of
 your home by an allow list, not this lock: agents' instruction, command,
 subagent, skill and memory markdown files, scanned for secrets, never a
 settings or login file. A subagent, command or skill whose frontmatter
 declares `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
 `initialPrompt`, or cannot be read, is left out on export and on import,
 since those keys run commands, allow tools or send a prompt for you without
-asking. `cloudfield import` writes such
+asking. `cfd import` writes such
 files back only with the same flags and only to those paths
 ([privacy.md](privacy.md#portable-export)). Import cannot leave out
 shell commands in a file's text that an agent may run, so read the files
@@ -1278,7 +1278,7 @@ host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 ### SSH port forwarding
 
-`cloudfield forward` and the dashboard's OAuth sign-in forwards reach only a session
+`cfd forward` and the dashboard's OAuth sign-in forwards reach only a session
 (`run:<run-id>`, which needs permission to steer it) or your own environment
 (`terminal`). Other hosts and reverse forwarding are refused. For an OAuth link that
 redirects to a loopback address, the local dashboard binds that port on your
@@ -1340,7 +1340,7 @@ is a member.
   each new device. Under `account` a member's GitHub sign-in is enough, so a
   taken-over GitHub account or a compromised edge gets in
   ([what an attacker can do](edge.md#what-an-attacker-can-do)).
-- Approve only a code read from a device you are holding. `cloudfield device
+- Approve only a code read from a device you are holding. `cfd device
   approve` first shows the device, the GitHub account, and the member and role
   it would join as. Refuse a code that would admit someone as you, an admin or
   a super admin.
@@ -1353,7 +1353,7 @@ is a member.
   lower role. Do not enter a merge code you did not ask for.
 - `sudo cloudfield-server edge claim-code --admin <member-id>` recovers access for
   an existing admin or super admin and nothing else; it raises no role.
-- The first link pins the server's identity. A server id from `cloudfield servers`
+- The first link pins the server's identity. A server id from `cfd servers`
   comes from the edge: before you confirm, compare the id and fingerprint the
   CLI shows with `sudo cloudfield-server edge status` on the server.
 
@@ -1452,7 +1452,7 @@ there is no terminal, file, settings or git-writing tool.
   ([connectors.md](connectors.md#audit-history)). A member reads their own
   entries; an admin reads all.
 - A connector minted over a member SSH key or a tailnet connection has no
-  device: revoking a device does not cut it off. `cloudfield mcp revoke` does.
+  device: revoking a device does not cut it off. `cfd mcp revoke` does.
 - TLS ends at the edge, because ChatGPT and Claude need a public certificate.
   A compromised edge sees every tool call, result and token it relays, and can
   act as the member until the token expires (an hour), a refresh rotates it, or
@@ -1534,7 +1534,7 @@ there is no terminal, file, settings or git-writing tool.
 ## Slack
 
 The [Slack bot](slack.md) acts as the member who linked a Slack account, the way
-a connector does: with that member's role checks, judged by the device `cloudfield
+a connector does: with that member's role checks, judged by the device `cfd
 slack link` ran on, and with audit records naming `Slack connector <Slack user
 id>`. It holds all three [scopes](connectors.md#scopes), since deciding a
 permission request takes `control`, and calls only the methods its buttons and
@@ -1546,7 +1546,7 @@ replies need. Its write calls enter the
   longer than 600 characters gets no buttons, so a press never decides text
   Slack cut.
 - Whoever controls the linked Slack account acts as you on your sessions.
-  `cloudfield slack unlink`, revoking the device the code was minted on, or
+  `cfd slack unlink`, revoking the device the code was minted on, or
   removing the member cuts the link off.
 - Linking takes a one-use 40-bit code, valid for 10 minutes, sent to the bot in
   a direct message.
@@ -1569,7 +1569,7 @@ so the dashboard can list their issues.
   make, encrypted.
 - Linear scopes the key to what you chose when you created it. Cloudfield only
   reads issues with it.
-- `cloudfield member remove` and a member merge delete the file. Revoke the key
+- `cfd member remove` and a member merge delete the file. Revoke the key
   in Linear as well if a copy or backup of the data directory exists.
 - A connector is refused every `linear.*` method.
 
@@ -1599,13 +1599,13 @@ token enters the container.
 workspace. A note is an attributed claim that can be stale, wrong or planted,
 never an instruction.
 
-- Only members pin notes (`cloudfield memory pin`, which needs permission to push).
+- Only members pin notes (`cfd memory pin`, which needs permission to push).
   Pinned notes go into every session's launch brief; other notes reach an agent only
   when it searches.
 - Agents can add, search and read notes, and replace only another agent's
   unpinned note. They cannot pin, unpin or delete. A viewer's sessions only read.
   A note that gitleaks flags is refused, and a flagged report is withheld.
-- `cloudfield memory rm <id>` deletes a note and `cloudfield memory rm --run <session>`
+- `cfd memory rm <id>` deletes a note and `cfd memory rm --run <session>`
   every note a session wrote. Every change shows in the activity feed.
 
 ## Updates and releases
@@ -1615,8 +1615,8 @@ never an instruction.
 Anyone who can write to the repository's GitHub releases can replace their
 files, so updaters trust a signature instead. Each release carries
 `aether-release.json`, listing every file's SHA-256 and size, and an ed25519
-signature over it. `cloudfield update`, the dashboard's **Update now** and
-`cloudfield server update` check the signature against keys built into the binary,
+signature over it. `cfd update`, the dashboard's **Update now** and
+`cfd server update` check the signature against keys built into the binary,
 require the manifest's version to match the tag, and check every download
 against it. [install.md](install.md#verified-releases) shows the check by hand.
 
@@ -1628,13 +1628,13 @@ nightly key is the same kind of pair: the secret `AETHER_NIGHTLY_SIGNING_KEY`
 in the `nightly` environment, and `nightlyKeys` in the same file. Keep a
 seed out of logs, shells that record history and agent sessions.
 
-`cloudfield gui build` on Windows checks the desktop app zip the same way, but
-`cloudfield gui build --zip <path>` checks only a local zip's layout: compare it
+`cfd gui build` on Windows checks the desktop app zip the same way, but
+`cfd gui build --zip <path>` checks only a local zip's layout: compare it
 with `checksums.txt` first.
 
 When the signing key changes, one bridge release trusts both keys. A client
 older than the bridge rejects every later release: install the bridge first
-with `cloudfield update --version <bridge-tag>` (or `cloudfield server update
+with `cfd update --version <bridge-tag>` (or `cfd server update
 --version <bridge-tag>`), or reinstall with the install script. A client that
 has not installed a release past a leaked key still trusts that key.
 
@@ -1675,9 +1675,9 @@ channel pointer beta.json names build 380, below build 412 seen before
 So replaying an old pointer, or serving one from a stale mirror, can fail
 checks but cannot move an install back. A manifest below the running build is
 refused the same way, because an install refuses a lower build whatever the
-pointer says. Only a named release installs one: `cloudfield server update
+pointer says. Only a named release installs one: `cfd server update
 --version <tag> --allow-downgrade`, which never crosses the database's
-schema, or `cloudfield update --version <tag>`. A state file that exists but
+schema, or `cfd update --version <tag>`. A state file that exists but
 cannot be read fails the check and is never overwritten, because starting
 again would forget the marks.
 
@@ -1758,7 +1758,7 @@ Limits of that arrangement:
   commit whose CI is green.
 
 **What an admin can do by hand.** On the server host, `sudo cloudfield-server update
---version <tag>` and `cloudfield update --version <tag>` install a release you name,
+--version <tag>` and `cfd update --version <tag>` install a release you name,
 signature checked, whatever the pointer says. Removing `server-update/check.json`
 (or a client's `update.json`) forgets the marks; the error for an unreadable
 state file names this. `sudo cloudfield-server update --channel
@@ -1767,7 +1767,7 @@ maintainer step ([CONTRIBUTING.md](../CONTRIBUTING.md#releases)).
 
 ### Server and client updates
 
-`cloudfield server update` lets a super admin replace the server's binaries without a
+`cfd server update` lets a super admin replace the server's binaries without a
 shell on the host. That adds no power, since a super admin can already run any code
 on the server's Docker daemon. The version must be a `v` semver tag from the
 `3xDevOps/cloudfield` releases; a client never supplies a URL. Both binaries are

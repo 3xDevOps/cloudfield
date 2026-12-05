@@ -27,7 +27,7 @@ first to install and sign in to an agent. Other terms are in the
 Like Standard, an Enhanced session acts without asking by default. You can switch
 the session to a mode that asks (Claude Code, Codex and Gemini offer one).
 
-`claude`, `codex` and `pi` need their adapter installed: `cloudfield agent add
+`claude`, `codex` and `pi` need their adapter installed: `cfd agent add
 <name> --enhanced` installs the agent and its adapter
 ([Enhanced adapters](harnesses.md#enhanced-adapters)).
 
@@ -46,7 +46,7 @@ in **New session** or in the **Default mode** select on the **Agents** page, and
 **New session** starts on it. A launch from **New session** saves the
 agent, mode and model on the server, so every device starts from them
 ([Saved launch choices](teams.md#saved-launch-choices)). For an agent with no remembered mode, **New session** starts on Enhanced when the agent's Enhanced mode is installed, and on Standard
-otherwise; `cloudfield session` and the connector do so
+otherwise; `cfd session` and the connector do so
 whenever no mode is named. **New session** lists Enhanced first and marks it
 **Recommended**. Before an agent's Enhanced mode is installed, **Set up**
 suggests Enhanced for Codex, oh-my-pi, OpenCode, Copilot, Gemini and Cursor,
@@ -57,12 +57,12 @@ Enhanced.
 ## Launch an Enhanced session
 
 ```sh
-cloudfield session "fix the flaky login test" --agent codex --mode enhanced
-cloudfield session "fix the flaky login test" --agent claude --mode enhanced --model opus --effort high
+cfd session "fix the flaky login test" --agent codex --mode enhanced
+cfd session "fix the flaky login test" --agent claude --mode enhanced --model opus --effort high
 ```
 
-`--mode` takes `standard`, `enhanced` or `background` on `cloudfield session` and
-`cloudfield template save`. The task is the session's
+`--mode` takes `standard`, `enhanced` or `background` on `cfd session` and
+`cfd template save`. The task is the session's
 first prompt. An agent with no ACP command is refused:
 
 ```text
@@ -116,16 +116,16 @@ and a switch to Standard, like the model.
 To change either on a running Enhanced session from a shell:
 
 ```sh
-cloudfield session set <session-id> --model opus --effort high
+cfd session set <session-id> --model opus --effort high
 ```
 
 Give one flag or both. Each value is one the agent offers, as in the composer
-menu, and is recorded like a pick there. `cloudfield agent models <agent>`
-lists models and `cloudfield agent list --json` each agent's `effort_levels`.
+menu, and is recorded like a pick there. `cfd agent models <agent>`
+lists models and `cfd agent list --json` each agent's `effort_levels`.
 The command prints what the agent reports afterwards, such as
 `session <session-id> set to model opus, effort high`, which can differ from
 what you typed: Claude Code's adapter takes `Sonnet` as `sonnet`.
-`cloudfield timeline <session-id>` then shows the note
+`cfd timeline <session-id>` then shows the note
 `set model opus, effort high` with the member who ran it. A value the agent
 refuses fails with its reason:
 
@@ -166,7 +166,7 @@ sessions**: a session VM with its checkout and an agent that is started
 and has opened no conversation. A launch that a spare matches becomes that
 spare. No member can see a
 spare. It is in no session list, count, notification or event, and
-`cloudfield kill <session-id>` of one answers that the session is not found.
+`cfd kill <session-id>` of one answers that the session is not found.
 On **Insights → System** it is in nobody's list of sandboxes or container
 layers. A super admin sees it only in the count of **Other sandboxes** and,
 by its member, among the largest storage owners.
@@ -354,7 +354,7 @@ What follows from an agent whose process started before the launch:
   other than `origin/<base branch>` are as old as the spare, and its reflog
   also lists the commit the spare started at.
 - A spare has no branch in the workspace's repository, so no `git fetch`
-  and no `cloudfield sync` sees one. Until the claim the server keeps its
+  and no `cfd sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
   fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
   every session branch has. The checkout's local branch is
@@ -397,7 +397,7 @@ The server log has one line for each claim and each miss
 ## The Chat view
 
 An Enhanced session opens on **Chat**: one timeline, newest at the bottom.
-`cloudfield logs <session-id> --follow` prints the same conversation in a
+`cfd logs <session-id> --follow` prints the same conversation in a
 terminal as plain lines: messages, thoughts, plans, tool calls, requests and
 notices ([terminal.md](terminal.md#scrollback-and-history)).
 
@@ -486,8 +486,8 @@ The owner's desktop tab takes it when it first shows Chat and nobody holds
 it. Without control you still get **Send**, and the message waits for the
 controller as in a Standard session ([Messages and
 notes](terminal.md#messages-and-notes)). From a shell,
-`cloudfield interrupt <session-id>` stops the turn and
-`cloudfield session set <session-id>` changes the model or effort
+`cfd interrupt <session-id>` stops the turn and
+`cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
 nobody holds control or you hold it in a tab, and while another member holds
 it they fail with that member's name.
@@ -499,8 +499,8 @@ the image before sending.
 An image sent while the agent starts shows **Not sent** if the agent turns out
 not to take images.
 
-From the CLI, `cloudfield message` queues a message sent during a turn, and
-`cloudfield message --steer <session-id> "<text>"` is **Steer**. `--steer`
+From the CLI, `cfd message` queues a message sent during a turn, and
+`cfd message --steer <session-id> "<text>"` is **Steer**. `--steer`
 changes nothing when no turn runs, when the agent cannot steer, and when the
 message waits for the controller. `--attach <path>` is **Attach files**; a
 message with an image is `not sent` to an agent without image support. Both
@@ -518,7 +518,7 @@ tool that needs a person, and its own safety checks, at every
 never sets the agent's own prompts, and Cloudfield cannot turn those checks
 off. In Cloudfield's integration suite, Claude Code in an Enhanced session
 asks before an `rm -rf *` that follows a `cd` in the same command, and
-Always allow answers it. Answer here, with `cloudfield answer` or a connector's `aether_decide_approval`,
+Always allow answers it. Answer here, with `cfd answer` or a connector's `aether_decide_approval`,
 or let [Always allow](#always-allow) answer for you. A request left for you
 marks the session **Needs you** and docks above the composer, one at a time
 (`1 of N`). The composer stays shut until you answer.
@@ -550,10 +550,10 @@ refuses `bypassPermissions` when its settings or managed policy set
 - An answered request stays in the timeline as one line, such as "Allowed once
   · run `go test`".
 - A subagent's request is the session's request, answered the same way.
-- From the CLI, `cloudfield sessions <session-id>` lists pending requests and `cloudfield
+- From the CLI, `cfd sessions <session-id>` lists pending requests and `cfd
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
   never the agent's own always. `--always` with the allow once option also
-  turns on [Always allow](#always-allow), whose choice `cloudfield sessions
+  turns on [Always allow](#always-allow), whose choice `cfd sessions
   <session-id>` shows under `permission prompts`.
 - Answering needs permission to steer the session, and nobody else holding its
   control. The first answer wins. Cancelling the turn answers every pending
@@ -586,7 +586,7 @@ or has not come back from the wake yet, or the agent does not support
 steering, the call sends nothing: it returns the message as stored, still
 queued, with the reason in `not_delivered`. If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
-queued again. `cloudfield message` sends each call under a new key, so it
+queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.
 
 A message still queued behind a running turn after ten minutes gets one notice
@@ -610,9 +610,9 @@ it unless a member's login chose it.
 
 | Choice | Where | What it covers |
 | --- | --- | --- |
-| **Always allow in this session** | A permission card; `cloudfield answer <session-id> <request-id> <option-id> --always`; `cloudfield session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
+| **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
 | **Always allow in all my sessions** | A permission card of a session you launched and own, or the switch of that name in **Settings → Launch**; only the dashboard | Your setting, the fallback for an Enhanced session, now or later, when you launched and own it and every session above it, and no choice of its own or of a session above it decides. Every turn-on, and every card answer with it, deletes the ask you set on your running top-level sessions (**Turn off in this session**, `--permission-prompts ask`, **Ask me** at launch); a teammate's ask and one on a subsession stay. A card answer then also turns that session itself on whenever the choice deciding for it is not an on of yours, as **Always allow in this session** does, and that on outlives your setting |
-| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog of an Enhanced session, which starts on your setting; `cloudfield session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | The new session and its subsessions. Left untouched in the dialog, the session follows your setting; a pick, even of the option shown, is its own choice |
+| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog of an Enhanced session, which starts on your setting; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | The new session and its subsessions. Left untouched in the dialog, the session follows your setting; a pick, even of the option shown, is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
@@ -667,8 +667,8 @@ Who may turn it on, and its limits:
 
 A member who can no longer steer a session, through a lower role, a revoked
 workspace grant, a new workspace owner,
-`cloudfield workspace settings --message-others admins-only`,
-`cloudfield protect <session-id>`, their removal or a merge of members,
+`cfd workspace settings --message-others admins-only`,
+`cfd protect <session-id>`, their removal or a merge of members,
 loses the choice of theirs that decides for it there for good, in any mode
 and on a closed session too
 ([Always allow](local-gateway.md#always-allow) lists when the server
@@ -682,7 +682,7 @@ decides, so a right lost and given back meanwhile does not end it.
   nobody else holds its control.
 - Getting the right back does not turn it on again. Only turning the running
   Enhanced session on does, by someone who may answer its requests: **Turn
-  on**, `cloudfield session set <session-id> --permission-prompts allow`, or
+  on**, `cfd session set <session-id> --permission-prompts allow`, or
   an answer with Always allow.
 - `--permission-prompts ask` changes nothing there and `follow` is refused,
   and neither your setting nor a choice turned on for a session above it
@@ -712,10 +712,10 @@ It is recorded:
   removes, and a handoff's own entry for its off. Turning your setting on
   notes each running session it then covers; turning it off, each it
   covered. Read them on the dashboard's **Activity** page or with
-  `cloudfield timeline <session-id>`.
+  `cfd timeline <session-id>`.
 - Every call to change a session's choice or your setting, every launch that
   sets `permission_prompts`, `ask` included, and every answer that turned it
-  on are in the [audit history](connectors.md#audit-history) (`cloudfield
+  on are in the [audit history](connectors.md#audit-history) (`cfd
   audit`), unless writing the entry fails: the server logs that and the
   call still succeeds.
 
@@ -726,7 +726,7 @@ To see it and turn it off:
   inherited from its parent session or from a member's setting, who turned
   it on and when.
 - **Turn off in this session** there, or
-  `cloudfield session set <session-id> --permission-prompts ask`, makes the
+  `cfd session set <session-id> --permission-prompts ask`, makes the
   session and the subsessions under it ask until it is turned on again or,
   for an ask you set on your own top-level session, your setting is next
   turned on. `--permission-prompts follow`, from its owner while nobody else
@@ -863,7 +863,7 @@ runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
 
 A server restart or update (`systemctl restart aether-server`,
-`cloudfield server update`, a boot trial or a rollback) leaves the keeper and the
+`cfd server update`, a boot trial or a rollback) leaves the keeper and the
 agent running. Terminals started with `cloudfield-internal terminal` run under a
 keeper of their own and keep their output, input and exit status through it
 ([terminal.md](terminal.md#reconnects-and-server-updates)). The next server
@@ -1043,8 +1043,8 @@ A running Standard or Enhanced session can move to the other mode in the same
 container, keeping the agent's conversation:
 
 ```sh
-cloudfield session switch <session-id> --mode enhanced
-cloudfield session switch <session-id> --mode standard
+cfd session switch <session-id> --mode enhanced
+cfd session switch <session-id> --mode standard
 ```
 
 In the dashboard, **More → Switch to Enhanced…** (or **Switch to Standard…**)

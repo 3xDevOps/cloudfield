@@ -1,6 +1,6 @@
-# Dashboard gateways (`cloudfield gui` and `cloudfield-server --web-port`)
+# Dashboard gateways (`cfd gui` and `cloudfield-server --web-port`)
 
-The embedded dashboard is served through two transports. `cloudfield gui` serves
+The embedded dashboard is served through two transports. `cfd gui` serves
 it on the user's machine and proxies the shared API and WebSocket surfaces to
 the linked server. `cloudfield-server --web-port` serves the same bundle directly
 over HTTPS on the server's tailnet addresses. Both use `internal/webgate`, so
@@ -10,7 +10,7 @@ surfaces differ. The SPA is documented in
 [dashboard-frontend.md](dashboard-frontend.md), and the security stances are
 in [security.md](security.md#the-dashboard-gateways).
 
-`cloudfield gui` uses a token on its loopback listener and an SSH-backed backend.
+`cfd gui` uses a token on its loopback listener and an SSH-backed backend.
 The server gateway has no browser token: Tailscale WhoIs identifies the source
 address on every request, and the request is dispatched in-process for that
 member.
@@ -25,7 +25,7 @@ gateways except where this table says otherwise: the routes, framing, timeouts
 and close reasons are one implementation (`internal/webgate`), and each
 gateway supplies only the identity and backend behind it.
 
-| Surface | `cloudfield gui` | `cloudfield-server --web-port` |
+| Surface | `cfd gui` | `cloudfield-server --web-port` |
 | --- | --- | --- |
 | Listener | `127.0.0.1` on an ephemeral or `--port` port, plain HTTP | the host's tailnet addresses, HTTPS with the tailnet certificate; HTTP/2 for requests, HTTP/1.1 for WebSockets |
 | Identity | per-process bearer token; the SSH backend acts for that linked member | Tailscale WhoIs on the request's source address, per request; no browser token |
@@ -37,11 +37,11 @@ gateway supplies only the identity and backend behind it.
 ## Running it
 
 ```sh
-cloudfield gui               # bind an ephemeral loopback port, print the URL, open a browser
-cloudfield gui --port 8080   # bind a fixed loopback port (the SPA dev proxy expects 8080)
-cloudfield gui --url         # print the URL instead of opening a browser
-cloudfield gui --json        # print one JSON line, then keep serving
-cloudfield gui --server prod # serve a named link profile (cloudfield link --name)
+cfd gui               # bind an ephemeral loopback port, print the URL, open a browser
+cfd gui --port 8080   # bind a fixed loopback port (the SPA dev proxy expects 8080)
+cfd gui --url         # print the URL instead of opening a browser
+cfd gui --json        # print one JSON line, then keep serving
+cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
 The gateway binds `127.0.0.1` only - there is no exposure flag - and mints
@@ -53,7 +53,7 @@ initial browser tab). The printed URL is
 
 The dashboard moves the token out of the address bar into the tab's
 session storage on first load, so it is held per browser tab: a second tab
-opened from a bookmark, or the same tab after `cloudfield gui` restarted with a
+opened from a bookmark, or the same tab after `cfd gui` restarted with a
 fresh token, has no usable credential. Both cases answer `401` with
 
 ```json
@@ -63,7 +63,7 @@ fresh token, has no usable credential. Both cases answer `401` with
 
 which the dashboard reports as an expired link, showing that message, rather
 than retrying a credential the gateway has already rejected. Open the URL
-`cloudfield gui` printed again to get a working one.
+`cfd gui` printed again to get a working one.
 
 `run` is the other query parameter the dashboard reads on first load.
 `?run=<run_id>` opens that session's terminal, even when the local gateway has no
@@ -103,9 +103,9 @@ environment's. It needs the caller's machine, so the CLI and the local gateway
 can start one and the server gateway cannot:
 
 ```sh
-cloudfield forward <session-id> <port>               # a session's port on this machine
-cloudfield forward terminal <port>               # a port in your environment
-cloudfield forward <session-id> 5173 --local 8080    # on another local port
+cfd forward <session-id> <port>               # a session's port on this machine
+cfd forward terminal <port>               # a port in your environment
+cfd forward <session-id> 5173 --local 8080    # on another local port
 ```
 
 `run:<session-id>` names the same session as `<session-id>`. The command forwards until
@@ -116,7 +116,7 @@ listening on. On the local gateway each one has **Open on this computer**,
 which starts the forward and opens `http://localhost:<port>` in your own
 browser. **More > Forward a port…** forwards a port you type and lists the
 ports forwarded from that session, each a link beside **Stop**. A forward started
-in the dashboard lasts until it is stopped there or `cloudfield gui` exits. On the
+in the dashboard lasts until it is stopped there or `cfd gui` exits. On the
 server gateway the Browser view shows the `cloudfield forward` command for the
 port instead.
 
@@ -141,8 +141,8 @@ unopened and shows a toast carrying it, the command to run on the machine
 where the login will be finished, and a **Copy link** action:
 
 ```sh
-cloudfield forward run:<session-id> <port>     # a link that appeared in a session's terminal
-cloudfield forward terminal <port>         # a link in your environment
+cfd forward run:<session-id> <port>     # a link that appeared in a session's terminal
+cfd forward terminal <port>         # a link in your environment
 ```
 
 Links whose callback is not a loopback address open normally on both
@@ -152,7 +152,7 @@ For a CLI terminal, or as a dashboard fallback, forward the callback port
 before completing authorization:
 
 ```sh
-cloudfield forward <session-id|terminal> 1455
+cfd forward <session-id|terminal> 1455
 ```
 
 The local port defaults to the container port; use `--local <port>` only when
@@ -167,9 +167,9 @@ ready.
 ```
 
 That line is the contract with the desktop shell sidecar, which spawns
-`cloudfield gui --json`, parses the line, and renders the SPA itself.
+`cfd gui --json`, parses the line, and renders the SPA itself.
 
-Exit statuses are the other half of that contract. `cloudfield gui --json`
+Exit statuses are the other half of that contract. `cfd gui --json`
 exits **75** to tell the shell that `update.apply` rebuilt the desktop app
 on disk: the shell calls `app.relaunch()` rather than respawning the
 sidecar, so the new window and the new gateway come up together. Every
@@ -277,7 +277,7 @@ arrive while a dial is in progress wait for that one dial, each only as long
 as its own request lasts, and a dial gives up after 90 seconds. A dial
 abandoned because the link changed, by `link.apply` or a config reload,
 hands its waiting requests to a dial of the new link. The gateway reloads
-`config.json` on every request whose file has changed, so `cloudfield link` in
+`config.json` on every request whose file has changed, so `cfd link` in
 a terminal moves the next request onto the server it names, stopping the
 forwards and syncs `link.switch` stops. A request that arrives while a
 switch, a sync start or a forward start is in progress serves the current
@@ -297,7 +297,7 @@ firewall, and a wrong guess sends the user to fix the wrong thing. Dial
 failures are classified inside the shared dial path, so the `/ws/events`
 refusal frame carries the same code and prefix as a `POST /api/v1` error.
 
-A server whose release is newer than the CLI behind `cloudfield gui` refuses
+A server whose release is newer than the CLI behind `cfd gui` refuses
 that CLI with `-32005` (upgrade required). The gateway passes the refusal
 through as HTTP 426, with `data` set to
 `{"client_version":"v0.7.0","server_version":"v0.8.0","min_client_version":"v0.8.0","command":"aether update"}`.
@@ -364,7 +364,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/ws/dev/browser/<run_id>` | observation-only binary browser frame stream |
 | `GET` | `/api/v1/dev/<run_id>/artifacts/<artifact_id>` | transient capture bytes; add `?evidence_packet_id=<packet_id>` for the retained copy |
 | `GET` | `/api/v1/run/<run_id>/messages/<message_id>/attachments/<index>` | persisted chat image bytes; zero-based attachment index, requires View on the session |
-| `POST` | `/local/v1/<verb>` | client-machine verbs, on `cloudfield gui` only |
+| `POST` | `/local/v1/<verb>` | client-machine verbs, on `cfd gui` only |
 
 Anything that is not `/api/`, `/ws/`, or `/local/` is served from the
 embedded `web/dist`, without authentication - the SPA bundle is not secret
@@ -379,7 +379,7 @@ Files under `_next/static/`, whose names change with their content, carry
 revalidates it on each load and picks up a server update on the next one.
 A client that is not on loopback and sends `Accept-Encoding: gzip` gets a
 file gzipped when that saves at least a tenth; each file is compressed once,
-on its first such request (`internal/webgate/static.go`). `cloudfield gui`'s
+on its first such request (`internal/webgate/static.go`). `cfd gui`'s
 loopback client gets the files uncompressed, because compressing them would
 cost CPU on every launch and save no transfer time. An
 `/api/`, `/ws/`, or `/local/` path hit with the wrong method is the exception:
@@ -388,7 +388,7 @@ so a wrong-verb client bug cannot masquerade as a `200`. Ordinary JSON request
 bodies, including `/local/v1` calls, are capped at 1 MiB. `terminal.image` has
 a 12 MiB HTTP body cap for base64 and JSON framing; decoded images are capped
 separately at 8 MiB. `terminal.file` has 96 MiB for a decoded 64 MiB file.
-`dictation.transcribe` has 6 MiB for a 120 s clip in base64, and `cloudfield gui`
+`dictation.transcribe` has 6 MiB for a 120 s clip in base64, and `cfd gui`
 waits 4 minutes for its answer and never repeats it
 ([dictation.md](dictation.md)).
 File and configuration exceptions are listed below.
@@ -753,7 +753,7 @@ checks the feature before it sends either.
 - The member setting is written only by a dashboard: a dashboard passes
   `"client":"dashboard"` in these calls, and a call without it, a connector's
   or the assistant's is `-32001`. `always: "member"` is also `-32001` on a
-  session the caller did not launch or no longer owns. `cloudfield gui` and
+  session the caller did not launch or no longer owns. `cfd gui` and
   the CLI share one connection kind, so the server takes `client` as the
   client states it and records it.
 - The assistant may set none of this. A connector may answer with
@@ -1127,7 +1127,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 
 | `kind` | When |
 | --- | --- |
-| `protected` | The session is protected (`cloudfield protect`). |
+| `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not ask GitHub. |
 | `unmerged_work` | Its branch has commits past its base and no open pull request, or merged one, recorded for its own repository after Cloudfield last recorded a commit. Recorded pull requests carry no commit, so the warning says the commits may not be merged. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
@@ -1136,12 +1136,12 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. A live session asleep in a VM whose last wake failed while its saved memory was kept carries `boot_error` too, also as `detail`: `the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: <the restore's error>`, or, for a wake that failed otherwise, `the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: <the wake's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
-The dashboard, `cloudfield close` and the connector's close tools show the
+The dashboard, `cfd close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
 `run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
 an optional `"acknowledged"`: the `boot_error` of the session's own
 `cleanup_pending` warning, which a person saw and closes anyway. The
-dashboard and `cloudfield close` (`--force` or a `y` answer) send it only
+dashboard and `cfd close` (`--force` or a `y` answer) send it only
 for a close made while that warning shows, never after a check that failed;
 the connector's close tools never send it, and the Assistant's calls are
 refused with it. When it equals the session's stored boot error at the
@@ -1184,7 +1184,7 @@ a minute. Every method but `push.status` returns `{}`.
 `run.relaunch` is another proxied control-channel method:
 
 ```sh
-cloudfield reopen <session-id>
+cfd reopen <session-id>
 ```
 
 The equivalent gateway call is `POST /api/v1/run.relaunch` with
@@ -1235,7 +1235,7 @@ cannot run verbs on the browser's machine:
 
 `methods` is `["*", "run.repos"]` because both transports dispatch every
 control-channel method; `run.repos` is not a method but marks a gateway whose
-sessions carry `repos` (`cloudfield session --repo`), which the SPA checks before showing a
+sessions carry `repos` (`cfd session --repo`), which the SPA checks before showing a
 repo picker. `ws` lists the WebSocket surfaces served; `local` is the sorted
 `/local/v1` verb list, absent where there are none. A client probes this
 descriptor rather than hard-coding its transport. The SPA gates local linking,
@@ -1251,7 +1251,7 @@ for the server. Both are absent on a gateway that predates them.
 ### Control-channel methods this gateway calls
 
 The two `GET` endpoints above are backed by control-channel methods, as are
-the file reads and the member and workspace writes below. `cloudfield gui`
+the file reads and the member and workspace writes below. `cfd gui`
 proxies these methods over SSH; the server gateway dispatches them in-process.
 Both transports therefore expose the same API shape and authorization checks.
 
@@ -1299,7 +1299,7 @@ server is not installed. Any other session it cannot switch now answers
 `{mode, previous, switching, reason}` with the same `switching` opens each
 switch, and one without `switching` closes it.
 `run.interrupt` stops the agent's current turn for a caller with no stream,
-such as `cloudfield interrupt`. It is admitted as
+such as `cfd interrupt`. It is admitted as
 [`run.input.respond`](#methods-for-an-external-assistant) is: with nobody in
 control, or the caller in control from another tab or terminal, it acts;
 while another member holds control it answers `-32003` with
@@ -1323,7 +1323,7 @@ replay it. Every call not refused above records a `note` entry on the
 workspace timeline, `sent an interrupt`, with the caller as the event's
 `actor_id`.
 `run.option.set` changes an enhanced session's model, effort or both for a
-caller with no stream and so no option IDs, such as `cloudfield session set`.
+caller with no stream and so no option IDs, such as `cfd session set`.
 It is admitted as `run.interrupt` is. `model` is a value of the agent's model
 option, native or synthesized from its `models`, and `effort` a value of its
 `thought_level` option. The result is the session's model and effort as the
@@ -1602,7 +1602,7 @@ The dashboard also calls these methods through the same route:
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cloudfield agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cloudfield agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
 | `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
@@ -1807,7 +1807,7 @@ also fails with `-32602`, writing nothing, for a file that is not format
 `cloudfield-export` version 1, is not valid UTF-8, holds more items than
 an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
-not in lowercase as `cloudfield export` writes it, or a file entry off the
+not in lowercase as `cfd export` writes it, or a file entry off the
 allow list, repeated, or not matching its `sha256`; its message never
 quotes the file. Every top-level key must be unique: a file that repeats
 one, read or not, is refused whole. The size, UTF-8 and surrogate checks
@@ -1826,7 +1826,7 @@ and counts it against the two import slots `config.import` uses, with the
 same body and response time limits (see the HTTP proxy limits below).
 It admits a `member.signins.import` body of up to 2.3 MiB, room for a
 1 MiB sign-ins file in base64 with its passphrase and plan, and counts it
-against the same two import slots and limits. `cloudfield gui` never
+against the same two import slots and limits. `cfd gui` never
 resends `member.signins.export` or `member.signins.import` after a lost
 connection: a resent import would answer that the plan changed after
 adding the logins, and a resent export would make a second file, audit
@@ -2003,7 +2003,7 @@ home.
 They require **Launch**; an administrator cannot select another member with an
 extra request field. `config.write` has the same explicit-save and revision
 rules as `files.write`. `config.import` writes a batch of files into one
-agent's directory in that home; `cloudfield config push` calls it over the SSH
+agent's directory in that home; `cfd config push` calls it over the SSH
 control channel ([Upload agent configuration](quickstart.md#upload-agent-configuration)).
 All sessions the member launches and the environment terminal mount one shared
 read-write persistent HOME; an account share exposes only the agent login
@@ -2040,7 +2040,7 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 | `home.remove` | Deletes a file or symlink, or a directory with everything in it. The home itself is refused. |
 | `home.upload` | Writes one file of arbitrary bytes up to 64 MiB, creating missing parent directories. An existing file is replaced only with `"overwrite":true` and keeps its mode; a new file is `0644`. |
 | `home.download` | Returns one regular file up to 64 MiB as base64. |
-| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cloudfield home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff or on the caller's shared account, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
+| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cfd home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff or on the caller's shared account, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
 
 A credential file is listed and never served; `member.signins.export`
 ([privacy.md](privacy.md#sign-ins)) returns named fields of some of them,
@@ -2073,12 +2073,12 @@ themselves, so deleting or renaming one there fails with "Device or resource
 busy". A delete or rename of one of those, or a delete of a folder holding
 one, ends after `onto another login` instead: for Claude Code's with `To
 change that login, run cloudfield agent login claude`
-([agents.md](agents.md)), and for Gemini's with no step, since `cloudfield
+([agents.md](agents.md)), and for Gemini's with no step, since `cfd
 agent login gemini` starts Gemini, which offers a sign-in only when it has no
 login.
 `home.read` of one returns `writable` false. `config.write` refuses
 `.claude/.config.json` with the same message after `config: `, and
-`cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes
+`cfd config push` leaves it out as an ignored file. The lock keeps credential bytes
 out of the browser and is not a boundary against the member, whose terminal
 reads the same home
 ([security.md](security.md#agent-configuration-and-files)).
@@ -2088,10 +2088,10 @@ removed as itself; a read, write, upload, or download of one, or of anything
 under a symlinked directory, is refused, as is a regular file with more than
 one hard link. New files and directories are owned like the home. The
 credential, runtime-ignore, and secret-scanner exclusions of `config.import`
-do not apply: they decide what `cloudfield config push` uploads, not what a
+do not apply: they decide what `cfd config push` uploads, not what a
 member may see or change in their own home. One lock per member serializes
 `home.*` and `config.*` calls and profile materialization, so a Files save
-and a `cloudfield config push` of the same file cannot both pass their revision
+and a `cfd config push` of the same file cannot both pass their revision
 check; like configuration saves, they are not atomic against other processes
 writing the home.
 
@@ -2118,11 +2118,11 @@ ignored for Claude is not implicitly ignored for OMP or a member-defined
 custom agent. Known credential names wherever they occur in a path, and every
 basename that is `.env` or starts with `.env.` or ends in `.pem`, remain
 filtered by the destination-independent credential policy.
-`cloudfield config push` applies both lists before reading a file and runs the
+`cfd config push` applies both lists before reading a file and runs the
 secret scanner locally, so flagged bytes are not sent; the server applies
 the same policy and scanner again.
 
-`config.stat` gives `cloudfield config push` the size and revision of the
+`config.stat` gives `cfd config push` the size and revision of the
 server's copy of each file it is about to send, without reading the content
 back. The CLI sends only files that are absent there, or, with
 `--overwrite`, that differ. `config.import` enforces the same rule on its
@@ -2133,7 +2133,7 @@ that predates `overwrite` therefore cannot replace a file.
 
 Each `config.import` request permits at most 2,000 files and 64 MiB decoded,
 with a 64 MiB per-file ceiling matching configuration editing. These bounds
-limit a request, not a directory: `cloudfield config push` sends batches of at
+limit a request, not a directory: `cfd config push` sends batches of at
 most 2,000 files and a target of 20 MiB decoded, and a larger file alone.
 Paths are slash-separated and relative to the agent's directory. `mode`
 carries permission bits for a new file, and `0` means `0644`; a replaced
@@ -2158,14 +2158,14 @@ If an import fails after writing one or more files, the response is still a
 are the exact committed counts, `imported_paths` lists the exact canonical
 paths that remain in the member's shared HOME, and `error` names the failed
 relative path and the underlying error. This is an incomplete import, not a
-successful one: `cloudfield config push` prints those paths as `created` or
+successful one: `cfd config push` prints those paths as `created` or
 `replaced`, sends no further batch, and exits with the error. The optional `error` and `imported_paths`
 fields are absent from complete results and from failures before any file is
 committed.
 
 If the SSH/RPC call fails without such a result, the outcome is unknown: the
 request may have copied some files before the response was lost.
-`cloudfield config push` prints that request's paths as `unconfirmed`, sends no
+`cfd config push` prints that request's paths as `unconfirmed`, sends no
 further batch, and exits with the error; `config.tree` shows what the home
 holds. Earlier confirmed batches remain reported. Cancellation can prevent
 the response from being delivered; the protocol does not claim a stronger
@@ -2218,7 +2218,7 @@ anywhere in the server, so the diff timeline reads the text here and uses
 those events to know when to ask again and which snapshot to ask from.
 
 `repo=<workspace_id>` selects one of a multi-repo session's repos (the session's
-`repos`, from `cloudfield session --repo`); without it the primary repo is rendered.
+`repos`, from `cfd session --repo`); without it the primary repo is rendered.
 
 With no query params the server renders the session checkout's whole diff against
 the session's effective base, covering committed work, uncommitted edits and
@@ -2561,8 +2561,8 @@ authority.
 | `edge.claim` | `{"code":"<claim code>","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `code` optional) | as `edge.link` |
 | `edge.join` | `{"link":"<join link>","addr":"host[:port]","name":"..."}` (`addr` and `name` optional) | as `edge.link` |
 | `edge.logout` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
-| `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cloudfield gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
-| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The SSH key under `~/.ssh` and the linked clone stay, and the edge keeps the device approved until it is revoked there or `cloudfield logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
+| `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cfd gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
+| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The SSH key under `~/.ssh` and the linked clone stay, and the edge keeps the device approved until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
 | `link.repo` | `{"repo":"/path/to/clone","workspace_id":"..."}` (`workspace_id` optional) | `{"repo":"...","remote":"aether","url":"...","origin":"..."}` (`origin` is the workspace checkout `Origin` afterwards, omitted when it has none) |
 | `git.identity` | `{}` | `{"name":"Ada Lovelace","email":"ada@example.com"}` - this machine's `git config user.name` and `user.email`; either is empty when unset |
 | `pull` | `{"run_id":"..."}` | `{"branch":"...","ref":"...","output":"...","current":bool,"dirty":bool}` |
@@ -2577,7 +2577,7 @@ authority.
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
-| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cloudfield update` only where the `cloudfield` a shell runs, first on `PATH`, is the link beside this binary, else `aether update`) |
+| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
 | `update.apply` | `{}` | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
@@ -2593,13 +2593,13 @@ does, with the same files in the config directory:
 
 | Verb | Command |
 | --- | --- |
-| `edge.login` | `cloudfield login` |
-| `edge.servers` | `cloudfield servers` |
-| `edge.hostkey` | the host key `cloudfield link --from-edge` shows before it asks |
-| `edge.link` | `cloudfield link <server id>` |
-| `edge.claim` | `cloudfield link --claim <code>` |
-| `edge.join` | `cloudfield link <join link>`, one attempt |
-| `edge.logout` | `cloudfield logout` |
+| `edge.login` | `cfd login` |
+| `edge.servers` | `cfd servers` |
+| `edge.hostkey` | the host key `cfd link --from-edge` shows before it asks |
+| `edge.link` | `cfd link <server id>` |
+| `edge.claim` | `cfd link --claim <code>` |
+| `edge.join` | `cfd link <join link>`, one attempt |
+| `edge.logout` | `cfd logout` |
 
 - `edge` names the edge by its relay origin. Without it a verb uses the one
   edge this machine is signed in to, else the project's edge at the address
@@ -2622,7 +2622,7 @@ does, with the same files in the config directory:
   and asks for a confirmation; a server id typed from the admin links
   without one.
 - `edge.link` and `edge.claim` save the link and swap the gateway connection
-  in place, as `link.apply` does; under `cloudfield gui --server <name>` a link
+  in place, as `link.apply` does; under `cfd gui --server <name>` a link
   to the same server (same address or server id) is saved into that named
   profile, and a link to another server is added as a new named link, called
   `name`, else the server id or address (suffixed `-2`, `-3` when taken), and
@@ -2763,14 +2763,14 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cloudfield link <server-address-or-id> --repo <path>`: a single workspace
+  `cfd link <server-address-or-id> --repo <path>`: a single workspace
   resolves implicitly; none or several answers `-32002` (invalid state). Use
   `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
   The UI checks `link.status` before mutations; the gateway verifies that the
   current clone's `aether` remote targets the supplied workspace.
-  Linking under `cloudfield gui --server <name>` saves the repository in that named
+  Linking under `cfd gui --server <name>` saves the repository in that named
   profile without overwriting defaults or siblings. If its saved server
   identity changed or disappeared, restart the GUI before linking.
   Creation and linking responses belong to the initiating form, connection and
@@ -2805,7 +2805,7 @@ the server snapshot from loading.
   `cloudfield` remote that points elsewhere, such as a contributor's
   upstream, is never used. `link.repo` updates the remote it picks and adds
   `aether` when there is none; `remote` in the `link.repo` and `repo.push`
-  answers names the picked one. `cloudfield edge` moves the picked remote
+  answers names the picked one. `cfd edge` moves the picked remote
   when it is on the old address. Below, `aether` stands for the picked
   remote.
 - `repo.push` seeds the workspace. It first asks the `aether` remote for
@@ -2912,10 +2912,10 @@ the server snapshot from loading.
   `forward.status` and `forward.stop` too: a forward listens on `127.0.0.1`,
   which every app on a phone can reach. `update.check` still reports the
   newest release, with `packaged` set, `can_self_update` false and no
-  `asset`, so the dashboard can say an update exists, and `cloudfield update
+  `asset`, so the dashboard can say an update exists, and `cfd update
   --check --json` prints the same check for the app's own banner.
   `update.apply` refuses from the configuration, before any lookup, and
-  `cloudfield update` without `--check` refuses likewise, both with `this
+  `cfd update` without `--check` refuses likewise, both with `this
   cloudfield is part of the Android app, which installs its updates; update
   the Android app instead`: the APK is the update unit, and the sidecar never replaces
   its own binary.
@@ -2928,7 +2928,7 @@ the server snapshot from loading.
   `conflict`), and `error`. A conflict is also reported to the server as a
   `sync.conflict` call so both affected members see the event;
   `sync.stop` dismisses a standing conflict.
-- `update.check` answers the release check `cloudfield update --check --json`
+- `update.check` answers the release check `cfd update --check --json`
   prints, under `cli`, beside the linked server's version. Its fields are
   `version`, `commit`, `latest`, `update_available`, `asset`, `release_url`,
   `dev`, `disabled`, `can_self_update`, `packaged` and `checked_at`
@@ -2961,7 +2961,7 @@ the server snapshot from loading.
   is not a boolean. `server_behind` compares the linked server's version
   with that same latest release; `supervised` reports
   whether this gateway was started by the desktop shell
-  (`cloudfield gui --json`), which is what decides whether `update.apply` may
+  (`cfd gui --json`), which is what decides whether `update.apply` may
   restart it. `shell_build_error`
   is present only when the last in-app desktop rebuild failed, and carries
   that build's own error. `target_version` is the release this CLI should
@@ -2976,7 +2976,7 @@ the server snapshot from loading.
   is an admin, and `server.update_status` reports the server `capable` of
   updating itself: `target_version` is then empty and `update.apply`
   refuses with `-32002` and `update the server first: cloudfield server
-  update`, the rule `cloudfield update` applies.
+  update`, the rule `cfd update` applies.
 - `cli_path` is the binary `update.apply` would replace, symlinks resolved,
   and `install_method` how: `direct` when its directory is writable by this
   user, so the swap just happens; `admin-prompt` when it is not and the
@@ -3015,11 +3015,11 @@ the server snapshot from loading.
   at that moment rather than what was newest when the banner was drawn -
   and asks the linked server for its version. It installs `target_version`
   as `update.check` defines it: a server ahead of this CLI decides the
-  release, so the client matches its server, as `cloudfield update --version
+  release, so the client matches its server, as `cfd update --version
   <server release>` would, even when GitHub's latest is older (it skips
   prereleases and can lag a publish). A failed lookup is the call's error
   unless the server named the target; no cached tag stands in for it. It
-  then runs the swap `cloudfield update` runs, on the `aether` binary this gateway
+  then runs the swap `cfd update` runs, on the `aether` binary this gateway
   is served from - and `cloudfield-server` beside it on a Linux server host, in
   which case `restart_command` carries the `sudo systemctl restart
   aether-server` the command prints, because the running server keeps the
@@ -3109,25 +3109,25 @@ the server snapshot from loading.
 - A supervised gateway exits only once the rebuild ends: **75** on success,
   so the shell relaunches onto the new app, and **0** on failure, so the
   shell respawns the sidecar on the new CLI. On Windows the rebuild only
-  *stages* the app (`cloudfield gui build --json --stage` downloads or builds it
+  *stages* the app (`cfd gui build --json --stage` downloads or builds it
   into `<user cache>/aether/desktop-build/staged-app` and installs nothing),
   because the app directory cannot be renamed while the shell runs and the
   gateway dies with the shell. The gateway then starts the updated CLI as a
-  detached helper, `cloudfield gui build --staged --after-exit <shell pid>,<gateway pid>`
+  detached helper, `cfd gui build --staged --after-exit <shell pid>,<gateway pid>`
   (`DETACHED_PROCESS`, no `powershell.exe` or `cmd.exe`, working directory
 the temp directory so it never holds the app directory open), and exits
 **76**.
   The helper waits for both processes by handle, for at most a minute; ends
   the `aether-daemon` Scheduled Task if it is running (`schtasks /End` does not
   trigger the task's restart-on-failure); swaps the app in with the same
-  rename-and-roll-back install as `cloudfield gui build`; starts the task again
+  rename-and-roll-back install as `cfd gui build`; starts the task again
   with `schtasks /Run`; and starts the app. If a step fails, the helper leaves the old app in place, starts it,
   and writes the error to `last-error.txt`, so the next dashboard shows it as
   `shell_build_error`. If the helper itself cannot start, the gateway
   records that and exits **0**, leaving the old app running. A failed build is also written
   to `<user cache>/aether/desktop-build/last-error.txt`, which the next
   gateway's `update.check` returns as `shell_build_error` so the dashboard
-  can show what went wrong; the next successful `cloudfield gui build` removes
+  can show what went wrong; the next successful `cfd gui build` removes
   it. An *unsupervised* gateway never exits: it rebuilds the app and the
   note tells the user to restart it.
 - `update.apply` errors, each carrying the underlying message verbatim:
@@ -3167,7 +3167,7 @@ the temp directory so it never holds the app directory open), and exits
 ## WebSockets
 
 Cross-origin WebSocket handshakes are rejected; the SPA is served from the
-same origin as the API. On `cloudfield gui`, each handshake carries the
+same origin as the API. On `cfd gui`, each handshake carries the
 per-process token as `Authorization: Bearer` or `?token=` - browsers cannot set
 headers on a WebSocket handshake. A missing or stale local token is refused
 with `401` before the upgrade, so it never becomes a socket; the dashboard's
@@ -3199,7 +3199,7 @@ its PTY are not reopened by either event.
 Every live socket - `events`, `attach`, `acp`, and `terminal` - is pinged by the
 server every **30 seconds** and closed when the pong does not arrive within
 **60**. The server's own HTTPS dashboard sends these pings from the server,
-and a starved server reads the pong late; `cloudfield gui` pings from your
+and a starved server reads the pong late; `cfd gui` pings from your
 machine. A client that
 changed networks or went to sleep leaves a half-open connection that reads as
 live on both ends; the ping is what releases the PTY client it was holding,

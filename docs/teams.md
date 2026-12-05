@@ -28,18 +28,18 @@ you answer yes to its tailnet question ([install.md](install.md#first-boot)).
 The teammate joins your tailnet and runs:
 
 ```sh
-cloudfield link my-server
+cfd link my-server
 ```
 
 Tailscale proves who they are, and the server adds them as a pending
-collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
+collaborator with no workspaces. `cfd link` prints `linked to <server> as <name> (collaborator,
 pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
 to run: cloudfield member approve <member-id>`.
 
 ```sh
-cloudfield member list              # the PENDING column marks who waits
-cloudfield member approve mem-rbekp4h6fx
+cfd member list              # the PENDING column marks who waits
+cfd member approve mem-rbekp4h6fx
 ```
 
 Start the server with `--tailnet-auto-join` to skip approval when your tailnet
@@ -54,8 +54,8 @@ teammate is granted on joining, by name or id, and repeats ([Workspace
 access](#workspace-access)):
 
 ```sh
-cloudfield invite --github dana --role collaborator --workspace web --workspace api
-cloudfield invite --email dana@example.com --role viewer --workspace web
+cfd invite --github dana --role collaborator --workspace web --workspace api
+cfd invite --email dana@example.com --role viewer --workspace web
 ```
 
 `--role` is `viewer`, `collaborator` (the default), `admin` or, from a super
@@ -68,28 +68,28 @@ with **Copy link**. Send it to the teammate, who opens it and selects **Join** i
 the desktop app, or in a terminal runs:
 
 ```sh
-cloudfield login            # or cloudfield login --json, for a script or coding agent
-cloudfield link '<invite link>'   # aether link on Windows: cloudfield.cmd splits a link at its &
+cfd login            # or cfd login --json, for a script or coding agent
+cfd link '<invite link>'   # aether link on Windows: cloudfield.cmd splits a link at its &
 ```
 
 What happens next depends on the server's `edge-access` policy
 ([edge.md](edge.md#access-policies)). Under `approved-devices` (the default), the
 teammate's device waits until an admin approves it from a **Needs you** card or
-[the commands below](#approve-devices), and `cloudfield link` prints `waiting for an
+[the commands below](#approve-devices), and `cfd link` prints `waiting for an
 admin of <server> to approve this device (<label>, <fingerprint>)…`. Under
 `account`, signing in admits the device and creates the member at once.
 
 An invitation expires after 7 days, and an invited login or email matches only
 within 24 hours of the teammate's last GitHub sign-in at the edge. If you see
 `open this edge in a browser to confirm them`, open any edge page to sign in
-again. List and revoke invitations with `cloudfield invite list` and `cloudfield invite
+again. List and revoke invitations with `cfd invite list` and `cfd invite
 revoke <invitation-id>`.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cloudfield link <server id>` instead of using the link |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cfd link <server id>` instead of using the link |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
-| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cloudfield link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
+| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
 Joining creates the member and their grants together. A member who joins with no
 workspaces sees none until someone grants them one.
@@ -101,13 +101,13 @@ every new device waits for approval, a member's own second laptop included.
 Approve from the dashboard's **Needs you** card, or:
 
 ```sh
-cloudfield device list                         # yours; a super admin sees everyone's
-cloudfield device approve <code or device-id>
-cloudfield device revoke <device-id>
+cfd device list                         # yours; a super admin sees everyone's
+cfd device approve <code or device-id>
+cfd device revoke <device-id>
 sudo cloudfield-server device review           # on the server
 ```
 
-`cloudfield device approve` shows who the device would be admitted as and asks
+`cfd device approve` shows who the device would be admitted as and asks
 `approve it? [y/N]`. Check the member and role first: whoever holds an approved
 device gets that member's access. There is no flag that skips the question.
 Any answer other than `y`, or no answer on stdin, fails with `device approve:
@@ -124,8 +124,8 @@ one-time code, and the teammate redeems it, which registers their SSH key.
 The code carries the same `--workspace` grants as an invitation:
 
 ```sh
-cloudfield invite --ttl 3600 --workspace web   # seconds; default 86400
-cloudfield link my-server:2222 --invite <code> --name "Dana"
+cfd invite --ttl 3600 --workspace web   # seconds; default 86400
+cfd link my-server:2222 --invite <code> --name "Dana"
 ```
 
 The member is a collaborator at once, because the code was the approval. A code
@@ -136,21 +136,21 @@ stops working when the member who minted it stops being an admin or super admin.
 One person can reach the server through a tailnet login, an SSH key and GitHub
 accounts. They join one member only through an explicit step, never by matching
 emails or names. Add a GitHub account to your own member with **Profile →
-Sign-ins → Link a GitHub account** or `cloudfield member link --github dana`. Open the
+Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open the
 link it prints while signed in with that account, then approve the new device
 from your existing sign-in.
 
-Someone who already became two members can merge them. Run `cloudfield member merge
+Someone who already became two members can merge them. Run `cfd member merge
 start` on one sign-in, which prints a code valid for 10 minutes. On the other,
-run `cloudfield member merge <code>` (options `--keep <member id>`, `--keep-admin`,
-`--yes`), then `cloudfield member merge accept` back on the first. Both show what is
+run `cfd member merge <code>` (options `--keep <member id>`, `--keep-admin`,
+`--yes`), then `cfd member merge accept` back on the first. Both show what is
 discarded before you confirm. The survivor takes the other member's sessions,
 schedules, devices and accounts, and the lower of the two roles. The absorbed
 member's home moves to `<data-dir>/merged/<merge id>/home` and their private
 signing key to `signing-key` beside it. Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
 survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
-check `cloudfield agent logins` afterwards. A login signed in again on a
+check `cfd agent logins` afterwards. A login signed in again on a
 server that runs sessions as VMs is listed for the survivor but its files
 stay with the absorbed member, so launches on it fail until it is removed
 and added again ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)). A name the survivor already uses
@@ -159,24 +159,24 @@ characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is
 refused, with the reason, when either member is pending or has an unfinished
 session or terminal. It is also refused when the merged role would be below
-admin and either member owns workspaces: reassign them with `cloudfield workspace
+admin and either member owns workspaces: reassign them with `cfd workspace
 owner <workspace> <member-id>`, or keep the admin role with `--keep-admin`.
 Nothing undoes a merge.
 
 ### Remove access
 
-`cloudfield member remove <id>` deletes a member, their environment, their added
-Claude Code logins and their private signing key, and closes their connections. `cloudfield device revoke <id>` refuses a device key everywhere.
-`cloudfield member unlink <member-id> github:<user id>` unbinds one GitHub account,
+`cfd member remove <id>` deletes a member, their environment, their added
+Claude Code logins and their private signing key, and closes their connections. `cfd device revoke <id>` refuses a device key everywhere.
+`cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
 revokes the devices that signed in with it and deletes the connectors its
-sign-in authorized. `cloudfield invite revoke <id>` kills
+sign-in authorized. `cfd invite revoke <id>` kills
 a link.
 
-`cloudfield member remove` fails with `in use` while sessions or schedules still belong
+`cfd member remove` fails with `in use` while sessions or schedules still belong
 to the member. Delete those first. It is also refused while the member owns
 workspaces, with an error that names them and the command to reassign them
-(`cloudfield workspace owner`, [below](#workspace-access)). Only super admins remove
-members. Only a super admin runs `cloudfield member transfer <member id>`; it makes
+(`cfd workspace owner`, [below](#workspace-access)). Only super admins remove
+members. Only a super admin runs `cfd member transfer <member id>`; it makes
 another admin or super admin the server's owner at its edge.
 
 ### Single sign-on
@@ -202,8 +202,8 @@ work on the direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude
 connectors stay open. Remove the member to close them all:
 
 ```sh
-cloudfield member list                 # their member id
-cloudfield member remove <member-id>   # deletes their SSH key, devices, GitHub sign-ins and connectors
+cfd member list                 # their member id
+cfd member remove <member-id>   # deletes their SSH key, devices, GitHub sign-ins and connectors
 ```
 
 It fails with `in use` until their sessions and schedules are gone
@@ -217,7 +217,7 @@ a role is never wider than the workspaces the member owns or was granted
 
 | Role | Where | In those workspaces |
 | --- | --- | --- |
-| super_admin | Every workspace | Everything an admin does, in all of them. Also members, roles, `cloudfield server update` and the release channel, run limits, the edge and audit history of everyone |
+| super_admin | Every workspace | Everything an admin does, in all of them. Also members, roles, `cfd server update` and the release channel, run limits, the edge and audit history of everyone |
 | admin | Workspaces they own | Everything: settings, budgets, templates, schedules, mirrors, delete, and granting members |
 | admin | Workspaces they were granted | Acts as a collaborator |
 | collaborator (default) | Workspaces they were granted | Launch sessions, push, use templates, set schedules, add memory notes; view, message, steer and stop others' sessions |
@@ -240,7 +240,7 @@ created. An approval code for a device you may not approve fails as an unknown
 code does, and another member's connector as an unknown connector id.
 
 ```sh
-cloudfield member role <id> super_admin|admin|collaborator|viewer
+cfd member role <id> super_admin|admin|collaborator|viewer
 sudo cloudfield-server member role <id> super_admin   # on the server
 ```
 
@@ -254,7 +254,7 @@ its caller's role as it writes, so a demotion landing first refuses it with
 `cloudfield: rpc error -32003: store: conflict: member <id> is no longer a super
 admin` (or `... no longer an admin`, `... no longer administers workspace
 <id>`). Member approvals, removals and role changes,
-account shares and connector writes are kept in the audit history; `cloudfield
+account shares and connector writes are kept in the audit history; `cfd
 audit` shows yours, or everyone's to a super admin
 ([connectors.md](connectors.md#audit-history)).
 
@@ -277,8 +277,8 @@ new version:
 - Other admins keep the admin role but administer no existing workspace: in
   one they don't own they act as a collaborator, with no settings, budget,
   grants or delete. The super admin hands each workspace to its admin with
-  `cloudfield workspace owner <workspace> <member-id>`, and trims access with
-  `cloudfield workspace revoke`.
+  `cfd workspace owner <workspace> <member-id>`, and trims access with
+  `cfd workspace revoke`.
 - Invitations and invite codes created before the upgrade carry no
   workspaces: whoever joins with one gets no grants until an owner or super
   admin grants them.
@@ -286,7 +286,7 @@ new version:
 A server with no approved admin before the upgrade gets no super admin. Every
 member keeps their access, but nobody can administer the server until you
 promote an approved member on the server itself. Find their member id with
-`cloudfield member list` from that member's own sign-in, then run:
+`cfd member list` from that member's own sign-in, then run:
 
 ```sh
 sudo cloudfield-server member role <member-id> super_admin
@@ -295,13 +295,13 @@ sudo cloudfield-server member role <member-id> super_admin
 To limit who can control sessions:
 
 ```sh
-cloudfield protect <session>                                    # owner and admins only
-cloudfield workspace settings --message-others admins-only  # every member's sessions
-cloudfield workspace settings --message-others everyone     # the default
+cfd protect <session>                                    # owner and admins only
+cfd workspace settings --message-others admins-only  # every member's sessions
+cfd workspace settings --message-others everyone     # the default
 ```
 
 A refused member sees `workspace restricts steer of others' sessions to their owner
-and admins`. `cloudfield unprotect <session>` lifts a protection. A lock marks a
+and admins`. `cfd unprotect <session>` lifts a protection. A lock marks a
 protected session in the sidebar, on the board and in the lanes, and closing
 one lists the protection among its close warnings.
 
@@ -310,7 +310,7 @@ keep working, with a default taken at a deadline
 ([coordination.md](coordination.md#ask-the-owner-and-keep-working)):
 
 ```sh
-cloudfield workspace settings --questions off   # on is the default
+cfd workspace settings --questions off   # on is the default
 ```
 
 ## Workspaces
@@ -325,21 +325,21 @@ the workspace selector, select **Add workspace**, choose **GitHub**, pick a
 repository you can read and accept its first revision. From the CLI:
 
 ```sh
-cloudfield workspace import ~/code/myproject
-cloudfield workspace import https://github.com/acme/myproject
-cloudfield workspace add myproject [--base <branch>]
+cfd workspace import ~/code/myproject
+cfd workspace import https://github.com/acme/myproject
+cfd workspace add myproject [--base <branch>]
 ```
 
 `import` and `add` refuse a name already in use and print its id.
-`cloudfield workspace list` prints each workspace you reach with its `OWNER` and
+`cfd workspace list` prints each workspace you reach with its `OWNER` and
 your `ROLE` there.
 
 Each member links their own clone, which adds an `aether` git remote.
-`cloudfield workspace import <path>` links a clone whose `origin` matches the
+`cfd workspace import <path>` links a clone whose `origin` matches the
 workspace's publish destination; otherwise run
-`cloudfield link my-server --repo ~/code/myproject --workspace myproject`. The
+`cfd link my-server --repo ~/code/myproject --workspace myproject`. The
 client keeps one linked clone per workspace: linking another clone of it
-replaces the first, and `cloudfield status` lists them.
+replaces the first, and `cfd status` lists them.
 
 Session branches belong to the server and cannot be force-pushed or deleted:
 `cloudfield/run-*` for new sessions, and `aether/run-*` for sessions created
@@ -347,7 +347,7 @@ before the rename and in a workspace whose repository has a branch named
 `cloudfield`. Every other branch behaves like a normal git remote, except
 that git refuses a branch named `cloudfield` or `aether` once session branches
 under that name exist, in the server's repository or in the publish
-destination. `cloudfield pull <session>` brings a session's branches into the
+destination. `cfd pull <session>` brings a session's branches into the
 linked clones.
 
 | Setting | Default | What it does |
@@ -364,8 +364,8 @@ A later clone that points elsewhere does not overwrite the publish destination.
 Change it on purpose; a change reaches new sessions only:
 
 ```sh
-cloudfield workspace origin --workspace myproject https://github.com/acme/myproject.git
-cloudfield workspace origin --workspace myproject --clear
+cfd workspace origin --workspace myproject https://github.com/acme/myproject.git
+cfd workspace origin --workspace myproject --clear
 ```
 
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
@@ -487,7 +487,7 @@ the branch commits that do not hold the HEAD, cleanup writes nothing and
 keeps the checkout until the branch holds it or the session is deleted.
 When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
-live again with **Relaunch** or `cloudfield reopen <session-id>`
+live again with **Relaunch** or `cfd reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
 while it runs, it publishes as above.
 
@@ -563,7 +563,7 @@ git credentials belong in your environment home
 address is stored as given and every member who can read the workspace sees
 it: `workspace.list` returns it, the dashboard shows it, and it is the
 `origin` remote in every session's checkout, where its agent can read it.
-`cloudfield link` copies your clone's `origin` when the workspace has none, so
+`cfd link` copies your clone's `origin` when the workspace has none, so
 check `git remote get-url origin` first. The timeline note for a change says
 "workspace origin set" without the address when the address holds an `@`,
 `?` or `#`; notes written before that change keep what they hold. If a token
@@ -577,9 +577,9 @@ mirror makes an upstream repository own it instead. The workspace's admin
 configures one:
 
 ```sh
-cloudfield workspace mirror configure --workspace myproject \
+cfd workspace mirror configure --workspace myproject \
   --source https://github.com/acme/myproject.git --branch main --auth github
-cloudfield workspace mirror refresh --workspace myproject
+cfd workspace mirror refresh --workspace myproject
 ```
 
 `--auth` is `public`, `github` (your own GitHub login on the server, read access
@@ -589,8 +589,8 @@ before the first session. While it is pending, `refresh`, `status` and every
 refused launch print the exact `cloudfield workspace mirror adopt` command for the
 observed revision. Fast-forward updates apply on their own. If upstream
 rewrote history, the base stays put until an admin reviews the candidate and runs
-`cloudfield workspace mirror adopt --workspace myproject --generation <n> --commit
-<reviewed-sha> --yes`. `cloudfield workspace mirror status` shows where it stands.
+`cfd workspace mirror adopt --workspace myproject --generation <n> --commit
+<reviewed-sha> --yes`. `cfd workspace mirror status` shows where it stands.
 
 Pushing a mirrored base branch is rejected. Update the upstream and refresh:
 
@@ -616,10 +616,10 @@ granted cannot reach the workspace.
 | collaborator, viewer | Workspaces they were granted |
 
 ```sh
-cloudfield workspace access <workspace>               # the owner and every grant
-cloudfield workspace grant <workspace> <member-id>... # owner or super admin
-cloudfield workspace revoke <workspace> <member-id>
-cloudfield workspace owner <workspace> <member-id>    # super admin only
+cfd workspace access <workspace>               # the owner and every grant
+cfd workspace grant <workspace> <member-id>... # owner or super admin
+cfd workspace revoke <workspace> <member-id>
+cfd workspace owner <workspace> <member-id>    # super admin only
 ```
 
 `<workspace>` is a name or an id. `access` lists who reaches the workspace; a super
@@ -643,9 +643,9 @@ admin changes the owner there too.
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was
 granted or has a session in a workspace they reach, or whose account or home
-such a session uses; an admin also sees members waiting for approval. A member you do not see is absent from `cloudfield member
-list`, device lists and attention. Naming them in `cloudfield workspace grant`,
-`cloudfield account share`, `cloudfield member identities` or `cloudfield member unlink`
+such a session uses; an admin also sees members waiting for approval. A member you do not see is absent from `cfd member
+list`, device lists and attention. Naming them in `cfd workspace grant`,
+`cfd account share`, `cfd member identities` or `cfd member unlink`
 fails as for an id that never existed. An admin therefore grants only members
 they see: to bring in someone new, invite them with `--workspace` or ask a super
 admin to grant them.
@@ -665,9 +665,9 @@ The same holds for `git fetch` and `git push` to its remote. This is on purpose:
 the error never says whether the workspace is real.
 
 A session with an extra repository in a workspace you cannot reach does not
-exist for you either: it is absent from `cloudfield sessions`, attention, the recent
-sessions in insights, the overlap column, watches and your event feed, `cloudfield
-timeline` and `cloudfield changes`, and a command that names it fails as above.
+exist for you either: it is absent from `cfd sessions`, attention, the recent
+sessions in insights, the overlap column, watches and your event feed, `cfd
+timeline` and `cfd changes`, and a command that names it fails as above.
 Insights and cost totals still count it. A session's wait on a pull request
 whose repository no workspace has any more, because the origin it named was
 changed or cleared, and the wait's wake message, reach only super admins and
@@ -678,7 +678,7 @@ such as a rename, a device change or a merge, are left out the same way.
 
 ### Delete a workspace
 
-The owner or a super admin runs `cloudfield workspace delete myproject --yes`, which removes the workspace with its sessions,
+The owner or a super admin runs `cfd workspace delete myproject --yes`, which removes the workspace with its sessions,
 checkouts, transcripts, templates, budget and costs. Member accounts,
 local clones and the upstream repository stay. It never stops work: stop active
 sessions and remove schedules first. The error names what blocks it. A session
@@ -689,21 +689,21 @@ from then on only super admins see it.
 
 Commands that depend on a workspace take `--workspace <name-or-id>` and default
 to the only workspace. With several, they insist: `--workspace is required when
-more than one workspace exists`. `cloudfield sessions` lists sessions from every workspace.
+more than one workspace exists`. `cfd sessions` lists sessions from every workspace.
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield sessions` | Every open session you can see, every finished one that awaits its owner's review or still keeps its sandbox, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
-| `cloudfield who` | Who is online and which sessions they watch |
-| `cloudfield attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
-| `cloudfield message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cloudfield pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. A kill ends a session for good: it cannot be reopened, its sandbox is removed, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives. `cloudfield close` ends a session, and a Standard or Enhanced one can keep its sandbox for a relaunch ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
-| `cloudfield interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cloudfield attach` |
-| `cloudfield sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cloudfield sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
-| `cloudfield timeline` | The workspace history. `cloudfield timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
-| `cloudfield messages` | The messages agents sent each other, with bodies. `cloudfield messages <session-id>` shows one session's, `--thread <id>` one question and its replies ([coordination.md](coordination.md#seeing-agent-messages)) |
-| `cloudfield changes` | Session changes since a cursor: status, reports, mail, pull requests and lifecycle. `--follow` keeps polling ([coordination.md](coordination.md#follow-changes-from-a-cursor)) |
-| `cloudfield cost --runs` | Token spend per member and run |
+| `cfd sessions` | Every open session you can see, every finished one that awaits its owner's review or still keeps its sandbox, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
+| `cfd who` | Who is online and which sessions they watch |
+| `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
+| `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. A kill ends a session for good: it cannot be reopened, its sandbox is removed, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives. `cfd close` ends a session, and a Standard or Enhanced one can keep its sandbox for a relaunch ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
+| `cfd sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cfd sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
+| `cfd timeline` | The workspace history. `cfd timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
+| `cfd messages` | The messages agents sent each other, with bodies. `cfd messages <session-id>` shows one session's, `--thread <id>` one question and its replies ([coordination.md](coordination.md#seeing-agent-messages)) |
+| `cfd changes` | Session changes since a cursor: status, reports, mail, pull requests and lifecycle. `--follow` keeps polling ([coordination.md](coordination.md#follow-changes-from-a-cursor)) |
+| `cfd cost --runs` | Token spend per member and run |
 
 The dashboard shows each session as **Needs you**, **Finished: review the
 result**, **Working**, **Paused**, **Done** or **Failed**. **Needs you** means
@@ -718,14 +718,14 @@ Answer an agent's plan or permission prompt in the session's Chat view
 
 ### Hand off and finish sessions
 
-`cloudfield handoff <session> <member>` changes the session's owner and notifications at
+`cfd handoff <session> <member>` changes the session's owner and notifications at
 once, with no acceptance step. The agent account, cost attribution and the
 container's home stay the launcher's. A session whose limits are above the
 server's [session limits](environments.md#resource-limits-and-launch-admission) goes only to a super admin.
 
 A grant you give your Assistant does not reach a session handed to you, a
 session handed back to you included, until you adopt it with
-`cloudfield adopt <session-id>`. Only the session's owner can adopt
+`cfd adopt <session-id>`. Only the session's owner can adopt
 it; the Assistant and connectors are refused, and every call is audited.
 A subsession the session starts before you adopt waits with it, and
 adopting the session adopts the subsessions it started for you; a
@@ -744,9 +744,9 @@ refusal names the bytes, the limit and the largest new files (see
 fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 
 ```sh
-cloudfield close <session> --outcome merged|abandoned   # close a finished session after reviewing it
-cloudfield archive <session>                            # hide a finished session; unarchive restores it
-cloudfield delete <session>                             # stop it and remove its checkout and records
+cfd close <session> --outcome merged|abandoned   # close a finished session after reviewing it
+cfd archive <session>                            # hide a finished session; unarchive restores it
+cfd delete <session>                             # stop it and remove its checkout and records
 ```
 
 These need the same permission as stopping a session. A published session branch stays in
@@ -758,11 +758,11 @@ A template is a saved launch: agent, task, mode, model, effort and parameters. A
 saves and deletes templates. Any collaborator launches them and sets schedules.
 
 ```sh
-cloudfield template save nightly-triage --agent claude --task "triage new issues" \
+cfd template save nightly-triage --agent claude --task "triage new issues" \
   [--mode standard|enhanced|background] [--model <model>] [--effort <level>] \
   [--param key=value] [--budget <usd>]
-cloudfield session --template nightly-triage [--param key=value]
-cloudfield schedule set nightly-triage "0 6 * * *"
+cfd session --template nightly-triage [--param key=value]
+cfd schedule set nightly-triage "0 6 * * *"
 ```
 
 `--mode` defaults to `background`, and `--budget` is an advisory per-session cost
@@ -771,13 +771,13 @@ Templates page fills parameters inline before **Launch** and edits their
 defaults; any session's composer can insert a filled-in template as a draft.
 
 A schedule is a cron rule: five fields or an `@descriptor`, evaluated in UTC
-unless it starts with `CRON_TZ=<IANA zone> `, as in `cloudfield schedule set
+unless it starts with `CRON_TZ=<IANA zone> `, as in `cfd schedule set
 standup "CRON_TZ=Europe/Berlin 30 9 * * 1-5"`. A zoned rule keeps its wall-clock
 time across daylight saving changes: a time the clocks skip does not fire
 that day, and a time they repeat fires once. On the Templates page, **Schedule** picks daily, weekly or monthly at
 a time in a zone, your browser's by default, and shows the rule it saves;
 **Cron** takes any rule. A schedule that was due while the server was
-down waits for its next occurrence. `cloudfield template list|delete` and `cloudfield
+down waits for its next occurrence. `cfd template list|delete` and `cfd
 schedule list|delete` manage the rest. A `--model` the agent has no flag for
 fails with `scheduler: agent "<agent>" has no model flag; launch it without a
 model`, and an `--effort` it does not take fails with the error in
@@ -786,11 +786,11 @@ model`, and an `--effort` it does not take fails with the error in
 ### Attribution
 
 Each member has a color, shown on session rows, message banners and timeline dots.
-Change yours with `cloudfield member color <#rrggbb>` and your display name under
+Change yours with `cfd member color <#rrggbb>` and your display name under
 **Profile → Display name**. Every privileged act (message, stop, approve, hand
 off, change settings) is recorded in the timeline with who did it.
 
-Set your git identity under **Profile → Git identity**, or `cloudfield member git
+Set your git identity under **Profile → Git identity**, or `cfd member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as
 the member who launched it, fixed when the container starts. Cloudfield's own
 commits (when a session finishes, is stopped or is recovered) have the session's
@@ -807,7 +807,7 @@ Anyone who messages a session is added to its co-authors. Cloudfield's commits e
 
 ### Conflict radar
 
-When two sessions change the same file, `cloudfield sessions` shows it in the `OVERLAP`
+When two sessions change the same file, `cfd sessions` shows it in the `OVERLAP`
 column, as `internal/billing/export.go +11 with Ada; +2 sessions`: the path
 of the first shared file, cut from the left to 48 characters, how many more
 the two share, and how many other sessions overlap. The dashboard
@@ -827,10 +827,10 @@ their own task and must coordinate by message.
 ### Budgets
 
 ```sh
-cloudfield budget                                  # show
-cloudfield budget set --limit 25 --warn 20         # hard cap and soft warning, in USD
-cloudfield budget set --override                   # admit new sessions past the cap
-cloudfield budget set --override=false             # and stop again
+cfd budget                                  # show
+cfd budget set --limit 25 --warn 20         # hard cap and soft warning, in USD
+cfd budget set --override                   # admit new sessions past the cap
+cfd budget set --override=false             # and stop again
 ```
 
 An omitted flag keeps its value, and `--limit 0` clears the budget. At the cap,
@@ -850,7 +850,7 @@ See [memory.md](memory.md).
 ## Agent accounts
 
 Each member signs in to each agent once, in their own environment (**Agents** >
-**Sign in** in the dashboard for an agent with a login command, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
+**Sign in** in the dashboard for an agent with a login command, or `cfd agent add <name>`, then `cfd terminal`). That home is mounted into every session they
 launch. A member's **agent account** is that vendor login, their **default login**,
 and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
@@ -875,10 +875,10 @@ server refuses any other with `permission denied: member <id> has not
 shared their account with you`. From the CLI:
 
 ```sh
-cloudfield account share <member-id>      # owner
-cloudfield account list
-cloudfield session "triage the failures" --agent codex --account <owner-member-id>   # recipient
-cloudfield account revoke <member-id>     # owner
+cfd account share <member-id>      # owner
+cfd account list
+cfd session "triage the failures" --agent codex --account <owner-member-id>   # recipient
+cfd account revoke <member-id>     # owner
 ```
 
 A session on a shared account belongs to whoever launched it and uses their image,
@@ -903,7 +903,7 @@ lists exactly what is shared.
   Revoking does not sign the login out: a session on the share could read it,
   and a copy taken then may keep working until the agent's vendor ends that
   sign-in.
-- An agent you defined with `cloudfield agent add` runs only on your own account. A
+- An agent you defined with `cfd agent add` runs only on your own account. A
   shared account shows it disabled as **Your account only**.
 - An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace
   is not logged in to claude: no login at ~/.claude/.credentials.json in their
@@ -925,7 +925,7 @@ lists exactly what is shared.
   can still replace its member's login file, which detaches the owner's login
   from that member's sessions on shared accounts: those sessions then sign in as the
   member. Restart such environments with **Stop environment** in **Profile**,
-  or `cloudfield terminal stop`, and relaunch such sessions.
+  or `cfd terminal stop`, and relaunch such sessions.
 - Before the agent starts, the server checks that the container sees the
   owner's login file itself, not the recipient's own. Otherwise the launch, or
   the move to the account, fails with `runtime: /root/.claude/.credentials.json
@@ -950,8 +950,8 @@ turns it on; one added by a server without the `logins-per-use-unshared`
 feature keeps the setting it has, on unless its owner turned it off:
 
 ```sh
-cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it
-cloudfield agent logins auto work off    # owner: no new session starts on work unless the owner names it
+cfd agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it
+cfd agent logins auto work off    # owner: no new session starts on work unless the owner names it
 ```
 
 The owner's order decides which login serves you: a launch on their account
@@ -965,7 +965,7 @@ unless `--fallback` leaves it out), then the other accounts.
 You cannot name a teammate's login: `--login` on their account fails with
 `run.launch: only a login's owner names it; a launch on a teammate's account is
 served in their order`. Cloudfield shows you a login's name wherever its
-session shows the account, `, login work` in `cloudfield sessions`, but not
+session shows the account, `, login work` in `cfd sessions`, but not
 its email or organisation; a session on the login can still learn whose it is
 ([security.md](security.md#several-logins)). An account none of whose logins
 is open to you fails with `run.launch: permission denied: none of this
@@ -1021,17 +1021,17 @@ the API then bills that session. From the CLI:
 
 ```sh
 # If Grace's account is exhausted, try Lin's, then your own
-cloudfield session "triage the failures" --agent claude --account <grace-member-id> \
+cfd session "triage the failures" --agent claude --account <grace-member-id> \
   --fallback <lin-member-id>,<your-member-id>
 
 # Launch on the requested account even when it is exhausted
-cloudfield session "triage the failures" --agent claude --no-fallback
+cfd session "triage the failures" --agent claude --no-fallback
 ```
 
 Passing both flags fails with `--fallback and --no-fallback cannot be used
 together`. With no qualifying account
 the session launches on the requested one. A session that fell back stays owned by its
-launcher. Its header reads **On `<name>`'s account (fallback)**, and `cloudfield
+launcher. Its header reads **On `<name>`'s account (fallback)**, and `cfd
 sessions` appends ` (fallback)` to the `ACCOUNT` column.
 
 A session also moves to another account mid-session when its agent reports the
@@ -1122,7 +1122,7 @@ launch a session of your own to use them. The
 agent can pick your account or any account shared with you whose owner reaches
 the session's workspaces instead. The subsession appears under its parent in the
 dashboard, with its purpose, agent, model, account and state, and
-`cloudfield sessions` names its parent in the `PARENT` column. You open,
+`cfd sessions` names its parent in the `PARENT` column. You open,
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
@@ -1156,9 +1156,9 @@ Subsessions are on for every Standard or Enhanced session you own. **Settings �
 Subsessions** or:
 
 ```sh
-cloudfield subsessions off                         # every session you own
-cloudfield subsessions on
-cloudfield session "fix the login bug" --agent claude --children off   # this session only
+cfd subsessions off                         # every session you own
+cfd subsessions on
+cfd session "fix the login bug" --agent claude --children off   # this session only
 ```
 
 ### Choose the agents subsessions use
@@ -1175,10 +1175,10 @@ teammate's only that account. Each change is saved at once and applies to
 every session you own, however it was launched. From the CLI:
 
 ```sh
-cloudfield subsessions                                        # what is on and off
-cloudfield subsessions off --agent codex                      # on every account
-cloudfield subsessions off --agent claude --account <member-id>
-cloudfield subsessions on --agent codex
+cfd subsessions                                        # what is on and off
+cfd subsessions off --agent codex                      # on every account
+cfd subsessions off --agent claude --account <member-id>
+cfd subsessions on --agent codex
 ```
 
 An agent's `subsession start` on a choice you turned off fails with `-32001
@@ -1200,7 +1200,7 @@ switch in the launch panel, allows or stops them for that one session without ch
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
 its parent and from its subsessions, so no lineage spans two owners;
-`cloudfield sessions` then shows the subsession's `PARENT` with `(detached)`.
+`cfd sessions` then shows the subsession's `PARENT` with `(detached)`.
 
 The quick-launch button beside **New session** launches your last agent again
 with no task, and always allows subsessions for that session.
@@ -1215,7 +1215,7 @@ with the reason `stopped by parent session <id>`.
 A workspace admin sets how many subsessions each parent may have busy at once:
 
 ```sh
-cloudfield workspace settings --child-max-live 8
+cfd workspace settings --child-max-live 8
 ```
 
 `--child-max-live` (default 8, at most 64) counts a parent's busy subsessions;
@@ -1224,7 +1224,7 @@ reported or waits on a human holds no slot. A queued subsession is cancelled wit
 its parent. Every subsession is also admitted against the workspace
 [budget](#budgets) when it is queued and when it starts.
 
-Each subsession's spend counts once, on the account that paid. `cloudfield subsessions
+Each subsession's spend counts once, on the account that paid. `cfd subsessions
 <session-id>` and the parent's **Subsessions** section add up the parent and its
 subsessions, split by account. A session that reports no cost (Codex, Gemini, pi) is
 counted as unmetered, so totals read "at least".
@@ -1238,17 +1238,17 @@ counted as unmetered, so totals read "at least".
   extra `--repo` ones included, from the parent's last commit, and inherits
   the parent's permission tier.
 - Deleting a subsession takes its spend out of the parent's total; the
-  workspace totals and `cloudfield cost` keep it.
+  workspace totals and `cfd cost` keep it.
 - Turning subsessions off stops queued subsessions from starting; running ones
   continue. Kill them from the parent's **Subsessions** section or with
-  `cloudfield kill <session-id>`.
+  `cfd kill <session-id>`.
 
 ## Limits
 
 - Roles are viewer, collaborator, admin and super admin. There are no custom roles, and a grant has no role of its own.
-- The permissive default lets any collaborator stop any session. Use `cloudfield protect`
+- The permissive default lets any collaborator stop any session. Use `cfd protect`
   or `--message-others admins-only` to narrow it.
-- A session's extra repos (`cloudfield session --repo`) share its primary workspace's
+- A session's extra repos (`cfd session --repo`) share its primary workspace's
   environment, account and budget. Templates take one workspace.
 - Evidence packets expire after 30 days.
 - A merge of two members cannot be undone.
