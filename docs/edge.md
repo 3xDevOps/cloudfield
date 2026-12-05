@@ -371,6 +371,32 @@ succeeded. Until the edge has recorded the server, `cloudfield invite
 first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
 shows `ownership report refused: <reason>`.
 
+When the claim's connection ends before the server answers (EOF, a reset, an
+edge that stops and closes it with `server is not connected to the edge`, or
+no answer within the client's 20 second handshake limit), `cloudfield link
+--claim` (and the dashboard's claim form) prints that error, then `The claim
+was not confirmed. Claim again with the same code; if the claim code is
+refused, get a new one with sudo cloudfield-server edge claim-code.` The server spends the code when it reports
+the claim to the edge, before the edge has stored it, so the next run shows
+which case you are in:
+
+- It succeeds: the server never stored an owner, and the code still had
+  attempts left.
+- `server is not connected to the edge`: the server has not reconnected to the
+  edge yet. Wait a few seconds and run it again.
+- `server is already claimed; link it with: cloudfield link <server id>`: the
+  claim was stored. Run `cloudfield link <server id>`.
+- `claim code is wrong`, `claim code expired` or `claim code has no attempts
+  left`: the code is spent, or the edge never stored the claim and the server
+  dropped the owner when it reconnected. Run `sudo cloudfield-server edge
+  claim-code` and claim with the new code; once the failed claim made you a
+  member, it refuses without `--admin <member id>` and lists the admins.
+- `cloudfield link <server id>` is then refused with `server is connected to
+  the edge but not claimed`: the edge and the server disagree about the owner.
+  Run `sudo systemctl restart aether-server`, which reconnects the server and
+  leaves it without an owner on both sides, then claim with a code from `sudo
+  cloudfield-server edge claim-code --admin <member id>`.
+
 ### Checking the connection
 
 `sudo cloudfield-server edge status` prints the edge, policy, server id, the
