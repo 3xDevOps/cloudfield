@@ -458,10 +458,26 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if last == "" {
 		last = meta.Base
 	}
-	// A git service that starts again reports the HEAD it last reported; once
-	// published, it is not published again over a branch a member deleted or
-	// pushed past.
-	if head == last && head != have && (have == "" || e.isAncestor(ctx, repo, head, have)) {
+	published, err := e.refTip(ctx, store, publishedTipRef)
+	if err != nil {
+		return "", err
+	}
+	// A git service that starts again reports the HEAD it last reported, and
+	// a session may reset a refused HEAD back to the tip it published; once
+	// published, neither is published again over a branch a member deleted
+	// or pushed past.
+	if (head == last || head == published) && head != have && (have == "" || e.isAncestor(ctx, repo, head, have)) {
+		if head != last {
+			// The refused HEAD staged is no longer the session's: cleanup must
+			// not publish it.
+			lock := e.snapshotLock(run)
+			lock.Lock()
+			_, err = e.git(ctx, store, "update-ref", staged, head)
+			lock.Unlock()
+			if err != nil {
+				return "", fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
+			}
+		}
 		return have, nil
 	}
 	// The receive reaches into the guest, so it runs before the run's snapshot
