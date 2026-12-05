@@ -3291,6 +3291,9 @@ END;
 ALTER TABLE runs ADD COLUMN adoption_needed INTEGER NOT NULL DEFAULT 0;
 UPDATE runs SET adoption_needed = 1 WHERE home_member_id IS NOT member_id
 	OR EXISTS (SELECT 1 FROM handoff_outbox h WHERE h.run_id = runs.id);
+UPDATE runs SET adoption_needed = 1 WHERE id IN (
+	SELECT rc.run_id FROM run_children rc JOIN runs parent ON parent.id = rc.parent_run_id
+	WHERE rc.detached = 0 AND parent.adoption_needed = 1);
 `,
 }
 
