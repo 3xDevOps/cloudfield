@@ -109,6 +109,50 @@ func TestAnOpenCodeSubagentHoldsTheRunAndItsResultTurnIsTracked(t *testing.T) {
 	}
 }
 
+// OpenCode sends nothing when the turn it started on a child's result ends,
+// and a new prompt interrupts that turn: a message sent during it starts a
+// turn at once instead of waiting out the quiet, and a child still running
+// holds the run past it.
+func TestAPromptDuringOpenCodesResultTurnStartsAtOnce(t *testing.T) {
+	m := openCodeAgent(t, "2.4.5")
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		if m.prompts() == 1 {
+			m.startSubagent(m.childStreamed)
+			m.childNotify(map[string]any{"type": "status", "status": "running", "childSessionId": "ses_other", "title": "Other"})
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{ChildUpdates: true})
+	if _, err := s.Prompt(context.Background(), textPrompt("start two subagents"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	last := func() TurnState {
+		r := rec.reports()
+		if len(r) == 0 {
+			return TurnState{}
+		}
+		return r[len(r)-1]
+	}
+	waitFor(t, "two held subagents", func() bool { return last().Reason == "background" && last().Tasks == 2 })
+	m.childStatus("completed")
+	m.chunk("One subagent finished.")
+	waitFor(t, "the result turn", func() bool { return last().Autonomous })
+	r, err := s.Prompt(context.Background(), textPrompt("and now?"), false, nil)
+	if err != nil || r.Outcome != OutcomeSent {
+		t.Fatalf("the message sent during the result turn = %+v, %v, want it sent", r, err)
+	}
+	waitFor(t, "the prompt's end", func() bool {
+		return m.prompts() == 2 && !s.State().TurnInFlight && last().Reason == "background" && !last().Autonomous
+	})
+	if st := last(); !st.Working || st.Tasks != 1 {
+		t.Fatalf("state after the prompt %+v, want the other subagent held", st)
+	}
+	starts := ofKind(items(t, s), KindTurnStart)
+	if len(starts) != 3 || !starts[1].Autonomous || starts[2].Autonomous {
+		t.Fatalf("turn starts %+v, want the prompt's, the result turn and the new prompt's", starts)
+	}
+}
+
 // Asking for child updates moves a child's updates under the open prompt
 // from session/update to the child update notification; the timeline shows
 // them as it did.

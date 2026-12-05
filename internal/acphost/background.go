@@ -451,6 +451,17 @@ func (s *Session) openAutonomousLocked() {
 	s.relogTasksLocked()
 }
 
+// yieldAutonomousLocked ends OpenCode's autonomous turn for a prompt, which
+// opencode acp takes at once: a new session/prompt stops its reading of the
+// turn it started on its own and keeps following its children
+// (packages/cli/src/acp/turn.ts open at v2.4.5). OpenCode sends nothing when
+// that turn ends, so the prompt would otherwise wait out autonomousQuiet.
+func (s *Session) yieldAutonomousLocked() {
+	if s.cfg.ChildUpdates && s.autonomous && !s.turnActive {
+		s.endAutonomousLocked("end_turn")
+	}
+}
+
 // settleLocked ends the autonomous turn once the agent reported its result,
 // or went quiet, and reports the state the background work leaves.
 func (s *Session) settleLocked() {

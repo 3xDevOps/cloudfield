@@ -136,6 +136,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
+	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
 		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
 		s.mu.Unlock()
@@ -270,6 +271,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		s.mu.Unlock()
 		return Receipt{}, ErrPromptUnsent
 	}
+	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
 		ack := s.startTurnLocked(blocks, now, tag)
 		s.mu.Unlock()

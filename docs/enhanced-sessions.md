@@ -804,7 +804,9 @@ between turns.
   (`_meta["opencode/child-session-updates"]` in `initialize`), so the session
   stays `waiting-agents` until the subagent completes, fails or is interrupted,
   and the turn OpenCode starts on its result shows as an autonomous turn. OpenCode
-  reports no result for that turn, so it ends after two minutes of quiet. A
+  reports no result for that turn, so it ends after two minutes of quiet, or at
+  once when you send a message: the message is sent as a new prompt instead of
+  queued, and a subagent still running keeps holding the session. A
   subagent's tool calls show in the timeline while the prompt that started it
   runs, as `<subagent title>: <tool>` calls of the main agent; after that they
   are not shown. OpenCode 1 sends no statuses.
@@ -1143,7 +1145,8 @@ prints, a secret included, can be in it
   ordinary questions still wait for you. Only when the session cannot append
   to its item log (a full disk or a closed log) is a dismissal visible just
   in the server log, as an error naming the questions (#1963).
-- Only Claude Code reports background tasks and autonomous turns.
+- Only Claude Code and OpenCode 2 report background work, and OpenCode 2
+  only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
 - A mode switch discards the turn in progress.
