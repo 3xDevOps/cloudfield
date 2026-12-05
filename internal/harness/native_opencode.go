@@ -33,6 +33,16 @@ case "${number#v}" in
     ;;
   2.*)
     # Own this session's server; never reuse the member home's detached service.
+    # Without a default model the terminal starts a session on the first
+    # model it lists, of any provider. A crude key match only ever lets a
+    # launch through that a JSONC parser would have refused.
+    if ! printf '%s' "${OPENCODE_CONFIG_CONTENT-}" | grep -q '"model"[[:space:]]*:' &&
+      ! grep -qs '"model"[[:space:]]*:' "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" \
+        "$HOME/.config/opencode/config.json" /etc/opencode/opencode.json /etc/opencode/opencode.jsonc \
+        opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; then
+      printf 'OpenCode has no default model: set ` + "`model`" + ` in ` + "`~/.config/opencode/opencode.json`" + ` or choose one in Cloudfield\n' >&2
+      exit 64
+    fi
     # The terminal client refuses --model; the model is in the config instead.
     executable=$1
     shift

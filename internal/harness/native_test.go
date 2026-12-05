@@ -208,8 +208,6 @@ func TestOpenCodeNativeLaunchPinsTheGivenProvider(t *testing.T) {
 	}{
 		{name: "2.x with a model", printed: "opencode v2.4.5", model: "anthropic/claude-x",
 			wantArgs: []string{"--standalone", "--prompt=a task"}, wantProviders: []string{"anthropic"}},
-		{name: "2.x without a model", printed: "opencode v2.4.5",
-			wantArgs: []string{"--standalone", "--prompt=a task"}},
 		{name: "1.x with a model", printed: "1.19.6", model: "anthropic/claude-x",
 			wantArgs: []string{"--model", "anthropic/claude-x", "--prompt=a task"}},
 	} {
@@ -240,14 +238,15 @@ func TestOpenCodeNativeLaunchPinsTheGivenProvider(t *testing.T) {
 					t.Fatal(writeErr)
 				}
 			}
-			if err := MergeEnv(env, native.Env); err != nil {
+			if err = MergeEnv(env, native.Env); err != nil {
 				t.Fatal(err)
 			}
 			command := native.Command(argv)
 			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
-			cmd.Env = append(os.Environ(), "TEST_VERSION="+tc.printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+env["OPENCODE_CONFIG_CONTENT"])
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("launch: %v %s", err, output)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "HOME="+dir, "TEST_VERSION="+tc.printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+env["OPENCODE_CONFIG_CONTENT"])
+			if output, runErr := cmd.CombinedOutput(); runErr != nil {
+				t.Fatalf("launch: %v %s", runErr, output)
 			}
 			args, err := os.ReadFile(filepath.Join(dir, "argv"))
 			if err != nil {
@@ -269,6 +268,75 @@ func TestOpenCodeNativeLaunchPinsTheGivenProvider(t *testing.T) {
 			}
 			if config.Model != tc.model || !slices.Equal(config.EnabledProviders, tc.wantProviders) {
 				t.Errorf("OpenCode got model %q and enabled_providers %q, want %q and %q", config.Model, config.EnabledProviders, tc.model, tc.wantProviders)
+			}
+		})
+	}
+}
+
+// With no default model OpenCode 2's terminal starts a session on the first
+// model it lists, of any provider (#2120).
+func TestOpenCode2LaunchRefusesWithoutADefaultModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the native launcher runs in Linux containers, not on Windows clients")
+	}
+	for _, tc := range []struct {
+		name, file string
+		refused    bool
+	}{
+		{name: "no model anywhere", refused: true},
+		{name: "model in the member's config", file: ".config/opencode/opencode.json"},
+		{name: "model in the project's config", file: "project/.opencode/opencode.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			project := filepath.Join(dir, "project")
+			if err := os.MkdirAll(project, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.file != "" {
+				path := filepath.Join(dir, tc.file)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("{\n  // the member's own default\n  \"model\": \"anthropic/claude-x\"\n}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			binary := filepath.Join(dir, "opencode")
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'opencode v2.4.5'; exit; fi\ntouch \"$TEST_RESULT/started\"\n"
+			write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", binary)
+			write.Stdin = strings.NewReader(script)
+			if output, err := write.CombinedOutput(); err != nil {
+				t.Fatalf("write %s: %v %s", binary, err, output)
+			}
+			p, _ := Lookup("opencode")
+			argv := []string{binary, "--prompt=a task"}
+			native, err := p.PrepareNativeLaunch(dir, argv, map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range native.Files {
+				if writeErr := os.WriteFile(filepath.Join(dir, name), body, 0o444); writeErr != nil {
+					t.Fatal(writeErr)
+				}
+			}
+			command := native.Command(argv)
+			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
+			cmd.Dir = project
+			cmd.Env = append(os.Environ(), "HOME="+dir, "TEST_RESULT="+dir, `OPENCODE_CONFIG_CONTENT={"permission":"allow"}`)
+			output, err := cmd.CombinedOutput()
+			_, started := os.Stat(filepath.Join(dir, "started"))
+			if !tc.refused {
+				if err != nil || started != nil {
+					t.Fatalf("launch with a default model: %v %s", err, output)
+				}
+				return
+			}
+			var exit *exec.ExitError
+			const want = "OpenCode has no default model: set `model` in `~/.config/opencode/opencode.json` or choose one in Cloudfield\n"
+			if !errors.As(err, &exit) || exit.ExitCode() != 64 || string(output) != want || started == nil {
+				t.Fatalf("launch without a default model: %v %q (started %v), want exit 64 with %q", err, output, started == nil, want)
 			}
 		})
 	}

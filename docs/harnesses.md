@@ -543,6 +543,15 @@ The model within the provider is not pinned yet: a turn can still run on
 another model of the same provider, which may cost more or behave differently.
 OpenCode 2 offers no setting that pins one model.
 
+A Standard OpenCode 2 session with no default model is refused with
+``OpenCode has no default model: set `model` in `~/.config/opencode/opencode.json` or choose one in Cloudfield``.
+The launch looks for a `"model"` key in the
+session's `OPENCODE_CONFIG_CONTENT`, in `~/.config/opencode/opencode.json`,
+`opencode.jsonc` or `config.json`, in `/etc/opencode/opencode.json` or
+`opencode.jsonc`, and in the checkout's `opencode.json`, `opencode.jsonc`,
+`.opencode/opencode.json` or `.opencode/opencode.jsonc`. Any `"model"` key
+counts, also one inside an agent's settings.
+
 #### GitHub Copilot CLI
 
 Log in with `copilot login --device-code`, open the printed URL in your own
