@@ -697,10 +697,10 @@ var ErrNothingToPublish = errors.New("gitengine: nothing of the session is kept 
 // RetryRefusedPublish publishes again, under the bound the workspace has
 // now, the HEAD of the kept checkout of r.Key, an ended session's
 // repository whose publish was refused; a VM's is the HEAD its last publish
-// staged. The branch moves only from the tip read here: from r.Tip to any
-// HEAD, such as an amended commit, or from a tip a member pushed that the
-// HEAD descends from. It writes nothing over a branch a member moved
-// elsewhere or deleted, and returns a RefusedPublish with that outcome. It
+// staged. The branch moves only from the tip read here: from the session's
+// own tip to any HEAD, such as an amended commit, or from any other tip
+// the HEAD descends from. It writes nothing over a branch at any other tip
+// or deleted, and returns a RefusedPublish with that outcome. It
 // returns nil once a ref of the workspace holds the HEAD, and
 // ErrNothingToPublish when nothing of the session is kept to publish. The publish has no deadline: it ends
 // itself once its pack stops arriving. A retry with the HEAD, the bound
@@ -757,17 +757,17 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 			return unpublished
 		}
 	}
+	own := e.publishedBySession(ctx, r.Key, meta, store, tip)
 	switch {
 	case tip != "" && (head == tip || e.isAncestor(ctx, repo, head, tip)):
 		return nil
-	case tip == r.Tip:
 	case tip == "":
 		if held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head); held != "" {
 			return nil
 		}
 		unpublished.Outcome = domain.PublishBranchDeleted
 		return unpublished
-	case !e.isAncestor(ctx, store, tip, head):
+	case !own && !e.isAncestor(ctx, store, tip, head):
 		unpublished.Outcome = domain.PublishBranchMoved
 		return unpublished
 	}
@@ -775,7 +775,7 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 		return err
 	}
 	if !meta.VM {
-		_, err = e.publishCheckout(ctx, r.Key, meta, checkout, repo, tip, head, tip != r.Tip)
+		_, err = e.publishCheckout(ctx, r.Key, meta, checkout, repo, tip, head, !own)
 		return err
 	}
 	bound, err := e.publishBound(ctx, r.Key, repo, head)

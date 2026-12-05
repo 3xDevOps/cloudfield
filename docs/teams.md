@@ -450,9 +450,10 @@ bound above it, and the command ends in `<bytes>` for you to fill in.
 
 The server tries each such publish again when it starts and then every
 hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
-HEAD from the tip the refused publish was to move it from, even to a HEAD
-that does not descend from that tip, such as an amended commit, or from a
-tip a member pushed that the HEAD descends from. Tries run one at a time.
+HEAD from a tip the session published, or the fork point it was made at,
+even to a HEAD that does not descend from that tip, such as an amended
+commit, and from any other tip only when the HEAD descends from it;
+otherwise the try treats the branch as moved. Tries run one at a time.
 A try with the HEAD, the bound and the branch tip unchanged since the
 refusal packs nothing, after a server restart too; each change of the
 bound packs once, even to a bound still below the size. A
