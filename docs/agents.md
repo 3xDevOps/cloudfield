@@ -399,7 +399,7 @@ the new one and the CLI stops with its error:
 
 ```text
 cloudfield: cli: terminal: terminal: at most 6 tabs
-the sign-in runs in a terminal tab of its own, never in one already open. Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, then type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again
+the sign-in runs in a terminal tab of its own, never in one already open. Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again
 ```
 
 ### Switch the default login's account

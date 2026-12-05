@@ -158,7 +158,7 @@ func signInInTab(out io.Writer, agent protocol.AgentInfo, command, again string)
 	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
 	if err != nil && ack.Error == tabLimitRefusal {
 		return fmt.Errorf("%w\nthe sign-in runs in a terminal tab of its own, never in one already open. "+
-			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, then type exit at its shell prompt. Exiting main stops every tab. "+
+			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
 			"Then run %s again", err, again)
 	}
 	if err != nil {
