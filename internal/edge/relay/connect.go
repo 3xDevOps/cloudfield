@@ -193,14 +193,19 @@ func (r *Relay) serveConnect(w http.ResponseWriter, req *http.Request, kind stri
 // attach at the relay, or no longer holds the connection there, before the
 // client is sent there, the edge opens the connection again and carries it
 // itself. A claim connection is admitted only on a control channel whose
-// messages are signed, so it first waits for the channel's first message.
+// messages are signed, so it waits for the first message of the channel
+// it would open on, and again for each newer channel that replaces it.
 func (r *Relay) open(ctx context.Context, kind, serverID string, account edgeproto.Account, device edgeproto.Device,
 	addr netip.AddrPort, token string, regional bool) (*relayConn, net.Conn, error) {
-	if kind == edgeproto.KindClaim {
-		r.awaitFirst(ctx, serverID)
-	}
 	for retried := false; ; {
 		c, msg, err := r.register(kind, serverID, account, device, addr, regional)
+		var pending firstPending
+		if errors.As(err, &pending) {
+			if err = awaitFirst(ctx, pending.reg); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -408,8 +413,8 @@ func (r *Relay) admitLocked(c *relayConn) (*registration, error) {
 		if reg.claimsClosed {
 			return nil, edgeproto.RefusalLeaving
 		}
-		if refusal := unsignedLocked(reg); refusal != "" {
-			return nil, refusal
+		if err := claimRefusalLocked(reg); err != nil {
+			return nil, err
 		}
 	}
 	if c.kind == edgeproto.KindHTTP {

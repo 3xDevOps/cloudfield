@@ -669,8 +669,12 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 		r.confirmSoon(reg, m)
 		return nil
 	}
-	if refusal := r.unsigned(reg); refusal != "" {
-		return reportRefused("%s", refusal)
+	// The refusal's full text does not fit a close reason.
+	switch r.unsigned(reg) {
+	case edgeproto.RefusalClaimDSA:
+		return reportRefused("DSA host key signs no control messages (sign_frames); use another key type")
+	case edgeproto.RefusalClaimUnsigned:
+		return reportRefused("control messages not signed (sign_frames); update the server")
 	}
 	r.mu.Lock()
 	g, ok := r.claims[m.ConnID]

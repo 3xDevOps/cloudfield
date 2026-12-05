@@ -804,6 +804,8 @@ func (q *qualify) previousServer(bin, worktree string, c *client) {
 		_, err = q.h.claim(c, code)
 		wantClaimRefused(q.t, "claim of the previous release's server, which does not sign its control messages", err, edgeproto.RefusalClaimUnsigned)
 		s := q.h.newServer(edgeproto.PolicyApprovedDevices)
+		// Stopped here: the rollback's data check counts the claimed servers.
+		defer s.stop()
 		id, code = s.id, s.claimCode(q.t, time.Now())
 	}
 	q.claim(c, id, code)

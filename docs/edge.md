@@ -360,17 +360,25 @@ before the claim code reaches the server, so no attempt is spent:
 claim server <server id>: <edge> refused: this server does not sign its control messages to the edge (sign_frames), which a claim through the edge needs; update the server to a release that has it, then claim again (HTTP 403)
 ```
 
+A connection that sent no message by then is refused with `the server sent no
+control message within 10 seconds of connecting to the edge; claim again` (HTTP
+503). When the server reconnects during the wait, or before the claim reaches
+it, the edge waits for the new connection's first message the same way.
+
 A server whose host key is DSA, which signs nothing, is refused with `this
 server's host key is DSA, which never signs control messages to the edge
 (sign_frames), which a claim through the edge needs; the server needs a host key
 of another type`. A server claimed before keeps working on such a connection:
 members connect and its directory is stored. The edge records no ownership
-report from it: a claim report is refused with `ownership report refused:
-<text above>`, an admin transfer is answered with the same and the owner kept,
-and a report that it has no owner keeps the owner and logs a warning, `relay:
-kept the owner of a server that reported itself ownerless: the edge records an
-ownership change only from signed control messages`, with the server id and the
-text above.
+report from it: a claim report closes the control connection with `ownership
+report refused: control messages not signed (sign_frames); update the server`
+(`ownership report refused: DSA host key signs no control messages
+(sign_frames); use another key type` for a DSA key); a claim the server asks
+the edge to confirm, and an admin transfer, are answered with `ownership report
+refused: <text above>` and the owner kept; and a report that it has no owner
+keeps the owner and logs a warning, `relay: kept the owner of a server that
+reported itself ownerless: the edge records an ownership change only from
+signed control messages`, with the server id and the text above.
 
 On a server that already has members (its first super admin joined with an SSH key or
 over the tailnet), a super admin claims it under **Settings → Remote access → Connect
@@ -549,35 +557,36 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image)
 ```
 
 and the server, in its log and after `disconnected since <time>:`, from a
 release below the one that signs:
 
 ```
-control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned"
 ```
 
 This release signs, so it is not refused this way; it shows any close reason
 the edge gives as:
 
 ```
-the edge closed the control connection (status 1008): unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again
+the edge closed the control connection (status 1008): unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned
 ```
 
-Three ways back, for a server rolled back below the release that signs:
+Two ways back, for a server rolled back below the release that signs:
 
 1. Update the server again.
 2. The edge's operator runs `aether-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
    ([Operator commands](#operator-commands)); the next connection is accepted.
-3. The owner removes the server at the edge (**Remove** on the edge's Servers
-   page, or the edge's operator runs `servers remove`), and claims it again
-   with a new code from `sudo cloudfield-server edge claim-code`.
+
+Removing the server at the edge and claiming it again is no way back: the edge
+takes a claim only from a server that signs ([Server id and
+claiming](#server-id-and-claiming)).
 
 On the project's edge at `https://edge.cloudfield.ai` a server's operator
 cannot clear the record: only the edge's operator can. Without them, update the
-server again, or remove it and claim it again. `sudo cloudfield-server edge
+server again. `sudo cloudfield-server edge
 leave` on a refused server reports success, and the server forgets its owner,
 but the edge refuses the leave and keeps the server; remove it at the edge too.
 
@@ -2462,9 +2471,10 @@ An edge from the release with the manual step `signed-claims` takes a claim only
 from a server whose control messages are signed ([Server id and
 claiming](#server-id-and-claiming)). Before you update it, every server that
 must stay claimable or re-claimable through this edge runs a release whose
-server signs its control messages (`sign_frames`); a server that does not
-cannot be claimed or re-claimed through this edge until it is updated. Claimed
-servers keep working. The step is blocking, so `aether-edge-update` holds until
+server signs its control messages (`sign_frames`) and has a host key that is
+not DSA, which never signs; any other server cannot be claimed or re-claimed
+through this edge until it is updated or given a host key of another type.
+Claimed servers keep working. The step is blocking, so `aether-edge-update` holds until
 you run `sudo aether-edge-update --manual-steps-done` ([When an update
 stops](#when-an-update-stops)). The updater's protocol check does not cover
 this: signing is a capability, not an edge protocol number.

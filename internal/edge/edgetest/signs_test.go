@@ -69,7 +69,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 		return nil
 	})
 	for _, want := range []string{"unsigned; signed since " + since.UTC().Format(time.DateOnly),
-		"update the server again", "edge operator: accept-unsigned", "remove and claim again"} {
+		"update the server again", "edge operator: accept-unsigned"} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("status error %q does not hold %q", st.Error, want)
 		}

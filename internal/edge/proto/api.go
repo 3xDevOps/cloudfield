@@ -146,11 +146,14 @@ const (
 	// RefusalClaimUnsigned refuses a claim of a server whose control
 	// messages on its connection are not signed, and an ownership report
 	// sent on such a connection. RefusalClaimDSA is its text for a server
-	// with a DSA host key, which signs none.
+	// with a DSA host key, which signs none. RefusalNoFirstMessage refuses
+	// a claim of a server whose connection sent no message by the end of
+	// its enrollment, so the edge cannot tell whether it signs.
 	RefusalClaimUnsigned Refusal = "this server does not sign its control messages to the edge (sign_frames), which a claim through the edge needs; " +
 		"update the server to a release that has it, then claim again"
 	RefusalClaimDSA Refusal = "this server's host key is DSA, which never signs control messages to the edge (sign_frames), which a claim through the edge needs; " +
 		"the server needs a host key of another type"
+	RefusalNoFirstMessage Refusal = "the server sent no control message within 10 seconds of connecting to the edge; claim again"
 	RefusalNotAttached    Refusal = "server did not attach"
 	RefusalTooMany        Refusal = "too many attempts"
 	RefusalConnLimit      Refusal = "connection limit reached"
@@ -181,7 +184,7 @@ func (r Refusal) Status() int {
 		return http.StatusConflict
 	case RefusalTooMany, RefusalConnLimit:
 		return http.StatusTooManyRequests
-	case RefusalNotConnected, RefusalLeaving:
+	case RefusalNotConnected, RefusalLeaving, RefusalNoFirstMessage:
 		return http.StatusServiceUnavailable
 	case RefusalNotAttached:
 		return http.StatusGatewayTimeout

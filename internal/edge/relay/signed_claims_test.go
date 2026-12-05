@@ -2,12 +2,13 @@ package relay
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/coder/websocket"
 )
 
 // claimAnswer is the edge's answer to a claim connection opened by claimSoon.
@@ -93,11 +94,12 @@ func TestClaimOfAPlainServerIsRefused(t *testing.T) {
 // enrollment's clock: a server that signs it late, but within the time
 // its enrollment allows, is admitted, the claim connection opened before
 // the message arrived; one that sends nothing by then is refused at that
-// time, not a full wait after the claim connection opened. A server the
-// edge records as signing, and whose enrollment waits for that message,
-// is admitted by both waits within the same time.
+// time, not a full wait after the claim connection opened, with a refusal
+// that says no message came, not that the server does not sign. A server
+// the edge records as signing, and whose enrollment waits for that
+// message, is admitted by both waits within the same time.
 func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
-	const limit = 2 * time.Second
+	const limit = 4 * time.Second
 	late := limit / 2
 	for _, tt := range []struct {
 		name     string
@@ -127,11 +129,15 @@ func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
 			// The edge installs a recorded server's connection only once its
 			// first message verified: a claim before that finds none.
 			if tt.first == 0 {
+				firstBy := e.registration(id).firstBy
 				time.Sleep(time.Until(start.Add(limit / 2)))
 				got := <-e.claimSoon(t, id, token)
-				got.want(t, edgeproto.RefusalClaimUnsigned)
-				if took := time.Since(start); took < limit || took > limit+limit/4 {
-					t.Fatalf("refused %s after the dial, want the enrollment's %s", took, limit)
+				got.want(t, edgeproto.RefusalNoFirstMessage)
+				// Not before the enrollment's end, and before a full wait
+				// started when the claim connection opened would end,
+				// limit/2 after it.
+				if after := time.Since(firstBy); after < 0 || after >= limit/2 {
+					t.Fatalf("refused %s after the enrollment's end, want at it", after)
 				}
 				return
 			}
@@ -154,6 +160,60 @@ func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
 	}
 }
 
+// A claim connection follows the server's newer control connection when
+// the server reconnects, while the edge waits for the older one's first
+// message or after it sent the older one the open: it waits for the newer
+// connection's first message and, once that comes signed, opens there.
+func TestClaimWaitsForTheFirstMessageOfANewerConnection(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		opened bool
+	}{
+		{"during the wait", false},
+		{"during the attach", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.r.attachDeadline = 2 * time.Second
+			signer := newSigner(t)
+			id := edgeproto.ServerID(signer.PublicKey())
+			_, token := e.addDevice(t, account("7"), "dev-7")
+			older := enrollSigning(t, e, signer, false)
+			if tt.opened {
+				older.sendSigned(edgeproto.Pong{})
+			}
+			answer := e.claimSoon(t, id, token)
+			if tt.opened {
+				nextOpen(t, older)
+			} else {
+				time.Sleep(200 * time.Millisecond)
+			}
+			newer := enrollSigning(t, e, signer, false)
+			select {
+			case got := <-answer:
+				t.Fatalf("claim answered %d %q before the newer connection's first message", got.status, got.text)
+			case <-time.After(200 * time.Millisecond):
+			}
+			newer.sendSigned(edgeproto.Pong{})
+			if open := nextOpen(t, newer); open.Kind != edgeproto.KindClaim {
+				t.Fatalf("the newer connection was sent %+v, want the claim's open", open)
+			}
+			// The open reached the server, which attaches nothing.
+			(<-answer).want(t, edgeproto.RefusalNotAttached)
+		})
+	}
+}
+
+// nextOpen returns the next open the edge sends s.
+func nextOpen(t *testing.T, s *signingServer) edgeproto.Open {
+	t.Helper()
+	for {
+		if open, ok := recvT(t, s.ws).(edgeproto.Open); ok {
+			return open
+		}
+	}
+}
+
 // A claim reported on a plain connection is not recorded, with or without
 // Confirm, even for a grant the edge opened on a signed connection of the
 // same server; the confirmed report is answered with the refusal, the
@@ -171,12 +231,24 @@ func TestClaimReportOnAPlainConnectionIsRefused(t *testing.T) {
 	b.send(t, confirmed(open.ConnID, acct))
 	wantClaimResult(t, b, open.ConnID, acct, string(edgeproto.RefusalClaimUnsigned))
 	b.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
-	// A close reason holds the refusal's start only.
-	if err := b.closedWith(t); !strings.Contains(err.Error(), "ownership report refused: "+string(edgeproto.RefusalClaimUnsigned)[:60]) {
-		t.Fatalf("plain report closed with %v", err)
-	}
+	wantCloseReason(t, b, "ownership report refused: control messages not signed (sign_frames); update the server")
 	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 0 || !e.holdsClaim(open.ConnID) {
 		t.Fatalf("after plain reports: owned %v, recorded %d, grant kept %v", owned, e.claimsRecorded(), e.holdsClaim(open.ConnID))
+	}
+
+	d := enrollPlain(t, e, dsaSigner(t))
+	go d.run()
+	d.send(t, edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(acct)})
+	wantCloseReason(t, d, "ownership report refused: DSA host key signs no control messages (sign_frames); use another key type")
+}
+
+// wantCloseReason waits for the edge to close a's control channel and
+// fails unless it gave reason, whole.
+func wantCloseReason(t *testing.T, a *agent, reason string) {
+	t.Helper()
+	var ce websocket.CloseError
+	if err := a.closedWith(t); !errors.As(err, &ce) || ce.Reason != reason {
+		t.Fatalf("closed with %v, want reason %q", err, reason)
 	}
 }
 

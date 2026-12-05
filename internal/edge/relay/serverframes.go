@@ -61,7 +61,7 @@ type unsignedRefusal struct {
 }
 
 func (u unsignedRefusal) Error() string {
-	return fmt.Sprintf("unsigned; signed since %s: update the server again, or edge operator: accept-unsigned, or remove and claim again",
+	return fmt.Sprintf("unsigned; signed since %s: update the server again, or edge operator: accept-unsigned",
 		u.since.UTC().Format(time.DateOnly))
 }
 
@@ -155,39 +155,54 @@ func (r *Relay) firstRead(reg *registration) {
 	}
 	r.mu.Lock()
 	reg.signedConn = reg.frames.signed
-	r.mu.Unlock()
 	close(reg.first)
+	r.mu.Unlock()
 }
 
-// awaitFirst waits until the first message of serverID's registration was
-// read, or until its enrollment's time ran out: a server that signs sends
-// that message signed before then, and an edge that records the server as
-// signing closes the connection when it does not. The wait is on the
-// enrollment's clock, not one started here, so it never refuses a message
-// that enrollment accepts. A registration that ends meanwhile is followed
-// by the one that replaced it.
-func (r *Relay) awaitFirst(ctx context.Context, serverID string) {
-	var last *registration
-	for {
-		r.mu.Lock()
-		reg := r.servers[serverID]
-		r.mu.Unlock()
-		if reg == nil || reg == last || reg.dsa {
-			return
-		}
-		last = reg
-		t := time.NewTimer(time.Until(reg.firstBy))
-		select {
-		case <-reg.ctx.Done():
-			t.Stop()
-			continue
-		case <-reg.first:
-		case <-t.C:
-		case <-ctx.Done():
-		}
-		t.Stop()
-		return
+// firstPending is a claim connection's wait for the first message of reg,
+// the registration it would open on: only that message tells whether
+// reg's messages are signed.
+type firstPending struct{ reg *registration }
+
+func (firstPending) Error() string { return "relay: first control message not read yet" }
+
+// awaitFirst waits until reg's first message was read, reg ended, or its
+// enrollment's time ran out: a server that signs sends that message
+// signed before then, and an edge that records the server as signing
+// closes the connection when it does not. The wait is on the enrollment's
+// clock, not one started here, so it never refuses a message that
+// enrollment accepts.
+func awaitFirst(ctx context.Context, reg *registration) error {
+	t := time.NewTimer(time.Until(reg.firstBy))
+	defer t.Stop()
+	select {
+	case <-reg.first:
+	case <-reg.ctx.Done():
+	case <-t.C:
+	case <-ctx.Done():
+		return ctx.Err()
 	}
+	return nil
+}
+
+// claimRefusalLocked is the refusal of a claim connection on reg, or
+// firstPending while reg's first message may still arrive.
+func claimRefusalLocked(reg *registration) error {
+	select {
+	case <-reg.first:
+	default:
+		switch {
+		case reg.dsa:
+		case time.Now().Before(reg.firstBy):
+			return firstPending{reg}
+		default:
+			return edgeproto.RefusalNoFirstMessage
+		}
+	}
+	if refusal := unsignedLocked(reg); refusal != "" {
+		return refusal
+	}
+	return nil
 }
 
 // unsignedLocked is the refusal of a claim on reg, and of an ownership
@@ -300,7 +315,7 @@ func closeStatus(cause error) websocket.StatusCode {
 // signing its control messages, for the edge's operator.
 func refusedUnsigned(u unsignedRefusal) {
 	slog.Warn(fmt.Sprintf("relay: refused server %s: it has signed its control messages since %s and sent them unsigned on this connection; "+
-		"if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned %s` (cloudfield-edge in the container image), "+
-		"or once it is removed at the edge and claimed again", u.serverID, u.since.UTC().Format(time.DateOnly), u.serverID),
+		"if its operator rolled it back, it is accepted again once it is updated again, "+
+		"or after `aether-edge servers accept-unsigned %s` (cloudfield-edge in the container image)", u.serverID, u.since.UTC().Format(time.DateOnly), u.serverID),
 		"server", u.serverID)
 }

@@ -206,7 +206,7 @@ func TestSigningIsRecordedOnlyAfterSigning(t *testing.T) {
 	since := e.dir.signsSince[s.id]
 	e.dir.mu.Unlock()
 	want := "unsigned; signed since " + since.UTC().Format(time.DateOnly) +
-		": update the server again, or edge operator: accept-unsigned, or remove and claim again"
+		": update the server again, or edge operator: accept-unsigned"
 	if reason != want {
 		t.Fatalf("plain connection after the record closed with %q, want %q", reason, want)
 	}
@@ -238,7 +238,7 @@ func TestUnsignedRefusalFitsACloseFrame(t *testing.T) {
 	if reason := closeReason(err); reason != err.Error() {
 		t.Fatalf("close reason %q cuts %q", reason, err.Error())
 	}
-	for _, way := range []string{"update the server again", "accept-unsigned", "remove and claim again"} {
+	for _, way := range []string{"update the server again", "accept-unsigned"} {
 		if !strings.Contains(err.Error(), way) {
 			t.Errorf("refusal %q does not name %q", err, way)
 		}
