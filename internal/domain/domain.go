@@ -225,11 +225,6 @@ const RetainedReasonSuffix = "; retained container"
 // not boot to commit its work, followed by the boot's own error.
 const WorkNotCapturedPrefix = "work in the VM was not captured: "
 
-// CaptureBootFailed is in the error of a close whose boot of the stopped VM
-// to commit its work failed, before the session records it as its boot
-// error.
-const CaptureBootFailed = "boot the stopped VM to commit its work: "
-
 // NeedsAttention is the one rule for whether a run needs a member, which
 // push notifications, assistant follow notices, aether sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human

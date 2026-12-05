@@ -1293,20 +1293,6 @@ func TestConnectorCloseRelabelsOverABootError(t *testing.T) {
 	}
 }
 
-// A close that finds the boot failing itself says, with the error, how a
-// person closes over it.
-func TestConnectorCloseHitsABootError(t *testing.T) {
-	f := newFake(t)
-	boot := "scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
-	f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: boot})
-	cs := connectorSession(t, f, ScopeControl)
-	want := "closing session run-1 could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. " +
-		"Show the user the error in full; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome abandoned --force. The error: " + boot
-	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true}); !failed || text != want {
-		t.Fatalf("a close whose boot failed = %q, want %q", text, want)
-	}
-}
-
 // A close whose boot error is only a subsession's, or whose warnings cannot
 // be read, closes plainly once acknowledged, as before: a plain close never
 // gives a capture up.

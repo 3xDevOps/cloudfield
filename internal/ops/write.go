@@ -1188,12 +1188,5 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 		// read back can still be the old one.
 		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Kill accepted for", protocol.RunIDParams{RunID: in.RunID})
 	}
-	text, out, err := runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
-	var perr *protocol.Error
-	if errors.As(err, &perr) && strings.Contains(perr.Message, domain.CaptureBootFailed) {
-		return "", nil, &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf(
-			"closing session %s could not boot its stopped VM to commit its work; closing over that error gives the work up, which only a person can choose; acknowledge true is refused for it. "+
-				"Show the user the error in full; "+finishOverBootError+". The error: ", in.RunID, in.RunID, in.Outcome) + perr.Message}
-	}
-	return text, out, err
+	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
 }
