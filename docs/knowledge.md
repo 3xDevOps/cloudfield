@@ -199,7 +199,7 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 | `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
 | `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
 | `knowledge.context` | `run_id` | The context pack that session would get now, and why each line is in it; reading it records nothing |
-| `knowledge.delivery` | `run_id` | The newest pack that session was given, as its [Context section](#the-context-section) shows it |
+| `knowledge.delivery` | `run_id`, `text` | The newest pack that session was given, as its [Context section](#the-context-section) shows it |
 
 Every method but `knowledge.context` and `knowledge.delivery` takes
 `workspace_id`; a session's calls use its own workspace. Those two need
@@ -341,28 +341,37 @@ or its agent restarts, as with the switch off.
 
 In a workspace whose switch is on, a session's Details panel in the
 dashboard has a **Context** section, above the Details facts, read from
-`knowledge.delivery` when Details opens. With the switch off it is not
-there. It shows the session's newest pack:
+`knowledge.delivery` when Details opens, and again when the session
+starts or changes hands, a note or rule is removed, or the switch
+changes. With the switch off it is not there. It shows the session's
+newest pack:
 
 - **Version**: the pack's `version`, what gave it (`launch`) and when.
+  A pack whose write into the session failed says "recorded at launch,
+  not given" and shows the recorded error.
 - **Route**: how the agent got it, such as `system prompt`.
-- **Given to**: the member the pack was resolved for, when the session
-  was handed off since.
-- A warning counting the authority items over budget.
+- A line naming the authority items over budget whose ids alone the
+  agent got, and counting those it did not get at all.
 - **Authority** and **Reference**: each item and session the pack gave,
   with its kind, title and version, why the session got it ("always on
   for this workspace", "pinned note"), and where it came from: who
-  approved or wrote it, and the session and agent it was written from.
-- **Held back**: each item the pack named by id or only counted because
-  it was over budget, and each path rule left out because its glob is not
-  valid, with that reason.
-- **Show the pack text**: the pack as the route carried it.
+  approved or wrote it, and the session, agent and model it was written
+  from.
+- **Not given in full**: each item the pack named by id or only counted
+  because it was over budget, and each path rule left out because its
+  glob is not valid, with that reason.
+- **Show the pack text**: reads the pack as the route carried it from
+  the server (`text: true`), with a Copy button.
 
 You see only the lines you may read; a count stands for the rest, items
-removed since or outside the workspaces you reach. The pack's text is
-shown to the member it was given to and to workspace admins, as only an
-admin reads another member's brief, and only when they may read every
-line. A pack a purge deleted shows its lines without text. A session
-with no pack says so: still starting, or it got the team memory brief
-because it launched before the switch was on or its agent has no route.
+removed since or outside the workspaces you reach. Workspace admins read
+the pack's text; the session's owner reads it only if the session was
+never handed off, since the pack may quote what only its first owner
+could read. Either way, only when they may read every line. A pack a
+purge deleted shows its lines without text. A session with no pack says
+"No context pack is recorded for this session.", or that it is still
+starting; sessions launched before the switch was on, or on agents with
+no route, get the team memory brief instead. An Enhanced session's pack
+is recorded after it starts running, so Details reads again every 5
+seconds for the session's first 5 minutes while no pack is recorded.
 Acknowledgements are not shown yet: no session acknowledges a pack yet.

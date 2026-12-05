@@ -220,19 +220,23 @@ export interface KnowledgeDeliveryLine {
   author?: string
   author_session?: string
   harness?: string
+  model?: string
   /** The version is no longer stored. */
   removed?: boolean
 }
 
-/** The newest context pack a session was given. `text` comes only to the member it was given to and the workspace's admins. */
+/** The newest context pack a session was given. `text` comes only when asked for, to workspace admins and to the owner of a session never handed off. */
 export interface KnowledgeDelivery {
   seq: number
   event: string
   channel: string
-  given_to: string
+  /** Where its context.md write stands: pending, written, failed or superseded. */
+  file_state: string
+  file_error?: string
   created_at: string
   text?: string
-  text_withheld?: boolean
+  /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
+  text_withheld?: string
   purged?: boolean
   overflow?: number
   lines: KnowledgeDeliveryLine[]
@@ -782,6 +786,7 @@ export interface MemoryItem {
   author_name?: string
   run_id?: string
   harness?: string
+  model?: string
   commit?: string
   pr_number?: number
   pr_state?: string

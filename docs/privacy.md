@@ -545,9 +545,10 @@ deletes every pack holding it, keeping the list of what the pack named.
 The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its
-[Context section](knowledge.md#the-context-section); the pack's text only
-the member it was given to and workspace admins read, and only when they
-may read everything it named.
+[Context section](knowledge.md#the-context-section). Workspace admins
+read the pack's text, and the session's owner reads it only if the
+session was never handed off; either only when they may read everything
+it named.
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them

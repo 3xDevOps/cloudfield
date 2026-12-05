@@ -4,7 +4,7 @@ import { contextScenario } from './run-context'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Details shows the context pack a session got, the old brief before the switch, and nothing with the switch off', async ({ page, aether }) => {
+test('Details shows the context pack a session got, no pack before the switch, and nothing with the switch off', async ({ page, aether }) => {
   const { alice, workspaceID, before, after, shortRules } = await contextScenario(aether)
   await page.setViewportSize({ width: 1280, height: 900 })
   const context = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Context' })
@@ -12,19 +12,19 @@ test('Details shows the context pack a session got, the old brief before the swi
   await page.goto(`${alice.url}&run=${after}`)
   await expect(context.getByText(/^v1 · given at launch/)).toBeVisible()
   await expect(context.getByText('system prompt', { exact: true })).toBeVisible()
-  await expect(context.getByText(/^\d authority items? over budget: named by id or counted, not given in full\.$/)).toBeVisible()
-  const authority = context.getByRole('heading', { name: 'Authority', exact: true }).locator('..')
+  await expect(context.getByText(/^\d authority items? did not fit the pack's size limit\./)).toBeVisible()
+  const authority = context.getByRole('heading', { name: /^Authority \d+$/ }).locator('../..')
   for (const rule of shortRules) {
     await expect(authority.getByText(rule, { exact: true })).toBeVisible()
   }
-  await expect(authority.getByText('always on for this workspace · approved by admin').first()).toBeVisible()
-  const held = context.getByRole('heading', { name: 'Held back', exact: true }).locator('..')
-  await expect(held.getByText(/^over budget: (named by id|counted only)$/).first()).toBeVisible()
+  await expect(authority.getByText(/^v1 · always on for this workspace · approved by admin/).first()).toBeVisible()
+  const held = context.getByRole('heading', { name: /^Not given in full \d+$/ }).locator('../..')
+  await expect(held.getByText(/(named by id, not given in full|counted only: the agent did not get its id)$/).first()).toBeVisible()
   await context.getByRole('button', { name: 'Show the pack text', exact: true }).click()
   await expect(context.getByText(new RegExp(`^<cloudfield-context session="${after}" version="1"`))).toBeVisible()
 
   await page.goto(`${alice.url}&run=${before}`)
-  await expect(context.getByText(/^This session got the team memory brief, not a context pack\./)).toBeVisible()
+  await expect(context.getByText('No context pack is recorded for this session.', { exact: true })).toBeVisible()
 
   await alice.api.rpc('workspace.settings', { workspace_id: workspaceID, knowledge: false })
   await page.goto(`${alice.url}&run=${after}`)

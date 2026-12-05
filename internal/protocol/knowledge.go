@@ -244,9 +244,10 @@ type KnowledgeContextLine struct {
 }
 
 // KnowledgeDeliveryParams asks for the newest context pack session RunID
-// was given.
+// was given; with Text, also its text, when the caller may read it.
 type KnowledgeDeliveryParams struct {
 	RunID string `json:"run_id"`
+	Text  bool   `json:"text,omitempty"`
 }
 
 // KnowledgeDeliveryResult is what the session's Context section shows.
@@ -257,23 +258,35 @@ type KnowledgeDeliveryResult struct {
 	Delivery   *KnowledgeDelivery `json:"delivery,omitempty"`
 }
 
+// Why a pack's text is not given to the caller: the session changed hands
+// and the caller is no workspace admin, the caller is neither its owner nor
+// a workspace admin, or the pack names a line the caller cannot read.
+const (
+	KnowledgeTextHandedOff  = "handed_off"
+	KnowledgeTextNotOwner   = "not_owner"
+	KnowledgeTextUnreadable = "unreadable"
+)
+
 // KnowledgeDelivery is one pack a session was given: its version (Seq),
-// what gave it (Event, launch in Release 1), its route (Channel), and the
-// member it was resolved for (GivenTo). Text is the pack as the route
-// carried it, set only for GivenTo and the workspace's admins, and only
-// when they may read every line; TextWithheld says it was left out for
-// the caller, Purged that a purge deleted it. Overflow counts the
-// authority items over budget. Lines are the items and sessions the pack
-// named that the caller may read, in the pack's order; Unreadable counts
-// the rest, which are no longer stored or outside what the caller reaches.
+// what gave it (Event, launch in Release 1), its route (Channel), and
+// where its context.md write stands (FileState, FileError, as the store
+// records them). Text is the pack as the route carried it, set only when
+// asked for and TextWithheld is empty: workspace admins may read it, and
+// the session's owner while the session was never handed off, each only
+// when they may read every line. Purged is a pack a purge deleted.
+// Overflow counts the authority items over budget. Lines are the items
+// and sessions the pack named that the caller may read, in the pack's
+// order; Unreadable counts the rest, which are no longer stored or
+// outside what the caller reaches.
 type KnowledgeDelivery struct {
 	Seq          int                     `json:"seq"`
 	Event        string                  `json:"event"`
 	Channel      string                  `json:"channel"`
-	GivenTo      string                  `json:"given_to"`
 	CreatedAt    string                  `json:"created_at"`
+	FileState    string                  `json:"file_state"`
+	FileError    string                  `json:"file_error,omitempty"`
 	Text         string                  `json:"text,omitempty"`
-	TextWithheld bool                    `json:"text_withheld,omitempty"`
+	TextWithheld string                  `json:"text_withheld,omitempty"`
 	Purged       bool                    `json:"purged,omitempty"`
 	Overflow     int                     `json:"overflow,omitempty"`
 	Lines        []KnowledgeDeliveryLine `json:"lines"`
@@ -285,8 +298,8 @@ type KnowledgeDelivery struct {
 // why, and HeldBack, why it was not given in full ("" when it was). An
 // item carries its Kind (rule, directive, decision, knowledge), the
 // delivered version's Title and where it came from: ApprovedBy and
-// Author by name, AuthorSession and Harness. Removed is a version no
-// longer stored. A session carries its task's first line as Title.
+// Author by name, AuthorSession, Harness and Model. Removed is a version
+// no longer stored. A session carries its task's first line as Title.
 type KnowledgeDeliveryLine struct {
 	ID            string `json:"id"`
 	Version       int    `json:"version,omitempty"`
@@ -301,5 +314,6 @@ type KnowledgeDeliveryLine struct {
 	Author        string `json:"author,omitempty"`
 	AuthorSession string `json:"author_session,omitempty"`
 	Harness       string `json:"harness,omitempty"`
+	Model         string `json:"model,omitempty"`
 	Removed       bool   `json:"removed,omitempty"`
 }

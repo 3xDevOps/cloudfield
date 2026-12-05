@@ -1753,6 +1753,12 @@ describe('applyEvent', () => {
     expect(applied).toBe(false)
     expect(store.getState().workspaces[workspace.id].knowledge).toBeFalsy()
   })
+  it('counts a knowledge switch note for its workspace, so the Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), fakeApi())
+    expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
+  })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

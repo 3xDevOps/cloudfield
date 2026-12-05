@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
+import { ArrowUp, CircleAlert, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
+import { ServerText } from '@/components/ui/server-text'
 import { copyText } from '@/lib/clipboard'
 import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
@@ -297,78 +299,141 @@ function HeldLines({ runID }: { runID: string }) {
   )
 }
 
-const blockTitles: Record<string, string> = { authority: 'Authority', reference: 'Reference' }
+const contextGroups = [
+  { key: 'authority', title: 'Authority', hint: 'Rules people approved. The agent must follow them.' },
+  { key: 'reference', title: 'Reference', hint: 'Notes and sessions the agent may look up. Not instructions.' },
+  { key: 'held', title: 'Not given in full', hint: 'Over the pack\'s size limit, or left out. Each line says what the agent got.' },
+] as const
+
+const withheldText: Record<string, string> = {
+  handed_off: 'Only workspace admins can read this pack\'s text, because the session changed hands.',
+  not_owner: 'Only the session\'s owner and workspace admins can read this pack\'s text.',
+  unreadable: 'The text is withheld because it names something you cannot read.',
+}
+
+/** While a session this new has no pack, Details reads again: an Enhanced pack is recorded at its first open, after it runs. */
+export const contextFreshMs = 5 * 60_000
+export const contextPollMs = 5_000
 
 function plural(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`
 }
 
 function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
-  const source = [
-    line.approved_by && `approved by ${line.approved_by}`,
-    !line.approved_by && line.author && `written by ${line.author}`,
-    line.author_session && `from session ${line.author_session}${line.harness ? ` (${line.harness})` : ''}`,
+  const agent = [line.harness, line.model].filter(Boolean).join(', ')
+  const meta = [
+    line.version ? `v${line.version}` : '',
+    line.why,
+    line.approved_by ? `approved by ${line.approved_by}` : line.author ? `written by ${line.author}` : '',
+    line.author_session ? `from session ${line.author_session}${agent ? ` (${agent})` : ''}` : '',
   ].filter(Boolean)
   return (
-    <li className="flex flex-col gap-0.5">
-      <span className="flex min-w-0 items-start gap-1.5">
-        <Badge className="self-start">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
-        <span className="min-w-0 break-words text-text">{line.title || <Code>{line.id}</Code>}</span>
-        {line.version !== undefined && line.version > 0 && <span className="shrink-0 text-muted tabular-nums">v{line.version}</span>}
-      </span>
-      {line.held_back && <span className="text-state-needs-you">{line.held_back}</span>}
-      <span className="break-words text-muted">{[line.why, ...source].join(' · ')}</span>
-      {line.removed && <span className="text-muted">This version was removed since.</span>}
+    <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+      <Badge className="border border-seam">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
+      <span className="min-w-0 break-words text-text">{line.title || <Code>{line.id}</Code>}</span>
+      {line.held_back && (
+        <span className="col-start-2 text-muted">
+          {line.title && !line.session && <><Code>{line.id}</Code> </>}{line.held_back}
+        </span>
+      )}
+      <span className="col-start-2 break-words text-ui-xs text-muted">{meta.join(' · ')}</span>
+      {line.removed && <span className="col-start-2 text-ui-xs text-muted">This version was removed since.</span>}
     </li>
   )
 }
 
-function ContextPack({ run, delivery }: { run: RunRecord; delivery: KnowledgeDelivery }) {
-  const [open, setOpen] = useState(false)
-  const groups = [
-    ...Object.entries(blockTitles).map(([block, title]) => ({ title, lines: delivery.lines.filter((l) => l.block === block && !l.held_back) })),
-    { title: 'Held back', lines: delivery.lines.filter((l) => l.held_back) },
-  ].filter((g) => g.lines.length > 0)
+function ContextText({ text }: { text: string }) {
+  const block = useRef<HTMLPreElement>(null)
+  return (
+    <div className="relative">
+      <CodeBlock ref={block} className="max-h-80 min-w-0 overflow-auto p-2 pr-10 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</CodeBlock>
+      <div className="absolute top-1 right-1"><CopyButton text={text} label="Copy the pack text" source={block} /></div>
+    </div>
+  )
+}
+
+function ContextPack({ runID, delivery, onWithheld }: { runID: string; delivery: KnowledgeDelivery; onWithheld: (d: KnowledgeDelivery) => void }) {
+  const [text, setText] = useState<{ value?: string; loading?: boolean; error?: string }>({})
+  // A new read of the delivery hides text fetched for an earlier one.
+  useEffect(() => setText({}), [delivery])
+  const failed = delivery.file_state === 'failed' || !!delivery.file_error
+  const readable = !delivery.purged && !delivery.text_withheld
+  const show = async () => {
+    setText({ loading: true })
+    try {
+      const fresh = (await api.knowledgeDelivery(runID, true)).delivery
+      if (fresh?.text) setText({ value: fresh.text })
+      else {
+        setText({})
+        if (fresh) onWithheld(fresh)
+      }
+    } catch (err) {
+      setText({ error: err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}` })
+    }
+  }
+  const indexed = delivery.lines.filter((l) => l.block === 'authority' && l.shown === 'indexed')
+  const overflow = delivery.overflow ?? 0
+  const groups = contextGroups
+    .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
+    .filter((g) => g.lines.length > 0)
+  const unreadable = delivery.unreadable ?? 0
   return (
     <>
       <dl className="text-ui-sm">
-        <Row label="Version">v{delivery.seq} · given at {delivery.event} <span className="text-muted"><RelativeTime at={delivery.created_at} /></span></Row>
-        <Row label="Route">{delivery.channel}</Row>
-        {delivery.given_to !== run.member_id && (
-          <Row label="Given to"><span className="inline-flex flex-wrap items-center gap-1"><Person id={delivery.given_to} /> before the handoff</span></Row>
-        )}
+        <Row label="Version">
+          <span className="flex flex-col">
+            <span>v{delivery.seq} · {failed ? `recorded at ${delivery.event}, not given` : `given at ${delivery.event}`}, <RelativeTime at={delivery.created_at} /></span>
+            <span className="text-ui-xs text-muted">Goes up when the rules this session gets change.</span>
+          </span>
+        </Row>
+        <Row label="Route">
+          <span className="flex flex-col">
+            <span>{delivery.channel}</span>
+            <span className="text-ui-xs text-muted">Where the agent found the pack.</span>
+          </span>
+        </Row>
       </dl>
-      {(delivery.overflow ?? 0) > 0 && (
-        <p className="flex items-start gap-1.5 text-ui-sm text-state-needs-you">
-          <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          {plural(delivery.overflow!, 'authority item', 'authority items')} over budget: named by id or counted, not given in full.
+      {failed && (
+        <p role="alert" className="text-ui-sm break-words text-state-failed">The pack was recorded but not given: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
+      )}
+      {readable && !text.value && (
+        <Button size="sm" variant="secondary" className="self-start" disabled={text.loading} onClick={() => void show()}>
+          {text.loading ? 'Reading the pack text…' : 'Show the pack text'}
+        </Button>
+      )}
+      {text.value !== undefined && (
+        <>
+          <Button size="sm" variant="secondary" className="self-start" aria-expanded onClick={() => setText({})}>Hide the pack text</Button>
+          <ContextText text={text.value} />
+        </>
+      )}
+      {text.error && <p role="alert" className="text-ui-sm break-words text-state-failed">{text.error}</p>}
+      {delivery.purged && <p className="text-ui-sm text-muted">The pack&apos;s text was deleted when a note or rule it held was removed.</p>}
+      {delivery.text_withheld && <p className="text-ui-sm text-muted">{withheldText[delivery.text_withheld] ?? `The pack's text is withheld: ${delivery.text_withheld}.`}</p>}
+      {overflow > 0 && (
+        <p className="flex items-start gap-1.5 text-ui-sm text-muted">
+          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 break-words">
+            {plural(overflow, 'authority item', 'authority items')} did not fit the pack&apos;s size limit.
+            {indexed.length > 0 && <> The agent got only the {indexed.length === 1 ? 'id' : 'ids'} of {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code>{l.id}</Code></span>)}, named by id, not given in full.</>}
+            {overflow > indexed.length && <> {plural(overflow - indexed.length, 'other was', 'others were')} only counted.</>}
+          </span>
         </p>
       )}
-      {groups.length === 0 && <p className="text-ui-sm text-muted">The pack named no rules, notes or sessions.</p>}
+      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack named no rules, notes or sessions.</p>}
       {groups.map((g) => (
-        <div key={g.title} className="flex flex-col gap-1.5">
-          <SectionLabel as="h3">{g.title}</SectionLabel>
-          <ul className="flex flex-col gap-2.5 text-ui-sm">
+        <div key={g.key} className="mt-1 flex flex-col gap-2">
+          <div>
+            <h3 className="text-ui-sm font-medium text-text">{g.title} <span className="text-muted tabular-nums">{g.lines.length}</span></h3>
+            <p className="text-ui-xs text-muted">{g.hint}</p>
+          </div>
+          <ul className="flex flex-col gap-3 text-ui-sm">
             {g.lines.map((l) => <ContextLine key={`${l.session ? 'session' : 'item'}:${l.id}`} line={l} />)}
           </ul>
         </div>
       ))}
-      {(delivery.unreadable ?? 0) > 0 && (
-        <p className="text-ui-sm text-muted">{plural(delivery.unreadable!, 'line', 'lines')} you cannot read: removed since, or outside the workspaces you reach.</p>
-      )}
-      {delivery.purged && <p className="text-ui-sm text-muted">The pack&apos;s text was deleted when a note or rule it held was removed.</p>}
-      {delivery.text_withheld && (
-        <p className="inline-flex flex-wrap items-center gap-1 text-ui-sm text-muted">The pack&apos;s text is shown to <Person id={delivery.given_to} /> and workspace admins.</p>
-      )}
-      {delivery.text && (
-        <>
-          <Button size="sm" variant="ghost" className="self-start" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? 'Hide the pack text' : 'Show the pack text'}
-          </Button>
-          {open && (
-            <CodeBlock className="max-h-80 min-w-0 overflow-auto p-2 text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{delivery.text}</CodeBlock>
-          )}
-        </>
+      {unreadable > 0 && (
+        <p className="text-ui-sm text-muted">{plural(unreadable, 'line', 'lines')} you cannot read: removed since, or from a workspace you cannot reach.</p>
       )}
     </>
   )
@@ -377,6 +442,8 @@ function ContextPack({ run, delivery }: { run: RunRecord; delivery: KnowledgeDel
 /** The newest context pack the session was given (`knowledge.delivery`), only where its workspace's knowledge switch is on. */
 export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   const starting = run.status === 'queued' || run.status === 'provisioning'
+  const memoryChanges = useStore((s) => s.memoryChanges[run.workspace_id] ?? 0)
+  const knowledgeChanges = useStore((s) => s.knowledgeChanges[run.workspace_id] ?? 0)
   const [read, setRead] = useState<{ result?: KnowledgeDeliveryResult; error?: string }>()
   const [retrying, setRetrying] = useState(false)
   const load = useCallback(async (runID: string, stop?: AbortSignal) => {
@@ -390,13 +457,25 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
       else setRead({ error: err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}` })
     }
   }, [])
+  // Read again whenever what the pack shows may have changed: a launch, a handoff, a note removed, the switch.
   useEffect(() => {
     const stop = new AbortController()
-    setRead(undefined)
     void load(run.id, stop.signal)
     return () => stop.abort()
-  }, [run.id, starting, load])
-  if (!read || (read.result && !read.result.switched_on)) return null
+  }, [run.id, starting, run.member_id, memoryChanges, knowledgeChanges, load])
+  const switchedOn = read?.result?.switched_on === true
+  const awaiting = switchedOn && !read?.result?.delivery && !isTerminal(run.status) &&
+    Date.now() - Date.parse(run.created_at) < contextFreshMs
+  useEffect(() => {
+    if (!awaiting) return
+    const stop = new AbortController()
+    const timer = window.setTimeout(() => void load(run.id, stop.signal), contextPollMs)
+    return () => {
+      stop.abort()
+      window.clearTimeout(timer)
+    }
+  }, [awaiting, read, run.id, load])
+  if (!read || (read.result && !switchedOn)) return null
   const retry = async () => {
     setRetrying(true)
     await load(run.id)
@@ -412,16 +491,21 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
         </div>
       )}
       {read.result && (
-        <p className="text-ui-sm text-muted">The context pack: the workspace&apos;s rules and notes Cloudfield gave this session&apos;s agent.</p>
+        <p className="text-ui-sm text-muted">The context pack is what Cloudfield adds to the agent&apos;s instructions: the workspace&apos;s rules, and team memory notes to look up.</p>
       )}
       {read.result && !delivery && (
-        <p className="text-ui-sm text-text">
-          {starting
-            ? 'No context pack yet: the session is still starting.'
-            : 'This session got the team memory brief, not a context pack. It launched before the knowledge switch was on, or its agent has no route for the pack.'}
-        </p>
+        <>
+          <p className="text-ui-sm text-text">{starting ? 'No context pack yet: the session is still starting.' : 'No context pack is recorded for this session.'}</p>
+          {!starting && (
+            <p className="text-ui-sm text-muted">
+              Sessions launched before the workspace&apos;s knowledge switch was on, or on agents with no route for the pack, get the team memory brief, a short list of pinned notes, instead (<ServerText text="docs/knowledge.md#how-a-session-gets-it" />).
+            </p>
+          )}
+        </>
       )}
-      {delivery && <ContextPack run={run} delivery={delivery} />}
+      {delivery && (
+        <ContextPack runID={run.id} delivery={delivery} onWithheld={(d) => setRead({ result: { switched_on: true, delivery: d } })} />
+      )}
     </Section>
   )
 }

@@ -33,7 +33,7 @@ type KnowledgeStore interface {
 	MemberNames(ctx context.Context, ids []domain.MemberID) (map[domain.MemberID]string, error)
 	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*store.KnowledgeDelivery, error)
 	GetKnowledgeDelivery(ctx context.Context, id int64) (*store.KnowledgeDelivery, error)
-	HandedOffFrom(ctx context.Context, run domain.RunID, at time.Time) (domain.MemberID, error)
+	RunHandedOff(ctx context.Context, run domain.RunID) (bool, error)
 }
 
 // packTag matches every tag a context pack frames text in, so no item can

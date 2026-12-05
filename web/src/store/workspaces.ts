@@ -8,10 +8,13 @@ export interface WorkspacesSlice {
   deletedWorkspaceIDs: ReadonlySet<string>
   /** Per workspace, how many memory.change events this tab has applied. */
   memoryChanges: Record<string, number>
+  /** Per workspace, how many knowledge switch changes this tab has seen. */
+  knowledgeChanges: Record<string, number>
   setWorkspaces: (workspaces: Workspace[]) => void
   upsertWorkspace: (workspace: Workspace) => void
   removeWorkspace: (workspaceID: string) => void
   noteMemoryChange: (workspaceID: string) => void
+  noteKnowledgeChange: (workspaceID: string) => void
 }
 
 function workspaceSnapshot(s: RootState, workspaces: Workspace[]) {
@@ -41,6 +44,7 @@ export const createWorkspacesSlice: SliceCreator<WorkspacesSlice> = (set, get) =
   workspaces: {},
   deletedWorkspaceIDs: new Set(),
   memoryChanges: {},
+  knowledgeChanges: {},
   setWorkspaces: (workspaces) => {
     const before = Object.keys(get().workspaces)
     set((s) => workspaceSnapshot(s, workspaces))
@@ -69,6 +73,8 @@ export const createWorkspacesSlice: SliceCreator<WorkspacesSlice> = (set, get) =
   },
   noteMemoryChange: (workspaceID) =>
     set((s) => ({ memoryChanges: { ...s.memoryChanges, [workspaceID]: (s.memoryChanges[workspaceID] ?? 0) + 1 } })),
+  noteKnowledgeChange: (workspaceID) =>
+    set((s) => ({ knowledgeChanges: { ...s.knowledgeChanges, [workspaceID]: (s.knowledgeChanges[workspaceID] ?? 0) + 1 } })),
 })
 
 /**

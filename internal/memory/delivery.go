@@ -16,10 +16,11 @@ import (
 
 // KnowledgeDelivery is the newest context pack session p.RunID was given,
 // as reader may see it: nothing but the switch while its workspace's
-// knowledge switch is off, only the lines reader may read, and the pack's
-// text only for the member it was resolved for and the workspace's admins
-// when they may read every line, as the brief of another member is an
-// admin's to read (docs/privacy.md).
+// knowledge switch is off, only the lines reader may read, and, when asked
+// for, the pack's text only for the workspace's admins and for the
+// session's owner while it was never handed off, each when they may read
+// every line (docs/privacy.md). A delivery does not record whom it was
+// resolved for, so after a handoff no owner, old or new, is trusted with it.
 func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeDeliveryParams) (protocol.KnowledgeDeliveryResult, error) {
 	const method = protocol.MethodKnowledgeDelivery
 	if p.RunID == "" {
@@ -48,12 +49,9 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	if err != nil {
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 	}
-	givenTo, err := s.cfg.Store.HandedOffFrom(ctx, run.ID, d.CreatedAt)
+	handedOff, err := s.cfg.Store.RunHandedOff(ctx, run.ID)
 	if err != nil {
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
-	}
-	if givenTo == "" {
-		givenTo = run.MemberID
 	}
 	member, err := s.cfg.Store.GetMember(ctx, reader)
 	if err != nil {
@@ -63,8 +61,8 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	if err != nil {
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 	}
-	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, GivenTo: string(givenTo),
-		CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339), Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
+		FileState: string(d.File), FileError: d.FileError, Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
@@ -87,7 +85,7 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 			return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 		}
 		if v != nil {
-			line.Title, line.AuthorSession, line.Harness = v.Title, string(v.RunID), v.Harness
+			line.Title, line.AuthorSession, line.Harness, line.Model = v.Title, string(v.RunID), v.Harness, v.Model
 			named = append(named, v.ApprovedBy, v.AuthorID)
 		}
 		versions = append(versions, v)
@@ -108,12 +106,17 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 			view.Lines[i].Author = name(names[v.AuthorID], string(v.AuthorID))
 		}
 	}
-	if !d.Purged {
-		if (reader == givenTo || adminIn(member, run.WorkspaceID)) && view.Unreadable == 0 {
-			view.Text = d.Body
-		} else {
-			view.TextWithheld = true
-		}
+	admin := adminIn(member, run.WorkspaceID)
+	switch {
+	case d.Purged:
+	case !admin && handedOff:
+		view.TextWithheld = protocol.KnowledgeTextHandedOff
+	case !admin && reader != run.MemberID:
+		view.TextWithheld = protocol.KnowledgeTextNotOwner
+	case view.Unreadable > 0:
+		view.TextWithheld = protocol.KnowledgeTextUnreadable
+	case p.Text:
+		view.Text = d.Body
 	}
 	out.Delivery = view
 	return out, nil
@@ -155,15 +158,15 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 func heldBack(l store.KnowledgePackLine) string {
 	switch {
 	case l.Shown == "indexed":
-		return "over budget: named by id"
+		return "named by id, not given in full"
 	case l.Shown != "omitted":
 		return ""
 	case l.Block != "authority":
-		return "over budget: did not fit"
+		return "did not fit the reference block"
 	case badGlob(l.Why):
 		return l.Why
 	}
-	return "over budget: counted only"
+	return "counted only: the agent did not get its id"
 }
 
 // badGlob is the why the resolver gives a path rule whose glob it refused

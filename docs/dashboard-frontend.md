@@ -6331,15 +6331,22 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Context**: only where the session's workspace has its knowledge switch
   on ([knowledge.md](knowledge.md#the-context-section)): the newest context
   pack the session was given, read from `knowledge.delivery` when Details
-  opens and again when a starting session starts. Version, Route and, after
-  a handoff, Given to; an amber line counting authority items over budget;
-  the lines under **Authority**, **Reference** and **Held back**, each a
-  kind badge, title and version over why and where it came from, a held
-  line with its reason in amber; a muted count of lines the reader cannot
-  read; and **Show the pack text**, or why the text is not there (deleted
-  by a purge, or shown only to the member it was given to and admins).
-  With no pack it says the session is still starting, or that it got the
-  team memory brief. A method-not-found answer from an older server or
+  opens, again when the session starts or changes owner, on a
+  `memory.change` or knowledge switch note for its workspace, and every 5
+  seconds while a session under 5 minutes old has no pack. Version (or
+  "recorded, not given" with the write error in red) and Route, each with
+  a muted hint; the **Show the pack text** secondary button, which reads
+  the text from the server into a code block with **Copy**, or why the
+  text is not there (deleted by a purge, the session changed hands, not
+  the reader's, or it names a line the reader cannot read); a muted line
+  naming the over-budget ids the agent got; the lines under
+  **Authority**, **Reference** and **Not given in full**, each heading
+  with a one-line hint, each line a kind badge and title over a muted
+  line of version, why and where it came from, a held line with its id
+  in code font; and a muted count of lines the reader cannot read. With
+  no pack it says "No context pack is recorded for this session." (or
+  that it is still starting) and which sessions get the team memory
+  brief instead. A method-not-found answer from an older server or
   gateway hides the section; any other failed read shows the error with
   **Retry**.
 - **Details**: the task, Owner, Agent account (when it is someone else's),
