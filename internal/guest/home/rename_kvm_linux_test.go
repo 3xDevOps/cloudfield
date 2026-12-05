@@ -62,9 +62,7 @@ while printf 'version %06d %s\n' "$i" "$x" >"$1.tmp" && mv -f "$1.tmp" "$1"; do 
 exit 1`, "sh", target)
 	var stderr strings.Builder
 	writer.Stderr = &stderr
-	if err = writer.Start(); err != nil {
-		t.Fatal(err)
-	}
+	startChild(t, writer)
 	written := make(chan error, 1)
 	go func() { written <- writer.Wait() }()
 	reads, stale, bad, seen := 0, 0, map[string]int{}, map[string]bool{}
