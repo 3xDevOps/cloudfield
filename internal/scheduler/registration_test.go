@@ -200,8 +200,7 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	}
 	e.sched.UseCoordination(coord, filepath.Join(dir, "runtime", "bin"))
 	const workspaceConfig = `{"model":"anthropic/claude-sonnet-4-5"}`
-	// OpenCode 2 reads this as it is: only the given model's provider (#2120).
-	const launchConfig = `{"enabled_providers":["anthropic"],"instructions":["/run/aether/instructions.md"],"model":"anthropic/claude-sonnet-4-5","permission":"allow"}`
+	const launchConfig = `{"instructions":["/run/aether/instructions.md"],"model":"anthropic/claude-sonnet-4-5","permission":"allow"}`
 	e.ws.Environment.Variables["OPENCODE_CONFIG_CONTENT"] = workspaceConfig
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
 		t.Fatalf("UpdateWorkspace: %v", err)
@@ -218,8 +217,8 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	if got := spec.Env["OPENCODE_CONFIG_CONTENT"]; got != launchConfig {
 		t.Fatalf("inline config before version selection = %q, want the workspace value with permissions allowed %q", got, launchConfig)
 	}
-	if got := string(coord.file(tui.ID, "opencode-native-v1.json")); !strings.Contains(got, `"permission":"allow"`) || !strings.Contains(got, `"/run/aether/instructions.md"`) || strings.Contains(got, "enabled_providers") {
-		t.Fatalf("V1 inline config %s lost the permission setting or the session instructions, or pins a provider", got)
+	if got := string(coord.file(tui.ID, "opencode-native-v1.json")); !strings.Contains(got, `"permission":"allow"`) || !strings.Contains(got, `"/run/aether/instructions.md"`) {
+		t.Fatalf("V1 inline config %s lost the permission setting or the session instructions", got)
 	}
 	for id, file := range map[string]string{
 		"aether-mailbox": "opencode-v2.js",
@@ -252,10 +251,8 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	if got := coord.file(headless.ID, agentstatus.OpenCodePluginName); got != nil {
 		t.Fatalf("headless run had the plugin written: %s", got)
 	}
-	// Only the Standard launch, whose wrapper knows the major, pins the provider.
-	const headlessConfig = `{"instructions":["/run/aether/instructions.md"],"model":"anthropic/claude-sonnet-4-5","permission":"allow"}`
-	if got := e.rt.byName(string(headless.ID)).spec.Env["OPENCODE_CONFIG_CONTENT"]; got != headlessConfig {
-		t.Fatalf("headless opencode run carries OPENCODE_CONFIG_CONTENT = %q, want %q", got, headlessConfig)
+	if got := e.rt.byName(string(headless.ID)).spec.Env["OPENCODE_CONFIG_CONTENT"]; got != launchConfig {
+		t.Fatalf("headless opencode run carries OPENCODE_CONFIG_CONTENT = %q, want %q", got, launchConfig)
 	}
 	if got := e.reporterOf(t, headless.ID); got != harness.ReporterNone {
 		t.Fatalf("headless opencode run recorded reporter %s, want %s", got, harness.ReporterNone)

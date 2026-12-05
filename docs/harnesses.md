@@ -531,26 +531,39 @@ Cloudfield never updates OpenCode, because an upgrade can cross a major version
 that Cloudfield's launch wrapper refuses. Update it yourself in `cloudfield
 terminal`.
 
-OpenCode 2's terminal starts a session on the first model it lists when the
-model you gave is not listed yet, and that can be another provider's model,
-such as one of OpenCode's free models
-([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)). When a Standard
-OpenCode 2 session has a model, from Cloudfield or from `model` in the
-session's `OPENCODE_CONFIG_CONTENT`, Cloudfield sets `enabled_providers` to
-that model's provider, so the session uses no other provider, and passes the
-model in that config instead of `--model`, which OpenCode 2's terminal refuses.
-The model within the provider is not pinned yet: a turn can still run on
-another model of the same provider, which may cost more or behave differently.
-OpenCode 2 offers no setting that pins one model.
+OpenCode 2's terminal starts a new session on the configured model only once
+that model is in its loaded list. Until then it takes the first model it
+lists, which can be another provider's, such as one of OpenCode's free models
+([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)). So before a
+Standard OpenCode 2 session starts, its launch reads the model OpenCode will
+use, from the layers OpenCode 2.4.5 reads in the order it applies them:
 
-A Standard OpenCode 2 session with no default model is refused with
+1. `opencode.json` and `opencode.jsonc` in `$OPENCODE_CONFIG_DIR`, or else in
+   `$XDG_CONFIG_HOME/opencode`, or else in `~/.config/opencode`;
+2. the file `$OPENCODE_CONFIG` names;
+3. every `opencode.json(c)` from `/` down to the session's directory, then every
+   `.opencode/opencode.json(c)` likewise, unless
+   `OPENCODE_DISABLE_PROJECT_CONFIG` is set;
+4. `OPENCODE_CONFIG_CONTENT`, which carries a model chosen in Cloudfield;
+5. `/etc/opencode/opencode.json(c)`.
+
+The last top-level `model` wins. The launch sets `enabled_providers` to that
+model's provider, so the session uses no other provider, and drops `--model`,
+which OpenCode 2's terminal refuses. The model within the provider is not
+pinned: OpenCode 2 has no setting for it, so a turn can still run on another
+model of the same provider, which may cost more or behave differently.
+
+A new Standard OpenCode 2 session that no layer names a model for is refused
+with
 ``OpenCode has no default model: set `model` in `~/.config/opencode/opencode.json` or choose one in Cloudfield``.
-The launch looks for a `"model"` key in the
-session's `OPENCODE_CONFIG_CONTENT`, in `~/.config/opencode/opencode.json`,
-`opencode.jsonc` or `config.json`, in `/etc/opencode/opencode.json` or
-`opencode.jsonc`, and in the checkout's `opencode.json`, `opencode.jsonc`,
-`.opencode/opencode.json` or `.opencode/opencode.jsonc`. Any `"model"` key
-counts, also one inside an agent's settings.
+That includes one that relies on a model picked earlier with `/models`, which
+OpenCode keeps as a recent model, not in its config. A config file that does
+not parse, or a `model` that is not `provider/model` or uses a `{env:…}` or
+`{file:…}` substitution, refuses the launch with the file and the reason. A
+session that resumes a conversation (a sleep wake, a mode switch, or
+`--session`) is not refused: the conversation carries its model. It still gets
+the provider pin when a layer names a model. OpenCode 1 sessions get neither
+the pin nor the refusal.
 
 #### GitHub Copilot CLI
 

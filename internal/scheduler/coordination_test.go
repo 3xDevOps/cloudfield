@@ -741,33 +741,3 @@ func TestOpenCodeDiscoveryReferencesOnlyProvisionedAssets(t *testing.T) {
 		})
 	}
 }
-
-// A Standard OpenCode 2 session may use only the chosen model's provider
-// (#2120); the pin joins the rest of the config instead of replacing it.
-func TestOpenCodeStandardLaunchPinsTheChosenModelsProvider(t *testing.T) {
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "opencode provider pin")))
-	root := t.TempDir()
-	coord := &recordingCoordinator{
-		fakeCoordinator: fakeCoordinator{root: filepath.Join(root, "coord")},
-		files:           make(map[domain.RunID]map[string][]byte),
-	}
-	e.sched.UseCoordination(coord, filepath.Join(root, "bin"), true)
-	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "opencode", domain.LaunchTUI, domain.LaunchOptions{Model: "anthropic/claude-x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := e.rt.byName(string(run.ID)).spec.Env["OPENCODE_CONFIG_CONTENT"]
-	var config struct {
-		Model            string   `json:"model"`
-		EnabledProviders []string `json:"enabled_providers"`
-		Instructions     []string `json:"instructions"`
-		Permission       string   `json:"permission"`
-	}
-	if err := json.Unmarshal([]byte(body), &config); err != nil {
-		t.Fatalf("OPENCODE_CONFIG_CONTENT %q: %v", body, err)
-	}
-	if config.Model != "anthropic/claude-x" || !slices.Equal(config.EnabledProviders, []string{"anthropic"}) ||
-		len(config.Instructions) != 1 || config.Permission != "allow" {
-		t.Fatalf("OPENCODE_CONFIG_CONTENT = %s, want the chosen model, only its provider enabled, the instructions and the permission", body)
-	}
-}

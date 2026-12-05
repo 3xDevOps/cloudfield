@@ -343,9 +343,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	if err := harness.MergeEnv(merged, launch.env); err != nil {
 		return nil, nil, 0, false, err
 	}
-	if err := harness.MergeEnv(merged, native.Env); err != nil {
-		return nil, nil, 0, false, err
-	}
+	maps.Copy(merged, native.Env)
 	env := make(map[string]string, len(launch.env)+len(native.Env))
 	for key := range launch.env {
 		env[key] = merged[key]

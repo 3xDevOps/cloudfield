@@ -726,9 +726,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err := harness.MergeEnv(plan.Env, coordEnv); err != nil {
 		return nil, err
 	}
-	if err := harness.MergeEnv(plan.Env, native.Env); err != nil {
-		return nil, err
-	}
+	maps.Copy(plan.Env, native.Env)
 	if plan.Egress {
 		if s.cfg.Egress == nil {
 			return nil, errors.New("workspace egress control needs the Docker runtime")

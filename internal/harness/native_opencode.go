@@ -33,16 +33,27 @@ case "${number#v}" in
     ;;
   2.*)
     # Own this session's server; never reuse the member home's detached service.
-    # Without a default model the terminal starts a session on the first
-    # model it lists, of any provider. A crude key match only ever lets a
-    # launch through that a JSONC parser would have refused.
-    if ! printf '%s' "${OPENCODE_CONFIG_CONTENT-}" | grep -q '"model"[[:space:]]*:' &&
-      ! grep -qs '"model"[[:space:]]*:' "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" \
-        "$HOME/.config/opencode/config.json" /etc/opencode/opencode.json /etc/opencode/opencode.jsonc \
-        opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; then
-      printf 'OpenCode has no default model: set ` + "`model`" + ` in ` + "`~/.config/opencode/opencode.json`" + ` or choose one in Cloudfield\n' >&2
-      exit 64
-    fi
+    # Until the configured model is listed, the terminal starts a session on
+    # the first model it lists, of any provider; a session it resumes keeps
+    # its own model.
+    resume=
+    for arg do
+      case $arg in
+        --session | --session=* | -s | --continue | -c) resume=--resume ;;
+      esac
+    done
+    status=0
+    config=$(aether-internal hook opencode-config $resume) || status=$?
+    case $status in
+      0) ;;
+      3)
+        printf 'OpenCode has no default model: set ` + "`model`" + ` in ` + "`~/.config/opencode/opencode.json`" + ` or choose one in Cloudfield\n' >&2
+        exit 64
+        ;;
+      *) exit 64 ;;
+    esac
+    OPENCODE_CONFIG_CONTENT=$config
+    export OPENCODE_CONFIG_CONTENT
     # The terminal client refuses --model; the model is in the config instead.
     executable=$1
     shift
@@ -122,22 +133,8 @@ func prepareOpenCodeNativeLaunch(dir string, env map[string]string) (NativeLaunc
 		}
 		files[name] = body
 	}
-	// OpenCode 2 only: the launcher replaces the whole variable for OpenCode
-	// 1 with the V1 file above, which this overlay is not part of.
-	var pin map[string]string
-	var model string
-	if json.Unmarshal(config["model"], &model) == nil {
-		if provider, _, ok := strings.Cut(model, "/"); ok && provider != "" {
-			providers, err := json.Marshal(map[string][]string{"enabled_providers": {provider}})
-			if err != nil {
-				return NativeLaunch{}, err
-			}
-			pin = map[string]string{"OPENCODE_CONFIG_CONTENT": string(providers)}
-		}
-	}
 	return NativeLaunch{
 		Files:          files,
-		Env:            pin,
 		Wrapper:        []string{"/bin/sh", path.Join(dir, openCodeNativeLauncherName), dir},
 		ReplacesStatus: true,
 		Reporter:       ReporterFull,
