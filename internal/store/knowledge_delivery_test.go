@@ -17,20 +17,25 @@ import (
 // seq it gives, record.
 func recordPack(t *testing.T, db *DB, run domain.RunID, event KnowledgeDeliveryEvent, hash, body string, lines ...KnowledgePackLine) *KnowledgeDelivery {
 	t.Helper()
-	ctx := context.Background()
-	latest, err := db.LatestKnowledgeDelivery(ctx, run)
-	if err != nil {
-		t.Fatalf("LatestKnowledgeDelivery(%s): %v", run, err)
-	}
-	p := &KnowledgePack{RunID: run, Seq: NextKnowledgeSeq(latest, hash), Hash: hash, Event: event, Channel: "argv", Body: body, Lines: lines}
-	if latest != nil {
-		p.After = latest.ID
-	}
-	d, err := db.RecordKnowledgePack(ctx, p)
+	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: event, Channel: "argv", Hash: hash, Body: body, Lines: lines})
 	if err != nil {
 		t.Fatalf("RecordKnowledgePack(%s, %s): %v", run, hash, err)
 	}
 	return d
+}
+
+// tryPack records p after its session's latest delivery, at the seq that
+// gives.
+func tryPack(db *DB, p *KnowledgePack) (*KnowledgeDelivery, error) {
+	latest, err := db.LatestKnowledgeDelivery(context.Background(), p.RunID)
+	if err != nil {
+		return nil, err
+	}
+	p.Seq = NextKnowledgeSeq(latest, p.Hash)
+	if latest != nil {
+		p.After = latest.ID
+	}
+	return db.RecordKnowledgePack(context.Background(), p)
 }
 
 func mustDelivery(t *testing.T, db *DB, id int64) *KnowledgeDelivery {
@@ -49,8 +54,12 @@ func pendingRuns(t *testing.T, db *DB) []string {
 		t.Fatalf("PendingKnowledgeDeliveries: %v", err)
 	}
 	runs := []string{}
-	for _, d := range pending {
-		runs = append(runs, string(d.RunID)+"@"+d.Hash)
+	for _, p := range pending {
+		at := "none"
+		if p.Latest != nil {
+			at = p.Latest.Hash
+		}
+		runs = append(runs, string(p.RunID)+"@"+at)
 	}
 	return runs
 }

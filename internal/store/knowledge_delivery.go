@@ -59,17 +59,37 @@ type KnowledgePackLine struct {
 }
 
 // KnowledgePack is a pack resolved for session RunID after its delivery
-// After (0 for none), rendered at Seq. Lines are in the order the pack
-// shows them, the whole overflow index included.
+// After (0 for none) and its resolve mark Resolve (0 for none), rendered
+// at Seq. Lines are in the order the pack shows them, the whole overflow
+// index included.
 type KnowledgePack struct {
 	RunID   domain.RunID
 	After   int64
+	Resolve int64
 	Seq     int
 	Hash    string
 	Event   KnowledgeDeliveryEvent
 	Channel string
 	Body    string
 	Lines   []KnowledgePackLine
+}
+
+// KnowledgeResolve is a session's mark that its context must be resolved
+// again: why, and the error of the last resolve that failed.
+type KnowledgeResolve struct {
+	Generation int64
+	Cause      string
+	Error      string
+	MarkedAt   time.Time
+}
+
+// KnowledgePending is a live session with delivery work left: its newest
+// delivery, nil when it has none, and its resolve mark, nil when none is
+// owed.
+type KnowledgePending struct {
+	RunID   domain.RunID
+	Latest  *KnowledgeDelivery
+	Resolve *KnowledgeResolve
 }
 
 // KnowledgeDelivery is one pack given to a session. NoticeKey is the
@@ -99,9 +119,18 @@ type KnowledgeDelivery struct {
 const knowledgeDeliveryCols = `id, run_id, seq, hash, event, channel, file_state, file_error, notice_state, notice_key, notice_error,
 	created_at, written_at, noticed_at`
 
-// knowledgeDeliveryPending is the WHERE of migration v138's partial
-// index, which SQLite uses only for a query that repeats it.
-const knowledgeDeliveryPending = `(file_state IN ('pending', 'failed') OR notice_state = 'owed')`
+// knowledgePendingQuery reads each live session's newest delivery and
+// open resolve mark, so its cost follows the live sessions, not the
+// deliveries ended sessions left. Its status test repeats idx_runs_live's
+// WHERE, which SQLite needs to use that index.
+const knowledgePendingQuery = `SELECT r.id, d.id, d.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM knowledge_packs p WHERE p.delivery_id = d.id),
+	k.generation, k.cause, k.error, k.marked_at
+FROM visible_runs r
+LEFT JOIN knowledge_deliveries d ON d.id = (SELECT n.id FROM knowledge_deliveries n WHERE n.run_id = r.id ORDER BY n.id DESC LIMIT 1)
+LEFT JOIN knowledge_resolves k ON k.run_id = r.id AND k.generation > k.resolved
+WHERE r.status NOT IN (` + terminalStatuses + `)
+	AND (k.run_id IS NOT NULL OR d.file_state IN ('pending', 'failed') OR d.notice_state = 'owed'
+		OR (d.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM knowledge_packs p WHERE p.delivery_id = d.id)))`
 
 func scanKnowledgeDelivery(row interface{ Scan(...any) error }) (*KnowledgeDelivery, error) {
 	var (
@@ -148,37 +177,58 @@ func NextKnowledgeSeq(latest *KnowledgeDelivery, hash string) int {
 }
 
 // RecordKnowledgePack stores p as its session's newest delivery and
-// returns it. Recording again the newest pack, as an update or by the same
-// event, returns that delivery and adds nothing. It refuses with
-// ErrConflict a pack resolved after a delivery that is no longer the
-// newest, or one naming an item version or session no longer stored, so a
-// pack from before a newer one or a purge is resolved again. An update
-// whose hash changed owes a notice under a new key, and one at the same
-// seq takes over the notice still owed; a launch or open carries its pack
-// on its route and owes none. The delivery it replaces is never written
-// or noticed after.
+// returns it, and settles the session's resolve mark when p was resolved
+// after its newest one. Recording again the newest pack adds nothing and
+// returns that delivery: as an update whatever its stage, and as a launch
+// or open only as a retry, by the same event on the same channel before
+// it is written. It refuses with ErrConflict a pack resolved after a
+// delivery that is no longer the newest, or one naming an item version or
+// session no longer stored, so a pack from before a newer one or a purge
+// is resolved again. An update whose hash changed owes a notice under a
+// new key, and one at the same seq takes over the notice still owed; a
+// launch or open carries its pack on its route and owes none. The
+// delivery it replaces is never written or noticed after.
 func (d *DB) RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error) {
 	if p == nil || p.RunID == "" || p.Hash == "" || p.Channel == "" {
 		return nil, errors.New("store: record context pack: session, hash and channel are required")
-	}
-	now, err := encodeTime(time.Now().UTC())
-	if err != nil {
-		return nil, err
 	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: begin: %w", p.RunID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	stored, err := recordKnowledgePack(ctx, tx, p)
+	if err != nil {
+		return nil, err
+	}
+	if p.Resolve > 0 {
+		if _, err = tx.ExecContext(ctx, `UPDATE knowledge_resolves SET resolved = generation, error = ''
+			WHERE run_id = ? AND resolved < generation AND generation <= ?`, p.RunID, p.Resolve); err != nil {
+			return nil, fmt.Errorf("store: record context pack for session %s: settle its resolve mark: %w", p.RunID, err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store: record context pack for session %s: commit: %w", p.RunID, err)
+	}
+	return stored, nil
+}
+
+func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*KnowledgeDelivery, error) {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
 	latest, err := latestKnowledgeDelivery(ctx, tx, p.RunID)
 	if err != nil {
 		return nil, err
 	}
-	if latest != nil && latest.Hash == p.Hash && (p.Event == KnowledgeUpdate || p.Event == latest.Event) {
+	retry := latest != nil && p.Event == latest.Event && p.Channel == latest.Channel &&
+		(latest.File == KnowledgeFilePending || latest.File == KnowledgeFileFailed)
+	if latest != nil && latest.Hash == p.Hash && (p.Event == KnowledgeUpdate || retry) {
 		var body string
 		err = tx.QueryRowContext(ctx, `SELECT body FROM knowledge_packs WHERE delivery_id = ?`, latest.ID).Scan(&body)
 		if err == nil && body == p.Body {
-			return latest, tx.Commit()
+			return latest, nil
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, err)
@@ -250,10 +300,38 @@ func (d *DB) RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*Knowle
 	if err != nil {
 		return nil, fmt.Errorf("store: read context delivery %d: %w", id, err)
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, fmt.Errorf("store: record context pack for session %s: commit: %w", p.RunID, err)
-	}
 	return stored, nil
+}
+
+// MarkKnowledgeResolve marks session run's context to be resolved again
+// for cause, before the resolve starts, and returns the mark's generation
+// for the pack the resolve records. The last failure's error stays until
+// a pack covering the mark is recorded.
+func (d *DB) MarkKnowledgeResolve(ctx context.Context, run domain.RunID, cause string) (int64, error) {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return 0, err
+	}
+	var gen int64
+	if err = d.db.QueryRowContext(ctx, `INSERT INTO knowledge_resolves (run_id, generation, cause, marked_at) VALUES (?, 1, ?, ?)
+		ON CONFLICT (run_id) DO UPDATE SET generation = generation + 1, cause = excluded.cause, marked_at = excluded.marked_at
+		RETURNING generation`, run, cause, now).Scan(&gen); err != nil {
+		return 0, fmt.Errorf("store: mark the context of session %s to resolve again: %w", run, mapConstraint(err, ErrNotFound))
+	}
+	return gen, nil
+}
+
+// FailKnowledgeResolve records resolveErr against session run's mark gen,
+// unless a newer mark or a recorded pack has taken it over.
+func (d *DB) FailKnowledgeResolve(ctx context.Context, run domain.RunID, gen int64, resolveErr error) error {
+	if resolveErr == nil {
+		return errors.New("store: record a failed context resolve: the error is required")
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE knowledge_resolves SET error = ? WHERE run_id = ? AND generation = ? AND resolved < generation`,
+		resolveErr.Error(), run, gen); err != nil {
+		return fmt.Errorf("store: record the failed context resolve of session %s: %w", run, err)
+	}
+	return nil
 }
 
 // GetKnowledgeDelivery returns delivery id with its pack and lines.
@@ -289,7 +367,9 @@ func (d *DB) GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDeli
 
 // changeLatestDelivery lets change update delivery id in one transaction,
 // refusing with ErrConflict once a newer delivery of its session exists,
-// so an older pack's write or notice never stands for the newer one.
+// so an older pack's write or notice never stands for the newer one, or
+// once a purge deleted its pack, so purged text is never recorded as
+// delivered.
 func (d *DB) changeLatestDelivery(ctx context.Context, id int64, change func(*sql.Tx, *KnowledgeDelivery, int64) error) error {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
@@ -313,6 +393,13 @@ func (d *DB) changeLatestDelivery(ctx context.Context, id int64, change func(*sq
 	}
 	if latest.ID != got.ID {
 		return fmt.Errorf("%w: context delivery %d of session %s was replaced by delivery %d", ErrConflict, id, got.RunID, latest.ID)
+	}
+	var kept bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_packs WHERE delivery_id = ?)`, id).Scan(&kept); err != nil {
+		return fmt.Errorf("store: read the pack of context delivery %d: %w", id, err)
+	}
+	if !kept {
+		return fmt.Errorf("%w: the pack of context delivery %d of session %s was purged; resolve its context again", ErrConflict, id, got.RunID)
 	}
 	if err = change(tx, got, now); err != nil {
 		return err
@@ -367,19 +454,51 @@ func (d *DB) RecordKnowledgeNotice(ctx context.Context, id int64, noticeErr erro
 	})
 }
 
-// PendingKnowledgeDeliveries returns, oldest first, the delivery of each
-// live session, spares left out, whose pack is not written or whose notice
-// is still owed. Only a session's newest can be: recording a newer one
-// settles the older.
-func (d *DB) PendingKnowledgeDeliveries(ctx context.Context) ([]*KnowledgeDelivery, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT `+knowledgeDeliveryCols+` FROM knowledge_deliveries WHERE `+knowledgeDeliveryPending+`
-		AND run_id IN (SELECT id FROM visible_runs WHERE status NOT IN (`+terminalStatuses+`)) ORDER BY id`)
+// PendingKnowledgeDeliveries returns each live session, spares left out,
+// with delivery work left: a resolve mark not yet covered, or a newest
+// delivery whose pack is not written, whose notice is still owed, or
+// whose pack a purge deleted. Only a session's newest delivery counts:
+// recording a newer one settles the older.
+func (d *DB) PendingKnowledgeDeliveries(ctx context.Context) ([]*KnowledgePending, error) {
+	type row struct {
+		pending  KnowledgePending
+		latest   *int64
+		purged   bool
+		gen      *int64
+		markedAt *int64
+	}
+	rows, err := d.db.QueryContext(ctx, knowledgePendingQuery)
 	if err != nil {
 		return nil, fmt.Errorf("store: list pending context deliveries: %w", err)
 	}
-	pending, err := collect(rows, scanKnowledgeDelivery)
+	found, err := collect(rows, func(s interface{ Scan(...any) error }) (*row, error) {
+		var r row
+		var cause, msg *string
+		if scanErr := s.Scan(&r.pending.RunID, &r.latest, &r.purged, &r.gen, &cause, &msg, &r.markedAt); scanErr != nil {
+			return nil, scanErr
+		}
+		if r.gen != nil {
+			r.pending.Resolve = &KnowledgeResolve{Generation: *r.gen, Cause: *cause, Error: *msg, MarkedAt: decodeTime(*r.markedAt)}
+		}
+		return &r, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("store: list pending context deliveries: %w", err)
 	}
-	return pending, nil
+	out := make([]*KnowledgePending, 0, len(found))
+	for _, r := range found {
+		if r.latest != nil {
+			r.pending.Latest, err = scanKnowledgeDelivery(d.db.QueryRowContext(ctx,
+				`SELECT `+knowledgeDeliveryCols+` FROM knowledge_deliveries WHERE id = ?`, *r.latest))
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("store: read context delivery %d: %w", *r.latest, err)
+			}
+			r.pending.Latest.Purged = r.purged
+		}
+		out = append(out, &r.pending)
+	}
+	return out, nil
 }

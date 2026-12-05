@@ -42,8 +42,10 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		`SELECT id FROM knowledge_items WHERE ` + knowledgeExpiring + ` AND expires_at <= ?`: {
 			"SEARCH knowledge_items USING INDEX idx_knowledge_items_expires",
 		},
-		`SELECT id FROM knowledge_deliveries WHERE ` + knowledgeDeliveryPending + ` ORDER BY id`: {
-			"idx_knowledge_deliveries_pending",
+		knowledgePendingQuery: {
+			"SCAN runs USING INDEX idx_runs_live",
+			"SEARCH n USING COVERING INDEX idx_knowledge_deliveries_run (run_id=?)",
+			"SEARCH k USING INDEX sqlite_autoindex_knowledge_resolves_1 (run_id=?)",
 		},
 		`DELETE FROM knowledge_packs WHERE delivery_id IN (SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = ? AND version = ?)`: {
 			"USING INDEX idx_knowledge_delivery_items_version (item_id=? AND version=?)",

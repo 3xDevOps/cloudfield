@@ -3221,6 +3221,9 @@ UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
 	// session, deletes every pack that names it, since its text is in the
 	// pack, and keeps the text-free delivery and lines. AUTOINCREMENT keeps
 	// a deleted session's delivery id from naming another's.
+	// knowledge_resolves marks a session whose context must be resolved
+	// again: generation counts marks, resolved is the newest one a recorded
+	// pack covers, error the last failed resolve's.
 	`
 CREATE TABLE knowledge_deliveries (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3239,7 +3242,14 @@ CREATE TABLE knowledge_deliveries (
 	noticed_at   INTEGER
 );
 CREATE INDEX idx_knowledge_deliveries_run ON knowledge_deliveries(run_id, id);
-CREATE INDEX idx_knowledge_deliveries_pending ON knowledge_deliveries(id) WHERE file_state IN ('pending', 'failed') OR notice_state = 'owed';
+CREATE TABLE knowledge_resolves (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	resolved   INTEGER NOT NULL DEFAULT 0,
+	cause      TEXT NOT NULL,
+	error      TEXT NOT NULL DEFAULT '',
+	marked_at  INTEGER NOT NULL
+);
 CREATE TABLE knowledge_packs (
 	delivery_id INTEGER PRIMARY KEY REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
 	body        TEXT NOT NULL
