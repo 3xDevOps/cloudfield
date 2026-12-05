@@ -917,6 +917,10 @@ traffic is the exception to end to end encryption, under both policies.
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
 
+When you revoke the device, unlink the account or remove the member your own
+connection signed in with, that connection closes right after the server
+writes its reply, so the command still prints its result.
+
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the
 server's control connection to the edge is up. A server cut off from the
