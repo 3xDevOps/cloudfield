@@ -7,8 +7,9 @@ notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowle
 
 **Not switched on yet.** The commands and methods below exist, but are left
 out of `cfd help`, `cloudfield-internal --help`, the skill text, the
-MCP tool list, every capability list and the dashboard, and the dashboard
-gateways' `/api/v1/` refuses the methods. No session is given a rule yet:
+MCP tool list and every capability list, and the dashboard shows the
+[Knowledge page](#the-knowledge-page) only for a workspace with the
+knowledge switch on. No session is given a rule yet:
 the brief a session starts with is still team memory's. Until the release
 that delivers rules is switched on, use them only to try the store on a
 private instance.
@@ -112,6 +113,27 @@ finds, a NUL byte, or a `<team-memory` or `<cloudfield-context`,
 at most 20 notes and items in all. A rule whose text, directive flag and
 scope equal an active rule's, or a proposal the same person wrote from the
 same session, is refused with error code -32003 naming that rule.
+
+## The Knowledge page
+
+The dashboard's **Knowledge** page sits beside **Memory** in the navigation
+while a workspace you reach has the knowledge switch on, and lists only
+those workspaces. It has one tab, **Rules**: the active directives, the
+active rules and the proposals, each in full with its scope, version,
+approver or proposer, expiry and id.
+
+| Button | On | Calls |
+| --- | --- | --- |
+| **Write rule** | The page | `knowledge.write`, with a scope and, for a directive, an expiry 1 to 12 hours ahead |
+| **Edit** | A rule, directive or proposal | `knowledge.write` with `id` and the version shown |
+| **Withdraw** | A rule or directive | `knowledge.invalidate`, with an optional reason |
+| **Lift hold** | A directive | `knowledge.supersede` with the go you type, as a directive expiring when the hold would have |
+| **Approve** | A proposal | `knowledge.activate` at the version shown |
+| **Reject** | A proposal | `knowledge.invalidate`, with an optional reason |
+
+A button shows only where [Who may do what](#who-may-do-what) lets you
+act; a refusal shows the server's error as it is. The page does not show
+how many sessions acknowledged a rule yet.
 
 ## Commands
 

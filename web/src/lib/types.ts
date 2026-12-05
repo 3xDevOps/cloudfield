@@ -445,6 +445,8 @@ export interface Workspace {
   role?: Member['role']
   /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
   questions?: boolean
+  /** The knowledge switch (docs/knowledge.md); sent only when on. */
+  knowledge?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */

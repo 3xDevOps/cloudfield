@@ -247,6 +247,7 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
 const API_BASE = '/api/v1'
@@ -588,6 +589,15 @@ export const api = {
   memoryUnpin: (workspaceID: string, id: string) =>
     call<MemoryPinResult>('memory.unpin', { workspace_id: workspaceID, id }),
   memoryRm: (workspaceID: string, id: string) => call<MemoryRmResult>('memory.rm', { workspace_id: workspaceID, id }),
+  knowledgeRules: (workspaceID: string, state: KnowledgeState) =>
+    call<KnowledgeListResult>('knowledge.list', { workspace_id: workspaceID, type: 'rule', state }),
+  knowledgeWrite: (params: KnowledgeWriteParams) => call<KnowledgeItemResult>('knowledge.write', params),
+  knowledgeActivate: (workspaceID: string, id: string, version: number) =>
+    call<KnowledgeItemResult>('knowledge.activate', { workspace_id: workspaceID, id, version }),
+  knowledgeSupersede: (params: KnowledgeSupersedeParams) =>
+    call<{ item: KnowledgeItemResult['item']; superseded: KnowledgeItemResult['item'] }>('knowledge.supersede', params),
+  knowledgeInvalidate: (workspaceID: string, id: string, reason: string) =>
+    call<KnowledgeItemResult>('knowledge.invalidate', { workspace_id: workspaceID, id, reason }),
   accountShare: (memberID: string) =>
     call<unknown>('account.share', { member_id: memberID }),
   accountRevoke: (memberID: string) =>

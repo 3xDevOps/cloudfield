@@ -132,9 +132,9 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 }
 
-// The dashboard API refuses every knowledge method, reads and writes alike,
-// before it reaches the server, until the knowledge layer is switched on.
-func TestKnowledgeMethodsStayOffTheDashboardAPI(t *testing.T) {
+// The dashboard API passes the knowledge methods to the server, which
+// answers for the member's authority, as it does every other method.
+func TestKnowledgeMethodsReachTheServer(t *testing.T) {
 	backend := &stubBackend{}
 	g, err := New(Config{Authorize: admitAll(backend)})
 	if err != nil {
@@ -142,17 +142,14 @@ func TestKnowledgeMethodsStayOffTheDashboardAPI(t *testing.T) {
 	}
 	defer func() { _ = g.Close() }()
 
-	for _, method := range []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeContext} {
-		rec := post(g, "/api/v1/"+method, `{"workspace_id":"w1","type":"rule","text":"Hold merges"}`)
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "method not found: "+method) {
-			t.Errorf("%s over the dashboard API = %d %s; want 404 method not found", method, rec.Code, rec.Body)
+	methods := []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeSupersede, protocol.MethodKnowledgeInvalidate}
+	for _, method := range methods {
+		if rec := post(g, "/api/v1/"+method, `{"workspace_id":"w1","type":"rule","text":"Hold merges"}`); rec.Code != http.StatusOK {
+			t.Errorf("%s over the dashboard API = %d %s; want it passed to the server", method, rec.Code, rec.Body)
 		}
 	}
-	if rec := post(g, "/api/v1/"+protocol.MethodMemorySearch, `{"words":"bun"}`); rec.Code != http.StatusOK {
-		t.Errorf("memory.search over the dashboard API = %d %s; want it served as today", rec.Code, rec.Body)
-	}
-	if len(backend.calls) != 1 || backend.calls[0] != protocol.MethodMemorySearch {
-		t.Fatalf("calls = %+v, want only memory.search", backend.calls)
+	if !slices.Equal(backend.calls, methods) {
+		t.Fatalf("calls = %+v, want %+v", backend.calls, methods)
 	}
 }
 
