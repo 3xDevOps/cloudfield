@@ -293,10 +293,11 @@ func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
 	}()
 	waitFor(t, "the continuation's turn", func() bool { return sess.State().TurnInFlight })
 	// The move takes the agent off the run and publishes the replacement
-	// before the old session's close fails the send.
+	// before the old session's close fails the send. The old agent is not
+	// marked stopping, so the failed send is seen ending it: a close that
+	// came after the accept grace would let the send succeed and end none.
 	e.sched.acp.mu.Lock()
 	stopped := e.sched.acp.runs[run.ID]
-	stopped.stopping = true
 	delete(e.sched.acp.runs, run.ID)
 	e.sched.acp.mu.Unlock()
 	next := &acpRun{}
@@ -311,10 +312,10 @@ func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
 		return e.sched.acp.ops[run.ID] == nil
 	})
 	e.sched.acp.mu.Lock()
-	ended := next.ended
+	ended, failed := next.ended, stopped.ended
 	e.sched.acp.mu.Unlock()
-	if sent := e.rt.sent(); ended || len(sent) != 0 {
-		t.Fatalf("the replacement was ended %v and its container got %v; want neither", ended, sent)
+	if sent := e.rt.sent(); ended || !failed || len(sent) != 0 {
+		t.Fatalf("the replacement was ended %v, the agent the send failed on %v, and the container got %v; want only the failed agent ended", ended, failed, sent)
 	}
 }
 
