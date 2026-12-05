@@ -703,10 +703,11 @@ type supervised struct {
 	// carried, and accountSwap the move to another account in progress.
 	usageLimit  string
 	accountSwap *accountSwap
-	// usageHeld is a usage limit the agent reported while a move's claim
-	// held the run, which a revoke recheck that gives its claim back
-	// follows.
-	usageHeld string
+	// usageHeld is the report of a usage limit the agent reported while a
+	// move's claim held the run, which a revoke recheck that gives its claim
+	// back follows. Only its reason counts for an Enhanced or Background
+	// run.
+	usageHeld *agentstatus.Report
 	// failReason replaces the exit code in the reason of a run finalize
 	// fails.
 	failReason string

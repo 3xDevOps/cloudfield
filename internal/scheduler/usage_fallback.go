@@ -160,7 +160,7 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	s.mu.Lock()
 	skipped := entry.moving || entry.usageLimit != message
 	if entry.moving && entry.usageLimit == message {
-		entry.usageHeld = message
+		entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
 	}
 	claimed := !skipped && s.usageMovableLocked(entry, terminal) && !entry.finalizing && !entry.exitObserved
 	if claimed {
@@ -184,7 +184,7 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 		s.finalizeWithReason(entry, reason)
 		return usageEnded, ""
 	}
-	if s.releaseMoveClaim(entry) {
+	if finalized, _ := s.releaseMoveClaim(entry); finalized {
 		return usageEnded, ""
 	}
 	// The claim may have kept an earlier move from sending its continuation.
@@ -199,13 +199,16 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 // the claim to the claim's owner, so a container that exited or was killed
 // meanwhile is finalized here. A move that already completed released its
 // claim and has nothing left to release. It reports whether it finalized the
-// run.
-func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
+// run, and the usage limit the claim held back, which only the release that
+// let go of the claim gets.
+func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Report) {
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	held := entry.moving
+	var limit *agentstatus.Report
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+		limit, entry.usageHeld = entry.usageHeld, nil
 		// A reader that read the run during the claim held its needs back,
 		// and cleared them. A container that exited meanwhile stays held.
 		if !entry.exitYielded {
@@ -219,7 +222,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 	s.mu.Unlock()
 	entry.lifecycleMu.Unlock()
 	if !held {
-		return false
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ExitProbeTimeout)
 	st, err := s.cfg.Runtime.Wait(ctx, cid)
@@ -240,7 +243,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 		if yielded {
 			s.startSupervision(entry)
 		}
-		return false
+		return false, limit
 	}
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
@@ -255,7 +258,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 		s.recordExitObserved(entry, st.Code)
 		s.finalize(entry, st.Code)
 	}
-	return true
+	return true, nil
 }
 
 // continueExitedRun moves a headless run whose agent exited on its usage
@@ -460,7 +463,7 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 		// once it lets go.
 		newSession := false
 		if entry.containerID == entry.moveFrom {
-			entry.usageHeld = report.Reason
+			entry.usageHeld = &report
 		}
 		if entry.containerID != "" && entry.containerID != entry.moveFrom {
 			newSession = s.recordReportedSessionLocked(entry, report.SessionID)

@@ -255,7 +255,7 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 	paused := entry.paused
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
-		entry.usageHeld = ""
+		entry.usageHeld = nil
 	}
 	s.mu.Unlock()
 	entry.lifecycleMu.Unlock()
@@ -277,21 +277,27 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		if err != nil {
 			slog.Warn("scheduler: recheck the session's account share", "run", entry.runID, "error", err)
 		}
-		// The claim may have held back the agent's usage limit, or kept a
-		// move that just ended from sending its continuation. The limit's
-		// move sends an owed continuation itself when no account takes the
-		// session.
-		if !s.releaseMoveClaim(entry) {
-			s.mu.Lock()
-			held := entry.usageHeld
-			entry.usageHeld = ""
-			if held != "" {
-				s.setUsageLimitLocked(entry, held)
+		// The claim may have held back the agent's usage limit, handled now
+		// as if it were reported now, or kept a move that just ended from
+		// sending its continuation. The limit's move sends an owed
+		// continuation itself when no account takes the session.
+		finalized, limit := s.releaseMoveClaim(entry)
+		s.mu.Lock()
+		acp := entry.acp
+		if limit != nil && acp && !finalized {
+			s.setUsageLimitLocked(entry, limit.Reason)
+		}
+		s.mu.Unlock()
+		switch {
+		case finalized:
+		case limit != nil && acp:
+			s.resumeUsageMove(entry)
+		case limit != nil:
+			if err := s.ReportAgentState(ctx, entry.runID, *limit); err != nil {
+				slog.Warn("scheduler: report the usage limit a revoke recheck held", "run", entry.runID, "error", err)
 			}
-			s.mu.Unlock()
-			if held != "" {
-				s.resumeUsageMove(entry)
-			} else if swap := s.acp.owedContinuation(entry); swap != nil {
+		default:
+			if swap := s.acp.owedContinuation(entry); swap != nil {
 				s.goMove(func() { s.acp.sendContinuation(entry, swap) })
 			}
 		}
