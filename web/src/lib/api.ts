@@ -143,6 +143,7 @@ import type {
   ServerCapacity,
   Host,
   HostMode,
+  ServerLiveSessionLimit,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -898,6 +899,9 @@ export const api = {
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
     call<ServerRunLimits>('server.run_limits', params),
+  /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
+  serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
+    call<ServerLiveSessionLimit>('server.live_session_limit', params),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
