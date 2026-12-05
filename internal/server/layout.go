@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -85,27 +86,32 @@ func CheckDataDir(root, dataDir, configPath string) error {
 
 // dirHolds is what one data directory holds: the name of its database file,
 // with the time it was last written, and whether it has the host key.
+// databaseErr and keyErr are the lookups that failed, which leave that
+// answer unknown.
 type dirHolds struct {
-	dir      string
-	exists   bool
-	database string
-	modified time.Time
-	key      bool
+	dir         string
+	exists      bool
+	database    string
+	modified    time.Time
+	key         bool
+	databaseErr error
+	keyErr      error
 }
 
-func lookIn(dir string) (dirHolds, error) {
+func lookIn(dir string) dirHolds {
 	h := dirHolds{dir: dir}
 	if _, err := os.Stat(dir); err != nil {
-		if absent(err) {
-			return h, nil
+		if !absent(err) {
+			h.databaseErr, h.keyErr = err, err
 		}
-		return h, err
+		return h
 	}
 	h.exists = true
 	for _, name := range []string{databaseName, oldDatabaseName} {
 		path := filepath.Join(dir, name)
 		if _, err := os.Stat(path); err != nil && !absent(err) {
-			return h, err
+			h.databaseErr = err
+			break
 		}
 		if file, ok := databaseFile(path); ok {
 			h.database = name
@@ -117,17 +123,17 @@ func lookIn(dir string) (dirHolds, error) {
 	}
 	_, err := os.Stat(HostKeyPath(dir))
 	if err != nil && !absent(err) {
-		return h, err
+		h.keyErr = err
 	}
 	h.key = err == nil
-	return h, nil
+	return h
 }
 
 // lookBeside is lookIn for a directory beside the data directory, where
 // anything but a directory holds nothing.
-func lookBeside(dir string) (dirHolds, error) {
+func lookBeside(dir string) dirHolds {
 	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-		return dirHolds{dir: dir}, nil
+		return dirHolds{dir: dir}
 	}
 	return lookIn(dir)
 }
@@ -152,31 +158,30 @@ func (h dirHolds) String() string {
 // the data directory's other name as a directory of its own, holds one;
 // dataDir has no host key and one of asides, where the restore steps set
 // the live data aside, holds one; or dataDir has a database without a host
-// key and other holds one. The refusal lists what each of them holds. A
-// lookup in dataDir that is not permitted leaves the check out, since the
-// same process may not create anything there either; any other failed
-// lookup refuses with its error.
+// key and other holds one. The refusal lists what each of them holds.
+// dataDir holding both, or a dataDir this process may not search and so
+// cannot create anything in, is not checked further. Otherwise a failed
+// lookup leaves its answer unknown: the check refuses with the error when
+// either answer in dataDir could make a guard refuse, and whenever a lookup
+// in other or asides failed, giving dataDir's failed lookup first.
 func checkPlace(dataDir, other string, asides []string) error {
-	here, err := lookIn(dataDir)
-	if errors.Is(err, fs.ErrPermission) {
+	if _, err := os.Stat(dataDir + "/."); errors.Is(err, fs.ErrPermission) {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("check data-dir: %w", err)
+	here := lookIn(dataDir)
+	if here.database != "" && here.key {
+		return nil
 	}
 	there := dirHolds{dir: other}
 	if a, err := os.Stat(dataDir); err != nil || !sameFile(a, other) {
-		if there, err = lookBeside(other); err != nil {
-			return fmt.Errorf("check data-dir: %w", err)
-		}
+		there = lookBeside(other)
 	}
+	besideErr := cmp.Or(there.databaseErr, there.keyErr)
 	var setAside []dirHolds
 	asideKey := false
 	for _, dir := range asides {
-		h, err := lookBeside(dir)
-		if err != nil {
-			return fmt.Errorf("check data-dir: %w", err)
-		}
+		h := lookBeside(dir)
+		besideErr = cmp.Or(besideErr, h.databaseErr, h.keyErr)
 		if h.exists {
 			setAside = append(setAside, h)
 			asideKey = asideKey || h.key
@@ -184,7 +189,10 @@ func checkPlace(dataDir, other string, asides []string) error {
 	}
 	newDatabase, newKey := here.database == "", !here.key
 	databaseElsewhere := newDatabase && there.database != ""
-	keyElsewhere := newKey && (asideKey || !newDatabase && there.key)
+	keyElsewhere := newKey && (asideKey || (!newDatabase || here.databaseErr != nil) && there.key)
+	if besideErr != nil || (databaseElsewhere || keyElsewhere) && (here.databaseErr != nil || here.keyErr != nil) {
+		return fmt.Errorf("check data-dir: %w", cmp.Or(here.databaseErr, here.keyErr, besideErr))
+	}
 	if !databaseElsewhere && !keyElsewhere {
 		return nil
 	}

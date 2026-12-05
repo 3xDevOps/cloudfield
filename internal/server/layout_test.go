@@ -260,6 +260,59 @@ func TestCheckDataDirReportsALookupThatFailed(t *testing.T) {
 	}
 }
 
+func TestCheckDataDirRefusesWhereALookupLeavesAGuardUnanswered(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without search permission")
+	}
+	const key = "ssh/host_ed25519_key"
+	for _, tc := range []struct {
+		name    string
+		dataDir string
+		setup   func(t *testing.T, root string)
+		locked  []string
+		refusal string
+	}{
+		{"key directory not searchable, database under the other name", "/var/lib/cloudfield", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield/ssh/")
+		}, []string{"var/lib/cloudfield/ssh"}, "check data-dir: stat ROOT/var/lib/cloudfield/" + key + ": permission denied"},
+		{"database a link into a directory not searchable, key set aside", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "locked/aether.db", "var/lib/aether/ssh/", "var/lib/cloudfield.before-restore/"+key)
+			linkLayout(t, root, filepath.Join(root, "locked/aether.db"), "var/lib/aether/aether.db")
+		}, []string{"locked"}, "check data-dir: stat ROOT/var/lib/aether/aether.db: permission denied"},
+		{"data directory not searchable on a plain host", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key)
+		}, []string{"var/lib/aether"}, ""},
+		{"data directory and a set-aside directory not searchable", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield.before-restore/cloudfield.db")
+		}, []string{"var/lib/aether", "var/lib/cloudfield.before-restore"}, ""},
+		{"live data whole, set-aside directory not searchable", "/var/lib/aether", func(t *testing.T, root string) {
+			mkLayout(t, root, "var/lib/aether/aether.db", "var/lib/aether/"+key, "var/lib/cloudfield.before-restore/cloudfield.db")
+		}, []string{"var/lib/cloudfield.before-restore"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			tc.setup(t, root)
+			for _, p := range tc.locked {
+				locked := filepath.Join(root, p)
+				if err := os.Chmod(locked, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+			}
+			err := CheckDataDir(root, filepath.Join(root, tc.dataDir), "/etc/aether/server.conf")
+			if tc.refusal == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if want := strings.ReplaceAll(tc.refusal, "ROOT", root); err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestCheckDataDirChecksARelativeOrEmptyDataDir(t *testing.T) {
 	root := t.TempDir()
 	mkLayout(t, root, "var/lib/cloudfield/")
