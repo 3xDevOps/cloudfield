@@ -41,6 +41,9 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	cid := e.cid(t, spare)
 	agents := agentsIn(rt, cid)
 	agent := e.agentOf(t, rt.all(), spare)
+	// Read under the server that sent the task: a restart drops a title
+	// lookup that is still due.
+	want := e.agentOf(t, rt.all(), first.ID).settled(t, strings.NewReplacer(string(first.ID), "RUN"))
 	sub := e.subscribe(t)
 	e.sched = e.restartACP(t)
 	withCoordination(t, e)
@@ -63,8 +66,7 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 		t.Fatalf("the launch after the restart made %s in VM %s, want the spare %s in VM %s", claimed.ID, e.cid(t, claimed.ID), spare, cid)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
-	want := e.agentOf(t, rt.all(), first.ID).heard(t, strings.NewReplacer(string(first.ID), "RUN"))
-	if got := agent.heard(t, strings.NewReplacer(string(spare), "RUN")); !slices.Equal(got, want) {
+	if got := agent.settled(t, strings.NewReplacer(string(spare), "RUN")); !slices.Equal(got, want) {
 		t.Fatalf("the kept spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 || agentsIn(rt, cid) != agents {

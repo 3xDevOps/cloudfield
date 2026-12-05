@@ -121,7 +121,7 @@ func newBaseReceive(t *testing.T) *baseReceive {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	r.e, err = New(Config{
+	r.e, err = newConfiguredEngine(Config{
 		ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"),
 		VM: &VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) { return client, nil }},
 	})

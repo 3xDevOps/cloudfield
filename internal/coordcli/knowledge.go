@@ -21,6 +21,7 @@ read the workspace see it, and no other session does.
 Commands:
   list [--type <type>] [--state <state>]   list items, newest first
   search [--type <type>] <words>           list active items matching any word
+  search --sessions <words>                search sessions' success and failure reports
   show <id>                                print an item and its versions
   propose [--scope run|member|workspace|repository|path] [--ref <ref>]
           [--directive --expires <duration>] <text>
@@ -39,8 +40,11 @@ func knowledgeCommand(ctx context.Context, socket string, args []string) (any, e
 	case "list", "search":
 		typ := fs.String("type", "", "rule, knowledge, lesson or decision")
 		var state string
+		var sessions bool
 		if args[0] == "list" {
 			fs.StringVar(&state, "state", "", "active (default), proposed, superseded, invalidated or expired")
+		} else {
+			fs.BoolVar(&sessions, "sessions", false, "search sessions' success and failure reports instead")
 		}
 		words, err := memoryArgs(fs, args[1:])
 		if err != nil {
@@ -54,7 +58,7 @@ func knowledgeCommand(ctx context.Context, socket string, args []string) (any, e
 			err = coordtransport.Call(ctx, socket, protocol.MethodKnowledgeList, protocol.KnowledgeListParams{Type: *typ, State: state}, &out)
 			return out, err
 		}
-		err = coordtransport.Call(ctx, socket, protocol.MethodKnowledgeSearch, protocol.KnowledgeSearchParams{Words: strings.Join(words, " "), Type: *typ}, &out)
+		err = coordtransport.Call(ctx, socket, protocol.MethodKnowledgeSearch, protocol.KnowledgeSearchParams{Words: strings.Join(words, " "), Type: *typ, Sessions: sessions}, &out)
 		return out, err
 	case "show":
 		if err := parseFlags(fs, args[1:]); err != nil {

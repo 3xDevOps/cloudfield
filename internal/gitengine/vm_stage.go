@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -35,12 +36,17 @@ func FillCheckoutFromPack(ctx context.Context, gitPath string, pack io.Reader, b
 	if !validObjectID(base) {
 		return fmt.Errorf("%w: %q", ErrInvalidObjectID, base)
 	}
-	e := &Engine{cfg: Config{GitPath: gitPath}}
+	home, err := os.MkdirTemp("", "cloudfield-git-home-")
+	if err != nil {
+		return fmt.Errorf("gitengine: create an empty git home: %w", err)
+	}
+	defer func() { _ = os.Remove(home) }()
+	e := &Engine{cfg: Config{GitPath: gitPath}, noExecDir: home}
 	format := "sha1"
 	if len(base) == 64 {
 		format = "sha256"
 	}
-	if _, err := e.git(ctx, "", "init", "--quiet", "--object-format="+format, dir); err != nil {
+	if _, err = e.git(ctx, "", "init", "--quiet", "--object-format="+format, dir); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, gitPath, "-C", dir, "-c", "safe.directory=*", "index-pack", "--stdin")
@@ -48,19 +54,19 @@ func FillCheckoutFromPack(ctx context.Context, gitPath string, pack io.Reader, b
 	cmd.Stdin = pack
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err = cmd.Run(); err != nil {
 		return fmt.Errorf("gitengine: index the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	for _, args := range [][]string{
 		{"remote", "add", "origin", "/dev/null"},
 		{"checkout", "--quiet", "-b", PreparedBranch, base},
 	} {
-		if _, err := e.git(ctx, dir, args...); err != nil {
+		if _, err = e.git(ctx, dir, args...); err != nil {
 			return err
 		}
 	}
 	if baseBranch != "" {
-		if _, err := e.git(ctx, dir, "update-ref", "refs/remotes/origin/"+baseBranch, base); err != nil {
+		if _, err = e.git(ctx, dir, "update-ref", "refs/remotes/origin/"+baseBranch, base); err != nil {
 			return err
 		}
 	}

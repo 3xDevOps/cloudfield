@@ -48,6 +48,37 @@ Team memory notes are still written, pinned, unpinned and removed with
 `cloudfield memory`, whose commands and output are unchanged. The knowledge
 methods read notes but refuse to change one.
 
+## Session outcomes
+
+A **session outcome** is what a session's `success` or `failure` report
+says: its summary and next action, titled `success: <first line>` or
+`failure: <first line>`, with the files of the session's latest diff.
+Today team memory writes it as an `outcome` note
+([memory.md](memory.md#what-is-captured-automatically)), and every such
+note is an item here with the note's id.
+
+In a workspace with the knowledge switch on, a report writes no note: the
+outcome is stored only here, as an item with a `kn-` id, which
+`cloudfield memory` does not list. A session that already has an outcome
+note keeps it, and its later reports rewrite that note as before; a
+session whose outcome is an item keeps the item if the switch goes off.
+
+Whether a report has an outcome is decided when it is finalized, by team
+memory's rule: none for an isolated session, or for one whose owner is
+then pending approval, removed or a viewer. A later role change adds or
+removes none. A summary holding a secret gitleaks finds is stored as
+`(withheld: gitleaks rule <rule> at <line:col>)`. A session's later
+report adds a version, and search shows the latest.
+
+`knowledge ls` and `knowledge search` leave session outcomes out.
+`knowledge search --sessions` (`sessions: true`) searches only them, of
+the sessions whose workspaces you reach; `knowledge show` prints one.
+Deleting a session deletes its outcome, unless it is a pinned note.
+`cloudfield memory rm <id>` and `cloudfield memory rm --run <session>`
+remove an outcome stored only here as they remove an outcome note, for
+the same members, and for good. The `knowledge` methods refuse to change
+one.
+
 ## Who may do what
 
 | Action | Who |
@@ -88,6 +119,7 @@ same session, is refused with error code -32003 naming that rule.
 | --- | --- |
 | `cloudfield knowledge ls [--type T] [--state S]` | List items, newest first. `--type preference` lists your own private preferences, to you only |
 | `cloudfield knowledge search WORDS` | List active items matching any word, best first |
+| `cloudfield knowledge search --sessions WORDS` | List [session outcomes](#session-outcomes) matching any word, best first |
 | `cloudfield knowledge show ID` | Print an item and every version of it |
 | `cloudfield knowledge write [--scope S --ref R] TEXT` | Write a rule |
 | `cloudfield knowledge write --directive --expires 4h TEXT` | Write a directive |

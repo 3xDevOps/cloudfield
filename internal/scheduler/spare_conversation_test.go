@@ -38,6 +38,19 @@ func (w *acpWire) heard(t *testing.T, names *strings.Replacer) []string {
 	return requests
 }
 
+// settled is heard once the agent has also heard the server look up its
+// conversation's title, which the server does acpTitleLookupDelay after the
+// task: a list read before that lacks the request one read after it has.
+func (w *acpWire) settled(t *testing.T, names *strings.Replacer) []string {
+	t.Helper()
+	waitFor(t, "the agent to hear the title lookup", func() bool {
+		return slices.ContainsFunc(w.heard(t, names), func(request string) bool {
+			return strings.HasPrefix(request, acp.AgentMethodSessionList+" ")
+		})
+	})
+	return w.heard(t, names)
+}
+
 // sandboxEnv returns the environment of run's sandbox, with the session IDs
 // names replaces read as their names.
 func (e *testEnv) sandboxEnv(t *testing.T, run domain.RunID, names *strings.Replacer) map[string]string {
@@ -76,7 +89,7 @@ func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
 		waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
 	}
 	coldIs, spareIs := strings.NewReplacer(string(cold.ID), "RUN"), strings.NewReplacer(string(spare), "RUN")
-	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, coldIs), agent.heard(t, spareIs)
+	want, got := e.agentOf(t, rt.all(), cold.ID).settled(t, coldIs), agent.settled(t, spareIs)
 	if !slices.Equal(got, want) {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

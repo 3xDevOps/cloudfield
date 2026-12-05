@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -148,7 +147,7 @@ func readRootFile(root *os.Root, name string, limit int64) ([]byte, error) {
 // Gitlinks inside skip, the linked worktrees already left out, are passed
 // over. It refuses an index holding a gitlink at a path that is not in
 // canonical form, or at stage 0 and a higher stage at once.
-func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, argv, env, skip, args []string) ([]string, []string, error) {
+func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, call gitCall, skip, args []string) ([]string, []string, error) {
 	tree, err := e.openCheckoutTree(workTree)
 	if errors.Is(err, fs.ErrNotExist) {
 		return args, nil, nil
@@ -157,7 +156,7 @@ func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, argv, en
 		return nil, nil, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
 	}
 	defer func() { _ = tree.root.Close() }()
-	gitlinks, err := e.indexGitlinks(ctx, argv, env)
+	gitlinks, err := e.indexGitlinks(ctx, call)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,7 +175,7 @@ func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, argv, en
 		if gitlink.flagged {
 			continue
 		}
-		record, recordErr := e.gitlinkRecord(ctx, tree, argv, env, gitlink)
+		record, recordErr := e.gitlinkRecord(ctx, tree, call, gitlink)
 		if recordErr != nil {
 			return nil, nil, recordErr
 		}
@@ -195,7 +194,7 @@ func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, argv, en
 // link, its target; a file, its content, hashed for its path as git add
 // hashes it. A gitlink in conflict whose folder's commit cannot be read
 // is kept in conflict.
-func (e *Engine) gitlinkRecord(ctx context.Context, tree checkoutTree, argv, env []string, gitlink indexGitlink) (string, error) {
+func (e *Engine) gitlinkRecord(ctx context.Context, tree checkoutTree, call gitCall, gitlink indexGitlink) (string, error) {
 	parent, err := openGitlinkParent(tree.root, path.Dir(gitlink.path))
 	if err != nil {
 		return "", fmt.Errorf("gitengine: open the folder of gitlink path %q: %w", gitlink.path, err)
@@ -225,7 +224,7 @@ func (e *Engine) gitlinkRecord(ctx context.Context, tree checkoutTree, argv, env
 		if linkErr != nil {
 			return "", fmt.Errorf("gitengine: read link at gitlink path %q: %w", gitlink.path, linkErr)
 		}
-		id, hashErr := e.hashBlob(ctx, argv, env, strings.NewReader(target), "--no-filters")
+		id, hashErr := e.hashBlob(ctx, call, strings.NewReader(target), "--no-filters")
 		if hashErr != nil {
 			return "", hashErr
 		}
@@ -236,7 +235,7 @@ func (e *Engine) gitlinkRecord(ctx context.Context, tree checkoutTree, argv, env
 			return "", fmt.Errorf("gitengine: open file at gitlink path %q: %w", gitlink.path, openErr)
 		}
 		defer func() { _ = file.Close() }()
-		id, hashErr := e.hashBlob(ctx, argv, env, file, "--path="+gitlink.path)
+		id, hashErr := e.hashBlob(ctx, call, file, "--path="+gitlink.path)
 		if hashErr != nil {
 			return "", hashErr
 		}
@@ -290,9 +289,9 @@ func removalRecord(gitlink indexGitlink) string {
 
 // hashBlob writes the content of input as a blob of the object database
 // git runs with, as git add would, and returns its id.
-func (e *Engine) hashBlob(ctx context.Context, argv, env []string, input io.Reader, option string) (string, error) {
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, []string{"hash-object", "-w", "--stdin", option})...)
-	cmd.Env = env
+func (e *Engine) hashBlob(ctx context.Context, call gitCall, input io.Reader, option string) (string, error) {
+	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, []string{"hash-object", "-w", "--stdin", option})...)
+	cmd.Env = call.env
 	cmd.Stdin = input
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -322,11 +321,11 @@ func canonicalPath(name string) bool {
 }
 
 // recordGitlinks writes records into the index git add staged.
-func (e *Engine) recordGitlinks(ctx context.Context, argv, env []string, records []string) error {
+func (e *Engine) recordGitlinks(ctx context.Context, call gitCall, records []string) error {
 	if len(records) == 0 {
 		return nil
 	}
-	_, _, err := e.runGitWith(ctx, argv, env, []byte(strings.Join(records, "")), 0, "update-index", "-z", "--index-info")
+	_, _, err := e.runGitWith(ctx, call, []byte(strings.Join(records, "")), 0, "update-index", "-z", "--index-info")
 	return err
 }
 
@@ -358,9 +357,9 @@ type indexGitlink struct {
 
 // indexGitlinks reads the gitlinks of the index from a streamed
 // `ls-files -z -s -v`, keeping nothing else.
-func (e *Engine) indexGitlinks(ctx context.Context, argv, env []string) ([]indexGitlink, error) {
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, []string{"ls-files", "-z", "-s", "-v"})...)
-	cmd.Env = env
+func (e *Engine) indexGitlinks(ctx context.Context, call gitCall) ([]indexGitlink, error) {
+	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, []string{"ls-files", "-z", "-s", "-v"})...)
+	cmd.Env = call.env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

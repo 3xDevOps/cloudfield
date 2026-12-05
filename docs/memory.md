@@ -127,7 +127,10 @@ cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is 
   note with the first line of the summary as its title and the session's changed
   files. A later report from the same session rewrites the note and clears its
   pin. No note is written while the session's owner is a
-  viewer, as with `memory.add`.
+  viewer, as with `memory.add`. In a workspace with the knowledge switch
+  on, a session that has no outcome note yet gets none: its outcome is
+  kept in the knowledge store instead
+  ([knowledge.md](knowledge.md#session-outcomes)).
 
 It is scanned for secrets first. A note that contains one is stored with
 `(withheld: gitleaks rule <rule> at <line:col>)` as its text.
@@ -241,7 +244,10 @@ warning: Activity may not show that note-hwwtypyr97 was removed: <cause>
 
 Find the session in the `RUN` column of `cloudfield memory ls`, then delete everything
 attributed to it, pinned notes and its outcome note
-included:
+included. Where the knowledge switch is on, that includes the session's
+outcome in the knowledge store
+([knowledge.md](knowledge.md#session-outcomes)), which
+`cloudfield memory rm <kn-id>` also removes on its own:
 
 ```sh
 cloudfield memory rm --run run-955qyxqmae
