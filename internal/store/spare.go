@@ -40,6 +40,9 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: claim spare session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = liveSessionLimit(ctx, tx, r.MemberID); err != nil {
+		return fmt.Errorf("store: claim spare session: %w", err)
+	}
 	live, liveArgs := liveStatusArgs()
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE runs SET task = ?, model = ?, refused_model = '', model_error = '', effort = ?,

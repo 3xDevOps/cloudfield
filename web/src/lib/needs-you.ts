@@ -30,17 +30,26 @@ export interface StateContext {
   startingRuns: Record<string, true>
   /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
   endedItems?: Record<string, string> | null
+  /** The sessions with a question to the viewer, by run ID, with the server's words for the oldest; absent until attention.list is read. */
+  askItems?: Record<string, AskItem> | null
   /** Server time minus this device's, in ms. */
   serverOffset?: number
   now: number
 }
 
-export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes'
+export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes' | 'question'
+
+/** A session's question to the viewer as Needs you lists it: the server's words, and the question's id. */
+export interface AskItem {
+  reason: string
+  question: string
+}
 
 export type NeedsYouID =
   | 'sudo'
   | 'permission'
   | 'question'
+  | 'ask'
   | 'queued-message'
   | 'room-question'
   | 'disconnected'
@@ -81,6 +90,8 @@ interface Spec {
   completed?: boolean
   /** Holds for a failed or interrupted run too. */
   ended?: boolean
+  /** Holds whatever the run's status: the server decides. */
+  always?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget
@@ -92,7 +103,7 @@ const endedStatus = (run: Pick<Run, 'status'>) => run.status === 'failed' || run
 
 function condition(spec: Spec): NeedsYouCondition {
   const holds = (run: RunRecord, ctx: StateContext) =>
-    ((isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed') || (spec.ended && endedStatus(run))) &&
+    (spec.always || (isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed') || (spec.ended && endedStatus(run))) &&
     (spec.background || run.mode !== 'headless') &&
     spec.holds(run, ctx)
   return {
@@ -247,6 +258,19 @@ export const needsYouConditions: NeedsYouCondition[] = [
     action: (run) => answerIn(run, 'Answer'),
     since: requestOpened,
   }),
+  // Mirrors workspaceAsks in internal/sshd/attention_ask.go: questions a session asked its owner,
+  // which only the server reads. Their items stand beside the session's own row; here, where a
+  // session has one row, they come after its agent's own requests.
+  condition({
+    id: 'ask',
+    target: 'question',
+    background: true,
+    always: true,
+    holds: (run, ctx) => ctx.askItems?.[run.id] !== undefined,
+    resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
+    reason: (run, ctx) => ctx.askItems?.[run.id]?.reason ?? '',
+    action: () => ({ kind: 'open', label: 'Answer' }),
+  }),
   condition({
     id: 'queued-message',
     target: 'request',
@@ -307,9 +331,10 @@ export const needsYouConditions: NeedsYouCondition[] = [
     id: 'needs-input',
     target: 'run',
     background: true,
-    // Any other needs-you is a request not loaded here yet, so it reads neutrally.
+    // Any other needs-you is a request not loaded here yet, so it reads neutrally. With questions on, a
+    // needs-input report is a question for whoever answers it: the member in control, else the owner.
     holds: (run) => run.state === 'needs-you',
-    resolvers: (run) => [run.member_id],
+    resolvers: (run, ctx) => [asks(run) && ctx.workspaces[run.workspace_id]?.questions === true ? controller(run, ctx) ?? run.member_id : run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)

@@ -119,6 +119,51 @@ func TestInspectReadsWhatTheSignInSaved(t *testing.T) {
 	}
 }
 
+// A home holding several sign-ins is labelled subscription, then API key,
+// then keyless Console sign-in.
+func TestClaudeIdentityOrderOfSeveralSignIns(t *testing.T) {
+	sub := map[string]string{claudeCredentialPath: subscriptionLogin}
+	key := map[string]string{claudeConfigPath: `{"primaryApiKey":"test-not-a-key"}`}
+	legacyKey := map[string]string{claudeLegacyConfigPath: `{"primaryApiKey":"test-not-a-key"}`}
+	profile := map[string]string{
+		AnthropicProfileDir + "/configs/default.json":     `{"authentication":{"type":"user_oauth"}}`,
+		AnthropicProfileDir + "/credentials/default.json": `{"access_token":"test-console-access","refresh_token":"test-console-refresh"}`,
+	}
+	for _, tc := range []struct {
+		name  string
+		files []map[string]string
+		want  string
+	}{
+		{"none", nil, ""},
+		{"subscription", []map[string]string{sub}, LoginSubscription},
+		{"api key", []map[string]string{key}, LoginAPIKey},
+		{"legacy api key", []map[string]string{legacyKey}, LoginAPIKey},
+		{"profile", []map[string]string{profile}, LoginConsole},
+		{"subscription and api key", []map[string]string{sub, key}, LoginSubscription},
+		{"subscription and profile", []map[string]string{sub, profile}, LoginSubscription},
+		{"api key and profile", []map[string]string{key, profile}, LoginAPIKey},
+		{"all three", []map[string]string{sub, key, profile}, LoginSubscription},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, files := range tc.files {
+				for rel, content := range files {
+					writeLoginFile(t, dir, rel, content)
+				}
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			got, err := claudeIdentity(root, claudeCredentialPath, []string{claudeLegacyConfigPath, claudeConfigPath}, AnthropicProfileDir)
+			if err != nil || got.Kind != tc.want {
+				t.Fatalf("claudeIdentity = %+v, %v; want kind %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // Settle keeps what identifies the login and drops the sign-in's scratch,
 // so the configuration copy that held an account and any backups of it go.
 func TestSettleKeepsTheIdentityAndDropsTheScratch(t *testing.T) {

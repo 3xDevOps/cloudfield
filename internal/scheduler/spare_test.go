@@ -807,10 +807,14 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 		t.Fatal("the waiting spare's VM is not halted")
 	}
 	sub := e.subscribe(t)
+	agents := len(rt.all())
 	next := e.restartACP(t)
 	// Before anything is asked of its guest, which answers nothing halted.
 	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 {
 		t.Fatalf("recovery left the spare's VM halted, after %d unhalts", rt.halts.unhalts.Load())
+	}
+	if started := len(rt.all()) - agents; started != 0 {
+		t.Fatalf("recovery started %d agents, want none for a spare it removes", started)
 	}
 	waitFor(t, "the leftover spare to go", func() bool {
 		spares, err := next.cfg.Store.ListSpareRuns(t.Context())

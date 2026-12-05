@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -531,6 +532,24 @@ func (s *server) created(e *entry, mode uint32) syscall.Errno {
 	return errnoOf(unix.Fchmodat(unix.AT_FDCWD, procPath(obj), mode&0o1777, 0))
 }
 
+// holdsPin reports whether rel in sh is a directory that holds another
+// share's pinned subpath under the same source, which no request may rename
+// or remove: the login share is served beneath the home, so its directory is
+// reachable through the home share's own binds, past the pin on the file.
+func (s *server) holdsPin(sh *share, rel string) bool {
+	full := path.Join(sh.Subpath, rel)
+	for i := range s.shares {
+		o := &s.shares[i]
+		if o == sh || o.Subpath == "" || o.Source != sh.Source {
+			continue
+		}
+		if strings.HasPrefix(o.Subpath, full+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // mutable resolves a path whose directory entry a request changes.
 func (s *server) mutable(p string) (*entry, syscall.Errno) {
 	e, errno := s.resolve(p)
@@ -544,6 +563,11 @@ func (s *server) mutable(p string) (*entry, syscall.Errno) {
 	if errno = s.writable(e); errno != 0 {
 		e.close()
 		return nil, errno
+	}
+	_, rel, _ := split(p, len(s.shares))
+	if s.holdsPin(e.share, rel) {
+		e.close()
+		return nil, unix.EBUSY
 	}
 	return e, 0
 }

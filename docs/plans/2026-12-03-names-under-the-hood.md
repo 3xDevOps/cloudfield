@@ -194,6 +194,55 @@ id's build. The other release files are not needed: the Android row's own
 PR 3 publishes `cloudfield-android.apk`. Counted as the owner counted, the
 first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 
+### The short command `cfd` (decided 2026-12-04)
+
+The command people type becomes `cfd`. Rows CFD-1, CFD-1T, CFD-2 and CFD-3
+build it; the steps are in [New command `cfd`](#new-command-cfd-beside-cloudfield-and-aether).
+
+1. `cfd` is the command the docs, CLI output, error messages and dashboard
+   copy show. `cloudfield` and `aether` keep working beside it, as `aether`
+   works beside `cloudfield` today. The server command stays
+   `cloudfield-server`. Names only programs read stay: release file names,
+   paths, `AETHER_*` variables, `cloudfield-internal`.
+2. **Proof rule.** The program shows `cfd` only where it can prove that `cfd`
+   runs this binary on that machine: the `cfd` beside the binary is ours and
+   is the one PATH finds. Otherwise it shows `cloudfield`, then `aether`.
+   This is the order `selfupdate.CommandName`
+   (`internal/selfupdate/name.go:18-37`) and `cli.SelfCommand`
+   (`internal/cli/link.go:29-38`) use today, with `cfd` in front. Help,
+   usage and every "run this" line the caller runs on this machine take the
+   name from one cached function; a command handed to another person, such
+   as an admin, keeps `cloudfield`. Help says in one line that `aether`,
+   and `cloudfield` where its check passes, still work.
+3. `cfd` is a link to `aether`, the real file today, so the held swap (CLI-2,
+   CLI-3) never repoints it. Trial 03 gains one `cfd` case.
+4. Windows gets `cfd.cmd`, never a copy or hard link of `aether.exe`: the
+   updater renames `aether.exe` aside and puts the new file at its name
+   (`swapOnce`, `internal/selfupdate/selfupdate.go:181-200`), so a copy or
+   hard link keeps the old binary. `cfd.cmd` has the limit of
+   `cloudfield.cmd`: `cmd.exe` splits an `aether://` link at `&`
+   (`docs/install.md:45`).
+5. Server-side text that names the client command keeps `cloudfield`: the
+   server cannot see the client's machine, and `cloudfield` always works.
+6. The branch SH-1 adds to `Link` (a regular file at the second name is
+   taken for the real binary, #2006) applies to the `cloudfield` and
+   `cloudfield-server` pairs only, never to `cfd`.
+7. Docs and dashboard copy (CFD-3) may say `cfd` once CFD-1 is in a nightly
+   and a fresh install made with the documented install command ends with a
+   working `cfd`. Docs cannot see a reader's machine, so they name the first
+   release with CFD-1 and say: where `cfd` is not found or is another
+   program, type `cloudfield` (or the name the installer printed). A client
+   that follows a server on an older stable updates to a binary without
+   `cfd`.
+
+**Where these rows land:** after the R1 client rows; not tied to a stable
+release. Every program that reads `cfd` is the binary that made it, on the
+same machine, so no release in between protects a reader (see [What "a
+release in between" really buys](#what-a-release-in-between-really-buys)).
+A person reading the docs is the exception decision 7 covers. These rows
+are outside the counts above: 4 rows, 8 pull requests (CFD-2 is four,
+CFD-3 two).
+
 ## How to read this
 
 - One table row per class a name or family. Rows marked **c** are class c
@@ -215,7 +264,8 @@ first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 - **Core** marks the smaller cut, B-core (see [Size](#size-full-b-or-b-core)):
   *yes* = in B-core; *now* = outside B-core but in the first build
   (decision 9). Rows with *yes* or *now* are the first build; the others
-  wait for the owner's word.
+  wait for the owner's word. *decided* = the owner decided the row after the
+  counts (the `cfd` row, 2026-12-04); it is built and is outside the counts.
 
 ## The table
 
@@ -245,6 +295,7 @@ first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 | caches `~/.cache/aether` | `du`, uninstall docs | rename | low | 1 | R1 | - | |
 | `.aether-profile-ignore` -> `.cloudfield-profile-ignore` | made by hand; `cloudfield config ls` | alias and stop: both read from R1; docs name both with the version rule for good, because a CLI follows its server's version and one before R1 uploads what a new-name file lists | medium | 1 | R1 | server home import | |
 | `aether-login-exit` marker | the login tab's scrollback | rename | low | 0 | R1 | CLI text | |
+| new command `cfd` beside `cloudfield` and `aether` (CFD-1 to CFD-3) | every command typed, help, errors, docs, dashboard copy | add: `cfd` a link to `aether` (Windows `cfd.cmd`), shown only where it runs this binary on that machine | low | 8 | (main) | after the R1 client rows; real file `aether`, CLI copy | decided |
 | **Inside a session** | | | | | | | |
 | `aether-internal` in agent text, hook output and `ps` | role card, transcripts, `ps` | rename; old path stays mounted | low | 2 | R1 | switch gate | yes |
 | `/opt/aether/aether-server mcp` -> `/opt/cloudfield/cloudfield-server` | `ps`, an agent's MCP list, `docs/mcp-bridge.md` | rename; old mount kept | low | 1 | R1 | `/run/aether` | yes |
@@ -335,7 +386,8 @@ B-core: **38** (the table's core rows 36, plus the 2
 copy-sweep PRs): R1 31, R2 5, R3 2. First build: **42**, B-core and the
 Android id's 4: R1 35, R2 5, R3 2 (43 if releases PR 2 is counted on its
 own; see [Decided](#decided-2026-12-03)). A22 is class b: the record counts
-above do not change.
+above do not change. The `cfd` row (2026-12-04) adds a name rather than
+renaming one and is outside every count here.
 
 ## The order
 
@@ -1870,6 +1922,10 @@ as the record of the design that failed merge-gate rounds 2 and 3. CLI-2 and
 CLI-3 wait for trial 03 and are rewritten from its result (see [The CLI swap
 waits for a trial](#the-cli-swap-waits-for-a-trial)). Step 1 (CLI-1) stands.
 
+**`cfd`.** CFD-1 makes `cfd` a link to `aether`, so no swap step repoints it:
+`cfd -> aether -> cloudfield` runs the real file at every step (trial 03,
+case T11).
+
 **Readers.** The person: `ls -l`, `which -a`, `ps`, the macOS dialog
 "Cloudfield wants to replace %s with aether %s"
 (`internal/selfupdate/update.go:246`). Persisted paths: `ProxyCommand` in
@@ -2323,6 +2379,225 @@ The refusal's update command (`protocol.UpdateCommand = "aether update"`,
 `internal/protocol/protocol.go:206`) is the releases section's row; the CLI's
 match on both `aether server update` and `cloudfield server update`
 (`cmd/aether/register.go:84`) rides in that PR.
+
+### New command `cfd` beside `cloudfield` and `aether`
+
+Decided on 2026-12-04 ([The short command
+`cfd`](#the-short-command-cfd-decided-2026-12-04)). Nothing is renamed: `cfd`
+is a third name of the same binary. Line numbers are at `a3c40a347`.
+
+| Row | Part | Title | Depends on | Who | Size | `stays` lines touched |
+| --- | --- | --- | --- | --- | --- | --- |
+| CFD-1 | (a) the binary answers to `cfd`, every install and update path makes it | `feat(cli): answer to cfd beside cloudfield and aether` | - | opus | about 250 lines | none |
+| CFD-1T | (a) its client upgrade test | `test(cli): update an installed nightly client to cfd and back` | CFD-1 | opus | about 200 lines; rides in CFD-1 if the two stay under about 400 | none |
+| CFD-2 | (b) CLI output and errors through one cached name function, four pull requests: b1 help, usage, the error prefix and the version line (about 150 lines); b2 to b4 error text (about 350 lines each) | `feat(cli): name cfd in help, usage and errors` | CFD-1 | sonnet | about 1,200 lines | none; the hints kept as `aether` (`scripts/public-audit.sh:149-233`) stay `aether` |
+| CFD-3 | (c) docs (c1) and dashboard copy (c2) | `docs: show cfd as the command`; `feat(dashboard): show cfd where the gateway runs it` | CFD-1, and the rule in step 3 | sonnet | c1 about 1,300 lines, c2 about 150 | none; as CFD-2 |
+
+**Readers.** The names are made in three places. `newNames`
+(`internal/selfupdate/links.go:21-24`) holds the pairs `aether` ->
+`cloudfield` and `aether-server` -> `cloudfield-server`; `Link`
+(`links.go:41-76`) makes each a relative symlink, on Windows a
+`cloudfield.cmd`, and leaves anything else at the name. It runs after
+`cloudfield update` in the old process (`cmd/aether/update.go:139`, so with
+the old pairs), at every CLI start (`cmd/aether/main.go:28`,
+`cmd/aether/secondname.go:27-61`), and on server start and update.
+`scripts/install.sh` makes the links itself (`:860-868`), picks the name it
+prints (`command_name`, `:872-881`) and warns about a shadowing
+`/usr/local/bin/aether` and its `cloudfield` (`:1060-1068`);
+`scripts/install.ps1` writes `cloudfield.cmd` (`Add-AetherShim`,
+`:853-873`, called at `:1274`). A macOS update that needs the administrator
+dialog makes one name as root: `installWithAuthorization`
+(`internal/selfupdate/update.go:250-254`) sets the single
+`macinstall.Request.Link` to the last matching pair, and the root shell
+links only that (`internal/macinstall/macinstall.go:135-139`). The manual
+install in `docs/install.md:591-609` links only `cloudfield` on Unix and
+copies only `aether.exe` on Windows. `cloudfield help agents` prints the
+embedded `docs/agents.md` byte for byte (`cmd/aether/main.go:125-132`).
+The name a person is told comes from
+`selfupdate.CommandName` in five places: the update hint
+(`cmd/aether/update.go:461`), the gateway's `update_command`
+(`internal/localgw/update.go:124,152`, typed at
+`web/src/lib/types.ts:2231`), the server host's CLI name
+(`internal/serverupdate/serverupdate.go:90-103`), the link hint
+(`internal/localgw/local.go:586`) and the push refusal
+(`internal/localops/push.go:228`). Everything else prints a fixed
+`cloudfield`: the error prefix (`cmd/aether/main.go:26,33`), the version line
+(`:78`), help (`:219,229`), flag errors (`:109`) and 128 `usage:` and
+`example:` literals, whose lines help finds by the prefix
+`cloudfield <command>` (`linesFor`, `:153-166`). The client never reads
+`os.Args[0]`, so it already runs under any name.
+Not readers: `cli.SelfPath` (`internal/cli/edgessh.go:96-107`) writes
+`cloudfield` or `aether` into ssh config, `core.sshCommand` and the daemon
+unit; `cfd` is not added there, or `aetherEdgeSSH`
+(`internal/localops/link.go:267-285`) would have to learn it and saved
+values would change again. The desktop app bundles no CLI and puts nothing
+on PATH (`desktop/main.js:1-8`). The repository has no packages and no shell
+completions, and release files stay `aether-*`, so no workflow changes.
+**Name clash** (looked up 2026-12-04). No package or common alias named
+`cfd` in Homebrew, Debian, Ubuntu, Fedora, Arch, PyPI, winget, Scoop or
+Chocolatey; three rarely installed programs make a `cfd` command (the npm
+package `cfd`, the crate `cfd` and a Go tool of that name); Nix, Snap,
+Flatpak and MacPorts were not checked.
+**Steps.** 1 (CFD-1): `newNames` gains `aether` -> `cfd`; `Link` needs no
+other change and yields `cfd.cmd` on Windows. `macinstall.Request.Link`
+becomes a list: the root shell makes each missing name and leaves any path
+that exists, so the dialog's update makes both `cloudfield` and `cfd`.
+`CommandName` tries `cfd`, then `cloudfield`, each with today's two checks
+(ours beside the binary, and the one PATH finds), then `aether`; on Windows
+the `cfd.cmd` check compares the shim with its fixed `aether.exe` target and
+checks that file is the running file, not `filepath.Base(self)`, so a start
+through the R1 hard link `cloudfield.exe` still proves `cfd`. Where R1's
+`cloudfield.exe` exists, PATH finds it before `cloudfield.cmd` (PATHEXT), so
+the Windows `cloudfield` check accepts a `cloudfield.exe` that is the running
+file and keeps today's `.cmd` comparison (`internal/selfupdate/name.go:21-34`)
+where only the shim exists. `cliUpdateName`
+(`internal/serverupdate/serverupdate.go:90-103`) keeps today's choice of
+`cloudfield` or `aether`, so `manual_commands` and the SSH refusal
+(`internal/sshd/serverupdate.go:171`) keep `cloudfield` (decision 5). The
+`update_command` type gains `'cfd update'`. The read-only-directory hint
+records `<dir> cfd` in `second-name-hint`, so a directory that got the
+`cloudfield` hint still gets the `cfd` hint once. `install.sh` adds
+`aether:cfd` to its pair list, picks `cfd` first in `command_name`, and
+lists a `/usr/local/bin/cfd` that links to the `aether` there in the shadow
+warning. `install.ps1` writes `cfd.cmd` with the same text as
+`cloudfield.cmd`. `docs/install.md` adds `cfd` to [Old
+names](../install.md#old-names), to the manual install (`ln -s aether
+~/.local/bin/cfd`; on Windows a `cfd.cmd` beside `aether.exe`, keeping both
+old names) and to the removal lines (`:1890`), only where it is the
+installer's link. SH-1's branch in `Link` stays off `cfd`.
+2 (CFD-2): `cli.SelfCommand` is computed once per process; b1 rewrites the
+`cloudfield ` prefix of usage, example and help lines at print time and
+takes the error prefix and version line from it, and when it returns `cfd`,
+help adds one line saying `aether`, and `cloudfield` where its check passes,
+still work; b1 rewrites the same prefix in the commands the reader types in
+what `help agents` prints, and leaves text that quotes server output as
+`cloudfield` (`docs/agents.md:199-200`: the `cloudfield agent login` that
+status names comes from `internal/sshd/launch_defaults.go:271` and
+`internal/scheduler/agent_login.go:162`); b2 to b4 move
+error text by command group (workspace, member and agent; run, answer and
+link; the rest). A command the CLI tells the person to hand to someone else
+runs on that person's machine, so it keeps `cloudfield`: `an admin runs:
+cloudfield member approve` (`cmd/aether/link.go:229`,
+`cmd/aether/status.go:182`) and `ask a super admin to run: cloudfield server
+update` (`cmd/aether/update.go:357`); the caller's own commands take the
+function's name. Today 680 lines in 92 files name the command and about
+1,080 test lines pin them; routing each through the one function is what
+keeps each pull request small. Hints whose argument is or can be an
+`aether://` link, or replays typed text, keep `aether` (`cfd.cmd` splits
+them as `cloudfield.cmd` does). Server-side text keeps `cloudfield` (131
+lines in 68 files). 3 (CFD-3): c1 changes about 1,200 lines in 35 files under
+`docs/` and 113 lines in 14 other Markdown files, mechanically, except
+`docs/agents.md`, which stays out of c1 and keeps `cloudfield` as the command
+it names: the binary prints it, and b1 substitutes the name proven on that
+machine at print time (`cfd` where it is ours, else `cloudfield`, else
+`aether`). A static file cannot apply the proof rule, and its raw readers
+are agents that act on exactly what they read. `cloudfield` works on every
+install, while `cfd` does not exist on an install that has not updated yet,
+so a guide read raw from `main` must name the command that always works.
+When no supported install can lack `cfd` any more, a later row may change
+the file; that is not part of CFD-3. c2 changes
+62 lines in 34 files under `web/src`, taking the name from the gateway's
+`update_command` where `cloudfield gui` serves the page, for commands run
+on that machine only, and saying `cloudfield` where the server serves it
+and in commands a member passes to an admin
+(`web/src/components/cli-update-banner.tsx:208`,
+`web/src/components/update-banner.tsx:469`). CFD-3 merges only once CFD-1
+is in a nightly and a fresh install made with the documented command ends
+with a working `cfd`, and says in one sentence that `cfd` comes with the
+first release carrying CFD-1, and that where `cfd` is not found or is
+another program the reader types `cloudfield` or the name the installer
+printed (decision 7).
+**On a live server.** Nothing: the server's own text keeps `cloudfield`. A
+server host's CLI gets `cfd` as any client does.
+**On an installed client.** The documented install commands fetch the
+scripts from `main` (`README.md:45,50`, `docs/quickstart.md:31,45`,
+`docs/install.md:397,493`) and install the newest stable (`resolve_latest`,
+`scripts/install.sh:651-661`; `scripts/install.ps1:1163`). The script makes
+the extra names, so every fresh install gets `cfd` the moment CFD-1 merges,
+before any release, with the stable `v0.10.0` binary, whose `Link` leaves
+an unknown name alone (`links.go:41-76` at `v0.10.0`). An existing install
+gets `cfd` at the first start of a new binary after its next update: the
+older updater makes the names in its own process with its own pairs, and
+the start-time link exists from `v0.11.0-nightly.7` (#1420), so every
+release with CFD-1 has it. In a root-owned directory started without root
+it is not made; the start prints `run: sudo ln -s aether <dir>/cfd` once per
+directory (`second-name-hint`, `cmd/aether/secondname.go:44-48`, which
+today records the directory only and so gains the `<dir> cfd` line of step
+1). Until then the person types `cloudfield`. A client that follows a server
+on a stable without CFD-1 updates to a binary that never makes `cfd`.
+**Downgrade and trial rollback.** `update --version <older>` replaces the
+real `aether`; `cfd` and `cloudfield` link to it, and on Windows `cfd.cmd`
+runs `aether.exe`, so every name runs the older binary. The older `Link`
+leaves `cfd` as it is and the older CLI never names it. No name ever runs
+a stale binary. No trial rollback on a laptop.
+**Half-finished.** Each name is made by one link or one file rename. An
+install cut before the links gets `cfd` at the next start only from a binary
+with CFD-1; the stable `v0.10.0` makes no name at start (the start-time link
+came with #1420), so with it the person runs the installer again. A `cfd` that is
+someone else's is left, and `CommandName` then never shows `cfd`.
+**By hand.** In a root-owned directory: `sudo ln -s aether /usr/local/bin/cfd`
+(the directory the hint names).
+**What breaks.** The installer change is live for every fresh install the
+moment CFD-1 merges, before any release, so it must be right against the
+stable binary of that day. A `cfd` earlier on PATH than ours (an older
+system install, or one of the three programs above) keeps messages on
+`cloudfield`; `install.sh` warns about a `/usr/local/bin/cfd` linked to an
+older `aether` there. On Windows, `cfd 'aether://…&…'` is split by
+`cmd.exe`, as with `cloudfield`; the hints for those arguments keep
+`aether`.
+**Tests.** CFD-1: `internal/selfupdate` `links_test.go` (`cfd` made, ours
+kept, someone else's left, the `cfd.cmd` text; SH-1's branch never taken for
+`cfd`) and `name_test.go` (the three-name order, a foreign `cfd`, a `cfd`
+earlier on PATH, and on Windows a foreign `cfd` with R1's
+`cloudfield.exe` and `cloudfield.cmd` gives `cloudfield`);
+`cmd/aether/secondname_test.go` (a first start makes
+`cfd`; the hint in a read-only directory); `scripts/install-test.sh` (`make
+test-scripts`: pair list, printed name, shadow warning);
+`scripts/install-test.ps1` (`cfd.cmd` written, kept, someone else's left;
+workflow `windows-install`); `internal/selfupdate` `authorize_test.go`
+(`:129`, the request names both `cloudfield` and `cfd`);
+`internal/serverupdate` (a valid `cfd` on the server's PATH, still `sudo
+cloudfield update`).
+CFD-1T, the client upgrade test for this row: download
+`aether-linux-amd64` of a pinned nightly from `v0.11.0-nightly.7` (the first
+with the start-time link, #1420) to before CFD-1 (network for the
+download only), put it at `aether` on a scratch PATH, run it once so it
+makes `cloudfield`, assert there is no `cfd`, replace `aether` with this
+build by rename as the updater does, run one command, and assert that
+`cfd`, `cloudfield` and `aether` are
+one file and print this build's version; a read-only directory gets no
+`cfd` and one hint; then `update --version <that nightly>` (network: GitHub
+and its signed release) and assert all three print the nightly's version.
+It is a `go test -tags integration` test on Linux that skips unless a
+variable names the downloaded binary, as `AETHER_UPGRADE_FROM` does for
+the server (`docs/testing.md:369`); no workflow sets `AETHER_UPGRADE_FROM`
+today. A released binary trusts only the release keys
+(`internal/selfupdate/keys.go:13`) and fetches from GitHub
+(`cmd/aether/update.go:78`), so the nightly's own `update` to a `cfd` build
+runs once by hand after the first nightly carrying CFD-1. On Windows,
+`scripts/update-smoke.ps1` builds both its old and new CLI from the
+checkout (`.github/workflows/windows-install.yml:275-277`) and uses the
+downloaded published release (`:289-299`) only beside the desktop app
+(`scripts/update-smoke.ps1:844-856`), so a `cfd.cmd` check there proves
+nothing about an old install. It gains one case: a clean directory with the
+published `aether.exe` of the same pinned nightly; run it once and assert it
+wrote `cloudfield.cmd`, which runs it, and that there is no `cfd.cmd`
+(`install.ps1` makes the same shim, `scripts/install.ps1:1274`); replace
+`aether.exe` with the candidate and keep `cloudfield.cmd`, run it, then
+assert `aether.exe`, `cloudfield.cmd` and `cfd.cmd` each print the
+candidate's version. CFD-2: the `cmd/aether` tests that pin text go through the function;
+help in each of the three layouts prints the name the function returns;
+`help agents` with a foreign `cfd` first on PATH prints `cloudfield`, and
+with `cfd` proven still prints `cloudfield agent login` at
+`docs/agents.md:199-200`; a pending member with `cfd` proven is told
+`an admin runs: cloudfield member approve` by `link` and `status`.
+CFD-3: `make public-audit`; the dashboard's unit test of the name source.
+**Cost and risk.** 8 pull requests (CFD-1, CFD-1T, CFD-2 b1 to b4, CFD-3 c1
+and c2), after the R1 client rows, none tied to a stable release. Low: a
+link beside the real file, and text.
+**Moves with.** CLI-2 and CLI-3 (`cfd` follows `aether` through the swap);
+SH-1's `Link` branch. **Release note.** The CLI now also answers to `cfd`;
+`cloudfield` and `aether` keep working.
 
 ### Stays: only programs read these
 
@@ -2905,7 +3180,8 @@ operator's `--standard-image` pin.
 2. R1, PR 2: the server pulls `cloudfield-*:<its version>` and sweeps both
    repositories. PR 1 merges first.
 3. Floor (decision 6): the old path stops receiving pushes; old tags are
-   never deleted.
+   never deleted. The fallback that pulls the `aether-*` twin at the
+   approved digest when the `cloudfield-*` pull fails is removed here.
 
 **On a live server.** Sessions started before the update keep their
 containers on `aether-standard:<old>`; Docker refuses to remove an image in

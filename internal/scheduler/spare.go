@@ -308,8 +308,10 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 	run := sp.run
 	s.mu.Unlock()
 	if err == nil {
-		if err = s.acp.awaitOpening(ctx, run); err == nil && s.acp.holds(run) == nil {
-			err = cmp.Or(s.acp.openError(run), ErrACPNotRunning)
+		if err = s.acp.awaitOpening(ctx, run); err == nil {
+			if held, _ := s.acp.holds(run); held == nil {
+				err = cmp.Or(s.acp.openError(run), ErrACPNotRunning)
+			}
 		}
 	}
 	// Stopped before a launch can take the spare, which resumes it.

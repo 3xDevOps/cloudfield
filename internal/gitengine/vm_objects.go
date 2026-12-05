@@ -150,8 +150,19 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // store lacks, in a pack of at most limit bytes and of no more than leaves
 // the server's disk 128 MiB free. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
-// only ever holds whole histories, whatever the VM sends.
-func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64) error {
+// only ever holds whole histories, whatever the VM sends. What the store
+// may then read from the workspace repository, a wanted tree it has and the
+// fork point every caller advertises as a have, is pinned first, as
+// receiveVMCounted pins it; another have, such as the published branch tip,
+// is not, so the pin does not grow with every publish.
+func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return err
+	}
+	if err = e.pinBorrowed(ctx, repo, run, wants, []string{meta.Base}); err != nil {
+		return err
+	}
 	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, nil, nil, nil)
 }
 
@@ -168,7 +179,7 @@ func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta ru
 	if err != nil {
 		return err
 	}
-	if err = e.pinHeldTrees(ctx, held.repo, run, wants); err != nil {
+	if err = e.pinBorrowed(ctx, held.repo, run, wants, haves); err != nil {
 		return err
 	}
 	err = e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string) error {
@@ -213,21 +224,42 @@ func (e *Engine) fenceRepo(ctx context.Context, repo string) (func(), error) {
 	}
 }
 
-// pinHeldTrees pins the trees among wants that repo already has, which the
-// store then reads from repo instead of receiving them.
-func (e *Engine) pinHeldTrees(ctx context.Context, repo string, run domain.RunID, wants []string) error {
+// pinBorrowed pins the trees among wants and the commits among haves that
+// repo already has: the store then reads such a tree from repo instead of
+// receiving it, and everything a have commit reaches, its ancestors'
+// trees too, the guest leaves out.
+func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID, wants, haves []string) error {
 	release, err := e.fenceRepo(ctx, repo)
 	if err != nil {
 		return err
 	}
 	defer release()
-	trees := make(map[string]string)
-	for _, id := range wants {
-		if validObjectID(id) && e.objectType(ctx, repo, id) == "tree" {
-			trees[id] = "tree"
+	// An id can be both: a session whose HEAD is still its fork point
+	// wants and has the same commit.
+	kinds := map[string]map[string]bool{"tree": {}, "commit": {}}
+	var ids strings.Builder
+	for _, id := range append(slices.Clone(wants), haves...) {
+		if validObjectID(id) {
+			ids.WriteString(id + "\n")
 		}
 	}
-	return e.pinHeld(ctx, repo, run, trees)
+	for _, id := range wants {
+		kinds["tree"][id] = true
+	}
+	for _, id := range haves {
+		kinds["commit"][id] = true
+	}
+	listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return fmt.Errorf("gitengine: look up what session %s borrows: %w", run, err)
+	}
+	borrowed := make(map[string]string)
+	for line := range strings.SplitSeq(listing, "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && kinds[fields[1]][fields[0]] {
+			borrowed[fields[0]] = fields[1]
+		}
+	}
+	return e.pinHeld(ctx, repo, run, borrowed)
 }
 
 // pinnedHeld answers a receive's held queries as vmHeld does, pinning what
@@ -265,10 +297,12 @@ func (e *Engine) pinnedHeld(run domain.RunID, meta runMeta, repo string) guest.H
 // an expired evidence packet, would otherwise be pruned from under it.
 const heldPinRoot = "refs/aether/held/"
 
-// pinHeld adds held, blobs and trees repo holds by id, to key's held pin:
-// a tree naming each the pin does not keep yet, committed on the pin's last
-// commit. mktree refuses an object repo no longer has, so a receive that
-// relied on one fails rather than keeping a store that names it. The caller
+// pinHeld adds held, blobs, trees and commits repo holds by id, to key's
+// held pin: a tree naming each blob and tree the pin does not keep yet,
+// committed on the pin's last commit and, as further parents, on each such
+// commit. mktree and commit-tree refuse an object repo no longer has, so a
+// receive that relied on one fails rather than keeping a store that names
+// it. The caller
 // holds repo's fence, which removing the session's history takes too, so a
 // pin never outlives that removal.
 func (e *Engine) pinHeld(ctx context.Context, repo string, key domain.RunID, held map[string]string) error {
@@ -300,9 +334,15 @@ func (e *Engine) pinHeld(ctx context.Context, repo string, key domain.RunID, hel
 		return nil
 	}
 	var entries strings.Builder
+	var commits []string
 	for _, id := range slices.Sorted(maps.Keys(held)) {
 		mode := "100644"
-		if held[id] == "tree" {
+		switch held[id] {
+		case "commit":
+			// A gitlink keeps nothing through gc; a parent keeps all it reaches.
+			commits = append(commits, "-p", id)
+			continue
+		case "tree":
 			mode = "040000"
 		}
 		entries.WriteString(mode + " " + held[id] + " " + id + "\t" + id + "\n")
@@ -311,16 +351,26 @@ func (e *Engine) pinHeld(ctx context.Context, repo string, key domain.RunID, hel
 	if err != nil {
 		return fmt.Errorf("gitengine: pin the held content of session %s: %w", key, err)
 	}
+	message := "held content of session " + string(key)
 	env := append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=aether@localhost",
 		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost")
 	// Another server process may pin at once; update-ref takes the commit
 	// only from the parent it was built on.
 	for range 3 {
 		parent, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-		args := []string{"commit-tree", tree, "-m", "held content of session " + string(key)}
-		if parent != "" {
-			args = append(args, "-p", parent)
+		first := parent
+		if first == "" && len(commits) > 0 {
+			// pinnedObjects walks first parents alone, so a pinned commit is
+			// never the first.
+			if first, err = e.gitIn(ctx, repo, env, "commit-tree", tree, "-m", message); err != nil {
+				return fmt.Errorf("gitengine: pin the held content of session %s: %w", key, err)
+			}
 		}
+		args := []string{"commit-tree", tree, "-m", message}
+		if first != "" {
+			args = append(args, "-p", first)
+		}
+		args = append(args, commits...)
 		commit, commitErr := e.gitIn(ctx, repo, env, args...)
 		if commitErr != nil {
 			return fmt.Errorf("gitengine: pin the held content of session %s: %w", key, commitErr)
@@ -343,15 +393,16 @@ func (e *Engine) forgetHeldPin(key domain.RunID) {
 }
 
 // pinnedObjects lists what the trees of ref's commits name in repo, and
-// the commits and trees themselves, none when ref is unset. Only the trees'
-// own entries: what a pinned tree names in turn is never pinned on its own.
+// the commits, their parents and trees themselves, none when ref is unset.
+// Only the trees' own entries and the pinned commits: what they reach in
+// turn is never pinned on its own.
 func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[string]bool, error) {
 	kept := make(map[string]bool)
 	if ok, err := e.refExists(ctx, repo, ref); err != nil || !ok {
 		return kept, err
 	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*",
-		"rev-list", "--objects", "--no-object-names", "--filter=tree:2", ref)
+		"rev-list", "--objects", "--no-object-names", "--filter=tree:2", "--first-parent", "--parents", ref)
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -364,7 +415,9 @@ func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[strin
 	}
 	lines := bufio.NewScanner(stdout)
 	for lines.Scan() {
-		kept[lines.Text()] = true
+		for _, id := range strings.Fields(lines.Text()) {
+			kept[id] = true
+		}
 	}
 	if err = errors.Join(lines.Err(), cmd.Wait()); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))

@@ -32,6 +32,8 @@ var systemdCases = []systemdCase{
 	{name: "undo-original-client", run: caseUndoOriginalClient},
 	{name: "plain-dir-new-statedirectory", run: casePlainDirNewStateDirectory},
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
+	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased},
+	{name: "tree-reads-cloudfield-db", run: caseTreeReadsCloudfieldDB},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -43,6 +45,7 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 		server:   os.Getenv(systemdFromEnv),
 		client:   os.Getenv(systemdClientEnv),
 		previous: os.Getenv(systemdPreviousEnv),
+		tree:     os.Getenv(systemdTreeEnv),
 	}
 	if bin.server == "" || bin.client == "" {
 		t.Skipf("set %s and %s to a released aether-server and aether", systemdFromEnv, systemdClientEnv)
@@ -99,7 +102,7 @@ mv /var/lib/cloudfield /var/lib/cloudfield.aside`)
 mkdir -p /etc/systemd/system/aether-server.service.d
 printf '%s\n' '[Service]' 'StateDirectory=' 'StateDirectory=cloudfield' > /etc/systemd/system/aether-server.service.d/statedir.conf
 systemctl daemon-reload
-systemctl start aether-server`)
+` + startAfterReset)
 	h.waitServing("aether-server")
 	h.requireLink("/var/lib/aether", "cloudfield")
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
@@ -270,6 +273,93 @@ mv /var/lib/cloudfield/aether.db /var/lib/cloudfield/cloudfield.db
 ln -s cloudfield.db /var/lib/cloudfield/aether.db
 systemctl daemon-reload
 systemctl enable cloudfield-server`
+
+// caseUpdateThroughAliasReleased: v0.9.0 installed as its install.sh
+// leaves it, swapped to layout H with data-dir /var/lib/cloudfield, then
+// its own updater to v0.10.0 through the alias: the real files are
+// replaced and keep the links at the old names, .prev takes the real names
+// and holds the v0.9.0 files, and the unit runs the new cloudfield-server
+// (trial U1).
+func caseUpdateThroughAliasReleased(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.previous == "" {
+		t.Skipf("set %s to v0.9.0's aether-server", systemdPreviousEnv)
+	}
+	h.copyIn(bin.server, "/root/aether-server.release")
+	h.copyIn(bin.previous, "/root/aether-server.previous")
+	h.must(`systemctl disable --now aether-server
+rm -f /usr/local/bin/aether /usr/local/bin/aether-server /usr/local/bin/cloudfield /usr/local/bin/cloudfield-server
+rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/cloudfield-server.service
+rm -rf /etc/aether /var/lib/aether
+curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/v0.9.0/scripts/install.sh | sh -s -- --version v0.9.0 --role none
+aether-server install >/dev/null
+echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
+systemctl daemon-reload
+systemctl enable --now aether-server`)
+	h.waitServing("aether-server")
+	h.must("cmp /usr/local/bin/aether-server /root/aether-server.previous")
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\ncp /usr/local/bin/cloudfield /root/aether.previous\nsystemctl start aether-server")
+	h.waitServing("cloudfield-server")
+	h.copyIn(bin.client, "/root/aether.release")
+
+	h.must("cloudfield-server update --version v0.10.0")
+	h.waitServing("cloudfield-server")
+	h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+	h.requireLink("/usr/local/bin/aether", "cloudfield")
+	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
+	h.must(`cmp /usr/local/bin/cloudfield-server /root/aether-server.release
+cmp /usr/local/bin/cloudfield-server.prev /root/aether-server.previous
+cmp /usr/local/bin/cloudfield /root/aether.release
+cmp /usr/local/bin/cloudfield.prev /root/aether.previous
+test ! -L /usr/local/bin/cloudfield-server.prev
+test ! -L /usr/local/bin/cloudfield.prev
+test ! -e /usr/local/bin/aether-server.prev
+test ! -e /usr/local/bin/aether.prev`)
+	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+		t.Fatalf("after the update the unit runs %q, want /usr/local/bin/cloudfield-server", got)
+	}
+	if got := h.hostKey("/var/lib/cloudfield"); got != key {
+		t.Fatalf("host key after the update is %s, want %s", got, key)
+	}
+	out, err := h.run("trial", "cloudfield server update --status </dev/null")
+	if err != nil || !strings.Contains(out, "applied v0.9.0 -> v0.10.0") {
+		t.Fatalf("update status: %v %q", err, out)
+	}
+	if out, err = h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the client after the update: %v %q", err, out)
+	}
+}
+
+// putTree stops the server on layout H and puts the aether-server built
+// from this tree in place of the release.
+func (h *systemdHost) putTree(bin systemdBinaries) {
+	h.t.Helper()
+	if bin.tree == "" {
+		h.t.Skipf("set %s to an aether-server built from this tree", systemdTreeEnv)
+	}
+	h.copyIn(bin.tree, "/root/aether-server.tree")
+	h.must(layoutH + "\ncp /root/aether-server.tree /usr/local/bin/cloudfield-server")
+}
+
+// caseTreeReadsCloudfieldDB: on layout H with the aether.db link gone, the
+// server built from this tree serves cloudfield.db with the original rows
+// and key, and makes no aether.db; the release would make a new, empty
+// aether.db there.
+func caseTreeReadsCloudfieldDB(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.putTree(bin)
+	h.must("rm /var/lib/cloudfield/aether.db\nsystemctl start aether-server")
+	h.waitServing("cloudfield-server")
+	if out, err := h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the pinned client on cloudfield.db: %v %q", err, out)
+	}
+	h.fails("test -e /var/lib/cloudfield/aether.db")
+	if got := h.hostKey("/var/lib/cloudfield"); got != key {
+		t.Fatalf("host key %s, want %s", got, key)
+	}
+}
 
 // caseSliceAlias: cloudfield.slice as a link to aether.slice loads as a
 // slice of its own, without aether.slice's weights (trial S5).
@@ -508,7 +598,10 @@ umount /var/lib/cloudfield`)
 const documentedBackupList = "aether.db repos transcripts homes logins signing-keys linear profiles mirrors workspace-secrets"
 
 // startAfterReset clears systemd's start rate limit, five starts in ten
-// seconds, which cases that start the server again and again would hit.
+// seconds, which cases that start the server again and again would hit,
+// and NRestarts, which on 249 and 252 keeps the restarts of an earlier
+// failed start through systemctl stop, so waitServing counts only this
+// start's restarts.
 const startAfterReset = "systemctl reset-failed aether-server\nsystemctl start aether-server"
 
 // restartAfterReset, followed by a unit name, restarts it the same way.

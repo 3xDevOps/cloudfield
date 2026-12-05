@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -77,8 +78,11 @@ type swapRecord struct {
 }
 
 func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }
-func snapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
+func snapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
 func prevPath(path string) string    { return path + ".prev" }
+
+// oldSnapshotPath is the snapshot of releases before cloudfield.db.pre-update.
+func oldSnapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
 
 func loadRecord(dir string) (*swapRecord, error) {
 	data, err := os.ReadFile(recordPath(dir))
@@ -502,14 +506,21 @@ func ExecAfterDrain(dir string, host Host, argv []string) error {
 	if err != nil || rec == nil || rec.Phase != recordVerifying {
 		return errors.Join(fmt.Errorf("serverupdate: no swap to restart onto in %s", dir), err)
 	}
-	cause := takeSnapshot(rec)
+	cause := stoplog.Step("database snapshot", "the copy of the database a rollback restores, which is every page of it where the filesystem cannot clone the file", func() error {
+		return takeSnapshot(rec)
+	})
 	if cause == nil {
 		if host.restartsUnit() {
 			// systemd cannot roll back a binary it fails to exec, and no
 			// Boot would run, so prove the new one starts first.
-			ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-			out, perr := exec.CommandContext(ctx, argv[0], "version").CombinedOutput()
-			cancel()
+			var out []byte
+			perr := stoplog.Step("new binary check", "the new aether-server to print its version, for 30 seconds at most", func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+				defer cancel()
+				var runErr error
+				out, runErr = exec.CommandContext(ctx, argv[0], "version").CombinedOutput()
+				return runErr
+			})
 			if perr == nil {
 				return fmt.Errorf("%w %s", ErrRestartUnit, rec.ToVersion)
 			}

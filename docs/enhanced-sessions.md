@@ -296,8 +296,8 @@ What follows from an agent whose process started before the launch:
   your home and the checkout's project settings when its process starts,
   and reads the project settings again for each conversation. Codex's
   adapter (2.13.0) starts `codex app-server` when it is initialized; what
-  that program reads then was not checked. The claim does not compare these
-  files.
+  that program reads then was not checked. pi, OpenCode, Gemini CLI and
+  Cursor were not checked. The claim does not compare these files.
 - A spare nobody claimed is removed as it is: the server commits nothing in
   its checkout and publishes nothing of it.
 - After a claim that switched the checkout, its remote-tracking branches

@@ -289,6 +289,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
     return 'Subsessions follow the owner’s setting'
   },
   'run.wait.changed': (p) => `A wait condition is now ${typeof p.state === 'string' ? p.state : 'changed'}`,
+  'run.question': (p) => `A question to the owner is now ${typeof p.state === 'string' ? p.state.replaceAll('_', ' ') : 'changed'}`,
   'run.protected': (p, e) => <><Who id={e.actor_id} /> {p.protected ? 'protected the session' : 'removed the session’s protection'}</>,
   'run.controller': (p, e) => {
     if (p.member_id) return <><Who id={p.member_id} /> took control</>

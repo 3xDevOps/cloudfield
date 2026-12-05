@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -36,6 +40,78 @@ func ImageAliasOf(aliases []ImageAlias, ref string) (ImageAlias, bool) {
 		return ImageAlias{}, false
 	}
 	return aliases[i], true
+}
+
+// LegacyAtDigest is the Legacy repository at the approved digest, so a pull
+// of it cannot bring in another image than the one the manifest signed.
+func (a ImageAlias) LegacyAtDigest() (string, error) {
+	named, err := reference.ParseNormalizedNamed(a.Legacy)
+	if err != nil {
+		return "", fmt.Errorf("runtime: image reference %s: %w", a.Legacy, err)
+	}
+	return reference.TrimNamed(named).String() + "@" + a.Digest, nil
+}
+
+// ReasonTailRunes is how many runes at the end of a long session failure
+// reason the scheduler keeps; a scheduler test holds it to that.
+const ReasonTailRunes = 149
+
+// BothFailed is the error when a.Name failed with cause and the twin at the
+// digest with err. Its end, sized to the kept end of a session's reason,
+// repeats the new ref, the old repository and why the new name failed.
+func (a ImageAlias) BothFailed(cause, err error) error {
+	paths := []string{a.Name, a.Legacy}
+	for i, ref := range paths {
+		if named, perr := reference.ParseNormalizedNamed(ref); perr == nil {
+			paths[i] = reference.Path(named)
+		}
+	}
+	short := "in short: " + keepEnd(a.Name, 46) + ", old " + keepEnd(path.Base(paths[1]), 20) +
+		"@" + a.Digest[:min(len(a.Digest), len("sha256:")+12)] + "; new: "
+	first := []rune(ownWords(cause, paths))
+	if room := ReasonTailRunes - utf8.RuneCountInString(short); len(first) > room {
+		first = append(first[:room-1], '…')
+	}
+	return fmt.Errorf("%w; the old name at the same digest failed too: %w; %s", cause, err, short+string(first))
+}
+
+func keepEnd(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return "…" + string(r[len(r)-n+1:])
+	}
+	return s
+}
+
+// ownWords is err without the parts that are wrappers or name the image.
+func ownWords(err error, paths []string) string {
+	var kept []string
+	for part := range strings.SplitSeq(err.Error(), ": ") {
+		if !slices.Contains([]string{"runtime", "vmimage", "Error response from daemon"}, part) &&
+			!slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(part, p) }) {
+			kept = append(kept, part)
+		}
+	}
+	if len(kept) == 0 {
+		return err.Error()
+	}
+	return strings.Join(kept, ": ")
+}
+
+// pullLegacyAtDigest makes a.Name available from a.Legacy pulled at the
+// approved digest after the pull of a.Name failed with cause.
+func (d *Docker) pullLegacyAtDigest(ctx context.Context, a ImageAlias, cause error) error {
+	legacy, err := a.LegacyAtDigest()
+	if err == nil {
+		err = d.pullRef(ctx, legacy)
+	}
+	if err != nil {
+		return a.BothFailed(cause, err)
+	}
+	if err = d.TagImage(ctx, legacy, a.Name); err != nil {
+		return fmt.Errorf("%w; the old name at the same digest pulled but was not tagged: %w", cause, err)
+	}
+	slog.Error("runtime: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
+	return d.keepLegacyName(ctx, a.Name)
 }
 
 // keepLegacyName tags the local image of an approved alias's Name as its

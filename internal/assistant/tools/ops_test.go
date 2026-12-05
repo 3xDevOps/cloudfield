@@ -28,6 +28,11 @@ func TestOpsMethodsAreTiered(t *testing.T) {
 		}
 		count := map[string]int{}
 		for _, m := range o.Methods {
+			// aether_answer refuses a session's question on the assistant's
+			// surface before calling it: the assistant answers none.
+			if o.Name == "aether_answer" && m == protocol.MethodQuestionAnswer {
+				continue
+			}
 			tier, ok := tiers[m]
 			if !ok {
 				t.Errorf("%s calls %s, which has no tier", o.Name, m)

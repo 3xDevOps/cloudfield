@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
@@ -120,7 +121,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(),
 		frontAddr: "127.0.0.1:0", backAddr: "127.0.0.1:0"}
-	h.proxy = newProxy()
+	h.proxy = newProxy(t, filepath.Join(h.edgeDir, "edge_key"))
 	h.startEdge()
 	t.Cleanup(h.stopEdge)
 	return h
@@ -285,15 +286,23 @@ func (h *harness) relay() *relay.Relay {
 // attacker holding the edge has.
 func (h *harness) edgeKey() ed25519.PrivateKey {
 	h.t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.edgeDir, "edge_key"))
+	key, err := readEdgeKey(filepath.Join(h.edgeDir, "edge_key"))
 	if err != nil {
 		h.t.Fatal(err)
+	}
+	return key
+}
+
+func readEdgeKey(path string) (ed25519.PrivateKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := ssh.ParseRawPrivateKey(data)
 	if err != nil {
-		h.t.Fatal(err)
+		return nil, err
 	}
-	return *raw.(*ed25519.PrivateKey)
+	return *raw.(*ed25519.PrivateKey), nil
 }
 
 // edgeStore opens a second handle on the edge's database, to read what
@@ -456,6 +465,7 @@ func s256(verifier string) string {
 type browser struct {
 	h      *harness
 	client *http.Client
+	ctx    context.Context
 }
 
 var csrfField = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
@@ -467,25 +477,29 @@ func (h *harness) signIn(user ghUser) (*browser, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, _, err := b.do(http.MethodGet, "/signin/github?next=/device", nil)
+	return b, b.signIn(user)
+}
+
+func (b *browser) signIn(user ghUser) error {
+	resp, page, err := b.do(http.MethodGet, "/signin/github?next=/device", nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resp.StatusCode != http.StatusFound {
-		return nil, fmt.Errorf("start sign-in: %s", resp.Status)
+		return refused("start sign-in", resp, page)
 	}
-	q, err := h.github.authorize(resp.Header.Get("Location"), user)
+	q, err := b.h.github.authorize(resp.Header.Get("Location"), user)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	resp, body, err := b.do(http.MethodGet, "/signin/github/callback?"+q.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resp.StatusCode != http.StatusSeeOther {
-		return nil, fmt.Errorf("sign-in callback: %s\n%s", resp.Status, body)
+		return refused("sign-in callback", resp, body)
 	}
-	return b, nil
+	return nil
 }
 
 // newBrowser is a browser signed in nowhere, which follows no redirect.
@@ -494,7 +508,7 @@ func (h *harness) newBrowser() (*browser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &browser{h: h, client: &http.Client{
+	return &browser{h: h, ctx: context.Background(), client: &http.Client{
 		Jar: jar, Timeout: waitTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -505,7 +519,7 @@ func (b *browser) do(method, path string, form url.Values) (*http.Response, stri
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
-	req, err := http.NewRequest(method, b.h.signinURL+path, body)
+	req, err := http.NewRequestWithContext(b.ctx, method, b.h.signinURL+path, body)
 	if err != nil {
 		return nil, "", err
 	}
@@ -523,9 +537,12 @@ func (b *browser) do(method, path string, form url.Values) (*http.Response, stri
 
 // post submits a form from a signed-in page, with its CSRF token.
 func (b *browser) post(path string, form url.Values) (*http.Response, string, error) {
-	_, page, err := b.do(http.MethodGet, "/device", nil)
+	resp, page, err := b.do(http.MethodGet, "/device", nil)
 	if err != nil {
 		return nil, "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", refused("open /device", resp, page)
 	}
 	m := csrfField.FindStringSubmatch(page)
 	if m == nil {
@@ -535,16 +552,40 @@ func (b *browser) post(path string, form url.Values) (*http.Response, string, er
 	return b.do(http.MethodPost, path, form)
 }
 
-// approveDevice confirms the device sign-in showing userCode.
-func (b *browser) approveDevice(userCode string) error {
-	if resp, page, err := b.post("/device", url.Values{"user_code": {userCode}}); err != nil || resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("enter code %s: %v %v\n%s", userCode, err, resp, page)
+// enterCode enters userCode on the device page.
+func (b *browser) enterCode(userCode string) error {
+	resp, page, err := b.post("/device", url.Values{"user_code": {userCode}})
+	if err != nil {
+		return fmt.Errorf("enter code %s: %w", userCode, err)
 	}
-	resp, page, err := b.post("/device/confirm", url.Values{"user_code": {userCode}, "decision": {"approve"}})
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page, "is signed in") {
-		return fmt.Errorf("approve code %s: %v %v\n%s", userCode, err, resp, page)
+	if resp.StatusCode != http.StatusOK {
+		return refused("enter code "+userCode, resp, page)
 	}
 	return nil
+}
+
+// approveDevice confirms the device sign-in showing userCode, once entered.
+func (b *browser) approveDevice(userCode string) error {
+	resp, page, err := b.post("/device/confirm", url.Values{"user_code": {userCode}, "decision": {"approve"}})
+	if err != nil {
+		return fmt.Errorf("approve code %s: %w", userCode, err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "is signed in") {
+		return refused("approve code "+userCode, resp, page)
+	}
+	return nil
+}
+
+var errorAlert = regexp.MustCompile(`<p class="error" role="alert">([^<]*)</p>`)
+
+// refused reports a sign-in page the edge did not answer as expected: its
+// status and the error the page shows, or the whole page when it shows
+// none. Headers stay out: they carry the sign-in cookies and redirects.
+func refused(what string, resp *http.Response, page string) error {
+	if m := errorAlert.FindStringSubmatch(page); m != nil {
+		page = html.UnescapeString(m[1])
+	}
+	return fmt.Errorf("%s: %s: %s", what, resp.Status, page)
 }
 
 // client is one Aether client install: its own config directory with its
@@ -601,24 +642,34 @@ func (h *harness) loginBatch(first int, users []ghUser) []*client {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 			defer cancel()
-			l, err := ec.StartLogin(ctx, fmt.Sprintf("%s-laptop-%d", u.Login, first+i))
+			b, err := h.newBrowser()
 			if err != nil {
 				errs[i] = err
 				return
 			}
-			b, err := h.signIn(u)
-			if err == nil {
-				err = b.approveDevice(l.UserCode)
+			b.ctx = ctx
+			var l *edgeclient.Login
+			steps := []signinStep{
+				{"device start", func() (err error) {
+					l, err = ec.StartLogin(ctx, fmt.Sprintf("%s-laptop-%d", u.Login, first+i))
+					return err
+				}},
+				{"browser sign-in", func() error { return b.signIn(u) }},
+				{"code entry", func() error { return b.enterCode(l.UserCode) }},
+				{"approval", func() error { return b.approveDevice(l.UserCode) }},
+				{"redeem poll", func() error {
+					s, err := ec.Wait(ctx, l)
+					if err == nil && s.Account.Subject != fmt.Sprint(u.ID) {
+						err = fmt.Errorf("signed in as %+v, want %s", s.Account, u.Login)
+					}
+					return err
+				}},
 			}
-			if err != nil {
-				errs[i] = err
-				return
+			for _, st := range steps {
+				if errs[i] = st.run(); errs[i] != nil {
+					return
+				}
 			}
-			s, err := ec.Wait(ctx, l)
-			if err == nil && s.Account.Subject != fmt.Sprint(u.ID) {
-				err = fmt.Errorf("signed in as %+v, want %s", s.Account, u.Login)
-			}
-			errs[i] = err
 		})
 	}
 	wg.Wait()
@@ -626,6 +677,22 @@ func (h *harness) loginBatch(first int, users []ghUser) []*client {
 		t.Fatalf("login: %v", err)
 	}
 	return clients
+}
+
+// signinStep is one step of a sign-in, so a failure names the step that
+// was slow rather than the client's "code expired" for the whole
+// sign-in's deadline.
+type signinStep struct {
+	name string
+	do   func() error
+}
+
+func (st signinStep) run() error {
+	start := time.Now()
+	if err := st.do(); err != nil {
+		return fmt.Errorf("%s: failed after %s (sign-in total %s): %w", st.name, time.Since(start).Round(time.Millisecond), waitTimeout, err)
+	}
+	return nil
 }
 
 // link is how a client links a server it reaches through the edge only.

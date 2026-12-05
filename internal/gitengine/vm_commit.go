@@ -36,7 +36,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", err
 	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
+	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
 		return "", err
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
@@ -211,7 +211,7 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if tree, _, err = g.Stage(ctx, string(run), true); err != nil {
 			return "", outdatedGuest(vmErr(err))
 		}
-		if err = e.fetchVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes); err != nil {
+		if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree}, haves, maxVMPackBytes); err != nil {
 			return "", err
 		}
 		if kind := e.objectType(ctx, store, tree); kind != "tree" {

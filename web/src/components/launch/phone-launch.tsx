@@ -44,7 +44,7 @@ export function PhoneLaunchSheet({
   onSubmit: () => void
   task: string
   onTask: (task: string) => void
-  shared: boolean
+  shared: string | undefined
   linked: ReactNode
   choice: ReturnType<typeof useAgentChoice>
   onAgent: (name: string) => void

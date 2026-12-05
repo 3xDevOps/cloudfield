@@ -101,6 +101,7 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     pausedRuns: s.pausedRuns,
     startingRuns: s.startingRuns,
     endedItems: s.endedItems,
+    askItems: s.askItems,
     serverOffset: serverOffset(useStore),
     now,
   }

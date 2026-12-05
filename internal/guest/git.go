@@ -66,7 +66,13 @@ type Git struct {
 // DialGit returns a client of the git service behind vsockPath, which
 // connects and reconnects as Dial's does.
 func DialGit(vsockPath string) (*Git, error) {
-	conn, err := dial(vsockPath, GitPort)
+	return NewGit(vsockDialer(vsockPath, GitPort))
+}
+
+// NewGit returns a client of the git service over the connections dial
+// opens, as NewClient does for the helper.
+func NewGit(dial Dialer) (*Git, error) {
+	conn, err := dialWith(dial)
 	if err != nil {
 		return nil, err
 	}

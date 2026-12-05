@@ -193,6 +193,11 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openContinue)
 		d.sendContinuation(entry, swap)
 	default:
+		// A spare the last server left is removed once recovery is done,
+		// and holds no conversation to take up.
+		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && run.Spare {
+			return nil
+		}
 		d.connect(ctx, entry, openRestore)
 	}
 	return nil
@@ -407,14 +412,15 @@ func (d *acpDriver) liveNow(run domain.RunID) (*acphost.Session, error, bool) {
 	return nil, ErrACPNotRunning, true
 }
 
-// holds returns run's agent while it waits initialized with no conversation.
-func (d *acpDriver) holds(run domain.RunID) *acpRun {
+// holds returns run's agent and its session while it waits initialized with
+// no conversation. watch clears the agent's session when it ends.
+func (d *acpDriver) holds(run domain.RunID) (*acpRun, *acphost.Session) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if r := d.runs[run]; r != nil && r.held && r.session != nil && !r.ended {
-		return r
+		return r, r.session
 	}
-	return nil
+	return nil, nil
 }
 
 // openError is the failure the run's last open recorded, nil when it opened.
@@ -537,8 +543,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	ahead := d.takeKeeperAhead(entry.runID)
 	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	var held *acpRun
+	var sess *acphost.Session
 	if how == openNew {
-		held = d.holds(entry.runID)
+		held, sess = d.holds(entry.runID)
 	}
 	if held == nil {
 		if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
@@ -785,9 +792,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Adopt:  adopt,
 		Hold:   run.Spare,
 	}
-	var sess *acphost.Session
 	if held != nil {
-		sess = held.session
 		if err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart); err != nil {
 			slog.Warn("scheduler: the waiting agent opened no conversation; starting the agent again", "run", runID, "error", err)
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
