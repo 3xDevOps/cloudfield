@@ -169,7 +169,7 @@ func heldBack(l store.KnowledgePackLine) string {
 	case badGlob(l.Why):
 		return l.Why
 	}
-	return "counted only: the agent did not get its id"
+	return "counted only: the pack did not name its id"
 }
 
 // badGlob is the why the resolver gives a path rule whose glob it refused

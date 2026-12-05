@@ -275,7 +275,7 @@ const (
 // the session's owner while the session was never handed off, each only
 // when they may read every line. Purged is a pack a purge deleted.
 // Overflow counts the authority items over budget among Lines, and
-// CountedOnly those of them the agent did not get even the id of. Lines
+// CountedOnly those of them whose id the pack did not name. Lines
 // are the items and sessions the pack named that the caller may read, in
 // the pack's order; Unreadable counts the rest, which are no longer
 // stored or outside what the caller reaches.

@@ -269,7 +269,7 @@ describe('what the session was given', () => {
     expect(screen.getByRole('region', { name: 'Context' })).toBeDefined()
     expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
     expect(screen.getByText('system prompt')).toBeDefined()
-    expect(screen.getByText(/^1 authority item did not fit/).textContent).toBe('1 authority item did not fit the pack\'s size limit. The agent got only its id: kn-rule2.')
+    expect(screen.getByText(/^1 authority item did not fit/).textContent).toBe('1 authority item did not fit the pack\'s size limit. The pack named only its id: kn-rule2.')
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Authority 1', 'Reference 1', 'Not given in full 1'])
     expect(screen.getByText('v3 · always on for this workspace · approved by Alice · from session run-x (claude, claude-opus-4-5)')).toBeDefined()
     expect(screen.getByText('v1 · pinned note · written by Bob')).toBeDefined()

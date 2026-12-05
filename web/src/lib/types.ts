@@ -238,7 +238,7 @@ export interface KnowledgeDelivery {
   /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
   text_withheld?: string
   purged?: boolean
-  /** Authority items over budget among `lines`, and how many of those the agent got not even the id of. */
+  /** Authority items over budget among `lines`, and how many of those the pack did not name even by id. */
   overflow?: number
   counted_only?: number
   lines: KnowledgeDeliveryLine[]

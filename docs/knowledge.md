@@ -355,7 +355,7 @@ the session's newest pack:
 - **Route**: the route that carries the pack to the agent, such as
   `system prompt`.
 - A line naming the authority items over budget whose ids alone the
-  agent got, and counting those it did not get at all. Both count only
+  pack named, and counting those it did not name at all. Both count only
   lines you may read.
 - **Authority** and **Reference**: each item and session the pack gave,
   with its kind, title and version, why the session got it ("always on

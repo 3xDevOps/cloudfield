@@ -303,7 +303,7 @@ function HeldLines({ runID }: { runID: string }) {
 const contextGroups = [
   { key: 'authority', title: 'Authority', hint: 'Rules people approved. The agent must follow them.' },
   { key: 'reference', title: 'Reference', hint: 'Notes and sessions the agent may look up. Not instructions.' },
-  { key: 'held', title: 'Not given in full', hint: 'Over the pack\'s size limit, or left out. Each line says what the agent got.' },
+  { key: 'held', title: 'Not given in full', hint: 'Over the pack\'s size limit, or left out. Each line says what the pack held.' },
 ] as const
 
 const withheldText: Record<string, string> = {
@@ -364,7 +364,7 @@ function ContextText({ text }: { text: string }) {
       <CodeBlock
         ref={block}
         data-more={more || undefined}
-        className="max-h-80 min-w-0 overflow-auto p-2 pr-10 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere] data-more:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]"
+        className="max-h-80 min-w-0 overflow-auto p-2 pr-10 coarse:pr-14 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere] data-more:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]"
       >
         {text}
       </CodeBlock>
@@ -398,7 +398,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq} · built at {delivery.event}, <RelativeTime at={delivery.created_at} />
+              v{delivery.seq} · built at {delivery.event}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
             </span>
             <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
           </span>
@@ -432,7 +432,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
           <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words">
             {plural(overflow, 'authority item', 'authority items')} did not fit the pack&apos;s size limit.
-            {indexed.length > 0 && <> The agent got only {indexed.length === 1 ? 'its id' : 'their ids'}: {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code className="whitespace-nowrap">{l.id}</Code></span>)}.</>}
+            {indexed.length > 0 && <> The pack named only {indexed.length === 1 ? 'its id' : 'their ids'}: {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code className="bg-transparent px-0 whitespace-nowrap">{l.id}</Code></span>)}.</>}
             {counted > 0 && <> {plural(counted, 'was', 'were')} only counted.</>}
           </span>
         </p>
