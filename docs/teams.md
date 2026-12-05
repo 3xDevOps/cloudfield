@@ -450,9 +450,10 @@ bound above it, and the command ends in `<bytes>` for you to fill in.
 
 The server tries each such publish again when it starts and then every
 hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
-HEAD from the tip the refused publish was to move it from, even to a HEAD
-that does not descend from that tip, such as an amended commit, or from a
-tip a member pushed that the HEAD descends from. Tries run one at a time.
+HEAD from a tip the session published, or the fork point it was made at,
+even to a HEAD that does not descend from that tip, such as an amended
+commit, and from any other tip only when the HEAD descends from it;
+otherwise the try treats the branch as moved. Tries run one at a time.
 A try with the HEAD, the bound and the branch tip unchanged since the
 refusal packs nothing, after a server restart too; each change of the
 bound packs once, even to a bound still below the size. A
@@ -488,7 +489,40 @@ When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
 live again with **Relaunch** or `cloudfield reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
-while it runs, it publishes as above. Both commands name the repository as one shell
+while it runs, it publishes as above.
+
+Every publish of a session's branch, while the session runs and at
+cleanup, moves the branch only from the tip the server made it at or the
+session last published, or forward to a HEAD that contains the branch's
+tip. A session older than the record of its published tip counts the tip
+the workspace repository's reflog shows a publish of it moved the branch
+to. When the branch is at any other tip, the publish writes nothing and
+the session's inbox gets, once per tip and HEAD:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at <tip> that <head> lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:
+sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
+```
+
+The tip may hold commits someone else pushed. Before running the command,
+look at what it drops with `git log <head>..<tip>` in the workspace
+repository. They stay reachable from the branch's reflog until `git gc`
+expires the entry, 30 days by default (`gc.reflogExpireUnreachable`).
+
+A running session's diff watch then leaves the branch where it is. It
+publishes the session's next HEAD only when that HEAD fast-forwards the
+branch; otherwise that publish is refused too, and the session is told
+again, for the new HEAD.
+
+The refused publish has copied the HEAD's commits into the workspace
+repository, but no ref holds them there, so the evidence prune may delete
+them before the command runs; git then reports a missing object. While the
+session runs, nothing copies them again for the same HEAD, as the watch
+does not publish it again. The session's next HEAD move, the publish as it
+ends, and each cleanup pass after that copy them again; run the command
+after one of them.
+
+These commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
 because the default install runs the server as root and keeps the data
 directory private to it; on an install that runs the server as another

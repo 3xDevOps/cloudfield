@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // defaultPublishBound bounds the pack one session branch publish adds to a
@@ -31,6 +32,10 @@ const publishIdleTimeout = 2 * time.Minute
 // publishIndexingTimeout bounds the time a publish spends indexing its
 // pack once the whole pack has arrived.
 const publishIndexingTimeout = 10 * time.Minute
+
+// errNotForward marks a publish refused because the branch is at a tip the
+// session did not publish and its HEAD does not descend from.
+var errNotForward = errors.New("gitengine: the branch is not at the session's tip")
 
 // errPackTooLarge marks a receive refused at the workspace's bound.
 var errPackTooLarge = errors.New("gitengine: pack exceeds the workspace's bound")
@@ -275,6 +280,9 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 // branch is at (before) and the bound: a later HEAD refused while both stay
 // is not told again. Any other error passes through.
 func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMeta, repo, head, before string, bound int64, err error) error {
+	if errors.Is(err, errNotForward) {
+		return e.tellNotForward(ctx, key, meta, repo, head, before, err)
+	}
 	var pack *packOverBound
 	if !errors.As(err, &pack) {
 		return err
@@ -306,6 +314,27 @@ func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMet
 		episode: "commit:" + head,
 		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true, pack: pack},
 	})
+}
+
+// tellNotForward tells the session, once per tip and head, that its branch
+// stays at tip, which the session did not publish and head does not
+// contain, and how an operator replaces it with head, whose objects the
+// refused publish already brought into repo.
+func (e *Engine) tellNotForward(ctx context.Context, key domain.RunID, meta runMeta, repo, head, tip string, err error) error {
+	_, ref, refErr := publishRefs(key, meta)
+	if e.cfg.TellRun == nil || refErr != nil {
+		return err
+	}
+	if abs, absErr := filepath.Abs(repo); absErr == nil {
+		repo = abs
+	}
+	run, _ := domain.ParentRun(key)
+	body := fmt.Sprintf("Cloudfield did not publish branch %s: it is at %s, which this session did not publish, and the session's HEAD %s does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at %s that %s lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:\nsudo git -C %s update-ref %s %s %s",
+		meta.Branch, tip, head, tip, head, shellquote.Quote(repo), ref, head, tip)
+	if tellErr := e.cfg.TellRun(ctx, run, body, "not-forward:"+string(key)+":"+tip+":"+head); tellErr != nil {
+		return errors.Join(err, fmt.Errorf("gitengine: tell session %s: %w", run, tellErr))
+	}
+	return err
 }
 
 // tellRefusal tells the session about r unless it was told, remembers a
@@ -488,7 +517,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	// The workspace repository, which now holds head's objects, is what
 	// decides a fast-forward.
 	if fastForward && before != "" && !e.isAncestor(ctx, repo, before, head) {
-		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD %s is not a fast-forward of %s in the workspace repository", run, head, before)
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its HEAD %s is not a fast-forward of %s in the workspace repository", run, errNotForward, head, before)
 	}
 	// Recorded before the move, so a crash between the two cannot leave the
 	// branch at a tip the session's store does not name as its own.
@@ -577,7 +606,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			err = fmt.Errorf("its branch %s is gone and no other ref holds its HEAD %s", meta.Branch, head)
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
-	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip):
+	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, run, meta, store, tip):
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	case meta.VM:
 		// As below, the branch moves only from the tip checked here.
@@ -591,7 +620,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// stops arriving. A tip the session published itself may be rewritten,
 		// as the session rewrote it after an amend; any other only by a
 		// fast-forward.
-		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, store, tip))
+		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
@@ -599,16 +628,49 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	return nil
 }
 
-// publishedBySession reports whether tip is the last tip a publish of the
+// publishedBySession reports whether tip is the session's own: the fork
+// point the server made its branch at, the last tip a publish of the
 // session moved its branch to, or the tip its last publish set out to move
-// it to, as its store records.
-func (e *Engine) publishedBySession(ctx context.Context, store, tip string) bool {
+// it to, as its store records. The branch holds its fork point only until
+// a publish moves it, as a push can only move it forward. A store with no
+// record yet, as of a session older than the record, gets one from the
+// workspace repository's reflog of the branch (seedPublishedTip).
+func (e *Engine) publishedBySession(ctx context.Context, run domain.RunID, meta runMeta, store, tip string) bool {
+	if tip != "" && tip == meta.Base {
+		return true
+	}
+	recorded := false
 	for _, ref := range []string{publishedTipRef, publishingTipRef} {
-		if recorded, err := e.refTip(ctx, store, ref); err == nil && recorded == tip {
+		got, err := e.refTip(ctx, store, ref)
+		if err == nil && got == tip {
 			return true
 		}
+		recorded = recorded || err != nil || got != ""
 	}
-	return false
+	return !recorded && e.seedPublishedTip(ctx, run, meta, store, tip)
+}
+
+// seedPublishedTip records tip as the session's published tip when the
+// newest entry of the workspace repository's reflog for the branch moved it
+// to tip with a message only the server writes: a publish's, or the fetch
+// from the session's store a publish ran before the record existed. A
+// push logs "push".
+func (e *Engine) seedPublishedTip(ctx context.Context, run domain.RunID, meta runMeta, store, tip string) bool {
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if tip == "" || err != nil {
+		return false
+	}
+	_, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return false
+	}
+	entry, err := e.git(ctx, repo, "reflog", "show", "-n", "1", "--format=%H %gs", ref, "--")
+	id, message, _ := strings.Cut(entry, " ")
+	if err != nil || id != tip || (message != "cloudfield: publish session "+string(run) && !strings.HasPrefix(message, "fetch --quiet "+store+" +")) {
+		return false
+	}
+	_, err = e.git(ctx, store, "update-ref", publishedTipRef, tip)
+	return err == nil
 }
 
 // branchPublished is what run's branch holds of head, the checkout's HEAD:
@@ -635,10 +697,10 @@ var ErrNothingToPublish = errors.New("gitengine: nothing of the session is kept 
 // RetryRefusedPublish publishes again, under the bound the workspace has
 // now, the HEAD of the kept checkout of r.Key, an ended session's
 // repository whose publish was refused; a VM's is the HEAD its last publish
-// staged. The branch moves only from the tip read here: from r.Tip to any
-// HEAD, such as an amended commit, or from a tip a member pushed that the
-// HEAD descends from. It writes nothing over a branch a member moved
-// elsewhere or deleted, and returns a RefusedPublish with that outcome. It
+// staged. The branch moves only from the tip read here: from the session's
+// own tip to any HEAD, such as an amended commit, or from any other tip
+// the HEAD descends from. It writes nothing over a branch at any other tip
+// or deleted, and returns a RefusedPublish with that outcome. It
 // returns nil once a ref of the workspace holds the HEAD, and
 // ErrNothingToPublish when nothing of the session is kept to publish. The publish has no deadline: it ends
 // itself once its pack stops arriving. A retry with the HEAD, the bound
@@ -695,17 +757,17 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 			return unpublished
 		}
 	}
+	own := e.publishedBySession(ctx, r.Key, meta, store, tip)
 	switch {
 	case tip != "" && (head == tip || e.isAncestor(ctx, repo, head, tip)):
 		return nil
-	case tip == r.Tip:
 	case tip == "":
 		if held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head); held != "" {
 			return nil
 		}
 		unpublished.Outcome = domain.PublishBranchDeleted
 		return unpublished
-	case !e.isAncestor(ctx, store, tip, head):
+	case !own && !e.isAncestor(ctx, store, tip, head):
 		unpublished.Outcome = domain.PublishBranchMoved
 		return unpublished
 	}
@@ -713,7 +775,7 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 		return err
 	}
 	if !meta.VM {
-		_, err = e.publishCheckout(ctx, r.Key, meta, checkout, repo, tip, head, tip != r.Tip)
+		_, err = e.publishCheckout(ctx, r.Key, meta, checkout, repo, tip, head, !own)
 		return err
 	}
 	bound, err := e.publishBound(ctx, r.Key, repo, head)
@@ -819,7 +881,7 @@ func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMe
 	if reported != "" && reported != head {
 		return "", fmt.Errorf("gitengine: publish session branch %s: its VM reported HEAD %s, which was never copied to the server, after it staged %s", run, reported, head)
 	}
-	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip) {
+	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, run, meta, store, tip) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %s is at %s, which does not hold the staged HEAD %s", run, meta.Branch, tip, head)
 	}
 	bound, err := e.publishBound(ctx, run, repo, head)

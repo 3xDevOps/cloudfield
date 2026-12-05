@@ -220,7 +220,7 @@ func TestARetryOfAnExtraRepositoryTellsTheOwnerWorkspace(t *testing.T) {
 	}
 	runCheckoutGit(t, extra, "config", boundKey, "20000")
 	commitRandom(t, checkout, "big.bin", 100_000)
-	_, err = first.publishRunBranch(t.Context(), key)
+	_, err = first.publishRunBranch(t.Context(), key, "")
 	found := PublishRefusals(err)
 	if len(found) != 1 || found[0].Run != "run-1" {
 		t.Fatalf("publish = %v, refusals %+v; want the extra repository's", err, found)
@@ -340,5 +340,35 @@ func writeLooseParent(t *testing.T, checkout, id, parent string) {
 	}
 	if err := os.WriteFile(path, file.Bytes(), 0o444); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A retry moves the branch from the tip the refused publish was to move it
+// from only by a fast-forward when that tip is not the session's own: a
+// HEAD that does not contain it leaves the branch there, as moved.
+func TestARetryMovesTheBranchOnlyFromTheSessionsOwnTipOrForward(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "elsewhere", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	other := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "not the session's", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, other)
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	_, err = e.PublishRunBranch(ctx, "run1")
+	found := PublishRefusals(err)
+	if len(found) != 1 || found[0].Tip != other || found[0].Outcome != domain.PublishRefused {
+		t.Fatalf("PublishRunBranch = %v, refusals %+v; want one refused from %s", err, found, other)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	moved := PublishRefusals(e.RetryRefusedPublish(ctx, found[0], "ws1"))
+	if len(moved) != 1 || moved[0].Outcome != domain.PublishBranchMoved {
+		t.Fatalf("RetryRefusedPublish = %+v, want the branch moved", moved)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != other {
+		t.Fatalf("%s = %s after the retry, want it left at %s", branch, tip, other)
 	}
 }
