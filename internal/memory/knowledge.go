@@ -29,6 +29,8 @@ type KnowledgeStore interface {
 	InvalidateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, state store.KnowledgeState, owner, by domain.MemberID, reason string) (*store.KnowledgeItem, error)
 	RestoreKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID) (*store.KnowledgeItem, error)
 	ListPreferences(ctx context.Context, member domain.MemberID) ([]store.Preference, error)
+	ChangedFiles(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, repos []domain.WorkspaceID) ([]string, error)
+	MemberNames(ctx context.Context, ids []domain.MemberID) (map[domain.MemberID]string, error)
 }
 
 // packTag matches every tag a context pack frames text in, so no item can
@@ -345,6 +347,9 @@ func (s *Service) checkScope(ctx context.Context, method string, actor *domain.M
 		for _, glob := range strings.Split(item.ScopeRef, "\n") {
 			if strings.TrimSpace(glob) == "" {
 				return invalid(method, "a path-scope rule names one glob per line, none empty")
+			}
+			if err := checkGlob(glob); err != nil {
+				return invalid(method, err.Error())
 			}
 		}
 	case store.KnowledgeScopeRepository:

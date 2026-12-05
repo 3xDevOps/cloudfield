@@ -350,6 +350,32 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 	}
 }
 
+// A member who may view a session reads the pack it would get over SSH,
+// keyed by the session alone.
+func TestKnowledgeContextOverSSH(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newMemoryEnv(t)
+	vicKey, _ := addMember(t, e, "Vic", domain.RoleViewer, false)
+	var rule protocol.KnowledgeItemResult
+	if err := controlClient(t, e).Call(protocol.MethodKnowledgeWrite, protocol.KnowledgeWriteParams{WorkspaceID: string(e.ws.ID), Type: "rule",
+		Text: "Run make lint before every push."}, &rule); err != nil {
+		t.Fatalf("knowledge.write: %v", err)
+	}
+	vicC := controlAs(t, e, vicKey)
+	var pack protocol.KnowledgeContextResult
+	if err := vicC.Call(protocol.MethodKnowledgeContext, protocol.KnowledgeContextParams{RunID: string(e.run.ID)}, &pack); err != nil {
+		t.Fatalf("viewer knowledge.context: %v", err)
+	}
+	if !strings.HasPrefix(pack.Text, `<cloudfield-context session="`+string(e.run.ID)+`"`) || !strings.Contains(pack.Text, "\nRun make lint before every push.\n") ||
+		len(pack.Lines) != 1 || pack.Lines[0].ID != rule.Item.ID {
+		t.Fatalf("pack = %+v; want the rule for session %s", pack, e.run.ID)
+	}
+	var pe *protocol.Error
+	if err := vicC.Call(protocol.MethodKnowledgeContext, protocol.KnowledgeContextParams{}, nil); !errors.As(err, &pe) || pe.Message != "run_id is required" {
+		t.Errorf("knowledge.context without a session = %v; want run_id is required", err)
+	}
+}
+
 func TestMemoryUnavailableWithoutService(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
