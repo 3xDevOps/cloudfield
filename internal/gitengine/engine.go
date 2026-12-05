@@ -134,6 +134,8 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// publishLocks run one publish at a time per session. mu guards the map.
+	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
 	// captureIDs keeps, under mu, the blob ids of files of at least
@@ -240,6 +242,7 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),

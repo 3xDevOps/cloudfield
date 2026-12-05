@@ -305,3 +305,41 @@ func TestABoundOnTheTimeAPublishSpendsIndexing(t *testing.T) {
 		t.Fatalf("processes the publish's indexing started are left running: %s", out)
 	}
 }
+
+// Two publishes of one session at once never index a pack at the same
+// time: the second waits for the first.
+func TestOnePublishAtATimePerSession(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, overlaps := filepath.Join(dir, "busy"), filepath.Join(dir, "overlaps")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) if ! mkdir '" + busy + "' 2>/dev/null; then echo >> '" + overlaps + "'; fi; sleep 0.5; '" + realGit + "' \"$@\"; rc=$?; rmdir '" + busy + "' 2>/dev/null; exit $rc ;; esac\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "twice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, pubErr := e.PublishRunBranch(ctx, "run1")
+			done <- pubErr
+		}()
+	}
+	for range 2 {
+		if err = <-done; err != nil {
+			t.Fatalf("PublishRunBranch: %v", err)
+		}
+	}
+	if _, statErr := os.Stat(overlaps); statErr == nil {
+		t.Fatal("two publishes of one session indexed a pack at the same time")
+	}
+}

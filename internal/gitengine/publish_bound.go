@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -377,8 +378,12 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 // publishPack copies head's objects from source into ws's repository and
 // moves ref there from before to head, returning the branch's tip. It holds
 // the workspace's lock shared throughout: the evidence gc, which holds it
-// alone, prunes the quarantine and every object no ref reaches yet.
+// alone, prunes the quarantine and every object no ref reaches yet. A
+// second publish of the same session waits for the one in flight.
 func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward bool) (string, error) {
+	session := e.publishLock(run)
+	session.Lock()
+	defer session.Unlock()
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
@@ -396,6 +401,17 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 		return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
 	}
 	return e.moveRunRef(ctx, run, repo, ref, head, before)
+}
+
+func (e *Engine) publishLock(run domain.RunID) *sync.Mutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lock := e.publishLocks[run]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		e.publishLocks[run] = lock
+	}
+	return lock
 }
 
 // moveRunRef points ref at head, whose objects receiveSessionPack brought
