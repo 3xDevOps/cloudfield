@@ -72,6 +72,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodWorkspaceAccessRevoke: true,
 	protocol.MethodWorkspaceOwnerSet:     true,
 	protocol.MethodRunAutoAllowSet:       true,
+	protocol.MethodRunAdopt:              true,
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
 	protocol.MethodMemberImport:          true,

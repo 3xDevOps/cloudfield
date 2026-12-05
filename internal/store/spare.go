@@ -62,6 +62,9 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	if _, err = tx.ExecContext(ctx, `DELETE FROM run_state_transitions WHERE run_id = ?`, r.ID); err != nil {
 		return fmt.Errorf("store: claim spare session: %w", err)
 	}
+	if err = carryParentAdoption(ctx, tx, r.ID); err != nil {
+		return fmt.Errorf("store: claim spare session: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: claim spare session: commit: %w", err)
 	}

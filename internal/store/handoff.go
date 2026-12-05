@@ -94,7 +94,8 @@ func validateHandoffOutbox(h *HandoffOutbox) error {
 }
 
 // TransferRunWithHandoff commits ownership and its pending publication
-// receipt in one transaction. A successful return means recovery can always
+// receipt in one transaction, and marks the run as needing adoption. A
+// successful return means recovery can always
 // discover the transfer's operation identity.
 func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error {
 	if err := validateHandoffOutbox(h); err != nil {
@@ -121,7 +122,7 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 		return fmt.Errorf("store: begin handoff transfer: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `UPDATE runs SET member_id = ? WHERE id = ? AND member_id = ?`,
+	result, err := tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2 AND member_id = ?3`,
 		h.ToMemberID, h.RunID, h.FromMemberID)
 	if err != nil {
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))

@@ -922,6 +922,10 @@ type Run struct {
 	// handoff changes MemberID, never this. Empty on rows created before
 	// account shares were narrowed.
 	HomeMemberID MemberID
+	// AdoptionNeeded is set by every handoff, a hand-back to the launcher
+	// included, and cleared when the owner adopts the session in person:
+	// until then no grant reaches it.
+	AdoptionNeeded bool
 	// Task is the prompt the agent was launched with.
 	Task string
 	// Title is the latest terminal or ACP session title reported by the agent;
