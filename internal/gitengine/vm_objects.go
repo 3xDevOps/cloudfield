@@ -151,16 +151,15 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // the server's disk 128 MiB free. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
 // only ever holds whole histories, whatever the VM sends. What the store
-// may then read from the workspace repository, a wanted tree it has and the
-// fork point every caller advertises as a have, is pinned first, as
-// receiveVMCounted pins it; another have, such as the published branch tip,
-// is not, so the pin does not grow with every publish.
+// may then read from the workspace repository, a wanted tree or commit it
+// has and a have commit it has, is pinned first, as receiveVMCounted pins
+// it.
 func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return err
 	}
-	if err = e.pinBorrowed(ctx, repo, run, wants, []string{meta.Base}); err != nil {
+	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
 	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, nil, nil, nil)
@@ -179,7 +178,7 @@ func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta ru
 	if err != nil {
 		return err
 	}
-	if err = e.pinBorrowed(ctx, held.repo, run, wants, haves); err != nil {
+	if err = e.pinBorrowed(ctx, held.repo, run, meta, wants, haves); err != nil {
 		return err
 	}
 	err = e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string) error {
@@ -224,16 +223,26 @@ func (e *Engine) fenceRepo(ctx context.Context, repo string) (func(), error) {
 	}
 }
 
-// pinBorrowed pins the trees among wants and the commits among haves that
-// repo already has: the store then reads such a tree from repo instead of
-// receiving it, and everything a have commit reaches, its ancestors'
-// trees too, the guest leaves out.
-func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID, wants, haves []string) error {
+// pinBorrowed pins the trees and commits among wants and the commits among
+// haves that repo already has: the store then reads such a tree or commit,
+// and all a wanted commit reaches, from repo instead of receiving it, and
+// everything a have commit reaches, its ancestors' trees too, the guest
+// leaves out. The last head publishVMHead staged in the store is not
+// pinned, so the pin does not grow with every publish: that publish
+// received it or pinned it before staging it. The workspace branch is no
+// such proof, as a client may fast-forward it to a commit the store only
+// borrows. The fork point is always pinned.
+func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID, meta runMeta, wants, haves []string) error {
 	release, err := e.fenceRepo(ctx, repo)
 	if err != nil {
 		return err
 	}
 	defer release()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	published, _ := e.git(ctx, store, "rev-parse", "--verify", "--quiet", "refs/heads/"+meta.Branch)
 	// An id can be both: a session whose HEAD is still its fork point
 	// wants and has the same commit.
 	kinds := map[string]map[string]bool{"tree": {}, "commit": {}}
@@ -245,9 +254,10 @@ func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID,
 	}
 	for _, id := range wants {
 		kinds["tree"][id] = true
+		kinds["commit"][id] = id != published
 	}
 	for _, id := range haves {
-		kinds["commit"][id] = true
+		kinds["commit"][id] = id == meta.Base || id != published
 	}
 	listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
