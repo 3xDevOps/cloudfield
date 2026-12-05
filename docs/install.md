@@ -51,14 +51,16 @@ flowchart LR
 
 The old names keep working, with no end date.
 
-The CLI makes its `cloudfield` link each time it starts, when the link is
-missing: an install that an older release updated has only `aether`. It
-never replaces a file that is already at that name. Where it may not write
-the directory it prints the command once, when its error output is a terminal:
+The CLI makes its `cloudfield` and `cfd` links each time it starts, when a
+link is missing: an install that an older release updated has only `aether`.
+It never replaces a file that is already at either name. Where it may not
+write the directory it prints the command once, when its error output is a
+terminal:
 
 ```
 warning: symlink aether /usr/local/bin/cloudfield: permission denied
-run: sudo ln -s aether /usr/local/bin/cloudfield
+symlink aether /usr/local/bin/cfd: permission denied
+run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local/bin/cfd
 ```
 
 ## Server prerequisites
@@ -524,8 +526,9 @@ execution policy or Defender settings: `-ExecutionPolicy Bypass` applies to
 that one process only. Open a new terminal afterwards: open ones keep their
 old `PATH`.
 
-Beside `aether.exe` it writes `cloudfield.cmd`, which runs `aether.exe` with
-the same arguments, unless something already holds that name. `next:` keeps
+Beside `aether.exe` it writes `cloudfield.cmd` and `cfd.cmd`, which run
+`aether.exe` with the same arguments, unless something already holds that
+name; it prints one line when it leaves a `cfd.cmd` that is not its own. `next:` keeps
 the `aether` names: PowerShell passes an argument without spaces to a `.cmd`
 unquoted, so `cmd.exe` would split an `aether://` link at its `&`.
 
@@ -592,7 +595,7 @@ and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
-it on your `PATH`, then add the new name as a symlink beside it. Install a
+it on your `PATH`, then add the new names as symlinks beside it. Install a
 server binary as `/usr/local/bin/aether-server`, the path the systemd unit
 runs, and link `cloudfield-server` to it the same way.
 
@@ -600,6 +603,7 @@ runs, and link `cloudfield-server` to it the same way.
 grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
 mkdir -p ~/.local/bin && install -m 0755 aether-linux-amd64 ~/.local/bin/aether
 ln -s aether ~/.local/bin/cloudfield
+ln -s aether ~/.local/bin/cfd   # skip if `cfd` is another program
 ```
 
 On Windows, in PowerShell, from the directory you downloaded into:
@@ -1999,7 +2003,8 @@ rm -rf ~/.config/aether ~/.config/aether-desktop
 ssh-keygen -R '[<server-host>]:2222'
 rm -f ~/.local/bin/aether       # the client default
 if [ "$(readlink ~/.local/bin/cloudfield)" = aether ]; then rm ~/.local/bin/cloudfield; fi
-# Installed in /usr/local/bin instead: the same two lines there, with sudo.
+if [ "$(readlink ~/.local/bin/cfd)" = aether ]; then rm ~/.local/bin/cfd; fi
+# Installed in /usr/local/bin instead: the same three lines there, with sudo.
 # only if you ran `cloudfield gui build`:
 rm -rf ~/.local/share/cloudfield/desktop ~/.local/share/aether/desktop ~/.local/share/applications/aether-desktop.desktop
 rm -rf ~/.cache/aether ~/.cache/electron ~/.cache/electron-builder
@@ -2046,7 +2051,8 @@ rundll32 'sysdm.cpl,EditEnvironmentVariables'
 - `HKCU:\Software\Classes\aether` is the `aether://` link handler.
 - `%LOCALAPPDATA%\Programs\Aether` is the default CLI directory, with the
   `aether.exe.old*` copies updates leave. With a custom `-BinDir`, delete
-  `aether.exe` and `aether.exe.old*` there; `Get-Command aether -All` lists
+  `aether.exe` and `aether.exe.old*` there, and `cloudfield.cmd` and
+  `cfd.cmd` where they hold `@"%~dp0aether.exe" %*`; `Get-Command aether -All` lists
   every copy on `PATH`.
 - `%APPDATA%\aether` holds `config.json`, the device key and the edge tokens;
   `%APPDATA%\aether-desktop` the app's saved settings; `%LOCALAPPDATA%\aether`
