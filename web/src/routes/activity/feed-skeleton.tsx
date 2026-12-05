@@ -35,14 +35,14 @@ export function FeedSkeleton({ label, runLink = true }: { label: string; runLink
   )
 }
 
-/** Rows laid out on MessageRow's own grid: participants, then delivery and time, then the body. */
 export function MessageSkeleton({ label }: { label: string }) {
   return (
     <div role="status" aria-label={label}>
       {widths.map((width, row) => (
-        <div key={row} className={cn(messageGrid, 'border-b border-seam px-4 py-2 last:border-b-0')}>
+        // VirtualList sizes rows by content box, so each row's border overlaps the next row.
+        <div key={row} className={cn(messageGrid, '-mb-px border-b border-seam px-4 py-2 last:border-b-0')}>
           <span className="flex h-5 items-center">
-            <Skeleton className="size-3.5 rounded-full" />
+            <Skeleton className="size-3.5 rounded-chip" />
           </span>
           <div className={messageHeader}>
             <span className={cn(messageParticipants, 'flex h-5 items-center')}>
