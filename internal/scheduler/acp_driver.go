@@ -105,6 +105,9 @@ type acpRun struct {
 	err      error
 	stopping bool
 	ended    bool
+	// failReason is the reason a Background run fails with when this agent
+	// ends it; a stopped agent's does not reach the run.
+	failReason string
 	// instructions are the run instructions the first message or mail prompt
 	// a taskless session accepts carries, for an agent with no system prompt
 	// route.
@@ -784,9 +787,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				}
 				st.Failed = fmt.Errorf("%w; %s", st.Failed, signIn)
 				if oneShot {
-					d.s.mu.Lock()
-					entry.failReason = acpTurnFailedReason + st.Failed.Error()
-					d.s.mu.Unlock()
+					d.mu.Lock()
+					r.failReason = acpTurnFailedReason + st.Failed.Error()
+					d.mu.Unlock()
 				}
 			}
 			if !oneShot && acphost.SessionLost(st.Failed) {

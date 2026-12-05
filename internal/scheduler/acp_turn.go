@@ -188,8 +188,10 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	d.mu.Lock()
 	skip := d.closed || r == nil || r.stopping || r.ended
 	live := r != nil && r.session != nil
+	failReason := ""
 	if !skip {
 		r.ended = true
+		failReason = r.failReason
 	}
 	d.mu.Unlock()
 	if skip {
@@ -219,6 +221,9 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 		if !ok {
 			d.s.mu.Lock()
 			entry.exitDetail = idle.Reason
+			if failReason != "" {
+				entry.failReason = failReason
+			}
 			d.s.mu.Unlock()
 		}
 		signal := syscall.SIGUSR2

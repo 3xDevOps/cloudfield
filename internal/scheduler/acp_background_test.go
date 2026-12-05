@@ -2,10 +2,13 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // installed puts the agent and its ACP server in the member's home, where a
@@ -266,6 +270,51 @@ func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
 	e.sched.acp.mu.Unlock()
 	if sent := e.rt.sent(); ended || len(sent) != 0 || replacement.currentState() != "running" {
 		t.Fatalf("the replacement got %v, ended %v, and is %s, want no signal and running", sent, ended, replacement.currentState())
+	}
+}
+
+// A stopped agent's refused sign-in, read once a move has published the
+// replacement, is not the reason the replacement's own failure ends the run
+// with.
+func TestBackgroundLateRefusalSkipsTheReplacementsReason(t *testing.T) {
+	t.Parallel()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, _ := newBackgroundEnv(t, enhancedAgent, true, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	inLogin, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	block := func(domain.RunID) {
+		if strings.Contains(string(debug.Stack()), ").runLogin(") && !held.Swap(true) {
+			close(inLogin)
+			<-release
+		}
+	}
+	hook.Store(&block)
+	run := e.launchBackground(t, enhancedAgent, acpmock.PromptRefuse)
+	<-inLogin
+	// The refusal's callback looks up the sign-in; meanwhile the move takes
+	// its agent off the run and publishes the replacement.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.authRefused = errors.New("turn state reached")
+	e.sched.mu.Unlock()
+	e.sched.acp.mu.Lock()
+	e.sched.acp.runs[run.ID].stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	close(release)
+	waitFor(t, "the refusal's turn state", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry.authRefused == nil
+	})
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
 	}
 }
 
