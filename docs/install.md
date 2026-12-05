@@ -1257,16 +1257,33 @@ server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand:
+new binary cannot start far enough to roll back, restore the old one by hand.
+Stop the server and read the swap record:
 
 ```sh
 sudo systemctl stop aether-server
+sudo cat /var/lib/aether/server-update/swap.json
+```
+
+Its `binaries` are the real files the update replaced; each previous one is
+beside it as `<path>.prev`. Where they are `/usr/local/bin/aether-server`
+and `/usr/local/bin/aether`, as a release installs them:
+
+```sh
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
 ```
 
-Put the database back too only if
-`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+Where they are `/usr/local/bin/cloudfield-server` and
+`/usr/local/bin/cloudfield`, on a host whose real files carry the
+Cloudfield names:
+
+```sh
+sudo mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/cloudfield-server
+sudo mv /usr/local/bin/cloudfield.prev /usr/local/bin/cloudfield
+```
+
+Put the database back too only if the swap record shows a `snapshot` and
 that file exists. `<database>` and `<snapshot>` are the `database` and
 `snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
 pointing at `cloudfield.db`; the snapshot goes onto the file it reaches,
@@ -1303,6 +1320,10 @@ copy onto the database:
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv "$tmp" "$db"
 ```
+
+If that `mv` fails, the snapshot is still intact at `<snapshot>`: run
+`sudo rm -f "$tmp"`, fix what the error names, and run these steps again
+from `mktemp`.
 
 If the numbers match, rename the snapshot itself:
 
