@@ -96,3 +96,59 @@ func TestRunAdoptionMigration(t *testing.T) {
 		}
 	}
 }
+
+// A subsession started from a session waiting to be adopted waits too,
+// whether it starts cold or claims a spare, and the parent's adopt clears
+// both.
+func TestSubsessionCarriesItsParentsAdoption(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	for _, to := range []domain.MemberID{bob.ID, ada.ID} {
+		if err := db.TransferRun(ctx, parent.ID, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserve := func(key string, id domain.RunID) domain.RunID {
+		t.Helper()
+		c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{RunID: id, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
+			WorkspaceID: w.ID, OwnerID: ada.ID, AccountID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: key, Task: key,
+			IdempotencyKey: key, RequestHash: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.RunID
+	}
+	cold := &domain.Run{ID: reserve("cold", ""), WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "cold"}
+	if err := db.CreateRunWithID(ctx, cold); err != nil {
+		t.Fatal(err)
+	}
+	spare := &domain.Run{WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+	if err := db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	reserve("spare", spare.ID)
+	if err := db.ClaimSpareRun(ctx, &domain.Run{ID: spare.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "spare"}); err != nil {
+		t.Fatal(err)
+	}
+	marked := func(step string, want bool) {
+		t.Helper()
+		for _, id := range []domain.RunID{cold.ID, spare.ID} {
+			got, err := db.GetRun(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.AdoptionNeeded != want {
+				t.Fatalf("%s: subsession %s adoption needed = %v; want %v", step, id, got.AdoptionNeeded, want)
+			}
+		}
+	}
+	marked("started from the unadopted parent", true)
+	if err := db.AdoptRun(ctx, parent.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	marked("after the parent's adopt", false)
+}
