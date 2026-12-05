@@ -761,9 +761,10 @@ the transaction to end, so a live update reaches the dashboard that much
 later.
 
 The rewrite frees pages and so stops the file growing; it does not shrink
-it. To see how many bytes of `aether.db` are free pages, with the server
+it. To see how many bytes of the database are free pages, with the server
 running (`sqlite3` is SQLite's command-line shell, from the package of that
-name):
+name; where `/var/lib/aether/cloudfield.db` exists, name that file in both
+commands):
 
 ```sh
 sudo sqlite3 -readonly /var/lib/aether/aether.db \

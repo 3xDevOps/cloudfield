@@ -41,6 +41,41 @@ func TestFilePathsRejectTraversal(t *testing.T) {
 		})
 	}
 }
+
+// A session from before the data directory moved stores its checkout
+// under the old name, a link to the new data directory.
+func TestOpenCheckoutFileThroughTheOldDataDirectoryName(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout := fileCheckout(t, e)
+	if err := os.WriteFile(filepath.Join(checkout, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := t.TempDir()
+	old := filepath.Join(links, "aether")
+	if err := os.Symlink(filepath.Dir(e.cfg.CheckoutsDir), old); err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := e.OpenCheckoutFile(filepath.Join(old, "checkouts", filepath.Base(checkout)), "a.txt")
+	if err != nil {
+		t.Fatalf("open through the old name: %v", err)
+	}
+	_ = f.Close()
+
+	elsewhere := filepath.Join(t.TempDir(), "checkouts", filepath.Base(checkout))
+	if err = os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(elsewhere, "a.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.OpenCheckoutFile(elsewhere, "a.txt"); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("open outside the checkouts directory: %v, want ErrInvalidPath", err)
+	}
+	if _, err = e.checkoutRunID(filepath.Join(old, "checkouts", filepath.Base(checkout))); errors.Is(err, ErrCheckoutNotFound) {
+		t.Fatalf("checkoutRunID through the old name: %v", err)
+	}
+}
+
 func TestReadCheckoutFileRejectsSymlinks(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := context.Background()
