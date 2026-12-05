@@ -56,6 +56,38 @@ func TestNormalCheckoutIsListedCapturedAndCommitted(t *testing.T) {
 	}
 }
 
+func TestCheckoutGitReadsNoUserAttributeOrIgnoreFile(t *testing.T) {
+	e, checkout := gitFilesCheckout(t, "ws-user-files", "run-user-files")
+	user := t.TempDir()
+	for _, config := range []string{filepath.Join(user, ".config"), filepath.Join(user, "xdg")} {
+		writeGitFile(t, filepath.Join(config, "git", "ignore"), "*\n")
+		writeGitFile(t, filepath.Join(config, "git", "attributes"), "* -diff text\n")
+	}
+	t.Setenv("TMPDIR", user)
+	t.Setenv("HOME", user)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(user, "xdg"))
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "changed\r\n")
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+
+	diff, err := e.FileDiff(t.Context(), "run-user-files", "file.txt")
+	if err != nil {
+		t.Fatalf("FileDiff: %v", err)
+	}
+	if !strings.Contains(diff.Text, "+changed\r\n") {
+		t.Errorf("diff of file.txt = %q, want the changed line with its CRLF", diff.Text)
+	}
+	if _, err = e.CommitAll(t.Context(), "run-user-files", "server commit", domain.GitIdentity{}, nil); err != nil {
+		t.Fatalf("CommitAll: %v", err)
+	}
+	for path, want := range map[string]string{"file.txt": "changed\r\n", "new.txt": "new\n"} {
+		show := exec.Command("git", "-C", checkout, "cat-file", "blob", "HEAD:"+path)
+		show.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+		if out, showErr := show.CombinedOutput(); showErr != nil || string(out) != want {
+			t.Errorf("committed %s = %q, %v; want %q", path, out, showErr, want)
+		}
+	}
+}
+
 // snapshotRange records two snapshots of a changed file.txt and returns their
 // trees.
 func snapshotRange(t *testing.T, e *Engine, run domain.RunID, checkout string) (from, to string) {
