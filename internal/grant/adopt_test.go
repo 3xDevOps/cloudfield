@@ -49,7 +49,7 @@ func TestReceivedSessionNeedsAdopt(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &Decider{Store: db, QuestionScopes: questionScopes, Now: time.Now}
-	decide := func(step string, member domain.MemberID, want Kind) {
+	decideOn := func(q *store.Question, step string, member domain.MemberID, want Kind) {
 		t.Helper()
 		got, derr := d.Decide(ctx, Call{Origin: Origin{Name: "person", Running: true}, Member: member, Method: protocol.MethodQuestionAnswer,
 			Params: []byte(`{"question_id":"` + q.ID + `","option_id":"yes"}`), Confirmed: true})
@@ -60,6 +60,7 @@ func TestReceivedSessionNeedsAdopt(t *testing.T) {
 			t.Fatalf("%s: decision %v (%s); want %v", step, got.Kind, got.Reason, want)
 		}
 	}
+	decide := func(step string, member domain.MemberID, want Kind) { t.Helper(); decideOn(q, step, member, want) }
 	decide("ada launched it", ada, Pass)
 	if err = db.TransferRun(ctx, run.ID, bob); err != nil {
 		t.Fatal(err)
@@ -73,8 +74,24 @@ func TestReceivedSessionNeedsAdopt(t *testing.T) {
 		t.Fatal(err)
 	}
 	decide("handed back to ada", ada, Rules)
+	reserved, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: run.ID, RootRunID: run.ID, TreeKey: string(run.ID), WorkspaceID: ws.ID,
+		OwnerID: ada, AccountID: ada, Harness: "claude", Mode: domain.LaunchACP, Purpose: "write the test", Task: "write the test", IdempotencyKey: "k", RequestHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &domain.Run{ID: reserved.RunID, WorkspaceID: ws.ID, MemberID: ada, Task: "write the test", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err = db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	cq := &store.Question{RunID: child.ID, WorkspaceID: ws.ID, OwnerMemberID: ada, IdempotencyKey: "cq", Source: store.QuestionFromAsk, Text: "Ship it?",
+		Options: []store.QuestionOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}}}
+	if _, err = db.CreateQuestion(ctx, cq, 0); err != nil {
+		t.Fatal(err)
+	}
+	decideOn(cq, "a subsession of the unadopted session", ada, Rules)
 	if err = db.AdoptRun(ctx, run.ID, ada); err != nil {
 		t.Fatal(err)
 	}
 	decide("ada adopted it", ada, Pass)
+	decideOn(cq, "a subsession of the adopted session", ada, Pass)
 }
