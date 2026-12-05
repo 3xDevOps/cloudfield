@@ -2,6 +2,7 @@ package home
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"syscall"
@@ -121,9 +122,6 @@ func (f *file) Setlkw(ctx context.Context, owner uint64, lk *fuse.FileLock, flag
 }
 
 func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock, wait bool) syscall.Errno {
-	if f.fsys.locks.fenced(f.handle.GetId()) {
-		return syscall.EIO
-	}
 	typ := int16(lk.Typ)
 	wait = wait && typ != unix.F_UNLCK
 	if flock {
@@ -162,15 +160,24 @@ func waitFor(ctx context.Context, slice func() syscall.Errno) syscall.Errno {
 	}
 }
 
+// notBegun answers a lock call the table did not begin: EIO through a
+// fenced handle, else EINTR, the wait for a recovery interrupted.
+func notBegun(err error) syscall.Errno {
+	if errors.Is(err, errFenced) {
+		return syscall.EIO
+	}
+	return syscall.EINTR
+}
+
 // rangeLock sends one range Lock through the lock table, again as a new
 // operation when its answer came from another run than the one it was
 // begun under.
 func (f *file) rangeLock(ctx context.Context, req *guestpb.HomeLockRequest) syscall.Errno {
 	t := f.fsys.locks
 	for {
-		c, err := t.begin(ctx, f.lockID(req.GetOwner()))
+		c, err := t.begin(ctx, f.lockID(req.GetOwner()), f.handle.GetId())
 		if err != nil {
-			return syscall.EINTR
+			return notBegun(err)
 		}
 		r, run, refused := lockOp(ctx, f.fsys, req.GetWait(), func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
 			return f.fsys.api.Lock(ctx, req, opts...)
@@ -218,7 +225,7 @@ func (f *file) flockOp(ctx context.Context, typ int16, wait bool) syscall.Errno 
 	for {
 		c, err := t.beginFlock(ctx, f.handle.GetId())
 		if err != nil {
-			return syscall.EINTR
+			return notBegun(err)
 		}
 		r, run, refused := lockOp(ctx, f.fsys, wait, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
 			return f.fsys.api.Lock(ctx, req, opts...)
@@ -255,7 +262,7 @@ func (f *file) releaseOwner(ctx context.Context) syscall.Errno {
 	ctx = context.WithoutCancel(ctx)
 	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: id.owner}
 	for {
-		c, _ := t.begin(ctx, id)
+		c, _ := t.releasingOwner(ctx, id)
 		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
 			return f.fsys.api.LockRelease(ctx, req, opts...)
 		})

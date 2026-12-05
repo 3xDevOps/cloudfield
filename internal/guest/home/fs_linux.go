@@ -140,10 +140,11 @@ type ops struct {
 	mu     sync.Mutex
 	last   uint64
 	flying map[uint64]struct{}
-	// heard is the service run that answered last.
+	// heard is the service run that answered last; with locks, the newest.
 	heard string
 	// locks learns each run of the service from its first reply; runs are
-	// those heard, so a late reply of an older run is not taken for a new.
+	// those heard, so a late reply of an older run is not taken for a new,
+	// nor named as heard.
 	locks *lockTable
 	runs  map[string]bool
 }
@@ -171,9 +172,11 @@ func (o *ops) hear(ctx context.Context, method string, req, reply any, cc *grpc.
 	err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
 	if s := md.Get(ServiceKey); len(s) == 1 {
 		o.mu.Lock()
-		o.heard = s[0]
-		if o.locks != nil && !o.runs[s[0]] {
-			o.runs[s[0]] = true
+		switch {
+		case o.locks == nil:
+			o.heard = s[0]
+		case !o.runs[s[0]]:
+			o.runs[s[0]], o.heard = true, s[0]
 			// Before the reply's answer is applied: answers to calls sent
 			// to the run before are then stale.
 			o.locks.newRun(s[0])

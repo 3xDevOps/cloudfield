@@ -30,6 +30,8 @@ type fakeCall struct {
 	req     proto.Message
 	op      uint64
 	attempt int
+	// heard is the service run the call names as the last the guest heard.
+	heard string
 }
 
 func (c fakeCall) lock() *guestpb.HomeLockRequest {
@@ -52,7 +54,7 @@ func (s *fakeService) intercept(ctx context.Context, method string, req, reply a
 	id, _ := strings.CutPrefix(md.Get(OpIDKey)[0], lockBoot+"-")
 	op, _ := strconv.ParseUint(id, 10, 64)
 	attempt, _ := strconv.Atoi(md.Get(AttemptKey)[0])
-	c := fakeCall{method: path.Base(method), req: req.(proto.Message), op: op, attempt: attempt}
+	c := fakeCall{method: path.Base(method), req: req.(proto.Message), op: op, attempt: attempt, heard: md.Get(ServiceKey)[0]}
 	s.mu.Lock()
 	s.calls = append(s.calls, c)
 	answer := s.answer
@@ -713,6 +715,9 @@ func TestAnswerFromANewRunIsSentAgain(t *testing.T) {
 					t.Errorf("an unlock answered by the current run after a late reply of the run before = %v, %d calls, believed %v; want it applied once",
 						errno, len(s.sent())-3, f.believes(5))
 				}
+				if calls := s.sent(); len(calls) == 4 && calls[3].heard != "run-2" {
+					t.Errorf("the unlock after a late reply of the run before names %s as heard, want run-2", calls[3].heard)
+				}
 			case <-time.After(5 * time.Second):
 				t.Error("an unlock after a late reply of the run before waits: that reply began a recovery")
 			}
@@ -746,5 +751,154 @@ func TestFencedHandleTakesNoLock(t *testing.T) {
 	}
 	if calls := s.sent(); len(calls) != 1 || calls[0].method != "Release" {
 		t.Errorf("sent %v, want the new handle's Release", calls)
+	}
+}
+
+// fenceInRecovery runs a recovery, as G3 will, that fences the mount's file.
+func fenceInRecovery(t *testing.T, f *file) {
+	t.Helper()
+	tbl := f.fsys.locks
+	if _, _, err := tbl.recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tbl.fence(fileKey{0, 7})
+	if !tbl.recovered() {
+		t.Fatal("the recovery did not end")
+	}
+}
+
+func answeredWithin(t *testing.T, what string, done <-chan syscall.Errno) syscall.Errno {
+	t.Helper()
+	select {
+	case errno := <-done:
+		return errno
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s was not answered within 10s", what)
+		return 0
+	}
+}
+
+// A recovery that fences the file while a blocking take waits between two
+// slices ends the wait with EIO: the next slice is not sent, and the table
+// believes nothing held.
+func TestFenceBetweenSlicesEndsTheWait(t *testing.T) {
+	var f *file
+	f, s := lockMount(t, numbered(func(c fakeCall) (syscall.Errno, error) {
+		if c.op == 1 {
+			// The lease lapsed while the slice was out: a recovery begins
+			// before the slice's answer, so the next slice waits for it.
+			f.fsys.locks.heard("run-1", 0, 2)
+			return unix.EAGAIN, nil
+		}
+		return 0, nil
+	}))
+	ctx, _ := fuseCtx()
+	done := make(chan syscall.Errno, 1)
+	go func() { done <- f.Setlkw(ctx, 5, write(0, 9), 0) }()
+	untilSent(t, s, 1)
+	fenceInRecovery(t, f)
+	if errno := answeredWithin(t, "the wait", done); errno != syscall.EIO {
+		t.Errorf("the wait = %v, want EIO", errno)
+	}
+	if calls := s.sent(); len(calls) != 1 {
+		t.Errorf("sent %d calls, want the first slice only", len(calls))
+	}
+	if r := f.believes(5); r != nil {
+		t.Errorf("the table believes %v, want nothing", r)
+	}
+}
+
+// A take that waited to begin while a recovery ran answers EIO, unsent,
+// when that recovery fenced its file.
+func TestLockAdmittedAfterAFencingRecovery(t *testing.T) {
+	f, s := lockMount(t, numbered(func(fakeCall) (syscall.Errno, error) { return 0, nil }))
+	tbl := f.fsys.locks
+	if lost, _ := tbl.heard("run-1", 0, 2); !lost {
+		t.Fatal("a lapse began no recovery")
+	}
+	ctx, _ := fuseCtx()
+	done := make(chan syscall.Errno, 1)
+	go func() { done <- f.Setlk(ctx, 5, write(0, 9), 0) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		tbl.mu.Lock()
+		waiting := tbl.wake != nil
+		tbl.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the take did not wait for the recovery")
+		}
+	}
+	fenceInRecovery(t, f)
+	if errno := answeredWithin(t, "the take", done); errno != syscall.EIO {
+		t.Errorf("the take = %v, want EIO", errno)
+	}
+	if n := len(s.sent()); n != 0 {
+		t.Errorf("sent %d calls, want none", n)
+	}
+	if r := f.believes(5); r != nil {
+		t.Errorf("the table believes %v, want nothing", r)
+	}
+}
+
+// A blocking flock whose file is fenced between its two steps ends with
+// EIO: the wait is not sent.
+func TestFenceBetweenFlockStepsEndsIt(t *testing.T) {
+	var f *file
+	f, s := lockMount(t, numbered(func(c fakeCall) (syscall.Errno, error) {
+		if c.op == 1 {
+			f.fsys.locks.fence(fileKey{0, 7})
+			return unix.EAGAIN, nil
+		}
+		return 0, nil
+	}))
+	ctx, _ := fuseCtx()
+	if errno := f.Setlkw(ctx, 0, write(0, 0), fuse.FUSE_LK_FLOCK); errno != syscall.EIO {
+		t.Errorf("the flock = %v, want EIO", errno)
+	}
+	if calls := s.sent(); len(calls) != 1 {
+		t.Errorf("sent %d calls, want the first step only", len(calls))
+	}
+	if r := f.believesFlock(); r != nil {
+		t.Errorf("the table believes flock %v, want none", r)
+	}
+}
+
+// A close and a Release through a fenced handle are still sent, as they end
+// what the service holds through it; a Getlk answers EIO unsent.
+func TestFencedHandleStillCloses(t *testing.T) {
+	answer := make(chan struct{})
+	f, s := lockMount(t, numbered(func(c fakeCall) (syscall.Errno, error) {
+		if c.method == "Lock" {
+			<-answer
+			return unix.EAGAIN, nil
+		}
+		return 0, nil
+	}))
+	ctx, _ := fuseCtx()
+	done := make(chan syscall.Errno, 1)
+	go func() { done <- f.Setlkw(ctx, 5, write(0, 9), 0) }()
+	untilSent(t, s, 1)
+	f.fsys.locks.fence(fileKey{0, 7})
+	var out fuse.FileLock
+	if errno := f.Getlk(ctx, 6, write(0, 0), 0, &out); errno != syscall.EIO || len(s.sent()) != 1 {
+		t.Errorf("a Getlk through the fenced handle = %v and sent %d calls, want EIO and none", errno, len(s.sent())-1)
+	}
+	if errno := flush(f, 5); errno != 0 {
+		t.Errorf("the close = %v, want 0", errno)
+	}
+	if calls := s.sent(); len(calls) != 2 || calls[1].method != "LockRelease" {
+		t.Fatalf("sent %v, want the slice and the close's LockRelease", calls)
+	}
+	close(answer)
+	if errno := answeredWithin(t, "the wait", done); errno != syscall.EIO {
+		t.Errorf("the wait = %v, want EIO", errno)
+	}
+	if errno := f.Release(ctx); errno != 0 {
+		t.Errorf("the Release = %v, want 0", errno)
+	}
+	if calls := s.sent(); len(calls) != 3 || calls[2].method != "Release" {
+		t.Errorf("sent %v, want the Release last", calls)
 	}
 }
