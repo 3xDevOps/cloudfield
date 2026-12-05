@@ -2476,12 +2476,12 @@ where only the shim exists. `cliUpdateName`
 `update_command` type gains `'cfd update'`. The read-only-directory hint
 records `<dir> cfd` in `second-name-hint`, so a directory that got the
 `cloudfield` hint still gets the `cfd` hint once. `install.sh` adds
-`aether:cfd` to its pair list, except on macOS, where it runs the installed
-`aether version` once and the binary's start-time link makes `cfd` or
-nothing (decision 8: on macOS the installer makes `cfd` only with a binary
-that knows it, because an older binary started as `cfd` there saves that
-path for programs; a fresh macOS install on stable gets `cfd` at its first
-update). It picks `cfd` first in `command_name`, and
+`aether:cfd` to its pair list, except on macOS, where it makes no `cfd`,
+runs no binary and prints `cloudfield`, and the binary's start-time link
+makes `cfd` (decision 8: on macOS only a binary that knows `cfd` makes it,
+because an older binary started as `cfd` there saves that path for
+programs; a fresh macOS install on stable gets `cfd` at its first
+update). Elsewhere it picks `cfd` first in `command_name`, and
 lists a `/usr/local/bin/cfd` that links to the `aether` there in the shadow
 warning. `install.ps1` writes `cfd.cmd` with the same text as
 `cloudfield.cmd`. `docs/install.md` adds `cfd` to [Old

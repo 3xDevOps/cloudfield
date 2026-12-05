@@ -856,17 +856,14 @@ for name in $order; do
 done
 replacing=no staged=no
 
-# On macOS a release before cfd, started through it, saves the path .../cfd
-# into a launchd unit and git's core.sshCommand. A release that knows cfd
-# links it whenever it starts, so on macOS only the binary makes cfd: one
-# start as the user who installed it, and an older release makes nothing.
-if [ "$os" = darwin ] && [ -x "${BIN_DIR}/aether" ]; then
-	${sudo:+$sudo -H} "${BIN_DIR}/aether" version >/dev/null </dev/null || true
-fi
-
-# The same relative links internal/selfupdate's Link makes on update.
+# The same relative links internal/selfupdate's Link makes on update. On
+# macOS a release before cfd, started through it, saves the path .../cfd
+# into a launchd unit and git's core.sshCommand, so there only a release
+# that knows cfd makes it, when it starts or updates.
+pairs="aether:cloudfield aether-server:cloudfield-server"
+[ "$os" = darwin ] || pairs="${pairs} aether:cfd"
 cfd_taken=no
-for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
+for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
 	if [ ! -e "${BIN_DIR}/${target}" ]; then
 		continue
@@ -877,7 +874,6 @@ for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
 		fi
 		continue
 	fi
-	[ "$os:${pair#*:}" != darwin:cfd ] || continue
 	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
 		say "warning: ${ln_err}; ${target} works as before"
 	fi
@@ -893,7 +889,8 @@ command_name() {
 	fi
 	echo "$1"
 }
-cli_name="$(command_name aether cfd)"
+cli_name=aether
+[ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
 [ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
 [ "$cfd_taken" = no ] || say "${BIN_DIR}/cfd is not Cloudfield's, so it was left as it is; type ${cli_name}"
 server_name="$(command_name aether-server cloudfield-server)"
