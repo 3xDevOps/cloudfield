@@ -350,6 +350,27 @@ func TestACloseWaitingForTheLockAnswersInTime(t *testing.T) {
 			t.Fatalf("acknowledged close while a wake holds the lock = %v, want since when it wakes and that it gave up", err)
 		}
 	})
+	t.Run("acknowledged while a save holds the lock", func(t *testing.T) {
+		t.Parallel()
+		e, vr, run, _, _ := sleepingVM(t, answer)
+		vr.saveMu.Lock()
+		vr.restoreErr = errors.New("restore: monitor exited")
+		vr.saveMu.Unlock()
+		if err := e.closeAnswered(t, run); err == nil {
+			t.Fatal("close of a save that cannot load ended the session")
+		}
+		ack := e.loadError(t, run)
+		entry := e.entryOf(run)
+		entry.lifecycleMu.Lock()
+		unlock := time.AfterFunc(answer+4*time.Second, entry.lifecycleMu.Unlock)
+		defer unlock.Stop()
+		err := timed(t, "acknowledged close", func() error {
+			return e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, ack)
+		})
+		if err == nil || !strings.Contains(err.Error(), "is asleep: wait for another operation on session") {
+			t.Fatalf("acknowledged close while a save holds the lock = %v, want that it waited", err)
+		}
+	})
 	t.Run("while the memory guard decides to save", func(t *testing.T) {
 		t.Parallel()
 		e, _, _, _ := newVMEnv(t, func(cfg *Config) { cfg.captureAnswer = answer })
@@ -402,6 +423,50 @@ func TestACloseDuringTheMemoryGuardsSaveSaysSinceWhenItWakes(t *testing.T) {
 	<-saved
 	if err == nil || !strings.Contains(err.Error(), "Cloudfield has been waking the VM since ") {
 		t.Fatalf("close during the memory guard's save = %v, want since when it wakes", err)
+	}
+}
+
+// A close that arrives while the memory guard saves the session waits for
+// the save, then restores the VM and commits the work in it.
+func TestACloseRacingTheMemoryGuardsSaveRestoresFirst(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, nil)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	vr.saveMu.Lock()
+	vr.saving, vr.release = make(chan struct{}), make(chan struct{})
+	vr.saveMu.Unlock()
+	entry := e.entryOf(run.ID)
+	cid := e.cid(t, run.ID)
+	saved := make(chan bool)
+	waitFor(t, "the memory guard's save under way", func() bool {
+		go func() {
+			done, _ := e.sched.heldSave(memoryCandidate{e: entry, cid: cid, idle: true}, false)
+			saved <- done
+		}()
+		select {
+		case <-vr.saving:
+			return true
+		case <-saved:
+			return false
+		}
+	})
+	closed := make(chan error, 1)
+	go func() { closed <- e.closeAnswered(t, run.ID) }()
+	waitFor(t, "the close waiting for the save", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry.wakeWaits
+	})
+	close(vr.release)
+	if !<-saved {
+		t.Fatal("the close ended the memory guard's save")
+	}
+	if err := <-closed; err != nil {
+		t.Fatalf("close during the memory guard's save: %v", err)
+	}
+	if vr.restoreCount() != 1 || vr.boots.Load() != 0 || len(e.git.commitsFor(run.ID)) != 1 {
+		t.Fatalf("%d restores, %d capture boots, commits %q; want the VM restored and its work committed in it", vr.restoreCount(), vr.boots.Load(), e.git.commitsFor(run.ID))
 	}
 }
 

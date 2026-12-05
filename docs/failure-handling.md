@@ -2446,8 +2446,9 @@ message that arrives meanwhile shares it. The call waits for it until 20
 seconds after the call started; past that it fails with `scheduler:
 session <id> is asleep: Cloudfield has been waking the VM since <time> to
 end it, and gives up by <time>`, and the wake goes on. The wake gives up 3
-minutes after it started, plus a second for each 20 MiB of saved memory it
-loads. Meanwhile `run.get` carries `waking: true` and `waking_since`, and
+minutes after it starts to restore the VM, plus a second for each 20 MiB of
+saved memory it loads; while it still waits for a save under way (below),
+the answer names no time to give up by. Meanwhile `run.get` carries `waking: true` and `waking_since`, and
 the connector's `aether_get_session` says `Cloudfield has been waking it
 since <time>`. A wake that works lets the next close or kill go on, and
 the work is committed in the restored VM.
@@ -2492,7 +2493,11 @@ server restart changes nothing:
 
 A close that arrives while the server saves the session, for its sleep or
 for the memory guard, wakes it once the save is done; the 20-second answer
-counts that wait as part of the wake. A wake that ran past the time it
+counts that wait as part of the wake. A close acknowledging the boot error
+does not wake the session; when a save or another operation still holds it
+20 seconds after the call started, it fails with `scheduler: session <id>
+is asleep: wait for another operation on session <id> to finish: context
+deadline exceeded`, and a later close goes on. A wake that ran past the time it
 gives up while it puts the VM back to sleep is answered with `it gave up
 at <time> and is putting the VM back to sleep`.
 

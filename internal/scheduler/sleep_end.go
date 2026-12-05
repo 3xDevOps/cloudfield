@@ -96,8 +96,9 @@ func (s *Scheduler) lockToEnd(ctx context.Context, entry *supervised, actor doma
 
 // lockToEndBy takes entry's lifecycle lock, waiting until the call's answer
 // time while a sleep, a save or a wake may hold it for minutes: it then
-// answers the wake under way, or, once, errWakeAgain for a session asleep
-// or falling asleep. Any other holder is waited for as before.
+// answers the wake under way, once errWakeAgain for a session asleep or
+// falling asleep, and after that, or for a close that acknowledged its
+// boot error, that it waited. Any other holder is waited for as before.
 func (s *Scheduler) lockToEndBy(ctx context.Context, entry *supervised, acknowledged string, again bool) error {
 	at, _ := ctx.Value(answerKey{}).(time.Time)
 	by, cancel := context.WithDeadline(ctx, at)
@@ -114,6 +115,8 @@ func (s *Scheduler) lockToEndBy(ctx context.Context, entry *supervised, acknowle
 		return s.wakingAnswer(entry)
 	case again && s.endsAsleep(entry, acknowledged):
 		return errWakeAgain
+	case s.endsAsleep(entry, ""):
+		return fmt.Errorf("scheduler: session %s is asleep: %w", entry.runID, err)
 	}
 	return entry.lockLifecycle(ctx)
 }
