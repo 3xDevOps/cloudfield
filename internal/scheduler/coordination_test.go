@@ -591,7 +591,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, CLI: coordhooks.NewCLI}
+				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -618,7 +618,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, CLI: g.CLI})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return
