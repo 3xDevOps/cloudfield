@@ -39,19 +39,28 @@ func (s *gitService) target(key string) string {
 // writes stays the session's. That user could run git there anyway; hooks
 // and fsmonitor are still turned off, as everywhere the server runs git.
 func ownerGit(ctx context.Context, dir string, stdin io.Reader, args ...string) error {
+	_, err := ownerGitOutput(ctx, dir, stdin, args...)
+	return err
+}
+
+// ownerGitOutput is ownerGit that returns what git printed.
+func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Env = append([]string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, gitengine.ConfigEnv(gitLimits)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 	cmd.Stdin = stdin
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)+stderr.String()))
 	}
-	return nil
+	return string(out), nil
 }
 
 func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {

@@ -216,13 +216,21 @@ by its member, among the largest storage owners.
   unless it refuses the conversation: then the server starts it again in
   the same VM, as a launch without a spare starts it.
 - **A base that moved.** The spare started at the base of the launch
-  before it. When your launch's base is a later commit of the same branch,
-  the claim brings the spare's checkout those commits and fast-forwards it
-  before the agent opens its conversation. The session records your launch's
-  base, and its changes count from there. Its fork point stays the spare's
-  base, as for a session that pulled newer work, so a single file's diff in
-  **Files** also shows what the base branch changed in that file in
-  between. A launch whose base is not ahead of the spare's is a miss.
+  before it. When your launch's base is another commit of the same branch,
+  the claim switches the spare's checkout to it before the agent opens its
+  conversation. The commit may be ahead of the spare's, behind it or on a
+  history that diverged, as after the branch was rebased or reset. The
+  server sends the VM the commit's objects from the workspace's repository,
+  with no fetch from a remote. The checkout then is the one a session
+  started from that commit has: its files, index, `HEAD`,
+  `origin/<base branch>` and `aether.base`. The session's fork point, its
+  diff history and its diff watch are your launch's, so its changes and
+  every diff in **Files** count from there, also after its VM is stopped
+  and started. Two things make such a launch a miss, since the spare cannot
+  become that session: a file in the spare's checkout that its base does
+  not have, tracked, untracked or ignored; and a workspace
+  [setup script](environments.md#setup-script), which ran in the spare at
+  the spare's base.
 - **Subsessions.** When a lead session starts a subsession and a spare for
   that lead's subsessions waits, the subsession gets the spare's session
   ID, and its launch claims that spare alone. The spare started as a
@@ -292,8 +300,10 @@ What follows from an agent whose process started before the launch:
   that program reads then was not checked. pi, OpenCode, Gemini CLI and
   Cursor were not checked. The claim does not compare these files.
 - A spare nobody claimed is removed as it is: the server commits nothing in
-  its checkout and publishes nothing of it. A spare whose checkout has a
-  commit of its own is a miss for a launch whose base moved.
+  its checkout and publishes nothing of it.
+- After a claim that switched the checkout, its remote-tracking branches
+  other than `origin/<base branch>` are as old as the spare, and its reflog
+  also lists the commit the spare started at.
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cloudfield sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
@@ -310,9 +320,15 @@ What follows from an agent whose process started before the launch:
 On a bare-metal test host with a scripted agent, a launch that claimed a
 spare returned in 25 to 50 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
-launch with no spare in 516 to 704 ms. Bringing a checkout one commit ahead
-took 77 to 99 ms. A claim with a task and a model returned in 25 to 50 ms,
-whether the agent answered the task at once or sent nothing for 3 s.
+launch with no spare in 516 to 704 ms. A claim with a task and a model
+returned in 25 to 50 ms, whether the agent answered the task at once or
+sent nothing for 3 s. A claim that switches the
+checkout waits for the switch. On a quiet host that was about 0.1 s for a
+checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
+diverged branch, also after a restart, or one with a changed
+`.gitattributes`, where every file is checked out again) and 0.5 to 0.6 s (487
+to 615 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+other builds ran on the host, up to 275 ms and 748 ms.
 
 What the launch does not wait for is the agent's own: opening the
 conversation. The scripted agent opens one at once. Made to take 1.8 s, as

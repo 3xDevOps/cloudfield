@@ -32,6 +32,7 @@ const (
 	Git_Head_FullMethodName      = "/aether.guest.v1.Git/Head"
 	Git_Stage_FullMethodName     = "/aether.guest.v1.Git/Stage"
 	Git_Install_FullMethodName   = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName    = "/aether.guest.v1.Git/Switch"
 	Git_Tree_FullMethodName      = "/aether.guest.v1.Git/Tree"
 	Git_ReadFile_FullMethodName  = "/aether.guest.v1.Git/ReadFile"
 	Git_WriteFile_FullMethodName = "/aether.guest.v1.Git/WriteFile"
@@ -79,6 +80,14 @@ type GitClient interface {
 	// the checkout's owner. The first message names what to do, every
 	// message carries pack data.
 	Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallChunk, InstallReply], error)
+	// Switch moves a checkout nothing has written to from the commit it is at
+	// to another base, a commit Install brought: HEAD, the branch, the index
+	// and the files go to checkout.base and origin/<base_branch> names it. The
+	// checkout's identity, snapshot store and diff watch then start again
+	// from that base, as on a first boot there. It refuses a checkout that is
+	// not at from on its branch, or that holds a changed, untracked or
+	// ignored file.
+	Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error)
 	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
 	// the checkout, as the server's engine answers them for a checkout on its
 	// own disk. A file travels in chunks, so neither end holds it in one
@@ -209,6 +218,16 @@ func (c *gitClient) Install(ctx context.Context, opts ...grpc.CallOption) (grpc.
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_InstallClient = grpc.ClientStreamingClient[InstallChunk, InstallReply]
 
+func (c *gitClient) Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SwitchReply)
+	err := c.cc.Invoke(ctx, Git_Switch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *gitClient) Tree(ctx context.Context, in *TreeRequest, opts ...grpc.CallOption) (*TreeReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TreeReply)
@@ -314,6 +333,14 @@ type GitServer interface {
 	// the checkout's owner. The first message names what to do, every
 	// message carries pack data.
 	Install(grpc.ClientStreamingServer[InstallChunk, InstallReply]) error
+	// Switch moves a checkout nothing has written to from the commit it is at
+	// to another base, a commit Install brought: HEAD, the branch, the index
+	// and the files go to checkout.base and origin/<base_branch> names it. The
+	// checkout's identity, snapshot store and diff watch then start again
+	// from that base, as on a first boot there. It refuses a checkout that is
+	// not at from on its branch, or that holds a changed, untracked or
+	// ignored file.
+	Switch(context.Context, *SwitchRequest) (*SwitchReply, error)
 	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
 	// the checkout, as the server's engine answers them for a checkout on its
 	// own disk. A file travels in chunks, so neither end holds it in one
@@ -362,6 +389,9 @@ func (UnimplementedGitServer) Stage(context.Context, *StageRequest) (*StageReply
 }
 func (UnimplementedGitServer) Install(grpc.ClientStreamingServer[InstallChunk, InstallReply]) error {
 	return status.Error(codes.Unimplemented, "method Install not implemented")
+}
+func (UnimplementedGitServer) Switch(context.Context, *SwitchRequest) (*SwitchReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Switch not implemented")
 }
 func (UnimplementedGitServer) Tree(context.Context, *TreeRequest) (*TreeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Tree not implemented")
@@ -521,6 +551,24 @@ func _Git_Install_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_InstallServer = grpc.ClientStreamingServer[InstallChunk, InstallReply]
 
+func _Git_Switch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SwitchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Switch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Switch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Switch(ctx, req.(*SwitchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Git_Tree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TreeRequest)
 	if err := dec(in); err != nil {
@@ -608,6 +656,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Stage",
 			Handler:    _Git_Stage_Handler,
+		},
+		{
+			MethodName: "Switch",
+			Handler:    _Git_Switch_Handler,
 		},
 		{
 			MethodName: "Tree",
