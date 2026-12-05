@@ -389,8 +389,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"how long an idle Enhanced session of an agent that can resume its conversation keeps its container running before it is stopped until its next use (0 = never); "+
 			"unset, an idle session VM falls asleep after "+scheduler.DefaultVMSleepAfter.String()+" instead")
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
-		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
-			"the server saves it sooner when the host runs short of memory")
+		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep, negative = no time limit); "+
+			"whatever the value, the server saves the VMs asleep longest while less than three tenths of the host's memory are available")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)

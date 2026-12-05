@@ -65,7 +65,9 @@ func (s *Scheduler) watchVMMemory(ctx context.Context) {
 // admission's floor, or the host has stalled on memory as systemd-oomd
 // measures it, and stops once twice the floor is free and the stall has
 // eased. Until then it saves one VM a check while less than twice the floor
-// is free, and one more each time a stall lasts again. After it, it wakes
+// is free, and one more each time a stall lasts again. Before any of that,
+// while less than three tenths of the host's memory are free, it saves one
+// VM asleep in memory a check, the longest asleep first. After it, it wakes
 // the VMs it saved while they worked, one at a time, each once its memory
 // fits above twice the floor. The wake runs on its own, outside vmMemoryMu:
 // its admission may save idle VMs, and a wake that hangs must not keep the
@@ -82,11 +84,12 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 	s.vmMemoryMu.Lock()
 	defer s.vmMemoryMu.Unlock()
 	stall, lasting := s.memoryStall(time.Now())
-	available, floor, err := s.hostMemory()
+	total, available, err := s.hostMemoryTotal()
 	if err != nil {
 		slog.Warn("scheduler: memory guard: measure host memory", "error", err)
 		return 0, false
 	}
+	floor := memoryFloor(total)
 	// Spares go before any member's session is saved, and before one the
 	// guard saved waits longer; the next check measures what that freed.
 	// As after a save, only a stall that lasts again calls for more.
@@ -112,6 +115,13 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 			s.vmMemoryStallSince = time.Time{}
 		}
 		return 0, false
+	}
+	// On a host of 20 GiB or more that is three times the floor: above the
+	// line spares are made at, and two floors above the brake's. Three
+	// times the 2 GiB floor of a smaller one would leave it no room to
+	// hold a VM asleep in memory.
+	if available < total/10*3 {
+		s.unloadAsleep(ctx)
 	}
 	if !calm {
 		return 0, false
@@ -164,10 +174,10 @@ func (s *Scheduler) memoryStall(now time.Time) (float64, bool) {
 // the bytes the admission must find above the floor. It saves session VMs
 // nobody is using, the longest idle first, until twice the floor and need
 // are free or none is left, and none when all of them together hold too
-// little to admit it. It reports whether it saved any, or left a save
-// going, which ends the pass as it ends a guard check. It holds
-// vmMemoryMu, so concurrent admissions and the guard each measure what the
-// others' saves freed.
+// little to admit it. It reports whether it saved any, found the room
+// already free, or left a save going, which ends the pass as it ends a
+// guard check. It holds vmMemoryMu, so concurrent admissions and the guard
+// each measure what the others' saves freed.
 func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 	if _, ok := s.cfg.Runtime.(runtime.SaveRuntime); !ok {
 		return false
@@ -181,8 +191,14 @@ func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 			idle += c.memory
 		}
 	}
-	if available, floor, err := s.hostMemory(); err != nil || available+idle < floor+need {
+	available, floor, err := s.hostMemory()
+	if err != nil || available+idle < floor+need {
 		return false
+	}
+	// Another admission's saves freed it while this one waited for
+	// vmMemoryMu.
+	if available >= floor+need {
+		return true
 	}
 	saved := false
 	for _, c := range candidates {
@@ -242,13 +258,16 @@ func (s *Scheduler) markSaving(entry *supervised) func() {
 // memoryCandidate is a running session VM a save under memory pressure may
 // take. asleep is one of a run recorded asleep, which this server holds
 // nothing in. idle is false while its agent works, since is its last
-// activity and memory is what it holds of the host's.
+// activity and memory is what it holds of the host's. room is set on one
+// saved before the host is short of memory, which its timeline does not
+// note.
 type memoryCandidate struct {
 	e      *supervised
 	cid    runtime.ID
 	closed bool
 	asleep bool
 	idle   bool
+	room   bool
 	since  time.Time
 	memory uint64
 }
@@ -339,6 +358,24 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 	return false
 }
 
+// unloadAsleep saves the VM asleep in memory longest, as it stands, to keep
+// room free before the host is short of memory. One the guard has yet to
+// wake is left: it holds the memory of a session that was working.
+func (s *Scheduler) unloadAsleep(ctx context.Context) {
+	for _, c := range s.memoryCandidates(ctx) {
+		s.mu.Lock()
+		wakes := c.e.memorySaved > 0
+		s.mu.Unlock()
+		if !c.asleep || wakes || !s.saveFits(c) {
+			continue
+		}
+		c.room = true
+		if saved, held := s.heldSave(c, false); saved || held {
+			return
+		}
+	}
+}
+
 // saveFits reports whether the ledger admits c's saved memory on the data
 // filesystem, which holds the VMs' disks: above its reserve, in the room
 // kept for memory saves, less what the writes under way have booked. The
@@ -396,7 +433,10 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 		s.mu.Lock()
 		closed := s.runs[c.e.runID] == c.e && c.e.retained && !c.e.asleepSince.IsZero()
 		note := memorySavedIdleNote
-		if c.e.memorySaved > 0 {
+		switch {
+		case c.room:
+			note = ""
+		case c.e.memorySaved > 0:
 			note = memorySavedFrozenNote
 		}
 		s.mu.Unlock()

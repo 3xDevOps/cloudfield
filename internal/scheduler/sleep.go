@@ -21,12 +21,13 @@ import (
 
 // DefaultRunSleepAfter is aether-server's --run-sleep-after default, and
 // DefaultVMSleepAfter its default for session VMs. DefaultVMUnloadAfter is
-// its --vm-unload-after default: on the host it was measured on, 64% of
-// the wakes of a sleeping session VM came within an hour of its sleep.
+// its --vm-unload-after default, no time limit: on the host it was measured
+// on, every sleeping session VM together would hold 61 to 84 GiB of the
+// 210 GiB available.
 const (
 	DefaultRunSleepAfter = 30 * time.Minute
 	DefaultVMSleepAfter  = 5 * time.Minute
-	DefaultVMUnloadAfter = time.Hour
+	DefaultVMUnloadAfter = -time.Second
 )
 
 // wakeTimeout bounds one wake: the container start, its setup gate and the
@@ -698,7 +699,7 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 // every closed one retained that long, each in its own goroutine: Enhanced
 // runs in containers, and Standard and Enhanced runs in session VMs. It
 // saves to disk every sleeping VM that has held its memory for
-// VMUnloadAfter.
+// VMUnloadAfter, unless that is negative.
 func (s *Scheduler) sleepIdle(ctx context.Context) {
 	if s.cfg.RunSleepAfter <= 0 && s.cfg.VMSleepAfter <= 0 {
 		return
@@ -721,7 +722,7 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 			after = s.cfg.VMSleepAfter
 		}
 		// One the memory guard marked to wake is the guard's.
-		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && now.Sub(e.asleepSince) >= s.cfg.VMUnloadAfter &&
+		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && s.cfg.VMUnloadAfter >= 0 && now.Sub(e.asleepSince) >= s.cfg.VMUnloadAfter &&
 			now.Sub(e.saveFailedAt) >= after && now.Sub(e.saveRefusedAt) >= min(after, saveRefusedRetry) {
 			unload = append(unload, e)
 		}
@@ -918,7 +919,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		s.endSleep(entry, false)
 		return err
 	}
-	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter > 0 {
+	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter != 0 {
 		return s.haltLive(ctx, entry, vms)
 	}
 	if saving {
