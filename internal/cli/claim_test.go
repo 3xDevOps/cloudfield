@@ -236,7 +236,7 @@ func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
 			_ = tcp.SetLinger(0)
 			_ = tcp.Close()
 			return nil, errors.New("reset")
-		}, "connection reset by peer"},
+		}, "a connection reset"},
 		{"closed at shutdown", func(ws *websocket.Conn, _ *net.TCPConn) (*ssh.Permissions, error) {
 			_ = ws.Close(websocket.StatusPolicyViolation, string(edgeproto.RefusalNotConnected))
 			return nil, errors.New("the edge stopped")
@@ -263,7 +263,7 @@ func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
 			}
 			cause, ok := strings.CutSuffix(err.Error(), "\n"+claimAdvice)
 			if !ok || !strings.HasPrefix(cause, "ssh handshake with "+EdgeHost(w.serverID())+": ssh: handshake failed: ") ||
-				!strings.HasSuffix(cause, tc.cause) || strings.Contains(cause, "\n") {
+				!(tc.name == "reset" && connReset(err) || strings.HasSuffix(cause, tc.cause)) || strings.Contains(cause, "\n") {
 				t.Fatalf("claim cut off: %q, want the connection error ending in %q, then %q", err, tc.cause, claimAdvice)
 			}
 		})
