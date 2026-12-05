@@ -32,6 +32,17 @@ func TestCheckDataDirRefusesAStartThatWouldMakeANewDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	shut := func(t *testing.T, root, dir string) {
+		t.Helper()
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a directory without search permission")
+		}
+		dir = filepath.Join(root, dir)
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
 	const key = "ssh/host_ed25519_key"
 	for _, tc := range []struct {
 		name    string
@@ -97,6 +108,20 @@ func TestCheckDataDirRefusesAStartThatWouldMakeANewDatabase(t *testing.T) {
 			link(t, root, "cloudfield", "var/lib/aether")
 		}, "ROOT/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key holds the host key set aside before a restore; " +
 			"a start would make a new one. Copy back what the backup lacks: sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ]"},
+		{"(a) other directory that cannot be searched", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/aether/"+key, "var/lib/cloudfield/aether.db")
+			shut(t, root, "var/lib/cloudfield")
+		}, "data-dir ROOT/var/lib/aether has no database, and looking for one in ROOT/var/lib/cloudfield failed: lstat ROOT/var/lib/cloudfield/cloudfield.db: permission denied; " +
+			"a start would make a new database. Check what it holds: sudo ls -la ROOT/var/lib/cloudfield"},
+		{"(e) set-aside directory that cannot be searched", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/aether/aether.db", "var/lib/cloudfield.before-restore/"+key)
+			shut(t, root, "var/lib/cloudfield.before-restore")
+		}, "ROOT/var/lib/aether/ssh/host_ed25519_key does not exist, and looking for a host key set aside before a restore failed: " +
+			"stat ROOT/var/lib/cloudfield.before-restore/ssh/host_ed25519_key: permission denied; a start would make a new one. " +
+			"Check what it holds: sudo ls -la ROOT/var/lib/cloudfield.before-restore/ssh"},
+		{"plain host with a new name that is a file", "/var/lib/aether", func(t *testing.T, root string) {
+			mk(t, root, "var/lib/cloudfield")
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

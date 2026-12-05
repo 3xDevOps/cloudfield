@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -60,13 +61,24 @@ func checkDataDir(root, dataDir string) error {
 			{newDir + ".before-restore", copyBackWhole},
 			{filepath.Join(newDir, ".before-restore"), copyBackMount},
 		} {
-			if _, err := os.Stat(HostKeyPath(aside.dir)); err == nil {
+			_, err := os.Stat(HostKeyPath(aside.dir))
+			if err == nil {
 				return fmt.Errorf("refusing to start: %s does not exist, and %s holds the host key set aside before a restore; "+
 					"a start would make a new one. Copy back what the backup lacks: %s", HostKeyPath(dataDir), HostKeyPath(aside.dir), aside.copyBack)
+			}
+			if !absent(err) {
+				return fmt.Errorf("refusing to start: %s does not exist, and looking for a host key set aside before a restore failed: %w; "+
+					"a start would make a new one. Check what it holds: sudo ls -la %s", HostKeyPath(dataDir), err, filepath.Dir(HostKeyPath(aside.dir)))
 			}
 		}
 	}
 	if !hasDB && !sameDir(dataDir, other) {
+		for _, name := range []string{databaseName, oldDatabaseName} {
+			if _, err := os.Lstat(filepath.Join(other, name)); err != nil && !absent(err) {
+				return fmt.Errorf("refusing to start: data-dir %s has no database, and looking for one in %s failed: %w; "+
+					"a start would make %s. Check what it holds: sudo ls -la %s", dataDir, other, err, made, other)
+			}
+		}
 		if found, ok := databaseFile(StorePath(other)); ok {
 			return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
 				"a start would make %s", dataDir, other, found, modified(found), made)
@@ -90,6 +102,12 @@ const (
 	copyBackWhole = `sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done'`
 	copyBackMount = `sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done'`
 )
+
+// absent reports a lookup that found nothing, including under a path
+// component that is a file; any other failure leaves the answer unknown.
+func absent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
 
 func sameDir(a, b string) bool {
 	ai, aerr := os.Stat(a)
