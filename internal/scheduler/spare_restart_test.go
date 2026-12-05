@@ -264,3 +264,28 @@ func TestARestartLogsWhyItRemovesASpare(t *testing.T) {
 		t.Fatalf("the next server logged %q about removing the spare, want one line with the reason", lines)
 	}
 }
+
+// A kept spare is removed whether or not its guest answers: the removal
+// asks nothing of its agent, which goes with its VM.
+func TestAKeptSpareWhoseGuestDoesNotAnswerIsRemoved(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	cid := e.cid(t, spare)
+	e.sched = e.restartACP(t)
+	if kept := e.spare(); kept != spare {
+		t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
+	}
+	e.rt.mu.Lock()
+	e.rt.attachHook = func(ctx context.Context, _ runtime.ID) (runtime.Attachment, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	e.rt.mu.Unlock()
+	e.sched.DropSpares(t.Context(), e.member.ID, false)
+	e.waitNoSpares(t)
+	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the spare's VM: %v, want it gone", err)
+	}
+}

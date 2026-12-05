@@ -522,13 +522,12 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	}
 	ctx, cancel := context.WithTimeout(s.superCtx, finalizeTimeout)
 	defer cancel()
-	// A spare whose vCPUs are stopped runs again first, and one the last
-	// server left is attached to, so its agent ends as a running session's
-	// does.
+	// A spare whose vCPUs are stopped runs again first. The agent of one
+	// the last server left is not attached to: it goes with its VM, and a
+	// guest that does not answer must not hold the removal.
 	s.mu.Lock()
 	entry := s.runs[run]
 	paused := entry != nil && entry.spare != nil && entry.spare.paused
-	detached := entry != nil && entry.spare != nil && entry.spare.detached
 	if paused {
 		entry.spare.paused = false
 	}
@@ -537,13 +536,6 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, entry.containerID); err != nil {
 			slog.Warn("scheduler: resume a spare session to remove it", "run", run, "error", err)
 		}
-	}
-	if detached {
-		entry.lifecycleMu.Lock()
-		if err := s.takeUpSpare(ctx, entry); err != nil {
-			slog.Warn("scheduler: take up a spare session to remove it", "run", run, "error", err)
-		}
-		entry.lifecycleMu.Unlock()
 	}
 	row, err := s.cfg.Store.GetRun(ctx, run)
 	switch {

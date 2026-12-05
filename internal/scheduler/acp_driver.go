@@ -195,7 +195,7 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.sendContinuation(entry, swap)
 	default:
 		// A spare the last server left holds no conversation to take up.
-		// takeUpSpare takes up its waiting agent for a claim or a removal.
+		// takeUpSpare takes up its waiting agent for a claim.
 		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && run.Spare {
 			return nil
 		}

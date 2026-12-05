@@ -59,8 +59,8 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 // a claim runs it, with that agent under a keeper, reserved for no
 // subsession, by a server whose guest protocol this one speaks. It is then
 // supervised as it stands, with nothing asked of its guest: recoverSpares
-// keeps or removes it, and takeUpSpare attaches to its agent for whichever
-// comes. Of any other spare it logs why recoverSpares removes it.
+// keeps or removes it, and takeUpSpare attaches to its agent for a claim.
+// Of any other spare it logs why recoverSpares removes it.
 func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc sidecar, cid runtime.ID) bool {
 	if !r.Spare {
 		return false
@@ -268,9 +268,9 @@ func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 
 // takeUpSpare attaches to the agent of spare entry when the last server
 // left it, and runs its VM again first: the agent waits initialized with no
-// conversation, as the last server held it, for the claim to open one or
-// the removal to end it. It starts no agent, and does nothing to a spare
-// this server made. Caller holds entry.lifecycleMu.
+// conversation, as the last server held it, for the claim to open one. It
+// starts no agent, and does nothing to a spare this server made. Caller
+// holds entry.lifecycleMu.
 func (s *Scheduler) takeUpSpare(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	sp, cid := entry.spare, entry.containerID

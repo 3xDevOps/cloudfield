@@ -1785,8 +1785,8 @@ INFO scheduler: recovery: kept a spare session the last server left member=<memb
 INFO scheduler: recovery: removed a spare session the last server left member=<member id> run=<run id> reason="<the check that failed>"
 ```
 
-The first claim or removal of a kept spare runs its VM again and attaches
-to its agent, and logs `scheduler: took up a spare session the last server
+The claim of a kept spare runs its VM again and attaches to its agent, and
+logs `scheduler: took up a spare session the last server
 left run=<run id> took=<duration> resume=<duration>` before the claim's
 own line. That time is inside the claim's `took`, whose `resume` is then 0.
 A claim that cannot attach logs `launch missed the spare
