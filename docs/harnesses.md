@@ -1076,6 +1076,10 @@ System-prompt delivery survives compaction. Instructions after the task do not.
 A launch with no instructions has no brief either. In that case the agent has
 to run `cloudfield-internal skill` and `cloudfield-internal memory brief` itself.
 
+In a workspace whose knowledge switch is on, the
+[context pack](knowledge.md#the-context-pack) takes the brief's place on the
+same routes, and is also written to `/run/aether/context.md`.
+
 ### Custom and unlisted agents
 
 Any CLI can be a session's agent. Register one for yourself:

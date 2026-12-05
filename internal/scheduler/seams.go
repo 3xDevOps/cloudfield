@@ -39,8 +39,11 @@ type EvidencePurger interface {
 
 // TeamMemory builds the team memory brief a run launched in workspace by
 // member carries, leaving run out of it; empty when there is nothing to say.
+// KnowledgeContext is the context pack session p.RunID gets, as reader
+// may see it, where the workspace's knowledge switch selects the pack.
 type TeamMemory interface {
 	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
+	KnowledgeContext(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error)
 }
 
 type GitEngine interface {

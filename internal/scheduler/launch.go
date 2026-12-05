@@ -574,6 +574,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if perUse && run.ACP {
 		s.acp.switchNotice(run.ID, "info", "Billed per use", billed)
 	}
+	if argv, err = s.taskPack(ctx, entry, run, argv, profile); err != nil {
+		return err
+	}
 	driver, err := s.startRunContainer(ctx, entry, run, actor, argv, profile, plan, unlockCaches)
 	if err != nil {
 		canRetry := func() bool {
@@ -956,13 +959,49 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: agent %q has no model flag; launch it without a model", harnessName)
 	}
 	if task != "" && !profile.CarriesInstructions() {
-		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI()), extras, workspace, member)
-		if ierr != nil {
-			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
+		// A context pack names its session, so taskPack adds it once the
+		// session exists.
+		packed, perr := s.carriesPack(ctx, workspace)
+		if perr != nil {
+			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", perr)
 		}
-		task = withInstructions(task, instructions)
+		if !packed {
+			instructions, _, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI()),
+				&domain.Run{WorkspaceID: workspace, MemberID: member, Extras: extras}, nil)
+			if ierr != nil {
+				return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
+			}
+			task = withInstructions(task, instructions)
+		}
 	}
 	return harness.Argv(argv, task, profile.LaunchArgs(model, effort)), profile, false, nil
+}
+
+// taskPack is argv with the run instructions and context pack in run's
+// task, for a launch whose agent takes them only there in a workspace
+// whose knowledge switch selects the pack; otherwise argv as command
+// built it. The pack waits on entry for the session directory.
+func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, profile harness.Profile) ([]string, error) {
+	if run.ACP || run.Task == "" || profile.CarriesInstructions() {
+		return argv, nil
+	}
+	if packed, err := s.carriesPack(ctx, run.WorkspaceID); err != nil || !packed {
+		return argv, err
+	}
+	text, pack, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI()), run,
+		launchRoute(channelFirstMessage))
+	if err != nil {
+		return nil, err
+	}
+	argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode,
+		withInstructions(run.Task, text), run.Model, run.Effort, run.Extras...)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	entry.launchPack = pack
+	s.mu.Unlock()
+	return argv, nil
 }
 
 // createRun stores run under reserved when a caller minted its ID beforehand,

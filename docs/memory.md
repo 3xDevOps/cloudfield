@@ -69,7 +69,9 @@ The brief is at most 3072 bytes. When it is full, the oldest session lines go
 first. With nothing pinned, no recent session and no notes, a session gets no brief. A
 brief that cannot be built fails the launch with its error.
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief) shows how
-each agent receives it.
+each agent receives it. In a workspace whose knowledge switch is on, a
+session gets the [context pack](knowledge.md#the-context-pack) instead,
+which names the same pins and recent sessions.
 
 Every other note, including unpinned notes and outcome summaries, reaches an
 agent only when it searches for it.

@@ -32,6 +32,9 @@ const (
 	// run. It is rewritten whenever that set grows, so an agent reads it
 	// again before each commit rather than caching it.
 	CoAuthorsName = "co-authors"
+	// ContextName holds the context pack last given to the session, where
+	// its workspace's knowledge switch selects the pack.
+	ContextName = "context.md"
 )
 
 // wireSocketNames is the current coordination wire only.

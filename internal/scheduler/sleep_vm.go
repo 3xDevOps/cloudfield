@@ -528,12 +528,14 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	c := s.coordinationSeam()
 	files := map[string][]byte{}
 	var idleWake bool
+	// Both commands give the one open from disk its context pack.
+	route := openRoute("", false)
 	script := func(nonce string, argv []string) (out []byte, scriptErr error) {
 		// As a launch without coordination, which adds nothing to the command.
 		if c == nil {
 			return nextCommand(nonce, argv, nil), nil
 		}
-		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
+		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid, pack: route}
 		var launch map[string][]byte
 		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, nonce, argv, run.Model)
 		maps.Copy(files, launch)

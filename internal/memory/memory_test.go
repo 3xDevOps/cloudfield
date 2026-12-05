@@ -634,7 +634,7 @@ func TestAddRefusesNUL(t *testing.T) {
 // insert would.
 type bypassedPins struct {
 	storetest.Unscoped
-	extra []*store.Memory
+	extra []*store.MemoryPin
 }
 
 func (b bypassedPins) ReadMemoryBrief(ctx context.Context, q store.MemoryBriefQuery) (*store.MemoryBrief, error) {
@@ -651,9 +651,9 @@ func TestBriefDropsPinsOnlyPastBudgets(t *testing.T) {
 	r := f.run(f.dana, "codex", "Fix the lease")
 	f.finish(r, time.Hour)
 	kept := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Use bun in web/; never npm.", Pin: true})
-	var extra []*store.Memory
+	var extra []*store.MemoryPin
 	for i := range 50 {
-		extra = append(extra, &store.Memory{ID: fmt.Sprintf("note-bypass%05d", i), Kind: store.MemoryConvention,
+		extra = append(extra, &store.MemoryPin{ID: fmt.Sprintf("note-bypass%05d", i), Kind: store.MemoryConvention,
 			Scope: store.MemoryScopeWorkspace, Title: strings.Repeat("z", store.MemoryMaxTitleBytes), PinnedByName: "Dana"})
 	}
 	svc, err := New(Config{Store: bypassedPins{Unscoped: storetest.Unscoped{DB: f.db}, extra: extra}, Bus: f.bus, Log: f.log})
