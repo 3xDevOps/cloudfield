@@ -281,10 +281,15 @@ const outcomeWords = {
   done: { add: 'Added', skip: 'Already here', leave: 'Left out' },
 }
 
+/** A note skipped for anything but a live duplicate: one removed, replaced or withdrawn in the workspace. */
+function goneSkip(it: MemberImportItem): boolean {
+  return it.item.startsWith('note ') && it.outcome === 'skip' && it.reason !== 'already a note'
+}
+
 type Choice = 'chosen' | 'waiting' | undefined
 
-function Outcome({ outcome, done, choice }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice }) {
-  const word = choice === 'waiting' ? 'Needs a workspace' : outcomeWords[done ? 'done' : 'preview'][outcome]
+function Outcome({ outcome, done, choice, gone }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice; gone: boolean }) {
+  const word = choice === 'waiting' ? 'Needs a workspace' : gone ? 'Skipped' : outcomeWords[done ? 'done' : 'preview'][outcome]
   if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
@@ -484,15 +489,15 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {groups.map(({ title, list }) => {
           const limit = rows[title] ?? page
           const rest = list.length - limit
-          const tally = { waiting: 0, leave: 0, add: 0, skip: 0 }
-          for (const it of list) tally[choice(it) === 'waiting' ? 'waiting' : it.outcome]++
-          const words = { ...outcomeWords[done ? 'done' : 'preview'], waiting: tally.waiting === 1 ? 'Needs a workspace' : 'Need a workspace' }
+          const tally = { waiting: 0, leave: 0, add: 0, skip: 0, gone: 0 }
+          for (const it of list) tally[choice(it) === 'waiting' ? 'waiting' : goneSkip(it) ? 'gone' : it.outcome]++
+          const words = { ...outcomeWords[done ? 'done' : 'preview'], gone: 'Skipped', waiting: tally.waiting === 1 ? 'Needs a workspace' : 'Need a workspace' }
           return (
             <div key={title} className="flex min-w-0 flex-col gap-2">
               <p className="flex flex-wrap justify-between gap-x-2 text-ui font-medium text-text">
                 {title}
                 <span className="text-ui-sm font-normal text-muted tabular-nums">
-                  {(['waiting', 'leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
+                  {(['waiting', 'leave', 'add', 'skip', 'gone'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
                 </span>
               </p>
               {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add' || (!done && it.outcome === 'leave' && it.workspace && !it.workspace_id)) && (
@@ -536,7 +541,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         )}
         {shown && shown.items.length === 0 && <p className="text-ui text-muted">{shown.left_alone.includes('recipe') ? 'The file holds no preferences or notes.' : 'The file holds no preferences, notes or recipe.'}</p>}
         {nothing && items.length > 0 && (
-          <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
+          <p className="text-ui text-text">{nothingWords(items)}</p>
         )}
         {warnings.length > 0 && <Callout tone="needs-you" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {error && (
@@ -584,11 +589,12 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
   onPin: () => void
 }) {
   const note = it.item.startsWith('note ')
-  const reason = it.outcome === 'skip'
+  const gone = goneSkip(it)
+  const reason = it.outcome === 'skip' && !gone
     ? ''
     : choice === 'waiting'
       ? 'Choose it under Workspaces in the file.'
-      : it.reason && escapeInvisible(it.reason)
+      : it.reason && escapeInvisible(gone ? it.reason.charAt(0).toUpperCase() + it.reason.slice(1) : it.reason)
   const kind = it.kind ?? ''
   return (
     <InsetListItem className="flex-wrap items-start">
@@ -618,10 +624,16 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {done && it.outcome === 'add' && it.pinned_for_me && pinned !== 'done' && <Button size="sm" variant="secondary" disabled={pinned === 'pending'} onClick={onPin}>Pin for me</Button>}
-        <Outcome outcome={it.outcome} done={done} choice={choice} />
+        <Outcome outcome={it.outcome} done={done} choice={choice} gone={gone} />
       </div>
     </InsetListItem>
   )
+}
+
+function nothingWords(items: MemberImportItem[]): string {
+  const all = items.every((it) => it.outcome === 'skip')
+  if (!items.some(goneSkip)) return all ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'
+  return all ? 'Nothing new: every item is already here, or was removed, superseded or invalidated in this workspace.' : 'Nothing to import: every item is already here, left out, or was removed, superseded or invalidated in this workspace.'
 }
 
 function summary(result: MemberImportResult): string {

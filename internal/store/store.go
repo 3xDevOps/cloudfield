@@ -264,6 +264,8 @@ type Store interface {
 	LaunchDefaultsStore
 	AutoAllowStore
 	RunLimitStore
+	SessionCapStore
+	DelegateGrantStore
 	CloseCheckStore
 	CapacityStore
 	LaunchIntentStore

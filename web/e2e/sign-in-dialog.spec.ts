@@ -2,14 +2,14 @@
 // server: its sign-in runs the stand-in `claude` in a container of its own,
 // so every case needs Docker. See sign-in.ts for the stand-in's endings.
 
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 
 import { expect, test, type Aether, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
-import { claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
+import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
@@ -220,4 +220,37 @@ test("Sign in again to another account shows the server's refusal and leaves the
   await expect(dialog.getByRole('heading', { name: 'Not signed in again: work' })).toBeVisible()
   const after = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.id === before.id)!
   expect(after.problem).toBeDefined()
+})
+
+test('Switch account beside Run signs a signed-in default login in with the Console, and Done says when the subscription file still signs it in', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  const credentials = path.join(aether.server.memberHome(await memberID(alice)), '.claude', '.credentials.json')
+  mkdirSync(path.dirname(credentials), { recursive: true })
+  const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000
+  writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-access', refreshToken: 'fixture-refresh', expiresAt, subscriptionType: 'max' } }) + '\n', { mode: 0o600 })
+  await openAgents(page, alice)
+  // console- leaves the subscription file, which Claude Code uses first; consoleclear- empties it in place.
+  for (const code of ['console-ivy', 'consoleclear-ivy']) {
+    await claudeRow(page).getByRole('button', { name: 'Run Claude Code' }).waitFor()
+    await claudeRow(page).getByRole('button', { name: 'Switch the account of Claude Code' }).click()
+    const dialog = signInDialog(page)
+    await expect(dialog.getByRole('heading', { name: 'Switch Claude Code account' })).toBeVisible()
+    await chooseKind(dialog, 'Anthropic Console')
+    await dialog.getByRole('button', { name: 'Start sign-in' }).click()
+    await expectLink(dialog)
+    await expect(dialog.locator('.xterm-rows')).toContainText('stand-in claude: started as: claude auth login --console')
+    await pasteCode(dialog, code)
+    await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 })
+    if (code === 'console-ivy') {
+      await expect(dialog.getByRole('alert')).toHaveText(/^Claude Code may still use your Claude subscription: ~\/\.claude\/\.credentials\.json still holds it, though you chose Anthropic Console\. /)
+      await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max')
+    } else {
+      await expect(dialog.getByRole('status').first()).toHaveText('Console · ivy@example.com · Test OrgBilled per useBilled per use to Test Org')
+      await expect(dialog.getByRole('alert')).toHaveCount(0)
+    }
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(dialog).toBeHidden()
+  }
+  const logins = (await alice.api.rpc<{ logins: { id: string; kind?: string }[] }>('agent.login.list', { agent: 'claude' })).logins
+  expect(logins.find((login) => login.id === 'default')?.kind).toBe('console')
 })

@@ -357,7 +357,9 @@ mounted. It is package `internal/guest/home`, API
   `~/.gemini/oauth_creds.json`, one file bound over its own path in the
   VM) is rewritten in place by sessions rather than replaced. A rename over
   it on the host still causes this, and not only while the guest trusts
-  the name, because the bind keeps one inode. In an Isolated VM's overlaid
+  the name, because the bind keeps one inode. The directory that holds a
+  pinned login, and every directory above it up to the home, is held in
+  place: a session's `mv` or `rm -r` of one answers `EBUSY`. In an Isolated VM's overlaid
   home, a file looked up before another session or the host replaced it
   keeps answering `ESTALE` once the guest no longer trusts the old name
   ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
@@ -1495,20 +1497,28 @@ sent stays. The store then relies on the workspace repository for what was
 held, and that repository's `git gc` cannot see the store, so the server
 adds those blobs to the session's pin `refs/aether/held/<run-id>` there
 before it tells the guest they are held, and a snapshot tree the repository
-already had before it relies on it: a blob held only under
+already had before it relies on it. The guest also leaves out everything the
+fork point reaches, its ancestors' files too, so before each receive, of a
+snapshot, evidence, a commit or a published HEAD, the server makes the
+fork-point commit a further parent of a commit on that pin;
+a tree entry naming a commit would keep nothing through `git gc`. The fork
+point is the same for the whole session, so it is added once, and the pin
+gains no parent on later receives. A blob held only under
 a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects. A server before held pins recorded trees the repository
-already had without pinning them, so on each start the server adds every tree
-a borrowing store's refs name to that session's pin, in the background, one
+repository's objects or its checkout is removed. A server before held pins
+recorded trees the repository already had without pinning them, and one
+before fork-point pins left out what the fork point reaches, so on each start
+the server adds every tree a borrowing store's refs name, and the fork-point
+commit of a session in a VM, to that session's pin, in the background, one
 repository at a time under the same lock; a tree already pinned is not
 written again. An evidence prune that reaches a repository before that pass
 pins the repository's stores itself first, and does not prune if it cannot.
-A store whose checkout was removed holds its own copy beyond the fork point
-and gets no pin. The guest marks the first question of each count it
-asks over its diff watch; a count may ask about 4,194,304 ids, and the
+A store whose checkout was removed holds its own copy beyond the fork-point
+tree, which `refs/aether/sessions/<run-id>` keeps, so it has no held pin.
+The guest marks the first question of each count it asks over its diff watch; a count may ask about 4,194,304 ids, and the
 watch as a whole about that many per snapshot it may record, so a guest that
 marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree
 whose recursive expansion is enormous cannot burn a CPU core. The store

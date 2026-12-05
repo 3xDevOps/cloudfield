@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -545,12 +546,19 @@ func loginOf(id domain.LoginID) domain.LoginID {
 	return ""
 }
 
-// LoginInUse lists, with the member who owns each, the sessions a removal
-// of an added login must wait for: those on it that have not ended, those a
-// move is taking to it, and the subsessions queued or launching on it.
+// LoginInUse lists, with the member who owns each, the sessions of agent a
+// removal of an added login or a sign-in again of the default login must
+// wait for: those on it that have not ended, those a move is taking to it,
+// and the subsessions queued or launching with it recorded as their login.
+// A queued subsession that inherits a default login records it as
+// domain.DefaultLogin, not the "" a default-login account holds, so it is
+// not listed for the default login. Another agent's sessions on the
+// member's default login read other files, so they are not listed. A spare
+// is not listed: nobody can see or end one, so listing it would refuse with
+// nothing to act on.
 // Callers hold the launch authorization mutex, under which launches and
 // moves choose their login.
-func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error) {
+func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
 	// Before recovery has rebuilt the live sessions and read every retained
 	// container's record, a retained container on the login could go unseen.
 	select {
@@ -560,7 +568,10 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	}
 	if !s.retainedListed.Load() {
 		if unread, _ := s.retainedUnread.Load().(string); unread != "" {
-			return nil, fmt.Errorf("the server could not read the record of a kept session container, so that container may still mount this login: %s; the server reads its records again every hour, and the server's operator repairs or removes that file if this persists", unread)
+			// The record's path names a session, perhaps a teammate's: the
+			// operator reads it in the log, the caller only the reason.
+			slog.Warn("scheduler: login in use refused on an unread kept session record", "record", unread)
+			return nil, errors.New("the server could not read the record of a kept session container, so that container may still mount this login; the server reads its records again every hour, and the server's operator, whose log names the file, repairs or removes it if this persists")
 		}
 		return nil, errors.New("the server has not yet read the record of every kept session container, so one may still mount this login; try again in a moment")
 	}
@@ -570,7 +581,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if r.Account() == account && !r.Spare {
+		if r.Account() == account && r.Harness == agent && !r.Spare {
 			inUse[r.ID] = r.MemberID
 		}
 	}
@@ -588,9 +599,12 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	for _, id := range moving {
 		r, getErr := s.cfg.Store.GetRun(ctx, id)
 		if getErr != nil {
-			return nil, fmt.Errorf("session %s moving to the login: %w", id, getErr)
+			slog.Warn("scheduler: login in use refused on an unread moving session", "run", id, "err", getErr)
+			return nil, errors.New("the server could not read a session moving to this login, so it may soon mount it; try again in a moment, and the server's operator, whose log names the session, looks into it if this persists")
 		}
-		inUse[id] = r.MemberID
+		if r.Harness == agent {
+			inUse[id] = r.MemberID
+		}
 	}
 	// A session that ended keeps its container while it may be reopened,
 	// still mounting the login.
@@ -600,7 +614,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 			// Not named: it may be a teammate's session.
 			return nil, fmt.Errorf("a kept session container's session could not be read, so it may still mount this login: %w", getErr)
 		}
-		if r.Account() == account {
+		if r.Account() == account && r.Harness == agent && !r.Spare {
 			inUse[id] = r.MemberID
 		}
 	}
@@ -613,7 +627,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 				return nil, listErr
 			}
 			for _, c := range reserved {
-				if (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account {
+				if (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account && c.Harness == agent {
 					inUse[c.RunID] = c.OwnerID
 				}
 			}

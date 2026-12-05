@@ -209,7 +209,10 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 			return false, statErr
 		}
 	}
-	if err = os.RemoveAll(store); err != nil {
+	unlock := e.holdIndexCopies(run)
+	err = os.RemoveAll(store)
+	unlock()
+	if err != nil {
 		return false, fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, err)
 	}
 	return true, nil
@@ -274,9 +277,9 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	if err = e.switchAlternates(ctx, store, repo, key); err != nil {
 		return err
 	}
-	if repo == "" && lender != "" {
-		// The store holds its own copy now, so nothing it reads needs the
-		// held pin in the repository it stopped borrowing from.
+	if lender != "" {
+		// The store holds its own copy now of all but the fork-point tree,
+		// which the pin above keeps, so nothing it reads needs the held pin.
 		release, fenceErr := e.fenceRepo(ctx, lender)
 		if fenceErr != nil {
 			return fenceErr
@@ -311,8 +314,9 @@ func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 // runs between real paths because git resolves it from the store's real
 // objects directory. One that git does not follow leaves the store as it was.
 func (e *Engine) switchAlternates(ctx context.Context, store, repo string, key domain.RunID) error {
-	e.alternatesMu.Lock()
-	defer e.alternatesMu.Unlock()
+	locks := e.storeLocksOf(key)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if repo == "" {
 		if err := os.Remove(alternates); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -680,12 +684,14 @@ func (e *Engine) borrowers() (map[string][]domain.RunID, error) {
 }
 
 // pinRecordedTrees pins in repo, whose fence the caller holds, the trees the
-// refs of each of keys' histories name that repo has, as a receive pins
-// them since held pins. A history whose checkout was removed and that holds
-// a fork-point pin in repo has its own copy of everything else
-// (shareHistory) and is left as it is; a detach that failed leaves the pin
-// with the checkout while the store still borrows. A pin cache this pass
-// loads is dropped again, so only sessions that receive keep one.
+// refs of each of keys' histories name that repo has, and the fork-point
+// commit of a session in a VM, as a receive pins them since held pins and
+// fork-point pins: a receive before then left out what that commit reaches.
+// A history whose checkout was removed and that holds a fork-point pin in
+// repo has its own copy of everything else (shareHistory) and is left as it
+// is; a detach that failed leaves the pin with the checkout while the store
+// still borrows. A pin cache this pass loads is dropped again, so only
+// sessions that receive keep one.
 func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domain.RunID) error {
 	for _, key := range keys {
 		store, err := e.snapshotStorePath(key)
@@ -722,20 +728,33 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 		if err != nil {
 			return fmt.Errorf("gitengine: list the recorded trees of session %s: %w", key, err)
 		}
+		meta, err := e.readRunMeta(key)
+		if err != nil && !errors.Is(err, ErrRunMetadataNotFound) {
+			return fmt.Errorf("gitengine: the fork point of session %s: %w", key, err)
+		}
+		base := ""
+		if err == nil && meta.VM && validObjectID(meta.Base) {
+			base = meta.Base
+			recorded += base + "\n"
+		}
 		listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(recorded), "cat-file", "--batch-check=%(objectname) %(objecttype)")
 		if err != nil {
 			return fmt.Errorf("gitengine: look up the recorded trees of session %s: %w", key, err)
 		}
-		trees := make(map[string]string)
+		borrowed := make(map[string]string)
 		for line := range strings.SplitSeq(listing, "\n") {
-			if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "tree" {
-				trees[fields[0]] = "tree"
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				continue
+			}
+			if fields[1] == "tree" || fields[1] == "commit" && fields[0] == base {
+				borrowed[fields[0]] = fields[1]
 			}
 		}
 		e.mu.Lock()
 		_, cached := e.heldPins[key]
 		e.mu.Unlock()
-		err = e.pinHeld(ctx, repo, key, trees)
+		err = e.pinHeld(ctx, repo, key, borrowed)
 		if !cached {
 			e.forgetHeldPin(key)
 		}

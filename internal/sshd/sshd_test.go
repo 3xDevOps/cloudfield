@@ -400,6 +400,7 @@ type fakeRuns struct {
 	// for the gate.
 	homeLocks        []scheduler.HomeLock
 	homeLocksUnknown []hostproc.Lock
+	homeLocksErr     error
 	homeLockAsks     []string
 	homeLockGate     chan struct{}
 	homeLockEntered  chan struct{}
@@ -801,7 +802,7 @@ func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, ta
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.homeLocks, f.homeLocksUnknown, nil
+	return f.homeLocks, f.homeLocksUnknown, f.homeLocksErr
 }
 
 func (f *fakeRuns) CaptureLaunchBase(context.Context, domain.WorkspaceID, string) (domain.LaunchBase, error) {

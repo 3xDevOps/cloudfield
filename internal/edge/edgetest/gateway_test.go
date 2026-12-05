@@ -57,6 +57,9 @@ func gatewaySignIn(t *testing.T, h *harness, g *localgw.Gateway, user ghUser, la
 	}
 	b, err := h.signIn(user)
 	if err == nil {
+		err = b.enterCode(login.UserCode)
+	}
+	if err == nil {
 		err = b.approveDevice(login.UserCode)
 	}
 	if err != nil {

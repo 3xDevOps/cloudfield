@@ -65,9 +65,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
   descriptor information (`/proc/<pid>/fdinfo`) carries the file's inode. On
-  an older kernel the lookup answers `could not read the host's locks; the
-  server log has the cause`, and the server log says `hostproc: this kernel's
-  fdinfo names no inode; naming lock holders needs Linux 5.14 or newer`.
+  an older kernel the lookup answers `home.locks needs a host kernel of Linux
+  5.14 or newer; this host runs Linux <release>`, the release read from
+  `/proc/sys/kernel/osrelease`.
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in
@@ -832,7 +832,12 @@ or rewrite the file from these flags alone by adding --force
 
 ### Server options
 
-Options live in `/etc/aether/server.conf`. Updates never rewrite it, and a
+Options live in `/etc/aether/server.conf`; where
+`/etc/cloudfield/server.conf` exists, every command that takes `--config`,
+except `install` and `setup`, reads that one instead when given none. The unit's
+`ExecStart` names `--config /etc/aether/server.conf`; where both files
+exist, pass that `--config` to a command to act on the options the unit's
+server uses. Updates never rewrite it, and a
 rerun of `setup` keeps it unless you pass `--force`, and a rerun of `install`
 that names a different value fails as shown above.
 `cloudfield-server config show` prints each option's value and source, and
@@ -1101,7 +1106,7 @@ optional writes must
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 The disk cleanup that runs when space is low stops at that same line, so it
@@ -1138,7 +1143,7 @@ has yet to write. A copy that no longer fits is not made, and the previous
 server is started again:
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 `sudo cloudfield-server update` prints each step as it runs, with how long it
@@ -1151,7 +1156,7 @@ aether-server v0.8.7-beta.12 -> v0.8.7-beta.13
 https://github.com/3xDevOps/cloudfield/releases/tag/v0.8.7-beta.13
 checking and downloading the release ... done in 4.12s
 stopping aether-server; sessions keep running ... done in 2.31s
-copying the 9.1 GB database to /var/lib/aether/server-update/aether.db.pre-update so a failed start can roll back ... done in 21.43s
+copying the 9.1 GB database to /var/lib/aether/server-update/cloudfield.db.pre-update so a failed start can roll back ... done in 21.43s
 starting aether-server ... done in 120ms
 waiting for aether-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
 aether-server  v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
@@ -1254,14 +1259,16 @@ and restart the server yourself.
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
 new binary cannot start far enough to roll back, restore the old one by hand,
 running the two database lines only if
-`/var/lib/aether/server-update/aether.db.pre-update` exists:
+`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+that file exists. `<database>` and `<snapshot>` are the `database` and
+`snapshot` paths it shows:
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
-sudo rm -f /var/lib/aether/aether.db-wal /var/lib/aether/aether.db-shm
-sudo mv /var/lib/aether/server-update/aether.db.pre-update /var/lib/aether/aether.db
+sudo rm -f <database>-wal <database>-shm
+sudo mv <snapshot> <database>
 sudo systemctl start aether-server
 ```
 
@@ -1743,12 +1750,14 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
 | `dictation/` | The speech-to-text engine and model `cloudfield-server dictation install` downloaded. Reinstallable; no backup needed. |
 
-To recover a server, back up `aether.db`, `preference-tombstones`, `ssh/`,
+To recover a server, back up the database file (`aether.db`, or
+`cloudfield.db` where that name holds the file, with any link from the
+other name), `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
 `homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
 `workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
 first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
-a copy of `aether.db` taken while it runs can miss committed transactions.
+a copy of the database taken while it runs can miss committed transactions.
 Each `<run-id>.diffsnap/` of an ended session reads its fork point from
 `repos/`, so back up and restore the two together. While a session's
 checkout still exists, its `.diffsnap/` reads objects from
@@ -1759,7 +1768,8 @@ members saved; they are sparse disks, so copy them with `tar --sparse` or
 are left out: a recovered server keeps those sessions' branches and history,
 and cannot reopen them.
 Outside the data directory, also back up `/etc/aether/server.conf`, the
-server's options, and `/etc/aether/aether-server.env`, the API keys of
+server's options (and `/etc/cloudfield/server.conf` where it exists, or the
+file a `--config` in the unit names), and `/etc/aether/aether-server.env`, the API keys of
 key-based agents.
 
 With the Docker runtime, a saved environment is an image in the Docker daemon

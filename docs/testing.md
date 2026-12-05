@@ -469,10 +469,15 @@ and asserts what the release does there today:
 | `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
 | `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
+| `tree-reads-cloudfield-db` | on layout H with the `aether.db` link removed, the server built from the tree serves `cloudfield.db` to the pinned client on the same key and makes no `aether.db` |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases, which need `migrate-names`, the start guards, the restore steps or
 a machine, are added by the rows that implement them.
+
+The last case runs an `aether-server` built from the checkout in place of
+the release, named by `CLOUDFIELD_SYSTEMD_TREE`; without it the case
+skips. Build it with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
 
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access

@@ -180,7 +180,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 		return "", err
 	}
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
-	old, err := e.resolveCheckoutRef(checkout, ref)
+	old, err := resolveRefIn(gitDir, ref)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
@@ -196,13 +196,12 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	// reader reads only the checkout's objects; git run in it never writes
-	// to them.
 	reader := filepath.Join(scratch, "reader")
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	if _, err = borrowObjects(reader, filepath.Join(checkout, ".git", "objects"), into); err != nil {
+	var copies objectCopies
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
 		return "", err
 	}
 	shallow, err := checkoutShallow(gitDir)
@@ -231,13 +230,28 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 			haves = append(haves, have)
 		}
 	}
-	if err = e.installPack(ctx, objects, filepath.Join(scratch, "pack"), repo, []string{commit}, haves); err != nil {
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), repo, []string{commit}, haves)
+	if err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	if _, err = e.git(ctx, reader, "cat-file", "-e", commit+"^{tree}"); err != nil {
+	defer release()
+	check := filepath.Join(scratch, "check")
+	if err = e.ensureScratchGitDir(ctx, check, checkout); err != nil {
+		return "", err
+	}
+	// The check reads what the checkout holds now, and the ref goes in only
+	// while .git and its objects are still the ones the pack went into.
+	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
+	if err = same(); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(check, "objects"), &copies); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if _, err = e.git(ctx, check, "cat-file", "-e", commit+"^{tree}"); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: the checkout cannot read %s after the fetch: %w", branch, into, commit, err)
 	}
-	if err = e.writeCheckoutRef(checkout, ref, commit, old); err != nil {
+	if err = writeCheckoutRef(gitDir, ref, commit, old, same); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	return commit, nil

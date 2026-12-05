@@ -83,6 +83,7 @@ scratch Go program on Linux (Go `os.Link` and `os.Rename`, kernel 6.18):
 | T8 | finished layout | `v0.10.0` `install.sh`, `v0.10.0` `update` | both names run afterwards, or the next new run restores the layout |
 | T9 | Windows install | installer, updater | no swap; layout as the Windows row says |
 | T10 | a first start in each layout above | start only | no file of the binary rewritten (if the lean holds) |
+| T11 | old layout plus `cfd -> aether` (row CFD-1) | T1, T2 and T5's kills | `cfd` never rewritten or repointed; after every step `cfd`, `cloudfield` and `aether` run the same bytes |
 
 macOS: no workflow runs on macOS (`.github/workflows/`); whether `os.Link`
 follows a symlink there, and what BSD `ln -f` does on two names of one file,

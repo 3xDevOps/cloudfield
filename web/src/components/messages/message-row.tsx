@@ -59,6 +59,11 @@ export function Participants({ from, to, label }: { from: string; to: string; la
   )
 }
 
+export const messageGrid = 'grid min-w-0 grid-cols-[0.875rem_minmax(0,1fr)] gap-x-2 gap-y-1 text-ui'
+export const messageHeader = 'flex min-w-0 flex-wrap items-center gap-x-3'
+export const messageParticipants = 'max-w-full min-w-0 flex-[1_0_auto]'
+export const messageMeta = 'flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums max-sm:basis-full'
+
 export const MessageRow = memo(function MessageRow({
   message,
   onThread,
@@ -98,15 +103,15 @@ export const MessageRow = memo(function MessageRow({
   const thread = message.correlation_id || (message.kind === 'question' || message.kind === 'report' ? message.id : '')
   const report = message.kind === 'report' ? [['Outcome', message.outcome], ['Summary', message.summary === message.body ? '' : message.summary], ['Next', message.next_action && plainReason(message.next_action)]].filter(([, value]) => value) : []
   return (
-    <article aria-label={`${kinds[message.kind]?.word ?? 'Message'} ${message.id}`} className={cn('grid min-w-0 grid-cols-[0.875rem_minmax(0,1fr)] gap-x-2 gap-y-1 text-ui', !flush && 'px-4 py-2')}>
+    <article aria-label={`${kinds[message.kind]?.word ?? 'Message'} ${message.id}`} className={cn(messageGrid, !flush && 'px-4 py-2')}>
       <span className="flex h-5 items-center">
         <MessageKindGlyph kind={message.kind} />
       </span>
-      <header className="flex min-w-0 flex-wrap items-center gap-x-3">
-        <span className="max-w-full min-w-0 flex-[1_0_auto]">
+      <header className={messageHeader}>
+        <span className={messageParticipants}>
           <Participants from={message.from_run_id} to={message.to_run_id} label={label} />
         </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums max-sm:basis-full">
+        <span className={messageMeta}>
           {message.kind !== 'message' && <span>{kinds[message.kind]?.word} ·</span>}
           <span>{deliveryWord(message)} ·</span>
           <RelativeTime at={message.created_at} />

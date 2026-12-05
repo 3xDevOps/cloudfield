@@ -85,13 +85,14 @@ var signInParams = map[string]json.RawMessage{
 	protocol.MethodAgentLoginAdd:    json.RawMessage(`{"agent":"claude","name":"work"}`),
 	protocol.MethodAgentLoginResult: json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
 	protocol.MethodAgentLoginCancel: json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
+	protocol.MethodAgentLoginCheck:  json.RawMessage(`{"agent":"claude"}`),
 }
 
 var replaceParams = json.RawMessage(`{"agent":"claude","replace":"lgn-work000000"}`)
 
 // Only the member signs an agent in: a connector holding every scope can
 // call no agent.login method and open no terminal, and the assistant is
-// refused add, result, cancel and the sign-in terminal with words of their
+// refused add, result, cancel, check and the sign-in terminal with words of their
 // own, while the member's own dashboard reaches each of them.
 func TestSigningAnAgentInIsTheMembersInPerson(t *testing.T) {
 	e := newLoginEnv(t)
@@ -119,7 +120,7 @@ func TestSigningAnAgentInIsTheMembersInPerson(t *testing.T) {
 		t.Errorf("connector sign-in terminal = %v; want refused", err)
 	}
 
-	for _, method := range []string{protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginCancel} {
+	for _, method := range []string{protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginCancel, protocol.MethodAgentLoginCheck} {
 		want := method + ": only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the assistant cannot"
 		if _, perr := assistant.Call(ctx, method, signInParams[method]); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
 			t.Errorf("assistant %s = %v; want %q", method, perr, want)

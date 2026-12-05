@@ -33,7 +33,7 @@ type memoryRuntime struct {
 	savedErr error
 }
 
-func (r *memoryRuntime) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *memoryRuntime) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
 	r.memMu.Lock()
 	defer r.memMu.Unlock()
 	if r.savedErr != nil {
