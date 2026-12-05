@@ -87,6 +87,15 @@ describe('assistant.notice', () => {
     expect(useStore.getState().assistantNotices).toBe(0)
   })
 
+  it('badges a watch notice with no session, with no action and the default timer', async () => {
+    const show = vi.spyOn(sonnerToast, 'warning')
+    await deliver(notice({ run_id: undefined, watch_id: 'wat_1', kind: 'needs_attention', title: 'PR checks failed' }))
+    const toast = (await screen.findByText('PR checks failed')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(within(toast).queryByRole('button')).toBeNull()
+    expect(show).toHaveBeenCalledWith('PR checks failed', expect.not.objectContaining({ duration: Infinity }))
+    expect(useStore.getState().assistantNotices).toBe(1)
+  })
+
   it('leaves a notice of a session as it was: default timer, no close button, badged', async () => {
     const warning = vi.spyOn(sonnerToast, 'warning')
     await deliver(notice({ title: 'Session notice' }))

@@ -993,8 +993,8 @@ shows the same text as a toast that stays until closed, with an
 (`assistant.notice` with no `run_id`; an import is told the same way).
 It is tried only when you have an assistant conversation, and never holds
 the file back: when it cannot be published, `cfd export --logins` and
-`cfd import --logins` print `assistant panel notice failed: <error>` and the
-dialog shows the same, as it does for Slack.
+`cfd import --logins` print `assistant panel notice failed: <error>`, and the
+dashboard shows it where it shows a Slack failure.
 The client's release is named only when it is a release tag such as
 `v1.2.3`, not a local build's, since the client itself reports it.
 When the server cannot look up your devices in its own store, no file is

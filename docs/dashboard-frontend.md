@@ -1155,11 +1155,12 @@ member named by `member_id`. `applyAssistantNotice` (`store/assistant-notice.ts`
 a toast with an **Open session** action (warning style for `needs_*`, plain for
 `finished`) and adds one to `assistantNotices`. The Assistant button counts
 those updates beside the waiting requests, named "Assistant, 1 request
-waiting, 2 updates", and opening the panel clears them. A notice with no
-`run_id`, such as the one of a sign-ins export or import, is written to no
-conversation, so it does not count toward the badge, even replayed. Its toast
-has an **Open Agents** action instead of **Open session**, a close button, and
-stays until closed. The stream does not
+waiting, 2 updates", and opening the panel clears them. A notice with
+neither `run_id` nor `watch_id`, such as the one of a sign-ins export or
+import, is written to no conversation, so it does not count toward the badge,
+even replayed. Its toast has an **Open Agents** action instead of **Open
+session**, a close button, and stays until closed. A watch's notice with no
+`run_id` counts and has no action. The stream does not
 mark replayed events, so a notice older than 30 seconds on the server's clock (the offset read from `server.info`) counts toward the
 badge but raises no toast. The desktop app shows a notice with a session as an OS
 notification that opens the session on click (`desktop/notify.js`), shows none for a notice with no `run_id`, and skips a `needs_attention` one
