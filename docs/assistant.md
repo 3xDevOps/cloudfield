@@ -442,6 +442,56 @@ After you approve three cards of one kind in a row, the next card of that
 kind highlights **Always approve** and says `You approved this kind three
 times in a row.`
 
+## Grants and Pause
+
+A grant says what your assistant may do in one workspace without a card.
+You write only your own grants. The server refuses setting or revoking a
+grant, setting a ceiling and resuming when the call comes from the
+assistant or a connector.
+
+This release grants two capabilities. Any other name is refused with
+`<capability> is not granted in this release`.
+
+| Capability | What it lets the assistant do |
+| --- | --- |
+| `observe` | Nothing in this release |
+| `answer.questions` | Answer a question your own session asked, with one of its options, without a card. Never a question for a person, or one in a session handed to you |
+
+```sh
+cloudfield grant show [--workspace <name>]
+cloudfield grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
+cloudfield grant revoke --workspace <name>
+cloudfield grant ceiling [--workspace <name>] [--set <capability>,...]
+cloudfield grant pause
+cloudfield grant resume
+```
+
+```text
+workspace  ws-1a2b3c4d5e
+grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
+ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
+pause      off
+```
+
+Each change writes the grant's next version. `grant set` sends the version
+it read; a grant changed in between refuses it with `the grant is at version
+3, not 2`. `--expires` takes an RFC3339 time or a duration; without it the
+grant does not expire. A revoked grant holds nothing.
+
+The workspace's ceiling is the most any grant there may hold. Until an
+admin sets one it is every capability but `merge.when` and
+`directive.broadcast`. Only a workspace admin sets it, and a grant above it
+is refused with `the workspace's ceiling does not allow <capability>`. A
+call is checked against the grant and the ceiling as they are then.
+
+`cloudfield grant pause` stops every grant you hold until `cloudfield grant
+resume`; only you resume. Once you hold a grant in any workspace, revoked
+included, or have paused, a call of the assistant that no running turn of
+it asked for waits on a card or is refused, and approval rules and
+auto-approval never pass it. While paused, a card a rule or auto-approval
+would pass asks you. Every grant, ceiling, Pause and resume change is a
+security entry in the audit log, naming who made it and how.
+
 ## See what it did
 
 Each action appears in the conversation as a card. The card names the action

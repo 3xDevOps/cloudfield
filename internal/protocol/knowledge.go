@@ -18,6 +18,16 @@ const (
 	MethodKnowledgeSupersede  = "knowledge.supersede"
 	MethodKnowledgeInvalidate = "knowledge.invalidate"
 	MethodKnowledgeRestore    = "knowledge.restore"
+	MethodKnowledgeContext    = "knowledge.context"
+)
+
+// The byte budgets of a context pack's blocks, and the most recorded
+// decisions its reference block names (section 5 of the knowledge layer
+// plan).
+const (
+	KnowledgeAuthorityBytes    = 8 << 10
+	KnowledgeReferenceBytes    = 2 << 10
+	KnowledgeReferenceMaxItems = 10
 )
 
 // KnowledgeTypePreference names a member's private preference, which the
@@ -193,4 +203,31 @@ type KnowledgeInvalidateParams struct {
 type KnowledgeRestoreParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	ID          string `json:"id"`
+}
+
+// KnowledgeContextParams asks for the context pack session RunID would get
+// now. Reading it records no delivery.
+type KnowledgeContextParams struct {
+	RunID string `json:"run_id"`
+}
+
+// KnowledgeContextResult is a context pack: its text, the SHA-256 of its
+// authority block, whether that block was over budget, and one line per
+// item or session it names.
+type KnowledgeContextResult struct {
+	Text     string                 `json:"text"`
+	Hash     string                 `json:"hash"`
+	Overflow bool                   `json:"overflow,omitempty"`
+	Lines    []KnowledgeContextLine `json:"lines"`
+}
+
+// KnowledgeContextLine is why the pack names ID, an item or a session, in
+// Block, authority or reference, and how: Shown is full, indexed (over
+// budget, named by id), title, or omitted (left out to fit the budget).
+type KnowledgeContextLine struct {
+	ID      string `json:"id"`
+	Version int    `json:"version,omitempty"`
+	Block   string `json:"block"`
+	Shown   string `json:"shown"`
+	Why     string `json:"why"`
 }

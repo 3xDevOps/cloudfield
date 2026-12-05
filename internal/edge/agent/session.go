@@ -605,7 +605,6 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	// here, or the edge would record this older one last. The status says
 	// connected only once transfers and claims can use the session.
 	a.setLive(s)
-	defer a.setLive(nil)
 	heartbeat := time.Now()
 	a.state.writeStatus(a.connected(s, heartbeat))
 	slog.Info("edge: connected", "edge", a.origin, "server_id", a.serverID, "state", ready.State)
@@ -617,6 +616,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		close(recorded)
 	}()
 	err = a.serve(ctx, sctx, s)
+	a.setLive(nil)
 	// The disconnected status the caller writes must land after the last
 	// heartbeat.
 	stop()

@@ -130,8 +130,8 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		"gemini.json":    "f1ec13b3c9c56b5853ced533a6a85e408abb793a6e171ac1c5601fb2b1560df6",
 		"omp.ts":         "13aa53ff460e5aaeabd082d14dd92855781fa8522a09556973827e7391f86200",
 		"pi.ts":          "ef3a6a803bdc55a17ead2bcb7dc7154cc20844f79793a7c19196740f4f9c1f56",
-		"opencode-v1.js": "d15121335e55da4ab89aa50784ccf44a9642a75a7040e1e5af1d369f7287649e",
-		"opencode-v2.js": "9fee34ddfc4822be74512a71636bbe1817ea12aa76634ea48fb4f65046cb07ea",
+		"opencode-v1.js": "c7f9686c986170a75a27fcb0c663d92289d1a5d08aa1ffd8ad58e58808d9b8e2",
+		"opencode-v2.js": "fee275dfddc9cb19c0e30197f81a7e5fdbab5af20d6490fdb59ff67d2c87138a",
 		"generic.sh":     "3d591abcd87d4b7ee1d41a90499f49ed755f4a307bc116e813f1b22c5894c943",
 	}
 	entries, err := coordhooks.Files.ReadDir(".")

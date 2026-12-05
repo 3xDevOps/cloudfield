@@ -207,9 +207,11 @@ type Store interface {
 	SetRunModel(ctx context.Context, id domain.RunID, model string) error
 	RefuseRunModel(ctx context.Context, id domain.RunID, model, running, reason string) (bool, error)
 	SetRunEffort(ctx context.Context, id domain.RunID, effort string) error
-	// TransferRun reassigns only the run's owning member (handoff),
-	// leaving every other field untouched.
+	// TransferRun reassigns the run's owning member (handoff) and marks the
+	// run as needing adoption, leaving every other field untouched.
 	TransferRun(ctx context.Context, id domain.RunID, to domain.MemberID) error
+	// AdoptRun clears the run's adoption mark while member owns it.
+	AdoptRun(ctx context.Context, id domain.RunID, member domain.MemberID) error
 	// SetRunProtected sets only the run's protected flag, leaving every
 	// other field untouched.
 	SetRunProtected(ctx context.Context, id domain.RunID, protected bool) error

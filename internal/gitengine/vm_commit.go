@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -31,12 +34,57 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", vmErr(err)
 	}
+	for _, id := range []string{tree, head} {
+		if !validObjectID(id) {
+			return "", fmt.Errorf("%w: session %s staged %q", ErrInvalidObjectID, run, id)
+		}
+	}
 	store, err := e.vmStore(ctx, run, meta)
 	if err != nil {
 		return "", err
 	}
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
 		return "", err
+	}
+	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	if err != nil {
+		return "", err
+	}
+	limit := min(bound, maxVMHistoryBytes)
+	// The tree of a HEAD the store already holds, such as one the VM
+	// published, is a have, so the VM sends only what the staged tree adds to
+	// it: for a tree it sends, pack-objects leaves out what a have tree
+	// reaches, not what a have commit's tree does. So are the HEAD the VM
+	// last staged and its tree, for a HEAD that moved on from it and has not
+	// reached the store.
+	staged, _, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
+	last, err := e.refTip(ctx, store, staged)
+	if err != nil {
+		return "", err
+	}
+	haves := []string{meta.Base, e.lastSnapshotTree(run), last}
+	for _, commit := range []string{head, last} {
+		if !validObjectID(commit) {
+			continue
+		}
+		if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-parse", "--verify", "--quiet", commit+"^{tree}"); treeErr == nil {
+			haves = append(haves, strings.TrimSpace(out))
+		}
+	}
+	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, haves, limit); err != nil {
+		if limit < bound && errors.Is(err, errPackTooLarge) {
+			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
+		}
+		if errors.Is(err, errPackTooLarge) {
+			if markErr := os.WriteFile(filepath.Join(store, vmCommitRefusedFile), nil, 0o600); markErr != nil {
+				return "", fmt.Errorf("gitengine: record the refused commit of session %s: %w", run, markErr)
+			}
+		}
+		return "", e.refuseCommit(ctx, run, meta, repo, head, bound, err)
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
 		return "", fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
@@ -46,7 +94,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		return "", err
 	}
 	if strings.TrimSpace(headTree) == tree {
-		return "", e.recordFinalTree(run, tree)
+		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
@@ -61,7 +109,19 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, e.recordFinalTree(run, tree)
+	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
+}
+
+// vmCommitRefusedFile, in a VM session's store, marks a commit of the
+// session's changes refused at the workspace's bound: the changes are on
+// the VM's disk alone, which cleanup keeps until a commit of them succeeds.
+const vmCommitRefusedFile = "commit-refused"
+
+func (e *Engine) forgetRefusedCommit(store string) error {
+	if err := os.Remove(filepath.Join(store, vmCommitRefusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: forget a refused commit: %w", err)
+	}
+	return nil
 }
 
 // recordFinalTree records tree, committed into the checkout, as what a

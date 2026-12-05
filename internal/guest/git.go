@@ -49,6 +49,23 @@ type GitError struct {
 
 func (e *GitError) Error() string { return e.Message }
 
+// PackTooLargeError is a pack longer than Limit: Size bytes in all, or at
+// least Size when the stream ended before the pack did.
+type PackTooLargeError struct {
+	Limit, Size int64
+	Whole       bool
+}
+
+func (e *PackTooLargeError) Error() string {
+	size := fmt.Sprintf("%d bytes", e.Size)
+	if !e.Whole {
+		size = "at least " + size
+	}
+	return fmt.Sprintf("%v: %s, over %d bytes", ErrPackTooLarge, size, e.Limit)
+}
+
+func (e *PackTooLargeError) Unwrap() error { return ErrPackTooLarge }
+
 var (
 	// ErrPackTooLarge reports a pack longer than the caller's limit.
 	ErrPackTooLarge = errors.New("guest: pack exceeds its size limit")
@@ -85,7 +102,8 @@ func (g *Git) Close() error { return g.conn.Close() }
 // Checkout is the identity of a checkout the configuration mounted under
 // Key: on its first boot it gets Branch at Base, and Origin as its origin
 // remote when set. UID and GID are the session user, who must own its
-// files.
+// files. Spare marks a spare session's checkout, whose first boot also
+// refreshes its index for the Switch of a claim.
 type Checkout struct {
 	Key        string
 	Workspace  string
@@ -94,6 +112,7 @@ type Checkout struct {
 	BaseBranch string
 	Origin     string
 	UID, GID   int
+	Spare      bool
 }
 
 // Setup sets up the checkouts, which must come before the session's first
@@ -103,7 +122,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID),
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare,
 		})
 	}
 	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
@@ -198,7 +217,8 @@ func (g *Git) Flush(ctx context.Context, key string) error {
 }
 
 // Objects writes to w a pack of every object reachable from wants and from
-// none of haves, failing with ErrPackTooLarge past limit bytes.
+// none of haves. Past limit bytes it writes no more, reads the rest of the
+// pack to count it until ctx ends, and fails with a *PackTooLargeError.
 func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w io.Writer, limit int64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -209,15 +229,21 @@ func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w 
 	var written int64
 	for {
 		chunk, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
+		switch {
+		case written > limit:
+			if err == nil {
+				written += int64(len(chunk.GetData()))
+				continue
+			}
+			return fmt.Errorf("guest: objects %s: %w", key, &PackTooLargeError{Limit: limit, Size: written, Whole: errors.Is(err, io.EOF)})
+		case errors.Is(err, io.EOF):
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			return gitErr("objects", key, err)
 		}
 		data := chunk.GetData()
 		if written += int64(len(data)); written > limit {
-			return fmt.Errorf("guest: objects %s: %w (%d bytes)", key, ErrPackTooLarge, limit)
+			continue
 		}
 		if _, err := w.Write(data); err != nil {
 			return fmt.Errorf("guest: objects %s: %w", key, err)
@@ -337,19 +363,35 @@ type RefUpdate struct {
 	Ref, New, Old string
 }
 
-// Install adds pack's objects to the checkout and applies updates with
-// reflogMessage. A non-empty index makes the index Stage wrote for a
-// commit the checkout's, when its tree is index.
+// Install adds pack's objects to the checkout, synced to disk, and applies
+// updates with reflogMessage. A non-empty index makes the index Stage wrote
+// for a commit the checkout's, when its tree is index.
 func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	return g.install(ctx, first, pack)
+}
+
+// InstallUnsynced adds pack's objects to the checkout without syncing a
+// small pack's to disk. It is for the Switch of a spare's claim, whose own
+// writes to the files, the index and the refs are not synced either. The
+// session is a person's from then on, and a VM that stops without a clean
+// shutdown before those writes reach the disk can keep refs that name
+// missing or empty objects. The helper bounds that: it syncs the checkout's
+// filesystem as soon as Switch is done, without holding its reply.
+func (g *Git) InstallUnsynced(ctx context.Context, key string, pack io.Reader) error {
+	return g.install(ctx, &guestpb.InstallChunk{Key: key, Unsynced: true}, pack)
+}
+
+func (g *Git) install(ctx context.Context, first *guestpb.InstallChunk, pack io.Reader) error {
+	key := first.GetKey()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := g.api.Install(ctx)
 	if err != nil {
 		return gitErr("install", key, err)
-	}
-	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
-	for _, u := range updates {
-		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
 	}
 	buf := make([]byte, ObjectsChunk)
 	chunk := first
@@ -376,16 +418,18 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 
 // Switch moves the checkout c names, which nothing has written to since it
 // was set up at the commit from, to c.Base, a commit Install brought, and
-// starts its identity, snapshot store and diff watch again from there.
-func (g *Git) Switch(ctx context.Context, c Checkout, from string) error {
-	_, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
+// starts its identity, snapshot store and diff watch again from there. It
+// returns the helper's own steps; a helper from before it timed them
+// returns none.
+func (g *Git) Switch(ctx context.Context, c Checkout, from string) ([]Step, error) {
+	reply, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
 		Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
 		Uid: uint32(c.UID), Gid: uint32(c.GID),
 	}})
 	if err != nil {
-		return gitErr("switch", c.Key, err)
+		return nil, gitErr("switch", c.Key, err)
 	}
-	return nil
+	return steps(reply.GetSteps()), nil
 }
 
 // TreeEntry is one child of a checkout directory.

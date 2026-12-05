@@ -35,8 +35,11 @@ type SSH interface {
 	// ServeEdgeClaim serves one relayed connection whose claim grant the
 	// agent verified. attempt checks the claim code the client presents
 	// inside SSH and, when it matches, runs claim with the admin member
-	// the code names, empty for none.
-	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error)
+	// the code names, empty for none, and admit, which claim must call
+	// and see succeed right before it binds or admits the account: admit
+	// refuses without a live control connection, and destroys a code that
+	// names an admin.
+	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error)
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error

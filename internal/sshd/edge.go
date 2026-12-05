@@ -83,13 +83,14 @@ func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto
 // the form edgeproto.ClaimUser gives, and authenticates with the grant's
 // device key. attempt spends one attempt of the server's claim code on
 // code; when code is the claim code it runs claim with the admin member
-// the code names, empty for none, and on claim's success destroys the
-// code. Its refusals are the edgeproto claim refusals. On success the
+// the code names, empty for none, and with admit, which claim calls right
+// before it binds or admits the account; on claim's success it destroys
+// the code. Its refusals are the edgeproto claim refusals. On success the
 // grant's account is an admin's identity and the device key is approved,
 // under either access policy, because the code came from this machine's
 // console or from server.edge.claimcode, which answers only an approved
 // admin. The connection then continues as that member's.
-func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error) {
+func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error) {
 	if grant.Kind != edgeproto.KindClaim {
 		slog.Warn("sshd: relayed claim refused: grant is not for a claim", "kind", grant.Kind)
 		_ = nc.Close()
@@ -173,7 +174,7 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 // own signature: a grant naming any other account is refused before an
 // attempt is spent, so an edge cannot make the claim for an account of its
 // choosing.
-func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string) error) error) *ssh.ServerConfig {
+func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string, func() error) error) error) *ssh.ServerConfig {
 	keyOK := grantKeyCallback(grant)
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -196,9 +197,9 @@ func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
 			var perms *ssh.Permissions
-			err := attempt(code, func(admin string) error {
+			err := attempt(code, func(admin string, admit func() error) error {
 				var cerr error
-				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin))
+				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin), admit)
 				return cerr
 			})
 			if err != nil {
@@ -671,8 +672,10 @@ func displayNameOf(a edgeproto.Account) string {
 // existing admin binds the account to that admin instead (recoverAdmin).
 // Anything else is refused with edgeproto.RefusalClaimed. It runs under
 // registerMu, which member.role and member.remove also hold, so the admin
-// checked here stays an admin until the claim is done.
-func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID) (*ssh.Permissions, error) {
+// checked here stays an admin until the claim is done. Under registerMu
+// and before anything changes it calls admit, and stops with admit's
+// error.
+func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID, admit func() error) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
 	if err != nil {
 		return nil, err
@@ -682,8 +685,8 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	defer s.registerMu.Unlock()
 	var m *domain.Member
 	if admin != "" {
-		m, err = s.recoverAdmin(ctx, ids, admin, account)
-	} else {
+		m, err = s.recoverAdmin(ctx, ids, admin, account, admit)
+	} else if err = admit(); err == nil {
 		m, err = s.claimMember(ctx, ids, account)
 	}
 	if err != nil {
@@ -706,8 +709,9 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 // code from `aether-server edge claim-code --admin` names: the machine's
 // administrator restores an admin who can no longer reach the server. It
 // creates no member and changes no role. An account bound to another
-// member is refused.
-func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, error) {
+// member is refused. It calls admit once the checks pass and before it
+// binds the account.
+func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account, admit func() error) (*domain.Member, error) {
 	m, err := s.cfg.Store.GetMember(ctx, admin)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s: %w", admin, err),
@@ -723,6 +727,9 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 	bound, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
 	switch {
 	case err == nil && bound.ID == m.ID:
+		if err = admit(); err != nil {
+			return nil, err
+		}
 		return m, nil
 	case err == nil:
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s by an account of member %s", admin, bound.ID),
@@ -730,6 +737,9 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 				MemberID: string(admin), BoundMember: string(bound.ID)})
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, fmt.Errorf("sshd: claim: %w", err)
+	}
+	if err = admit(); err != nil {
+		return nil, err
 	}
 	identity := identityOf(account)
 	identity.Member = m.ID

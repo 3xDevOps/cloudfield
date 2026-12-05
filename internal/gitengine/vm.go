@@ -165,7 +165,7 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare,
 	}
 }
 
@@ -293,6 +293,15 @@ func ChownCheckout(dir string, uid, gid int) error {
 // publishVM publishes the run branch at the HEAD of the checkout in the VM.
 func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
 	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) {
+		head, stagedErr := e.publishStaged(ctx, run, meta)
+		if stagedErr != nil {
+			return "", stagedErr
+		}
+		if head != "" {
+			return head, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +309,7 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return head, e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot

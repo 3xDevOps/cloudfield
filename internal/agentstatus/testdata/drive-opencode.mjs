@@ -44,6 +44,7 @@ if (version === 'v1') {
   dispose = module.namespace.default.setup({
     location: { directory: '/workspace' },
     permission: { list: async () => [] },
+    session: { async hook() {} },
     event: { async *subscribe({ signal }) {
       while (!signal.aborted) {
         if (events.length) { yield events.shift(); continue }

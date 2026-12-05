@@ -183,7 +183,9 @@ export function DevicesPanel({ client }: { client: Api }) {
           description="The server refuses its device key on every path, direct and through the edge, and closes its open connections. Cloudfield on that computer stops reaching this server. This cannot be undone."
           action="Revoke"
           pending="Revoking…"
-          onConfirm={() => client.memberDeviceRevoke(revoking.id)}
+          onConfirm={() => client.memberDeviceRevoke(revoking.id).then((r) => {
+            if (r.slack_message_error) toast.warning(r.slack_message_error)
+          })}
           onDone={() => {
             toast.success(`${revoking.label} revoked`)
             void refetch()

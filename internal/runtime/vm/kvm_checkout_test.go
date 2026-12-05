@@ -41,6 +41,9 @@ type checkoutHost struct {
 	// newGit makes the git engine a server start makes over the same
 	// repositories and checkouts.
 	newGit func() (*gitengine.Engine, error)
+	// cpus and memory size the VMs boot starts, when set.
+	cpus   float64
+	memory int64
 }
 
 func newCheckoutHost(t *testing.T) *checkoutHost {
@@ -150,7 +153,7 @@ func (h *checkoutHost) boot(t *testing.T, key, checkout, user string, mounts ...
 	spec := runtime.Spec{
 		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: user,
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: cmp.Or(h.cpus, 2), MemoryLimitBytes: cmp.Or(h.memory, 1<<30),
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace", Mounts: mounts,
 	}
 	start := time.Now()

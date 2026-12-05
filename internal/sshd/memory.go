@@ -32,6 +32,7 @@ type MemoryService interface {
 	KnowledgeSupersede(ctx context.Context, member domain.MemberID, p protocol.KnowledgeSupersedeParams) (protocol.KnowledgeSupersedeResult, error)
 	KnowledgeInvalidate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeInvalidateParams) (protocol.KnowledgeItemResult, error)
 	KnowledgeRestore(ctx context.Context, member domain.MemberID, p protocol.KnowledgeRestoreParams) (protocol.KnowledgeItemResult, error)
+	KnowledgeContext(ctx context.Context, member domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error)
 }
 
 func init() {
@@ -52,11 +53,20 @@ func init() {
 	registerMemory(protocol.MethodKnowledgeSupersede, permissions.Push, MemoryService.KnowledgeSupersede)
 	registerMemory(protocol.MethodKnowledgeInvalidate, permissions.Push, MemoryService.KnowledgeInvalidate)
 	registerMemory(protocol.MethodKnowledgeRestore, permissions.Push, MemoryService.KnowledgeRestore)
+	// Members only: the session socket does not serve it, so no session
+	// reads a pack before Release 1 of the knowledge layer is on.
+	registerMemoryOn(protocol.MethodKnowledgeContext, permissions.View, runTarget, MemoryService.KnowledgeContext)
 }
 
 // registerMemory serves one team memory method on a workspace behind cap.
 func registerMemory[P, R any](method string, cap permissions.Capability, call func(MemoryService, context.Context, domain.MemberID, P) (R, error)) {
-	registerGuarded(method, cap, workspaceTarget, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	registerMemoryOn(method, cap, workspaceTarget, call)
+}
+
+// registerMemoryOn serves one team memory method behind cap on the target
+// resolve reads from its params.
+func registerMemoryOn[P, R any](method string, cap permissions.Capability, resolve targetResolver, call func(MemoryService, context.Context, domain.MemberID, P) (R, error)) {
+	registerGuarded(method, cap, resolve, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 		svc, perr := s.memory(method)
 		if perr != nil {
 			return nil, perr

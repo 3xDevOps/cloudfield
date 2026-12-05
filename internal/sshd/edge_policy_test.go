@@ -688,7 +688,7 @@ func TestOwnerTransferDuringAClaim(t *testing.T) {
 	m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, newSigner(t), "laptop")))
 	key := newSigner(t)
 	e.srv.SetEdgeOwner(lockedEdgeOwner{fakeEdgeOwner: &fakeEdgeOwner{}, claim: func() error {
-		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "")
+		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "", func() error { return nil })
 		return err
 	}})
 	if err := controlClient(t, e).Call(protocol.MethodServerOwnerTransfer, protocol.ServerOwnerTransferParams{MemberID: m.ID}, nil); err != nil {

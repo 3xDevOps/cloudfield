@@ -59,14 +59,17 @@ type AuditEntry struct {
 }
 
 // AuditQuery selects audit entries, newest first: Member's alone unless
-// empty, ConnectorID's calls and its revocation alone unless empty, and
-// only those before seq Before unless it is 0.
+// empty, ConnectorID's calls and its revocation alone unless empty,
+// Method's alone unless empty, the security entries alone when Security
+// is set, and only those before seq Before unless it is 0.
 // AuditQuery selects audit entries. A set Member keeps that member's
 // entries and those in Workspaces.
 type AuditQuery struct {
 	Member      domain.MemberID
 	Workspaces  []domain.WorkspaceID
 	ConnectorID string
+	Method      string
+	Security    bool
 	Before      int64
 	Limit       int
 }
@@ -161,6 +164,13 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error)
 	if q.ConnectorID != "" {
 		query += ` AND (connector_id = ? OR (method = 'connector.revoke' AND target = ?))`
 		args = append(args, q.ConnectorID, q.ConnectorID)
+	}
+	if q.Method != "" {
+		query += ` AND method = ?`
+		args = append(args, q.Method)
+	}
+	if q.Security {
+		query += ` AND security = 1`
 	}
 	if q.Before > 0 {
 		query += ` AND seq < ?`

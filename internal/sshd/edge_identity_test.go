@@ -240,6 +240,86 @@ func TestClaimCodeForAnAdminRecoversThatAdmin(t *testing.T) {
 	}
 }
 
+// An admin claim code is spent once admission binds the account, before
+// device approval.
+func TestAdminClaimCodeIsSpentOnceItBoundTheAccount(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bobs := newSigner(t)
+	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: bob.ID, Provider: "github", Subject: "3003", Login: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := identities(t, e).RegisterDevice(ctx, &domain.Device{Member: bob.ID, Provider: "github", Subject: "3003",
+		Credential: edgeproto.DeviceKeyLine(bobs.PublicKey()), Label: "bob's laptop", Status: domain.DeviceApproved}); err != nil {
+		t.Fatal(err)
+	}
+	codes := newFakeClaimCode()
+	codes.admin = string(e.member.ID)
+	if _, _, err := e.dialClaim(t, codes, claimGrantFor(octo, bobs), bobs, claimUser(t, testClaimCode, octo)); err == nil {
+		t.Fatal("a claim with a device key registered to Bob succeeded")
+	}
+	if m, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject); err != nil || m.ID != e.member.ID {
+		t.Fatalf("account after the refused device = %+v, %v; want bound to the admin", m, err)
+	}
+	laptop := newSigner(t)
+	_, banner, err := e.dialClaim(t, codes, claimGrantFor(mallory(), laptop), laptop, claimUser(t, testClaimCode, mallory()))
+	if err == nil || !strings.Contains(banner, string(edgeproto.RefusalClaimExhausted)) {
+		t.Fatalf("second claim with the code = %v, banner %q; want refused", err, banner)
+	}
+	if _, err := identities(t, e).GetMemberByIdentity(ctx, "github", mallory().Subject); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the second claim bound its account: %v", err)
+	}
+}
+
+// A claim binds and admits nothing when admit fails, or when the server
+// stops inside admit after the code is gone.
+func TestClaimBindsNothingUnlessAdmitSucceeds(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("edgeagent: remove claim.json: read-only file system")
+	stop := errors.New("stopped")
+	for name, tc := range map[string]struct {
+		adminCode bool
+		admit     func() error
+	}{
+		"admin code, admit fails":          {true, func() error { return refused }},
+		"admin code, stop inside admit":    {true, func() error { panic(stop) }},
+		"ordinary code, admit fails":       {false, func() error { return refused }},
+		"ordinary code, stop inside admit": {false, func() error { panic(stop) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx := context.Background()
+			var admin domain.MemberID
+			if tc.adminCode {
+				admin = e.member.ID
+			}
+			key := newSigner(t)
+			func() {
+				defer func() {
+					if r := recover(); r != nil && r != stop {
+						panic(r)
+					}
+				}()
+				if _, err := e.srv.claimServer(ctx, claimGrantFor(octo, key), key.PublicKey(), admin, tc.admit); !errors.Is(err, refused) {
+					t.Fatalf("claim = %v, want admit's error", err)
+				}
+			}()
+			if _, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("account bound: %v", err)
+			}
+			if _, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey())); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("device registered: %v", err)
+			}
+			if members, _ := e.store.ListMembers(ctx); len(members) != 1 {
+				t.Fatalf("members = %d, want the one admin", len(members))
+			}
+		})
+	}
+}
+
 // TestGoogleIdentityFromAnEarlierVersion meets what a build from the
 // v0.5.2-alpha.3 tag could store through an edge that signed people in with
 // Google: an identity with its device, and an email invitation. The directory

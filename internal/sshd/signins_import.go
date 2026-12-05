@@ -56,7 +56,7 @@ const linearReason = "Linear keys are not imported yet; connect it in Settings, 
 func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberSignInsImport
 	if !signInsInPerson(ctx) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only you import your sign-ins, with the cloudfield CLI; no connector, app or assistant can"}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only you import your sign-ins, with the cloudfield CLI or the dashboard; no connector, app or assistant can"}
 	}
 	p, perr := decodeParams[protocol.MemberSignInsImportParams](raw)
 	if perr != nil {
