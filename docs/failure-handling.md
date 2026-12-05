@@ -2492,7 +2492,13 @@ which ones the workspace repository lacks, and the guest refuses with the
 text above before it sends any object. It then sends only the blobs the
 repository lacks. The server counts again what arrives, in a quarantine
 directory it deletes on a refusal, so a refused capture or snapshot leaves
-nothing on the server's disk. A session VM that booted before the server was
+nothing on the server's disk. For evidence it also adds up everything that
+arrived, every object but the blobs the workspace repository holds, and
+refuses a total over the limit with `evidence storage limit exceeded: the
+session's VM sent <n> objects holding <n> bytes the workspace repository
+does not have, over the limit of 67108864 bytes`. Of an accepted capture or
+snapshot, only the objects its tree, and a snapshot's HEAD, reach leave the
+quarantine. A session VM that booted before the server was
 updated, as one that slept through the update, runs an older guest that cannot
 ask. For a report, the server has it stage the checkout as for a commit,
 which the guest does not count, and send every object the server's last

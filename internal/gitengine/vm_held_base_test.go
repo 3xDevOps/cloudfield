@@ -93,6 +93,13 @@ const baseRun domain.RunID = "ses1"
 
 func newBaseReceive(t *testing.T) *baseReceive {
 	t.Helper()
+	return newBaseReceiveServing(t, func(checkout string) guestpb.GitServer { return packingGuest{checkout: checkout} })
+}
+
+// newBaseReceiveServing is newBaseReceive with the VM's git service the one
+// serve returns for the checkout.
+func newBaseReceiveServing(t *testing.T, serve func(checkout string) guestpb.GitServer) *baseReceive {
+	t.Helper()
 	dir := t.TempDir()
 	r := &baseReceive{repo: filepath.Join(dir, "repos", "ws.git"), checkout: filepath.Join(dir, "guest")}
 	gitOutput(t, dir, "init", "-q", "--bare", r.repo)
@@ -113,7 +120,7 @@ func newBaseReceive(t *testing.T) *baseReceive {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer()
-	guestpb.RegisterGitServer(srv, packingGuest{checkout: r.checkout})
+	guestpb.RegisterGitServer(srv, serve(r.checkout))
 	go func() { _ = srv.Serve(vsockListener{listener}) }()
 	t.Cleanup(srv.Stop)
 	client, err := guest.DialGit(socket)
