@@ -54,6 +54,10 @@ type Runs interface {
 // Git publishes run branches and copies a child's into its parent.
 type Git interface {
 	PublishRunBranch(ctx context.Context, run domain.RunID) (string, error)
+	// PublishKeptBranch publishes an ended session's kept checkout, not its
+	// extra repositories', as checkout cleanup does, and fails while it
+	// holds commits it cannot publish.
+	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
 }
 

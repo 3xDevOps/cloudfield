@@ -147,6 +147,15 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			lastBase = ""
 		}
 	}
+	// A branch that cannot be read leaves what was published unknown: the
+	// watch's first check reads it again before it publishes.
+	published := head
+	if e.cfg.Relay == nil {
+		var tipErr error
+		if published, tipErr = e.branchPublished(ctx, run, meta, head); tipErr != nil {
+			published = ""
+		}
+	}
 	refDir := filepath.Dir(filepath.Join(checkout, ".git", "refs", "heads", meta.Branch))
 	if err := os.MkdirAll(refDir, 0o755); err != nil {
 		return fmt.Errorf("gitengine: create ref watch directory %s: %w", refDir, err)
@@ -163,11 +172,13 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		finished:     make(chan struct{}),
 		// Nothing has been published yet, so the MinInterval floor must not
 		// delay the first snapshot: only QuietPeriod gates it.
-		lastSnap: time.Now().Add(-e.cfg.MinInterval),
-		lastHead: head,
-		lastTree: lastTree,
-		lastBase: lastBase,
-		lastTip:  e.upstreamTip(checkout, meta.BaseBranch),
+		lastSnap:  time.Now().Add(-e.cfg.MinInterval),
+		lastHead:  published,
+		headDirty: published != head,
+		headEvent: time.Now(),
+		lastTree:  lastTree,
+		lastBase:  lastBase,
+		lastTip:   e.upstreamTip(checkout, meta.BaseBranch),
 	}
 	_, gapErr := os.Stat(filepath.Join(checkout+snapshotStoreSuffix, "history-gap"))
 	w.historyGap = !errors.Is(gapErr, os.ErrNotExist)
@@ -927,10 +938,25 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 	if head == w.lastHead {
 		return true
 	}
+	if w.lastHead == "" && w.e.cfg.Relay == nil {
+		meta, metaErr := w.e.readRunMeta(w.run)
+		if metaErr == nil {
+			w.lastHead, metaErr = w.e.branchPublished(ctx, w.run, meta, head)
+		}
+		if metaErr != nil {
+			w.warnPublish(metaErr)
+			return false
+		}
+		if head == w.lastHead {
+			return true
+		}
+	}
 	if relay := w.e.cfg.Relay; relay != nil {
 		err = relay.BranchMoved(ctx, w.run, head)
 	} else {
-		_, err = w.e.publishRunBranch(ctx, w.run)
+		// A large pack that keeps arriving may take longer than a snapshot;
+		// the publish ends itself once its pack stops arriving.
+		_, err = w.e.publishRunBranch(context.WithoutCancel(ctx), w.run)
 	}
 	if err != nil {
 		w.warnPublish(err)

@@ -204,9 +204,15 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 	return protocol.AgentModelsResult{Models: []protocol.AgentModel{{ID: "gpt-5-codex"}}}, nil
 }
 
-type fakeGit struct{ head string }
+// fakeGit publishes every branch at head; keptErr is what publishing an
+// ended session's kept checkout fails with.
+type fakeGit struct {
+	head    string
+	keptErr error
+}
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) { return g.head, nil }
+func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error          { return g.keptErr }
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	return g.head, nil
 }
@@ -286,6 +292,7 @@ type harness struct {
 	mail   *fakeMail
 	now    time.Time
 	agents *fakeAgents
+	git    *fakeGit
 	ws     *domain.Workspace
 	ada    *domain.Member
 	bob    *domain.Member
@@ -299,7 +306,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	h := &harness{t: t, ctx: ctx, db: db, runs: &fakeRuns{db: db, paused: map[domain.RunID]bool{}}, mail: &fakeMail{keys: map[string]bool{}}, agents: &fakeAgents{missing: map[domain.MemberID]bool{}, broken: map[domain.MemberID]bool{}}}
+	h := &harness{t: t, ctx: ctx, db: db, runs: &fakeRuns{db: db, paused: map[domain.RunID]bool{}}, mail: &fakeMail{keys: map[string]bool{}}, agents: &fakeAgents{missing: map[domain.MemberID]bool{}, broken: map[domain.MemberID]bool{}}, git: &fakeGit{head: strings.Repeat("a", 40)}}
 	h.now = time.Now()
 	h.ws = &domain.Workspace{Name: "app"}
 	if err = db.CreateWorkspace(ctx, h.ws); err != nil {
@@ -308,7 +315,7 @@ func newHarness(t *testing.T) *harness {
 	h.ada, h.bob = h.member("Ada", domain.RoleAdmin), h.member("Bob", domain.RoleCollaborator)
 	var mu ctxlock.Mutex
 	h.svc, err = New(Config{
-		Store: db, Runs: h.runs, Git: &fakeGit{head: strings.Repeat("a", 40)},
+		Store: db, Runs: h.runs, Git: h.git,
 		Agents: func() Agents { return h.agents },
 		Authorize: func(ctx context.Context, st store.Store, actor domain.MemberID, account string, workspaces []domain.WorkspaceID) (domain.MemberID, error) {
 			return fallback.ResolveLaunchAccountIn(ctx, st, actor, account, workspaces)
@@ -1756,5 +1763,25 @@ func TestSubsessionWaitingForRoomShowsTheLimitItReached(t *testing.T) {
 	}
 	if got := h.runs.tried(); got != tried {
 		t.Fatalf("launch attempts = %d, want %d: none while its owner is at the limit", got, tried)
+	}
+}
+
+// Fetching an ended subsession whose kept checkout holds commits its
+// publish refused fails, saying why, rather than return its branch without
+// them.
+func TestFetchingAnEndedSubsessionWithUnpublishedCommitsFails(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	now := time.Now()
+	if _, err := h.db.UpdateRunStatus(h.ctx, domain.RunID(child.RunID), domain.RunCompleted, "", "", nil, &now); err != nil {
+		t.Fatal(err)
+	}
+	h.git.keptErr = errors.New("its new commits are over this workspace's bound")
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`))
+	if err == nil || !strings.Contains(err.Error(), "over this workspace's bound") {
+		t.Fatalf("fetch of an ended subsession with refused commits = %v, want the refusal", err)
 	}
 }

@@ -104,16 +104,3 @@ func TestPushOverTheWorkspaceBoundNamesTheBoundAndTheCommand(t *testing.T) {
 		t.Fatalf("main = %s after raising the bound, want %s", got, head)
 	}
 }
-
-// packBytes is the size of the pack git pack-objects writes in dir for revs,
-// one per line.
-func packBytes(t *testing.T, dir, revs string, args ...string) int {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
-	cmd.Stdin = strings.NewReader(revs)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git pack-objects: %v", err)
-	}
-	return len(out)
-}
