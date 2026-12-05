@@ -48,6 +48,17 @@ func issueAdmin(t *testing.T, s *State, admin string, at time.Time) string {
 
 func claimOK(string) error { return nil }
 
+// asClaim is f as the claim attemptClaim runs, one the pinned edge
+// recorded.
+func asClaim(s *State, f func(admin string) error) func(ClaimCode, func() error) (ed25519.PublicKey, error) {
+	return func(c ClaimCode, _ func() error) (ed25519.PublicKey, error) {
+		if err := f(c.Admin); err != nil {
+			return nil, err
+		}
+		return s.PinnedKey()
+	}
+}
+
 func wrongCode(code string) string {
 	last := "a"
 	if strings.HasSuffix(code, "a") {
@@ -67,11 +78,11 @@ func TestClaimCodeAllowsFiveAttempts(t *testing.T) {
 		if i == edgeproto.ClaimCodeAttempts {
 			want = edgeproto.RefusalClaimExhausted
 		}
-		if err := s.attemptClaim(wrongCode(code), testOwner, now, claim); !errors.Is(err, want) {
+		if err := s.attemptClaim(wrongCode(code), testOwner, now, asClaim(s, claim)); !errors.Is(err, want) {
 			t.Fatalf("attempt %d: %v, want %v", i, err, want)
 		}
 	}
-	if err := s.attemptClaim(code, testOwner, now, claim); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
+	if err := s.attemptClaim(code, testOwner, now, asClaim(s, claim)); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
 		t.Fatalf("right code after five wrong attempts: %v, want exhausted", err)
 	}
 	if claims != 0 {
@@ -88,10 +99,10 @@ func TestClaimCodeExpires(t *testing.T) {
 	issued := time.Now()
 	code := issue(t, s, issued)
 	late := issued.Add(edgeproto.ClaimCodeTTL + time.Second)
-	if err := s.attemptClaim(code, testOwner, late, claimOK); !errors.Is(err, edgeproto.RefusalClaimExpired) {
+	if err := s.attemptClaim(code, testOwner, late, asClaim(s, claimOK)); !errors.Is(err, edgeproto.RefusalClaimExpired) {
 		t.Fatalf("expired code: %v", err)
 	}
-	if err := s.attemptClaim(code, testOwner, issued, claimOK); err == nil {
+	if err := s.attemptClaim(code, testOwner, issued, asClaim(s, claimOK)); err == nil {
 		t.Fatal("an expired code claimed after the clock went back")
 	}
 }
@@ -108,7 +119,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 		t.Fatal("the claim code's secret is stored in the clear")
 	}
 	var admin string
-	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a string) error { admin = a; return nil }); err != nil {
+	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, asClaim(s, func(a string) error { admin = a; return nil })); err != nil {
 		t.Fatalf("right code as a person typed it: %v", err)
 	}
 	if admin != "m-1" {
@@ -120,7 +131,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 	if _, ok, _ := s.ClaimCode(); ok {
 		t.Error("a used code was kept")
 	}
-	if err := s.attemptClaim(code, testOwner, now, claimOK); !errors.Is(err, edgeproto.RefusalClaimed) {
+	if err := s.attemptClaim(code, testOwner, now, asClaim(s, claimOK)); !errors.Is(err, edgeproto.RefusalClaimed) {
 		t.Fatalf("second claim: %v, want already claimed", err)
 	}
 }
@@ -130,7 +141,7 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	boom := errors.New("store is read-only")
-	if err := s.attemptClaim(code, testOwner, now, func(string) error { return boom }); !errors.Is(err, boom) {
+	if err := s.attemptClaim(code, testOwner, now, asClaim(s, func(string) error { return boom })); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 	c, ok, _ := s.ClaimCode()
@@ -230,9 +241,10 @@ func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := issueFor(t, a)
-	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK, claimOK)
-	if err == nil || !strings.Contains(err.Error(), "not connected") {
-		t.Fatalf("claim while not connected = %v", err)
+	admitted := false
+	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK, func(string) error { admitted = true; return nil })
+	if err == nil || !strings.Contains(err.Error(), "control connection") || !strings.HasSuffix(err.Error(), claimRerun) || admitted {
+		t.Fatalf("claim while not connected = %v, admitted %v", err, admitted)
 	}
 	if owner, _ := a.state.Owner(); owner != nil {
 		t.Fatalf("an unreported claim recorded owner %+v", owner)

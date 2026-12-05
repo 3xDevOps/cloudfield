@@ -719,7 +719,7 @@ func (w *claimWalk) attemptsLeft() int {
 // (Agent.claimAttempt at f2edeecc3): it admits the claimant, records the
 // owner once its report is written, and asks no edge to confirm.
 func (w *claimWalk) oldClaim(account edgeproto.Account, connID, presented string) error {
-	return w.a.state.attemptClaim(presented, account, time.Now(), func(admin string) error {
+	return w.a.state.attemptClaim(presented, account, time.Now(), asClaim(w.a.state, func(admin string) error {
 		if err := w.members.admit(account, admin, presented, false, true); err != nil {
 			return err
 		}
@@ -727,5 +727,5 @@ func (w *claimWalk) oldClaim(account edgeproto.Account, connID, presented string
 			return errors.New("not connected")
 		}
 		return w.s.send(edgeproto.Claimed{ConnID: connID, Owner: edgeproto.AccountPrincipal(account)})
-	})
+	}))
 }

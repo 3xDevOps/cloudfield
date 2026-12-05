@@ -660,13 +660,15 @@ func (s *State) forgetClaim() error {
 	return errors.Join(s.ClearOwner(), s.RemoveClaimCode())
 }
 
-// attemptClaim spends one attempt of the claim code on presented. On a
-// match it calls claim with the admin member the code names, and on
-// claim's success destroys the code and records owner. A code is destroyed when it matches, and made unusable
-// when it expires or runs out of attempts. A code that names an admin
-// member is also destroyed when claim fails with admissionRan. The
-// refusals are the edgeproto claim refusals.
-func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string) error) error {
+// attemptClaim spends one attempt of the claim code on presented, and
+// writes the spent attempt before it goes on. On a match it calls claim
+// with the code's record and invalidate, which destroys the code; on
+// claim's success, which names the key of the edge that recorded the
+// claim, it records owner for that key and destroys the code. A code is
+// made unusable when it expires or runs out of attempts. The refusals are
+// the edgeproto claim refusals.
+func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time,
+	claim func(c ClaimCode, invalidate func() error) (ed25519.PublicKey, error)) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -699,33 +701,65 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 	normalized, _, err := edgeproto.ParseClaimCode(presented)
 	match := err == nil && subtle.ConstantTimeCompare([]byte(edgeproto.HashToken(normalized)), []byte(c.Hash)) == 1
 	c.AttemptsLeft--
+	refusal := edgeproto.RefusalClaimWrong
+	if !match && c.AttemptsLeft == 0 {
+		c.Hash = ""
+		refusal = edgeproto.RefusalClaimExhausted
+	}
+	if err = s.write(claimFile, c); err != nil {
+		return err
+	}
 	if !match {
-		refusal := edgeproto.RefusalClaimWrong
-		if c.AttemptsLeft == 0 {
-			c.Hash = ""
-			refusal = edgeproto.RefusalClaimExhausted
-		}
-		if err := s.write(claimFile, c); err != nil {
-			return err
-		}
 		return refusal
 	}
-	if err := claim(c.Admin); err != nil {
-		if c.Admin != "" && errors.As(err, new(admissionRan)) {
-			return errors.Join(err, s.remove(claimFile))
-		}
-		if werr := s.write(claimFile, c); werr != nil {
-			return errors.Join(err, werr)
+	key, err := claim(c, func() error { return s.remove(claimFile) })
+	if err != nil {
+		return err
+	}
+	return s.recordOwner(key, owner)
+}
+
+// recordOwner records owner, whom the edge holding key recorded, for key,
+// and destroys the claim code. A pin moved off key since is refused, and
+// the code kept: the edge now pinned has not recorded the claim. With the
+// owner recorded and the code not destroyed, it returns codeLeft.
+func (s *State) recordOwner(key ed25519.PublicKey, owner edgeproto.Account) error {
+	moved := func() error {
+		pinned, err := s.PinnedKey()
+		if err == nil && !pinned.Equal(key) {
+			err = fmt.Errorf("the pinned edge key changed from %s, the key of the edge that recorded the claim, while the claim ran",
+				edgeproto.EdgeKeyFingerprint(key))
 		}
 		return err
 	}
-	// Either write alone keeps the used code from claiming again.
-	werr := s.writeOwner(owner)
+	if err := moved(); err != nil {
+		return err
+	}
+	if err := s.write(keyDirFile(key, ownerFile), owner); err != nil {
+		// Without its owner the used code must not claim again.
+		return errors.Join(err, s.remove(claimFile))
+	}
 	if s.afterOwner != nil {
 		s.afterOwner()
 	}
-	return errors.Join(werr, s.remove(claimFile))
+	if err := moved(); err != nil {
+		return err
+	}
+	if err := s.remove(claimFile); err != nil {
+		return codeLeft{err}
+	}
+	return nil
 }
+
+// codeLeft is why a claim whose owner is recorded failed: its code could
+// not be destroyed. The recorded owner refuses any further claim.
+type codeLeft struct{ error }
+
+func (e codeLeft) Error() string {
+	return "the edge and the server recorded the owner, and the server could not destroy the claim code: " + e.error.Error()
+}
+
+func (e codeLeft) Unwrap() error { return e.error }
 
 // transferOwner replaces the owner with owner and runs report; when
 // report fails the previous owner is restored. A server without an owner

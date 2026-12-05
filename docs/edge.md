@@ -365,7 +365,11 @@ The server admits the claimant, records its owner and spends the claim code only
 once the edge answers that it stored the claim. Before it reports the claim, it
 checks, writing nothing, that it would admit the claimant: a claimant it refuses,
 such as a GitHub account another member already uses, is refused before the edge
-hears of the claim, and the code keeps the attempt spent. `cloudfield link
+hears of the claim, and the code keeps the attempt spent. The server writes the
+spent attempt before it reports the claim, so a server that stops during the
+claim keeps it spent. A claim that reaches the server while it has no control
+connection to the edge is refused before anyone is admitted, with the same
+advice as a lost answer below. `cloudfield link
 --claim` waits up to 10 seconds for the edge's answer. Meanwhile another claim is
 refused with `a claim of this server waits for the edge to confirm it; retry in a
 minute` without spending an attempt, and `edge claim-code` and `edge trust` wait
@@ -379,7 +383,8 @@ with `ownership report refused: internal error`) or 10 seconds passed, the
 server admits nobody, records no owner, keeps the code with the attempt spent,
 and closes the connection if it is open. The same happens when the server
 cannot write the owner the edge confirmed, except that the claimant was admitted
-and the code is gone. The claim fails with the cause, then `No owner is
+and the code is gone, and when the pinned edge key changed while the claim ran:
+the owner is recorded only for the key of the edge that answered. The claim fails with the cause, then `No owner is
 recorded on the server; it reconnects and tells the edge it is unowned. Run the
 same command again; if the edge answers that the server is already claimed or
 not connected, it has not reconnected yet: wait a few seconds.` The server's
@@ -394,21 +399,27 @@ server or the edge stops during the claim, the claim connection ends with it,
 and `cloudfield link --claim` prints the connection error, such as `ssh
 handshake with <server id>.edge.aether.invalid: ssh: handshake failed: failed to
 get reader: received close frame: status = StatusPolicyViolation and reason =
-"server is not connected to the edge"`, or one ending in `EOF`, or in `i/o
-timeout` after its own 20 seconds, then `The claim was not confirmed. If the
+"server is not connected to the edge"`, or one ending in `EOF`, or whatever
+error ends the handshake once its own 20 seconds have passed (unless you
+cancelled it first), then `The claim was not confirmed. If the
 edge restarted before storing it, run the same command again.`
 
-A code issued with `--admin` is gone once the server ran the admission for it,
-even one that failed partway, such as a device approval that failed after the
-account was bound to the member: a new `--admin` code finishes it. Through an
+A code issued with `--admin` is destroyed once the edge answers that it stored
+the claim, before the server admits anyone, so it never binds a second account,
+even when the admission fails partway or the server stops during it: a new
+`--admin` code finishes it. When the server records the owner but cannot
+destroy a code, the claim fails with that error and ``You are this server's
+owner: link it with `cloudfield link <server id>` ``; the recorded owner
+refuses any further claim. Through an
 edge from before claim confirmation, which does not offer it in its `ready`, the
 server admits the claimant and records the owner as soon as it has sent the
 report, as before, and such an `--admin` code stays usable.
 
 `edge leave`, and the owner removing the server at the edge while the server is
 connected, destroy the claim code; a claim waiting for the edge then fails with
-that removal as its cause, and running it again fails with `claim code is
-wrong`. A removal at the edge while the server is offline, or a removal whose
+that removal as its cause and the new-code sentence. A code replaced by `edge
+claim-code` while a claim waits also gets the new-code sentence, when the
+replacement lands before the claim's advice is chosen. A removal at the edge while the server is offline, or a removal whose
 message the server never received, leaves the code usable until it expires, 30
 minutes after it was issued: the server cannot tell it from an edge that never
 stored the claim. Only the server's administrator ends it sooner, with `sudo

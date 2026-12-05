@@ -2,6 +2,7 @@ package edgeagent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,7 +142,10 @@ func TestEnrollmentsDoNotWaitBehindAClaim(t *testing.T) {
 	}
 
 	_ = ec.c.CloseNow()
-	if err := outcome(t, done); err == nil || !strings.HasSuffix(err.Error(), claimRerun) || admitted.Load() {
+	// The leave destroys the code once the claim lets go of the state
+	// lock, before or after the claim reads it for its advice.
+	if err := outcome(t, done); err == nil || !strings.HasSuffix(err.Error(), claimRerun) && !strings.HasSuffix(err.Error(), claimNewCode) ||
+		admitted.Load() {
 		t.Fatalf("claim whose control connection ended: %v, admitted %v", err, admitted.Load())
 	}
 	expect[edgeproto.Directory](t, edge.nextControl(t))
@@ -204,5 +208,21 @@ func TestSecondClaimWhileOneWaits(t *testing.T) {
 	ec.send(edgeproto.ClaimResult{ConnID: report.ConnID, Owner: report.Owner})
 	if err := outcome(t, done); err != nil {
 		t.Fatalf("first claim: %v", err)
+	}
+}
+
+// A claim whose code was replaced since says to get a new code, even
+// though the replacement can claim: the claimant holds the old one.
+func TestLostClaimOfAReplacedCodeSaysNewCode(t *testing.T) {
+	_, a, _, _, _ := confirming(t, time.Hour)
+	old, _, _ := a.state.ClaimCode()
+	issueFor(t, a)
+	lost := errors.New("the connection dropped")
+	if err := a.unrecorded(lost, old.Hash); !strings.HasSuffix(err.Error(), claimNewCode) {
+		t.Fatalf("lost claim of a replaced code: %v, want it to end with %q", err, claimNewCode)
+	}
+	now, _, _ := a.state.ClaimCode()
+	if err := a.unrecorded(lost, now.Hash); !strings.HasSuffix(err.Error(), claimRerun) {
+		t.Fatalf("lost claim of the current code: %v, want it to end with %q", err, claimRerun)
 	}
 }

@@ -2,6 +2,7 @@ package edgeagent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,52 +17,68 @@ import (
 // code, which only this server can check and the edge never sees,
 // authorizes it.
 //
-// When the live control connection's edge confirms claims, the claim
-// is reported there and the claimant admitted only once the edge
-// answers that it recorded the claim (confirmClaim); the owner is then
-// recorded and the code destroyed. Any other outcome records no owner
-// and keeps the code with its attempt spent, and unless the edge refused
-// the claim, closes the control connection: the next one tells the edge
-// the server is ownerless.
+// The claim goes to the live control connection as it runs, which may
+// have replaced the one that opened the claim connection; with none, it
+// is refused before anyone is admitted. When that connection's edge
+// declared in its ready that it confirms claims, the claim is reported
+// there and the claimant admitted only once the edge answers that it
+// recorded the claim (confirmClaim); the owner is then recorded and the
+// code destroyed. Any other outcome records no owner and keeps the code
+// with its attempt spent, and unless the edge refused the claim, closes
+// the control connection: the next one tells the edge the server is
+// ownerless.
 //
-// With an edge that does not confirm claims, once claim succeeds the
-// agent reports the owner on the live control connection, which may
-// have replaced the one that opened the claim, and only then records it
-// and destroys the code: a claim the edge never heard of would leave the
-// edge unclaimed, and the server would forget the owner at its next
-// enrollment.
+// When that connection's edge declared it does not confirm claims, once
+// claim succeeds the agent reports the owner on that connection and only
+// then records it and destroys the code: a claim the edge never heard of
+// would leave the edge unclaimed, and the server would forget the owner
+// at its next enrollment.
 func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, check, admit func(admin string) error) error {
 	return func(code string, check, admit func(admin string) error) error {
 		if a.claimWaiting.Load() {
 			slog.Warn("edge: refused claim", "conn", grant.ConnID, "error", errClaimWaits)
 			return errClaimWaits
 		}
-		var reports uint64
-		var c confirmation
-		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin string) error {
+		var (
+			reports uint64
+			c       confirmation
+			hash    string
+		)
+		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(rec ClaimCode, invalidate func() error) (ed25519.PublicKey, error) {
+			hash = rec.Hash
 			s, r, err := a.liveSession()
-			if err == nil && s.confirmsClaims {
-				reports = r
-				return a.confirmClaim(s, grant, admin, check, admit, &c)
+			if err != nil {
+				return nil, claimLost{fmt.Errorf("the server's control connection to %s ended before the claim was reported", a.origin)}
 			}
-			if err = admit(admin); err != nil {
-				return err
+			reports = r
+			if s.confirmsClaims {
+				return s.edgeKey, a.confirmClaim(s, grant, rec.Admin, invalidate, check, admit, &c)
 			}
-			if s, reports, err = a.liveSession(); err != nil {
-				return err
+			if err = admit(rec.Admin); err != nil {
+				return nil, err
 			}
-			return s.send(edgeproto.Claimed{ConnID: grant.ConnID, Owner: edgeproto.AccountPrincipal(grant.Account)})
+			return s.edgeKey, s.send(edgeproto.Claimed{ConnID: grant.ConnID, Owner: edgeproto.AccountPrincipal(grant.Account)})
 		})
 		if c.on != nil {
 			defer c.on.claimFinished(grant.ConnID)
 		}
-		var lost claimLost
+		var (
+			lost claimLost
+			left codeLeft
+		)
 		switch {
 		case err == nil:
+		case errors.As(err, &left):
+			if serr := a.setClaimed(reports); serr != nil {
+				slog.Warn("edge: write edge state after claim", "conn", grant.ConnID, "error", serr)
+			}
+			err = fmt.Errorf("%w. You are this server's owner: link it with `cloudfield link %s`", err, a.serverID)
+			slog.Warn("edge: claimed, the claim code is left", "conn", grant.ConnID, "error", err)
+			return err
 		case c.admitted:
-			err = a.unrecorded(fmt.Errorf("the edge recorded the claim, and the server failed to record its owner: %w", err))
+			err = a.unrecorded(fmt.Errorf("the edge recorded the claim, and the server failed to record its owner: %w", err), hash)
 		case errors.As(err, &lost):
-			err = a.unrecorded(err)
+			err = a.unrecorded(err, hash)
 		}
 		if err != nil {
 			if c.reported && !c.refused {
@@ -85,6 +102,10 @@ func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, check, adm
 // it spends an attempt.
 var errClaimWaits = errors.New("a claim of this server waits for the edge to confirm it; retry in a minute")
 
+// errRemovedAtEdge ends a control connection whose edge sent Unenroll:
+// the owner removed the server there, which also destroys the claim code.
+var errRemovedAtEdge = errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
+
 // confirmation is how far a claim the edge confirms got: on is the
 // control connection it waited on, reported is set once its report was
 // sent, refused when the edge refused it, and admitted once the edge
@@ -101,21 +122,17 @@ type claimLost struct{ error }
 
 func (e claimLost) Unwrap() error { return e.error }
 
-// admissionRan is why a claim the edge recorded records no owner after
-// the server began admitting the claimant. A code that names an admin
-// member is then destroyed, so it binds no second account to them.
-type admissionRan struct{ error }
-
-func (e admissionRan) Unwrap() error { return e.error }
-
 // confirmClaim reports the claim on grant's connection on s, the live
 // control connection, whose edge confirms claims, and admits the
 // claimant with admit only once the edge answered there that it recorded
-// the claim and its key is still the pinned one. check refuses a
-// claimant admit would refuse before anything is reported. It runs under
-// the state lock, which it holds while it waits, up to claimWait for the
-// report and the answer together.
-func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant, admin string, check, admit func(string) error, c *confirmation) error {
+// the claim and its key is still the pinned one. A code that names an
+// admin member is destroyed with invalidate before admit writes
+// anything, so it binds no second account to them even if the process
+// stops in between. check refuses a claimant admit would refuse before
+// anything is reported. It runs under the state lock, which it holds
+// while it waits, up to claimWait for the report and the answer
+// together.
+func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant, admin string, invalidate func() error, check, admit func(string) error, c *confirmation) error {
 	answer, err := s.awaitClaim(grant.ConnID)
 	if err != nil {
 		return claimLost{fmt.Errorf("the server's control connection ended before the claim was reported: %w", err)}
@@ -160,8 +177,13 @@ func (a *Agent) confirmClaim(s *session, grant edgeproto.Grant, admin string, ch
 	if err != nil {
 		return claimLost{err}
 	}
+	if admin != "" {
+		if err = invalidate(); err != nil {
+			return claimLost{fmt.Errorf("the edge recorded the claim, and the server could not destroy the --admin claim code before admitting the claimant: %w", err)}
+		}
+	}
 	if err = admit(admin); err != nil {
-		return admissionRan{claimLost{fmt.Errorf("the edge recorded the claim, and the server did not admit the claimant: %w", err)}}
+		return claimLost{fmt.Errorf("the edge recorded the claim, and the server did not admit the claimant: %w", err)}
 	}
 	c.admitted = true
 	return nil
@@ -176,12 +198,15 @@ const (
 		"Claim with a new code from `sudo cloudfield-server edge claim-code --admin <member id>` (without --admin while the server has no members)."
 )
 
-// unrecorded is err, why a claim records no owner after its report may
-// have reached the edge, with what the claimant does next: the same
-// command again while the claim code can claim, or a new code.
-func (a *Agent) unrecorded(err error) error {
+// unrecorded is err, why a claim with the code whose hash is hash records
+// no owner after its report may have reached the edge, with what the
+// claimant does next: the same command again while that code can claim,
+// or a new code once it is gone, replaced, spent, expired, or about to be
+// destroyed by a removal at the edge.
+func (a *Agent) unrecorded(err error, hash string) error {
 	next := claimRerun
-	if c, ok, cerr := a.state.ClaimCode(); cerr != nil || !ok || !c.Usable(time.Now()) {
+	c, ok, cerr := a.state.ClaimCode()
+	if cerr != nil || !ok || c.Hash != hash || !c.Usable(time.Now()) || errors.Is(err, errRemovedAtEdge) {
 		next = claimNewCode
 	}
 	return fmt.Errorf("%w. %s", err, next)

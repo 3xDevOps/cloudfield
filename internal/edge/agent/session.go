@@ -814,13 +814,12 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 // server there. The claims waiting on s stop first; then the owner and
 // the claim code are forgotten, so the code claims nothing more.
 func (a *Agent) unenrolled(s *session) error {
-	removed := errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
-	s.end(removed)
+	s.end(errRemovedAtEdge)
 	a.closeRelayed()
 	if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim()); err != nil {
 		return err
 	}
-	return removed
+	return errRemovedAtEdge
 }
 
 // Leave tells the edge the operator removed this server, then forgets the
