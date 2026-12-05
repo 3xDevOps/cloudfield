@@ -335,6 +335,10 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	if err != nil {
 		return err
 	}
+	if err = s.restoreInstructionsFile(ctx, entry); err != nil {
+		_ = att.Close()
+		return err
+	}
 	if err = s.entryDriver(entry).Resume(ctx, entry, att); err != nil {
 		_ = att.Close()
 		return fmt.Errorf("restore the agent's conversation (if this keeps failing, launch a new session on this session's branch, which is kept with its checkout): %w", err)

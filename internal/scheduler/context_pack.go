@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -106,6 +107,45 @@ func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceI
 	return s.packsIn(ws), nil
 }
 
+// HoldOwnership holds run's ownership and returns its release. A handoff
+// holds it while it transfers the run, and a launch while it reads the
+// run's owner and gives the first delivery of the pack resolved for that
+// owner, so a handoff never lands between the two.
+func (s *Scheduler) HoldOwnership(run domain.RunID) func() {
+	s.ownersMu.Lock()
+	if s.owners == nil {
+		s.owners = make(map[domain.RunID]*opLock)
+	}
+	l := s.owners[run]
+	if l == nil {
+		l = new(opLock)
+		s.owners[run] = l
+	}
+	l.refs++
+	s.ownersMu.Unlock()
+	l.mu.Lock()
+	return sync.OnceFunc(func() {
+		l.mu.Unlock()
+		s.ownersMu.Lock()
+		defer s.ownersMu.Unlock()
+		if l.refs--; l.refs == 0 {
+			delete(s.owners, run)
+		}
+	})
+}
+
+// ownedRun is run with its owner as the store has it now, read under
+// HoldOwnership.
+func (s *Scheduler) ownedRun(ctx context.Context, run *domain.Run) (*domain.Run, error) {
+	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the session's owner: %w", err)
+	}
+	owned := *run
+	owned.MemberID = stored.MemberID
+	return &owned, nil
+}
+
 // maxPackResolves bounds how often one launch resolves its pack again
 // when the store finds it older than a purge.
 const maxPackResolves = 3
@@ -187,4 +227,41 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel str
 		return nil, gen, err
 	}
 	return &contextPack{channel: channel, text: pack.Text, owner: run.MemberID, delivery: d}, gen, nil
+}
+
+// restoreInstructionsFile gives the open of a Standard agent whose process
+// survives what the switch off gives it: where its launch gave the pack in
+// its instructions file, the file gets what provision writes without the
+// pack. It records no delivery.
+func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervised) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.Channel != channelFile {
+		return nil
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session: %w", err)
+	}
+	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	native := harness.NativeLaunch{IdleWake: entry.idleWake}
+	s.mu.Unlock()
+	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), false, nil)
+	if err != nil {
+		return err
+	}
+	if err = c.svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
+		return fmt.Errorf("write the session's instructions: %w", err)
+	}
+	return nil
 }

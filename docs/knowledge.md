@@ -275,7 +275,22 @@ store's pins. An open records no pack. A restart or move before an
 Enhanced launch's first conversation was recorded still owes the launch,
 so it gives the launch's pack. So does an Enhanced session handed to
 another member before its first conversation: that conversation gets the
-new owner's pack.
+new owner's pack. A handoff waits while a launch reads the session's
+owner and gives the agent its pack, so the pack is always that of the
+member who owned the session when the agent got it. An Enhanced agent
+with no task that takes instructions in its first message gets the pack
+with that message: the new owner's when the session was handed off
+before it, and the brief after a wake of a VM kept in memory or a resume
+after a pause.
+
+Copilot and opencode read their instructions file, which holds the pack,
+while they run. A server restart, a wake of a VM kept in memory or
+restored from its save, and the relaunch of a frozen session keep that
+agent running, so each rewrites the file with what the switch off
+writes and records no pack. A wake or relaunch that cannot rewrite the
+file fails. A restart that cannot leaves the agent running on the
+launch's pack and adds the timeline note
+`instructions file not rewritten: <error>`.
 
 The server records the pack a launch gives, the bytes on its route, with
 the route and each item version and session it names and why. It
@@ -287,6 +302,8 @@ Enhanced launch's first conversation was recorded, the session fails
 with that error in the notice `Enhanced agent failed` and is never sent
 its task. An Enhanced launch whose agent refuses its first prompt fails
 with the same notice and `send the task to the agent: <error>`, also
-when the refusal comes after the prompt was taken as sent. A usage limit
+when the refusal comes after the prompt was taken as sent. An agent that
+exits during its first prompt refused nothing: the exit is handled as
+with the switch off. A usage limit
 or a refused sign-in fails nothing: the session moves to another account
 or its agent restarts, as with the switch off.

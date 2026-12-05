@@ -74,6 +74,9 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 
 // RunController is the SSH server's view of the scheduler (*scheduler.Scheduler).
 type RunController interface {
+	// HoldOwnership holds run's ownership while a handoff transfers it,
+	// and returns the release.
+	HoldOwnership(run domain.RunID) func()
 	// Machine measures the machine as admission and the guards do, and VMs
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus

@@ -438,6 +438,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
 		return nil, rollback(err)
 	}
+	if err = s.restoreInstructionsFile(ctx, entry); err != nil {
+		return nil, rollback(err)
+	}
 	if paused && asleep {
 		if !reserved {
 			return nil, rollback(retainedTransitionError())
@@ -1979,6 +1982,11 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 	if err == nil {
 		if werr := s.cfg.Git.StartDiffWatch(ctx, r.WorkspaceID, r.ID); werr != nil {
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
+		}
+		// The agent survived the restart: a file that cannot be rewritten
+		// leaves it running, on the launch's pack, and says so.
+		if rerr := s.restoreInstructionsFile(ctx, entry); rerr != nil {
+			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+rerr.Error())
 		}
 		if serr := s.resumeRecoveredAgent(ctx, entry, att); serr != nil {
 			_ = att.Close()

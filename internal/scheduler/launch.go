@@ -703,12 +703,27 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		native.IdleWake = true
 		native.Env = map[string]string{coordtransport.ManagedHooksEnv: "1"}
 	}
+	// A Standard launch that gives its pack on its command resolves it for
+	// the owner the store has now and starts the agent, its first delivery,
+	// under the ownership a handoff takes.
+	s.mu.Lock()
+	packed := entry.packed && entry.accountSwap == nil && !run.ACP
+	s.mu.Unlock()
+	owned, release := run, func() {}
+	if packed {
+		release = s.HoldOwnership(run.ID)
+		defer release()
+		var ownerErr error
+		if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+			return nil, ownerErr
+		}
+	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
-	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, run, profile, native)
+	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native)
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, run, argv)
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -787,6 +802,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
+	release()
 	driver := s.entryDriver(entry)
 	if driver == AgentDriver(s.acp) {
 		s.acp.startKeeperAhead(ctx, entry, cid)

@@ -3,7 +3,10 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,7 +18,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -363,4 +369,356 @@ func TestKnowledgeHandoffBeforeTheFirstConversation(t *testing.T) {
 		!strings.Contains(prompt, d.Body) {
 		t.Fatalf("first prompt %q, delivery %+v; want the new owner's pack without %q", prompt, d, seed.ruleText)
 	}
+}
+
+// An agent killed while its packed first prompt waits to be taken
+// refused nothing: the exit is handled as with the switch off, so the
+// agent restarts and the launch stands.
+func TestKnowledgeAgentExitDuringTheFirstPromptIsNoRefusal(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		t.Run(map[bool]string{true: "on", false: "off"}[on], func(t *testing.T) {
+			h := &hookedMemory{}
+			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+			withCoordination(t, e)
+			seedKnowledge(t, e, h.Service, on)
+			rt.fixture.FailPromptsAfter = time.Minute
+			killed := make(chan struct{})
+			go func() {
+				defer close(killed)
+				for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+					if execs := rt.all(); len(execs) > 0 && len(execs[0].wire.prompts(t)) > 0 {
+						execs[0].exitCode.Store(137)
+						_, _ = execs[0].Stop(context.WithoutCancel(t.Context()), 0)
+						return
+					}
+				}
+			}()
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-killed
+			items := waitItems(t, e.sched, run.ID, "the killed agent's notice", hasNotice("Agent killed"))
+			if sentTaskFailure(items) {
+				t.Fatalf("items %+v, want the exit handled as one, not as a refusal", items)
+			}
+		})
+	}
+}
+
+// A first prompt still waiting on its agent after the grace keeps a
+// watcher for a late refusal; a server shutting down does not wait for it.
+func TestKnowledgeLateRefusalWatchDoesNotHoldShutdown(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	e.rt.fixture.FailPromptsAfter = time.Minute
+	e.launch(t, "say pong", domain.LaunchACP)
+	waitFor(t, "the first prompt", func() bool { return len(e.rt.all()) > 0 && len(e.rt.all()[0].wire.prompts(t)) > 0 })
+	// Past the 1.5 s grace in which the prompt waits to be taken.
+	time.Sleep(2 * time.Second)
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server's shutdown waits on the first prompt's late refusal watch")
+	}
+}
+
+// grace adds a member who may own sessions in e's workspace, to hand them
+// to.
+func grace(t *testing.T, e *testEnv) *domain.Member {
+	t.Helper()
+	to := &domain.Member{DisplayName: "Grace", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, to.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	return to
+}
+
+// handOff transfers run to to as a handoff does, under the session's
+// ownership, and reports whether the agent had its first delivery by then.
+func handOff(t *testing.T, s *Scheduler, e *testEnv, run domain.RunID, to domain.MemberID, delivered func() bool) <-chan bool {
+	done := make(chan bool, 1)
+	go func() {
+		release := s.HoldOwnership(run)
+		defer release()
+		first := delivered()
+		if err := e.db.TransferRun(context.WithoutCancel(t.Context()), run, to); err != nil {
+			t.Error(err)
+		}
+		done <- first
+	}()
+	return done
+}
+
+// A handoff that comes while a launch gives its pack lands only after the
+// agent has its first delivery, so the pack is always that of the member
+// who owned the session when the agent got it.
+func TestKnowledgeHandoffWaitsForTheFirstDelivery(t *testing.T) {
+	t.Run("standard", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newTestEnv(t, func(cfg *Config) {
+			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+			withHookedMemory(t, h)(cfg)
+		})
+		withCoordination(t, e)
+		seed := seedKnowledge(t, e, h.Service, true)
+		to := grace(t, e)
+		e.rt.startDelay = 300 * time.Millisecond
+		var run domain.RunID
+		e.git.createHook = func(r domain.RunID) { run = r }
+		var handed <-chan bool
+		h.rendered = func() {
+			handed = handOff(t, e.sched, e, run, to.ID, func() bool {
+				c := e.rt.byName(string(run))
+				return c != nil && containerState(c) == "running"
+			})
+		}
+		launched, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "claude", domain.LaunchTUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if started := <-handed; !started {
+			t.Fatal("the handoff landed before the agent started with the launcher's pack")
+		}
+		if d := latestDelivery(t, e, launched.ID); !strings.Contains(d.Body, seed.ruleText) {
+			t.Fatalf("delivery %q; want the launcher's pack, whose session it was at the start", d.Body)
+		}
+	})
+	t.Run("enhanced", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		to := grace(t, e.testEnv)
+		e.rt.fixture.SessionNewDelay = 300 * time.Millisecond
+		var run domain.RunID
+		e.git.createHook = func(r domain.RunID) { run = r }
+		handed := make(chan bool, 1)
+		go func() {
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if execs := e.rt.all(); len(execs) > 0 && slices.Contains(execs[0].agent.Methods(), acp.AgentMethodSessionNew) {
+					handed <- <-handOff(t, e.sched, e.testEnv, run, to.ID, func() bool { return len(e.rt.all()[0].wire.prompts(t)) > 0 })
+					return
+				}
+			}
+			handed <- false
+		}()
+		launched := e.launch(t, "say pong", domain.LaunchACP)
+		if prompted := <-handed; !prompted {
+			t.Fatal("the handoff landed before the first prompt carried the launcher's pack")
+		}
+		waitItems(t, e.sched, launched.ID, "the task's turn", assistantSaid("pong"))
+	})
+}
+
+// A taskless Enhanced agent with no system prompt gets its instructions
+// with its first message: handed to another member before that message,
+// it gets the new owner's pack; after a surviving session's open, what
+// the switch off gives.
+func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
+	firstMessage := func(t *testing.T, e *switchEnv, run domain.RunID) string {
+		t.Helper()
+		e.prompt(t, e.sched, run, "hello")
+		waitFor(t, "the first message", func() bool { return len(e.rt.all()[0].wire.prompts(t)) > 0 })
+		return strings.Join(textOf(e.rt.all()[0].wire.prompts(t)[0]), "")
+	}
+	t.Run("handoff", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seed := seedKnowledge(t, e.testEnv, h.Service, true)
+		to := grace(t, e.testEnv)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil })
+		<-handOff(t, e.sched, e.testEnv, run.ID, to.ID, func() bool { return true })
+		got := firstMessage(t, e, run.ID)
+		d := latestDelivery(t, e.testEnv, run.ID)
+		if strings.Contains(got, seed.ruleText) || !strings.Contains(got, d.Body) || strings.Contains(d.Body, seed.ruleText) {
+			t.Fatalf("first message %q, delivery %q; want the new owner's pack without the launcher's rule", got, d.Body)
+		}
+	})
+	t.Run("surviving open", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil })
+		sess := e.sched.acp.session(run.ID)
+		if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if e.sched.acp.session(run.ID) != sess {
+			t.Fatal("the resume opened another session")
+		}
+		if got := firstMessage(t, e, run.ID); strings.Contains(got, "<cloudfield-context") || !strings.Contains(got, "<team-memory") {
+			t.Fatalf("first message %q; want the brief the switch off gives, not the launch's pack", got)
+		}
+	})
+}
+
+// An opencode or copilot launch gives the pack in its instructions file.
+// An open whose agent process survives, a server restart, a VM wake or the
+// relaunch of a frozen session, rewrites that file with what provision
+// writes with the switch off, and records nothing. A restart that cannot
+// rewrite it keeps the agent running and says so.
+func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
+	// launchCopilot launches copilot in the env newEnv builds with the
+	// config it is given.
+	launchCopilot := func(t *testing.T, newEnv func(func(*Config)) *testEnv) (*testEnv, *recordingCoordinator, *domain.Run, string) {
+		t.Helper()
+		h := &hookedMemory{}
+		e := newEnv(func(cfg *Config) {
+			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+			withHookedMemory(t, h)(cfg)
+		})
+		rc := recordingCoordination(t, e)
+		seed := seedKnowledge(t, e, h.Service, true)
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _ := harness.Lookup("copilot")
+		if got := string(rc.file(run.ID, profile.InstructionsFile)); !strings.Contains(got, seed.ruleText) {
+			t.Fatalf("instructions file %q; want the launch's pack", got)
+		}
+		return e, rc, run, profile.InstructionsFile
+	}
+	restored := func(t *testing.T, e *testEnv, rc *recordingCoordinator, run *domain.Run, name string, launch int64) {
+		t.Helper()
+		var got []byte
+		waitFor(t, "the instructions file rewritten", func() bool {
+			got, _ = os.ReadFile(filepath.Join(rc.root, string(run.ID), name))
+			return strings.Contains(string(got), "<team-memory")
+		})
+		if strings.Contains(string(got), "<cloudfield-context") {
+			t.Fatalf("instructions file %q; want what the switch off gives", got)
+		}
+		if d := latestDelivery(t, e, run.ID); d.ID != launch {
+			t.Fatalf("latest delivery %+v; want only the launch's %d", d, launch)
+		}
+	}
+	plain := func(t *testing.T, opts ...func(*Config)) func(func(*Config)) *testEnv {
+		return func(base func(*Config)) *testEnv {
+			return newTestEnv(t, func(cfg *Config) {
+				base(cfg)
+				for _, o := range opts {
+					o(cfg)
+				}
+			})
+		}
+	}
+	t.Run("restart", func(t *testing.T) {
+		e, rc, run, name := launchCopilot(t, plain(t))
+		launch := latestDelivery(t, e, run.ID).ID
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s2 := e.newScheduler(t, e.rt, newFakePTY())
+		s2.UseCoordination(rc, t.TempDir(), true)
+		startScheduler(t, s2)
+		restored(t, e, rc, run, name, launch)
+	})
+	t.Run("frozen relaunch", func(t *testing.T) {
+		e, rc, run, name := launchCopilot(t, plain(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour }))
+		launch := latestDelivery(t, e, run.ID).ID
+		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatalf("Relaunch: %v", err)
+		}
+		restored(t, e, rc, run, name, launch)
+	})
+	t.Run("restart that cannot rewrite", func(t *testing.T) {
+		e, rc, run, name := launchCopilot(t, plain(t))
+		sub := e.subscribe(t)
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+		rc.failWrite = func(files map[string][]byte) error {
+			if _, ok := files[name]; ok {
+				return errors.New("read-only file system")
+			}
+			return nil
+		}
+		s2 := e.newScheduler(t, e.rt, newFakePTY())
+		s2.UseCoordination(rc, t.TempDir(), true)
+		startScheduler(t, s2)
+		for {
+			msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+			if !strings.HasPrefix(msg, "instructions file not rewritten: ") {
+				continue
+			}
+			if !strings.Contains(msg, "read-only file system") || strings.Contains(msg, "<cloudfield-context") || strings.Contains(msg, "make fmt-check") {
+				t.Fatalf("timeline note %q; want the error and no pack text", msg)
+			}
+			break
+		}
+		if containerState(e.rt.byName(string(run.ID))) != "running" || s2.Sleep(run.ID).AsleepSince != nil {
+			t.Fatal("the session the restart left running did not stay running")
+		}
+		s2.mu.Lock()
+		supervised := s2.runs[run.ID] != nil
+		s2.mu.Unlock()
+		if got, _ := e.db.GetRun(t.Context(), run.ID); !supervised || got.Status != domain.RunRunning {
+			t.Fatalf("session %+v, supervised %v; want it running", got, supervised)
+		}
+	})
+	t.Run("VM restored from its save", func(t *testing.T) {
+		var sr *saveRuntime
+		e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
+			e, _, saves := newSaveEnv(t, false, base)
+			sr = saves
+			return e
+		})
+		launch := latestDelivery(t, e, run.ID).ID
+		waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+		e.sched.mu.Lock()
+		e.sched.runs[run.ID].activity = domain.ActivityAnswered
+		e.sched.mu.Unlock()
+		e.sleepRun(t, run.ID)
+		if err := e.sched.Wake(t.Context(), run.ID, "mail"); err != nil && !errors.Is(err, domain.ErrWakeHeld) {
+			t.Fatalf("Wake: %v", err)
+		}
+		if e.sched.Sleep(run.ID).AsleepSince != nil || sr.restores != 1 {
+			t.Fatal("the wake did not restore the VM from its save")
+		}
+		restored(t, e, rc, run, name, launch)
+	})
+	t.Run("halted VM wake", func(t *testing.T) {
+		var hr *haltRuntime
+		e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
+			e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+				hr = &haltRuntime{memoryRuntime: mr}
+				return hr
+			}, base, func(cfg *Config) { cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour })
+			return e
+		})
+		launch := latestDelivery(t, e, run.ID).ID
+		waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+		e.sched.mu.Lock()
+		e.sched.runs[run.ID].activity = domain.ActivityAnswered
+		e.sched.mu.Unlock()
+		e.sleepRun(t, run.ID)
+		if !hr.Halted(t.Context(), e.cid(t, run.ID)) {
+			t.Fatal("the sleeping Standard VM is not halted in memory")
+		}
+		if err := e.sched.Wake(t.Context(), run.ID, "mail"); err != nil && !errors.Is(err, domain.ErrWakeHeld) {
+			t.Fatalf("Wake: %v", err)
+		}
+		if hr.unhalts.Load() != 1 || hr.restores != 0 {
+			t.Fatalf("the wake ran %d unhalts and %d restores; want the halted VM run again", hr.unhalts.Load(), hr.restores)
+		}
+		restored(t, e, rc, run, name, launch)
+	})
 }

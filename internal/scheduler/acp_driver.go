@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -107,8 +108,9 @@ type acpRun struct {
 	ended    bool
 	// instructions are the run instructions the first message or mail prompt
 	// a taskless session accepts carries, for an agent with no system prompt
-	// route.
+	// route, and pending what they need while they carry a launch's pack.
 	instructions string
+	pending      *pendingPack
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -292,8 +294,14 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	untitled := run.Task == "" && run.Title == ""
 	sent := time.Now().UTC()
 	instructions, settle := d.claimInstructions(run.ID, sess)
-	if instructions != "" {
-		blocks = append(blocks, acp.TextBlock("\n\n"+instructions))
+	release, err := d.ownInstructions(ctx, run.ID, instructions)
+	if err != nil {
+		settle(err)
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	defer release()
+	if instructions.text != "" {
+		blocks = append(blocks, acp.TextBlock("\n\n"+instructions.text))
 	}
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
@@ -326,19 +334,36 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	return receipt.Outcome, err
 }
 
+// pendingPack is what undelivered first-message instructions need while
+// they carry a launch's pack: the owner it was resolved for, the guide
+// that builds them again for another, and what the switch off gives.
+type pendingPack struct {
+	owner    domain.MemberID
+	guide    coordhooks.Guide
+	unpacked string
+}
+
+// claimedInstructions are the run instructions one prompt took, with
+// what they need while they carry a launch's pack.
+type claimedInstructions struct {
+	text    string
+	pending *pendingPack
+}
+
 // claimInstructions takes the run instructions sess still owes for one
-// prompt. settle gives them back when that prompt never reached the agent;
-// only its first call counts.
-func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (instructions string, settle func(error)) {
+// prompt. settle gives them back, as the prompt left them, when that
+// prompt never reached the agent; only its first call counts.
+func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (*claimedInstructions, func(error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.runs[run]
 	if r == nil || r.session != sess || r.instructions == "" {
-		return "", func(error) {}
+		return &claimedInstructions{}, func(error) {}
 	}
-	instructions, r.instructions = r.instructions, ""
+	c := &claimedInstructions{text: r.instructions, pending: r.pending}
+	r.instructions, r.pending = "", nil
 	var once sync.Once
-	return instructions, func(err error) {
+	return c, func(err error) {
 		once.Do(func() {
 			if err == nil {
 				return
@@ -346,9 +371,52 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			if d.runs[run] == r && r.instructions == "" {
-				r.instructions = instructions
+				r.instructions, r.pending = c.text, c.pending
 			}
 		})
+	}
+}
+
+// ownInstructions gives c for the owner the store has now, under the
+// ownership a handoff takes, which the caller releases once the prompt
+// carrying c is sent: a pack resolved for an earlier owner is resolved
+// again for the new one.
+func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *claimedInstructions) (func(), error) {
+	if c.pending == nil {
+		return func() {}, nil
+	}
+	release := d.s.HoldOwnership(run)
+	owned, err := d.s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("read the session's owner: %w", err)
+	}
+	if owned.MemberID == c.pending.owner {
+		return release, nil
+	}
+	pack, err := d.s.resolvePack(ctx, owned, channelFirstMessage, nil)
+	if err == nil {
+		var text string
+		if text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack); err == nil {
+			c.text = text
+			c.pending = &pendingPack{owner: owned.MemberID, guide: c.pending.guide, unpacked: c.pending.unpacked}
+		}
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// unpackInstructions gives a surviving session's open what the switch off
+// gives: undelivered first-message instructions that carry the launch's
+// pack become those it would carry without one.
+func (d *acpDriver) unpackInstructions(run domain.RunID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.runs[run]; r != nil && r.pending != nil {
+		r.instructions, r.pending = r.pending.unpacked, nil
 	}
 }
 
@@ -606,11 +674,6 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	d.s.mu.Lock()
 	packed, pack := entry.packed, entry.launchPack
 	d.s.mu.Unlock()
-	if pack != nil && pack.owner != run.MemberID {
-		// The session was handed to another member since its pack was
-		// resolved: the first conversation gets the new owner's.
-		pack = nil
-	}
 	if how != openNew {
 		packed, pack = false, nil
 		if fresh && !run.Spare {
@@ -619,14 +682,39 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 		}
 	}
+	// The first conversation is the pack's first delivery: it carries the
+	// pack of the owner the store has now, read and given under the
+	// ownership a handoff takes, held until this open returns.
+	owned, releaseOwner := run, func() {}
+	defer func() { releaseOwner() }()
+	if packed {
+		releaseOwner = d.s.HoldOwnership(entry.runID)
+		if owned, err = d.s.ownedRun(ctx, run); err != nil {
+			return err
+		}
+		if pack != nil && pack.owner != owned.MemberID {
+			pack = nil
+		}
+	}
 	if packed && pack == nil {
-		if pack, err = d.s.resolvePack(ctx, run, acpChannel(profile), nil); err != nil {
+		if pack, err = d.s.resolvePack(ctx, owned, acpChannel(profile), nil); err != nil {
 			return err
 		}
 	}
-	instructions, err := d.s.briefedInstructions(ctx, guide, run, packed, pack)
+	instructions, err := d.s.briefedInstructions(ctx, guide, owned, packed, pack)
 	if err != nil {
 		return err
+	}
+	// A taskless agent with no system prompt gets its instructions with
+	// its first message. Until then they carry the pack for its owner, and
+	// keep what the switch off gives for a surviving session's open.
+	var pending *pendingPack
+	if pack != nil && task == "" && !profile.ACPSystemPrompt {
+		unpacked, uerr := d.s.briefedInstructions(ctx, guide, owned, false, nil)
+		if uerr != nil {
+			return uerr
+		}
+		pending = &pendingPack{owner: owned.MemberID, guide: guide, unpacked: unpacked}
 	}
 	runtime.Part(ctx, "agent_prep")
 	var exec, bridge runtime.ManagedExec
@@ -854,6 +942,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
 				slog.Warn("scheduler: stop the previous ACP server", "run", runID, "error", stopErr)
 			}
+			releaseOwner()
 			return d.open(parent, entry, how)
 		}
 	} else {
@@ -925,7 +1014,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
 		// Under the lock: a spare's agent is published while it waits.
 		d.mu.Lock()
-		r.instructions = instructions
+		r.instructions, r.pending = instructions, pending
 		d.mu.Unlock()
 	}
 	if !oneShot {
@@ -1013,9 +1102,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 
 // refusalFailsLaunch reports whether the refusal of a packed launch's
 // first prompt fails it: a usage limit moves the session and a refused
-// sign-in restarts the agent, and those flows go on.
+// sign-in restarts the agent, and those flows go on. An agent that exits
+// refused nothing; the exit is handled as with the switch off.
 func refusalFailsLaunch(err error) bool {
-	return !usageLimited(err) && !acphost.AuthRequired(err)
+	return !usageLimited(err) && !acphost.AuthRequired(err) && !errors.Is(err, acphost.ErrClosed) && !errors.Is(err, acphost.ErrPromptUnsent)
 }
 
 // lateRefusal fails the packed launch whose agent refused its first
@@ -1027,8 +1117,10 @@ func (d *acpDriver) lateRefusal(entry *supervised, r *acpRun, sess *acphost.Sess
 	case err = <-late:
 	case <-sess.Done():
 		return
+	case <-d.s.superCtx.Done():
+		return
 	}
-	if err == nil || !refusalFailsLaunch(err) || errors.Is(err, acphost.ErrClosed) || errors.Is(err, acphost.ErrPromptUnsent) {
+	if err == nil || !refusalFailsLaunch(err) {
 		return
 	}
 	defer d.lockOp(entry.runID)()
@@ -1246,6 +1338,7 @@ func (d *acpDriver) resumeAfterPause(ctx context.Context, entry *supervised) {
 		d.connectLocked(ctx, entry, openRestore)
 		return
 	}
+	d.unpackInstructions(entry.runID)
 	d.wakeIdle(entry.runID)
 }
 

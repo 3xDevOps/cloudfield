@@ -875,7 +875,8 @@ func TestMemoryBriefInputs(t *testing.T) {
 }
 
 // The brief reads pins and note counts from the knowledge store: a pin
-// names its item's version, and a rule is no note.
+// names its item's version, and neither a rule nor a session outcome kept
+// only in the knowledge store is a note.
 func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -887,6 +888,13 @@ func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
 	}
 	mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
 		Current: KnowledgeVersion{Body: "Never push to main.", Source: MemoryFromMember, AuthorID: ada.ID}})
+	if err := db.SetWorkspaceKnowledge(ctx, w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	reported := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: reported.ID, Outcome: CoordOutcomeSuccess, Summary: "Heron done", IdempotencyKey: "h1"}); err != nil {
+		t.Fatal(err)
+	}
 	read := func() *MemoryBrief {
 		t.Helper()
 		brief, err := db.ReadMemoryBrief(ctx, MemoryBriefQuery{Workspace: w.ID, Member: ada.ID, Since: time.Now().Add(-time.Hour), Runs: 5})

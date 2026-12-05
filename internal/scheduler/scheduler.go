@@ -234,6 +234,11 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	// owners serializes a handoff's transfer of a run with the first
+	// delivery of its launch's context pack (HoldOwnership).
+	ownersMu sync.Mutex
+	owners   map[domain.RunID]*opLock
+
 	cfg Config
 	// frozenTTL is RunContainerTTL for a closed session's container that
 	// stays frozen with its memory.

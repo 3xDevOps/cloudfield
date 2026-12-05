@@ -997,6 +997,9 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	transfer := func() error {
+		// Never between a launch's read of its owner and the first
+		// delivery of the context pack resolved for that owner.
+		defer s.cfg.Runs.HoldOwnership(run.ID)()
 		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
 			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
 			ActorID: member, FromMemberID: from, ToMemberID: to,

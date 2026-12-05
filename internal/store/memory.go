@@ -959,7 +959,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE v.source = 'agent' AND i.pinned_at IS NULL)
 		FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
-		WHERE i.workspace_id = ? AND i.note_kind <> '' AND i.state = 'active' AND `+notesReached,
+		WHERE i.workspace_id = ? AND EXISTS (SELECT 1 FROM memory n WHERE n.id = i.id) AND i.state = 'active' AND `+notesReached,
 		append([]any{q.Workspace}, reach...)...).Scan(&brief.Notes, &brief.AgentNotes); err != nil {
 		return nil, fmt.Errorf("store: read memory brief: notes: %w", err)
 	}
