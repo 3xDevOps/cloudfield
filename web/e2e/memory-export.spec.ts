@@ -1,13 +1,15 @@
 // Export and import on Settings → Memory against a real gateway and server:
 // the downloaded file imports back as nothing new, a prepared file adds its
-// items only after Import, Cancel writes nothing, and a name two workspaces
-// share is mapped by id. Data is synthetic.
+// items only after Import, Cancel writes nothing, a name two workspaces
+// share is mapped by id, and a made-up sign-in leaves in an encrypted second
+// file and comes back as an added login. Data is synthetic.
 
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace } from './harness/setup'
 
 /** Waits for every finite animation, such as a sheet sliding up, to end. */
 async function settle(page: Page) {
@@ -69,7 +71,7 @@ test('a downloaded export imports back on the same server as nothing new', async
   const sections = dialog.getByRole('list', { name: 'Sections' })
   await expect(sections.getByRole('listitem').filter({ hasText: 'Preferences' })).toContainText('2 preferences')
   await expect(sections.getByRole('listitem').filter({ hasText: 'Your team-memory notes' })).toContainText('1 note in 1 workspace')
-  await expect(dialog).toContainText('Never included: agent logins, tokens, signing keys, workspace secrets, notes other members wrote.')
+  await expect(dialog).toContainText('Never in the JSON file: agent logins, tokens, signing keys, workspace secrets, notes other members wrote.')
   await expect(dialog).toContainText(/Secret scan: gitleaks\b.*, 0 items left out\./)
   await expect(dialog).toContainText(/cloudfield-export-\d{4}-\d{2}-\d{2}\.json · \d+ B/)
   await shot(page, 'export', undefined, true)
@@ -200,5 +202,61 @@ test('a name two of your workspaces share is mapped to one of them by id', async
   await expect(page.getByRole('dialog', { name: 'Imported' })).toContainText('Added 1 note.')
   const { items } = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: twin.id, words: 'Tuesdays' })
   expect(items.map((n) => n.body)).toEqual(['Releases go out on Tuesdays.'])
+  expect(errors).toEqual([])
+})
+
+test('a sign-in leaves in an encrypted second file with a made passphrase and imports back as an added login', async ({ page, aether }, testInfo) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  const id = await memberID(alice)
+  const login = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
+  mkdirSync(path.dirname(login), { recursive: true })
+  writeFileSync(login, `${JSON.stringify({ claudeAiOauth: { refreshToken: 'made-up-refresh', subscriptionType: 'max' } })}\n`, { mode: 0o600 })
+  await alice.api.rpc('preference.add', { text: 'Prefer table output for lists' })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(memoryPage(alice.url))
+  const section = page.getByRole('region', { name: 'Export and import' })
+  await expect(section).toContainText('Last sign-ins export: none')
+
+  await section.getByRole('button', { name: 'Export…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Export' })
+  await dialog.getByRole('checkbox', { name: /Sign-ins/ }).click()
+  await expect(dialog.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude · defaultsubscription, maxMoves'])
+  await dialog.getByRole('button', { name: 'Make one for me' }).click()
+  const words = (await dialog.getByText(/^[a-z]+(-[a-z]+){9}$/).textContent())!
+  await shot(page, 'export-signins', undefined, true)
+  const [readable] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download both files' }).click()])
+  expect(readable.suggestedFilename()).toMatch(/^cloudfield-export-.*\.json$/)
+  const [sealed] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Save the sign-ins file' }).click()])
+  expect(sealed.suggestedFilename()).toMatch(/^cloudfield-logins-.*\.age$/)
+  await shot(page, 'export-signins-ready', undefined, true)
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(section.getByRole('status')).toContainText('encrypted; age -d opens it too.')
+  const file = testInfo.outputPath(sealed.suggestedFilename())
+  await sealed.saveAs(file)
+  const bytes = readFileSync(file)
+  expect(bytes.toString()).toMatch(/^-----BEGIN AGE ENCRYPTED FILE-----\n/)
+  expect(bytes.toString()).not.toContain('made-up-refresh')
+  await expect(section.getByRole('status')).toContainText(createHash('sha256').update(bytes).digest('hex'))
+  await expect(section).toContainText(/Last sign-ins export: .+, from a Cloudfield client/)
+  await expect(section).not.toContainText(words)
+
+  await page.getByLabel('Export file to import').setInputFiles(file)
+  const preview = page.getByRole('dialog', { name: 'Import sign-ins' })
+  await preview.getByLabel('Passphrase').fill(words)
+  await preview.getByRole('button', { name: 'Preview' }).click()
+  await expect(preview.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude · importedsubscription; the file says maxWould add as login "imported", not sharedMoves'])
+  await expect(preview.getByRole('status')).toHaveText('Import only a file you made: a sign-in from someone else runs your sessions on their account.')
+  await shot(page, 'import-signins')
+  await preview.getByRole('button', { name: 'Import 1 sign-in' }).click()
+  const done = page.getByRole('dialog', { name: 'Imported sign-ins' })
+  await expect(done).toContainText('Added as logins: imported (claude).')
+  await shot(page, 'import-signins-done')
+  await done.getByRole('button', { name: 'Close' }).click()
+  await expect(section).toContainText(/Last sign-ins import: .+, from a Cloudfield client/)
+  const { logins } = await alice.api.rpc<{ logins: { name: string }[] }>('agent.login.list', { agent: 'claude' })
+  expect(logins.map((l) => l.name)).toContain('imported')
   expect(errors).toEqual([])
 })

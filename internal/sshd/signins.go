@@ -48,7 +48,7 @@ const signInAgain = "no list of its fields exists yet; sign in again on the othe
 func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberSignInsExport
 	if !signInsInPerson(ctx) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only you export your sign-ins, with the cloudfield CLI; no connector, app or assistant can"}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only you export your sign-ins, with the cloudfield CLI or the dashboard; no connector, app or assistant can"}
 	}
 	p, perr := decodeParams[protocol.MemberSignInsExportParams](raw)
 	if perr != nil {

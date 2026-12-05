@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -35,6 +36,9 @@ const (
 	// A member.import request carries an export file of up to 4 MiB
 	// (portable.MaxBytes) in base64, plus its options.
 	maxMemberImportRequestBody = 4*(4<<20)/3 + MaxRequestBody
+	// A member.signins.import request carries a sign-ins file of up to
+	// signinfile.MaxFile in base64, plus its passphrase and plan.
+	maxSignInsImportRequestBody = 4*(signinfile.MaxFile+2)/3 + MaxRequestBody
 	// One TLS record, so a reader taking a record per idle limit keeps an
 	// import's reply going on every protocol.
 	importReplyPiece = 16 << 10
@@ -43,8 +47,9 @@ const (
 // importMethods are the imports that share the gateway's two admission
 // slots and its transfer deadlines, each with the noun its busy refusal uses.
 var importMethods = map[string]string{
-	protocol.MethodConfigImport: "configuration",
-	protocol.MethodMemberImport: "member",
+	protocol.MethodConfigImport:        "configuration",
+	protocol.MethodMemberImport:        "member",
+	protocol.MethodMemberSignInsImport: "sign-ins",
 }
 
 func requestBodyLimit(method string) int64 {
@@ -59,6 +64,8 @@ func requestBodyLimit(method string) int64 {
 		return maxDictationRequestBody
 	case protocol.MethodMemberImport:
 		return maxMemberImportRequestBody
+	case protocol.MethodMemberSignInsImport:
+		return maxSignInsImportRequestBody
 	default:
 		return MaxRequestBody
 	}
