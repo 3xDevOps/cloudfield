@@ -504,14 +504,6 @@ The nightly's own `update` to a build with `cfd` cannot use a fake release,
 because it trusts only the release keys and the GitHub address built into
 it. Run it by hand once the first nightly with `cfd` is out.
 
-On Windows, `scripts/update-smoke.ps1` has the same first two steps:
-it downloads `aether-windows-<arch>.exe` of `v0.11.0-nightly.7`, checks it
-against the release's `checksums.txt`, and asserts that the nightly writes
-`cloudfield.cmd` and no `cfd.cmd`, that this build replaces it with
-`cloudfield.cmd` kept, and that `aether.exe`, `cloudfield.cmd` and `cfd.cmd`
-each print this build's version. It runs in the `update (<arch>, running
-aether.exe and desktop)` job of the Windows install workflow.
-
 ## The systemd harness
 
 `TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,
