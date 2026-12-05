@@ -44,10 +44,17 @@ func (d drained) wait(limit time.Duration) time.Duration {
 	return wait
 }
 
+// controlConn is what a session writes to: its websocket, or the script
+// a test runs a claim's interleavings against.
+type controlConn interface {
+	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
+	CloseNow() error
+}
+
 // session is one enrolled control connection, at protocol version
 // protocol.
 type session struct {
-	c        *websocket.Conn
+	c        controlConn
 	frames   *frames
 	edgeKey  ed25519.PublicKey
 	protocol int
@@ -795,17 +802,24 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 				return err
 			}
 		case edgeproto.Unenroll:
-			a.closeRelayed()
-			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(s.edgeKey, false)); err != nil {
-				return err
-			}
-			return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
+			return a.unenrolled(s.edgeKey)
 		case edgeproto.Drain:
 			return drained{m}
 		default:
 			return fmt.Errorf("edge sent %T on an enrolled connection", m)
 		}
 	}
+}
+
+// unenrolled forgets the owner at the edge holding key, which removed
+// this server, and a claim waiting for it with its code, and ends the
+// session.
+func (a *Agent) unenrolled(key ed25519.PublicKey) error {
+	a.closeRelayed()
+	if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(key, false)); err != nil {
+		return err
+	}
+	return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
 }
 
 // Leave tells the edge the operator removed this server, then forgets the
