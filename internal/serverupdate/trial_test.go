@@ -923,3 +923,51 @@ func TestRestoreDatabaseKeepsTheSnapshotWhenTheRenameFails(t *testing.T) {
 		t.Fatalf("the snapshot holds %q, %v; want it intact", got, rerr)
 	}
 }
+
+// Without cp the snapshot is written by VACUUM INTO.
+func TestSnapshotAndRestoreKeepTheDatabaseFileMode(t *testing.T) {
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	db, snap := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update")
+	opened, err := storetest.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = opened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantMode := func(path string, want os.FileMode) {
+		t.Helper()
+		info, serr := os.Stat(path)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+	wantMode(db, 0o600)
+	if err = store.SnapshotFile(db, snap); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(snap, 0o600)
+	if err = os.Chmod(snap, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = restoreDatabase(db, snap); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(db, 0o600)
+	opened, err = storetest.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close() //nolint:errcheck // read-only
+	if _, err = opened.SchemaVersion(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(db+"-wal", 0o600)
+	wantMode(db+"-shm", 0o600)
+}
