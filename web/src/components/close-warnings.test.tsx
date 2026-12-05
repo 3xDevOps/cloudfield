@@ -185,4 +185,10 @@ describe('CloseWarnings', () => {
     render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} />)
     expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`Cleanup failed: ${stored}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`)
   })
+  it('says a close that acknowledges a sleeping session\'s unusable saved memory discards it and commits the work from the disk', () => {
+    const loadError = 'the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: restore: monitor exited'
+    const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: loadError, boot_error: loadError }] }
+    render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} acknowledges />)
+    expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`${loadError}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`)
+  })
 })

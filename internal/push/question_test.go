@@ -60,7 +60,7 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +89,7 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	h.eventuallyQueued(h.ada, 2)
 	phone.expectNone(t, testQuiet)
 
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, false); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	off := h.run(h.ada, "Off", domain.LaunchACP)
@@ -108,7 +108,7 @@ func TestQuestionPushKeepsTheStatusAndPicksTheMostUrgent(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	waiting := h.run(h.ada, "Pick a region", domain.LaunchACP)
@@ -123,7 +123,7 @@ func TestQuestionPushKeepsTheStatusAndPicksTheMostUrgent(t *testing.T) {
 	// Apart, so the burst of two runs' needs does not coalesce.
 	h = newHarness(t)
 	phone = h.subscribe(h.ada)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := h.run(h.ada, "Ship it", domain.LaunchACP)
@@ -142,7 +142,7 @@ func TestQuestionPushGoesToItsRecipient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	adas, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := h.run(h.ada, "Ship it", domain.LaunchACP)
@@ -170,7 +170,7 @@ func TestNeedsInputPushGoesToTheQuestionsRecipient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	adas, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := h.run(h.ada, "Pick a region", domain.LaunchACP)
@@ -191,7 +191,7 @@ func TestQueuedQuestionStaysBesideAMoreUrgentOne(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.subscribe(h.ada)
-	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := h.run(h.ada, "Ship it", domain.LaunchACP)

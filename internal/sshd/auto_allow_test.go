@@ -730,7 +730,7 @@ func TestASweepErrorNamesNothingTheCallerMayNotSee(t *testing.T) {
 	e.choose(t, run, e.bob.ID)
 	e.srv.cfg.Store = unreadableRun{Store: e.srv.cfg.Store, run: run}
 	_, perr := callJSON(t, e.testEnv, cy.ID, protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(cyws.ID), SteerOthers: domain.SteerOthersAdminsOnly})
+		WorkspaceID: string(cyws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly)})
 	if perr == nil || !strings.Contains(perr.Message, "steer_others is changed, but") || !strings.Contains(perr.Message, "server log") ||
 		!strings.Contains(perr.Message, "a closed one only at a later sweep while the right is still lost") ||
 		strings.Contains(perr.Message, string(run)) || strings.Contains(perr.Message, "page 7") {
@@ -782,7 +782,7 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 		return call(method, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(ws), MemberID: string(bob)})
 	}
 	steerOthers := func(v string) func(domain.RunID) error {
-		return call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: v})
+		return call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: &v})
 	}
 	owner := func(id domain.MemberID) func(domain.RunID) error {
 		return call(protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{WorkspaceID: string(cyws.ID), MemberID: string(id)})

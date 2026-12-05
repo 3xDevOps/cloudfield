@@ -1341,12 +1341,24 @@ session ID and question ID returned by the session's own status and inbox result
 ### Ask the owner and keep working
 
 A question for the session's owner is a record of its own, kept until it is
-answered, not a stop. Questions are off in every workspace until a workspace
-admin turns them on:
+answered, not a stop. Questions are on in every new workspace. On upgrade, a
+workspace keeps its value only if a person ever set it (the server finds the
+timeline note `workspace settings: questions set to on|off` that
+`workspace.settings` writes); every other existing workspace gets questions on.
+The server log of that upgrade says how many, and names each one (up to 20):
+`store: migration 138 turned questions on in 2 workspaces where no person had set it`,
+then `store: questions turned on in workspace "web" (ws-…)` per workspace.
+The dashboard's workspace settings dialog shows a **Questions** switch with the
+line "Questions is on. Turn it off here or with
+`cloudfield workspace settings --questions off`." A workspace admin turns them
+off, or on again, with:
 
 ```sh
-cloudfield workspace settings --questions on
+cloudfield workspace settings --questions off
 ```
+
+Each change, from the CLI or the dialog, records when and by which member it
+was set (`questions_set_at`, `questions_set_by`).
 
 With them off, `coord.ask` to owner is refused with `CodeUnavailable` naming
 the setting, `coord.status` lists neither the `coord.ask.owner` nor the
@@ -1358,7 +1370,12 @@ refused with `CodeUnavailable` naming the setting, for questions asked while it
 was on too; a session's next report still supersedes its earlier needs-input
 question, so turning the setting on again brings no stale one back. A session
 reads the setting when it asks or reports; its role card and MCP tools follow
-it from the session's next launch. `cloudfield workspace settings --questions`
+it only when Cloudfield starts the agent process again (a launch, a restart, a
+move, or a wake or server restart after which Cloudfield could not reattach to
+the agent, noted as "Agent restarted") or, where a hook carries the role card,
+after compaction; never mid-turn. A wake that resumes a sleeping VM, or that
+reattaches to or prompts the agent still running, keeps the card the agent
+has. `cloudfield workspace settings --questions`
 sends no `steer_others` unless `--message-others` is given, so who may steer
 stays as the server holds it, and refuses, changing nothing, when the
 server's workspaces carry no `questions` field:
@@ -2096,7 +2113,9 @@ The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the
 container; a negative TTL requests immediate cleanup. Recovery rebinds
-`coord3.sock` for retained sessions. When a session's sandbox is destroyed,
+`coord3.sock` for retained sessions, and for a
+[spare session](enhanced-sessions.md#spare-sessions) the last server left
+waiting. When a session's sandbox is destroyed,
 Cloudfield releases the coordination directory and retires the session's unread
 mail after any required evidence capture has completed; the messages stay listed
 until the session is deleted. With `--conflict-coordination=false`, sessions

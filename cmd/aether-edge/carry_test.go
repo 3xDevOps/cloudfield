@@ -142,7 +142,7 @@ func TestServeHandsConnectionsToRelayProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = st.RecordClaim(t.Context(), serverID, "devbox", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(account), edgestore.Enrollment{}, time.Now()); err != nil {
+	if err = st.RecordClaim(t.Context(), serverID, "devbox", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(account), edgestore.Enrollment{}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 

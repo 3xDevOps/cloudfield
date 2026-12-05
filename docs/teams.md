@@ -310,7 +310,7 @@ keep working, with a default taken at a deadline
 ([coordination.md](coordination.md#ask-the-owner-and-keep-working)):
 
 ```sh
-cloudfield workspace settings --questions on   # off is the default
+cloudfield workspace settings --questions off   # on is the default
 ```
 
 ## Workspaces

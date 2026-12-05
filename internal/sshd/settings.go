@@ -33,7 +33,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if p.WorkspaceID == "" {
 		return nil, invalidParams("workspace_id is required")
 	}
-	if !domain.ValidSteerOthers(p.SteerOthers) {
+	policy := ""
+	if p.SteerOthers != nil {
+		policy = *p.SteerOthers
+	}
+	if !domain.ValidSteerOthers(policy) {
 		return nil, invalidParams(`steer_others must be "" or "admins_only"`)
 	}
 	s.authorizationMu.Lock()
@@ -48,8 +52,8 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	}
 	var keys map[string]json.RawMessage
 	_ = json.Unmarshal(params, &keys)
-	if _, steer := keys["steer_others"]; !steer && p.Questions != nil {
-		return s.workspaceQuestions(ctx, member, id, *p.Questions)
+	if _, steer := keys["steer_others"]; !steer && (p.Questions != nil || p.Knowledge != nil) {
+		return s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge)
 	}
 
 	var workspaceRuns []*domain.Run
@@ -60,7 +64,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 			return nil, rpcError(listErr)
 		}
 	}
-	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, p.SteerOthers) }
+	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, policy) }
 	if s.cfg.Control == nil {
 		if updateErr := update(); updateErr != nil {
 			return nil, rpcError(updateErr)
@@ -93,8 +97,8 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
-	if p.Questions != nil {
-		if _, perr := s.workspaceQuestions(ctx, member, id, *p.Questions); perr != nil {
+	if p.Questions != nil || p.Knowledge != nil {
+		if _, perr := s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge); perr != nil {
 			return nil, perr
 		}
 	}
@@ -102,7 +106,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	setting := p.SteerOthers
+	setting := policy
 	if setting == "" {
 		setting = "default"
 	}
@@ -117,25 +121,40 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
 }
 
-// workspaceQuestions turns a workspace's questions on or off and notes it
-// in the workspace timeline.
-func (s *Server) workspaceQuestions(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, on bool) (any, *protocol.Error) {
-	if err := s.cfg.Store.SetWorkspaceQuestions(ctx, id, on); err != nil {
-		return nil, rpcError(err)
+// workspaceSwitches turns each of a workspace's questions and knowledge
+// switches that the request sets on or off, and notes each in the
+// workspace timeline.
+func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, questions, knowledge *bool) (any, *protocol.Error) {
+	for _, sw := range []struct {
+		name string
+		on   *bool
+		set  func(context.Context, domain.WorkspaceID, bool) error
+	}{
+		{"questions", questions, func(ctx context.Context, id domain.WorkspaceID, on bool) error {
+			return s.cfg.Store.SetWorkspaceQuestions(ctx, id, on, member)
+		}},
+		{"knowledge", knowledge, s.cfg.Store.SetWorkspaceKnowledge},
+	} {
+		if sw.on == nil {
+			continue
+		}
+		if err := sw.set(ctx, id, *sw.on); err != nil {
+			return nil, rpcError(err)
+		}
+		state := "off"
+		if *sw.on {
+			state = "on"
+		}
+		_, _ = s.cfg.Bus.Publish(ctx, events.Event{
+			WorkspaceID: id,
+			ActorID:     member,
+			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: " + sw.name + " set to " + state},
+		})
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	state := "off"
-	if on {
-		state = "on"
-	}
-	_, _ = s.cfg.Bus.Publish(ctx, events.Event{
-		WorkspaceID: ws.ID,
-		ActorID:     member,
-		Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: questions set to " + state},
-	})
 	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
 }
 

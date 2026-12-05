@@ -54,6 +54,10 @@ var (
 	wDeleteAccount    = write{name: "DeleteAccount", full: true}
 	wRecordPairs      = write{name: "RecordPairs", full: true}
 	wPrepare          = write{name: "prepare", full: true}
+	// RecordSigning makes the edge refuse unsigned control messages from
+	// the server, and AcceptUnsigned lifts that.
+	wRecordSigning  = write{name: "RecordSigning", full: true}
+	wAcceptUnsigned = write{name: "AcceptUnsigned", full: true}
 )
 
 // normalUnless is w, made ordinary when full is false.

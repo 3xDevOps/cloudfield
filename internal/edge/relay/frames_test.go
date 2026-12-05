@@ -165,10 +165,10 @@ func TestSignedWritesHoldTheirDeadlineAndStopAfterAFailure(t *testing.T) {
 
 	_ = s.ws.CloseNow()
 	_ = reg.ws.CloseNow()
-	if err := reg.write(edgeproto.Ping{}); err == nil {
+	if _, err := reg.write(edgeproto.Ping{}); err == nil {
 		t.Fatal("write on a closed connection succeeded")
 	}
-	if err := reg.write(edgeproto.Ping{}); err == nil || !strings.Contains(err.Error(), "an earlier signed message failed") {
+	if _, err := reg.write(edgeproto.Ping{}); err == nil || !strings.Contains(err.Error(), "an earlier signed message failed") {
 		t.Fatalf("send after a failed signed write = %v, want refused", err)
 	}
 }

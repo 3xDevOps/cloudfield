@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	sqlite "modernc.org/sqlite"
@@ -3193,6 +3194,26 @@ ALTER TABLE audit ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE audit ADD COLUMN grant_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
 `,
+	// v137: the per-workspace knowledge switch, off (the old brief) for
+	// every workspace until an admin turns it on.
+	`
+ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
+`,
+	// v138: when and by whom a person last set a workspace's questions,
+	// read back from the timeline note the setting writes. A workspace
+	// nobody set it in gets questions on, as a new workspace does.
+	`
+ALTER TABLE workspaces ADD COLUMN questions_set_at INTEGER;
+ALTER TABLE workspaces ADD COLUMN questions_set_by TEXT;
+WITH notes AS (
+	SELECT workspace_id, ts, actor_id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY seq DESC) AS latest
+	FROM events WHERE type = 'workspace.timeline' AND json_extract(payload, '$.kind') = 'note'
+		AND json_extract(payload, '$.message') IN ('workspace settings: questions set to on', 'workspace settings: questions set to off')
+)
+UPDATE workspaces SET (questions_set_at, questions_set_by) =
+	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
+UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -3381,8 +3402,28 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 		}
 		return current, nil
 	}
+	var questionsOff, questionsAlreadyOn []namedWorkspace
+	if version == questionsOnMigration {
+		off, offErr := workspacesWithQuestions(tx, false)
+		if offErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, offErr)
+		}
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsOff, questionsAlreadyOn = off, on
+	}
 	if _, err := tx.Exec(migrations[version-1]); err != nil {
 		return 0, fmt.Errorf("store: apply migration %d: %w", version, err)
+	}
+	var questionsTurnedOn []namedWorkspace
+	if version == questionsOnMigration {
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsTurnedOn = intersectWorkspaces(questionsOff, on)
 	}
 	if version == 1 {
 		if _, err := tx.Exec(newDatabaseMarker); err != nil {
@@ -3402,7 +3443,61 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: commit migration %d: %w", version, err)
 	}
+	if version == questionsOnMigration && len(questionsOff)+len(questionsAlreadyOn) > 0 {
+		reportQuestionsTurnedOn(questionsTurnedOn)
+	}
 	return version, nil
+}
+
+// questionsOnMigration is the migration that turns questions on in every
+// workspace where no person set it.
+const questionsOnMigration = 138
+
+// questionsOnListed is the most workspaces reportQuestionsTurnedOn names
+// one per line; above it, the count line alone.
+const questionsOnListed = 20
+
+type namedWorkspace struct{ id, name string }
+
+func workspacesWithQuestions(tx *sql.Tx, on bool) ([]namedWorkspace, error) {
+	rows, err := tx.Query(`SELECT id, name FROM workspaces WHERE questions = ? ORDER BY name, id`, on)
+	if err != nil {
+		return nil, fmt.Errorf("read workspaces' questions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []namedWorkspace
+	for rows.Next() {
+		var w namedWorkspace
+		if err := rows.Scan(&w.id, &w.name); err != nil {
+			return nil, fmt.Errorf("read workspaces' questions: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+func intersectWorkspaces(before, after []namedWorkspace) []namedWorkspace {
+	was := make(map[string]bool, len(before))
+	for _, w := range before {
+		was[w.id] = true
+	}
+	var both []namedWorkspace
+	for _, w := range after {
+		if was[w.id] {
+			both = append(both, w)
+		}
+	}
+	return both
+}
+
+func reportQuestionsTurnedOn(turned []namedWorkspace) {
+	slog.Info(fmt.Sprintf("store: migration %d turned questions on in %d workspaces where no person had set it", questionsOnMigration, len(turned)))
+	if len(turned) > questionsOnListed {
+		return
+	}
+	for _, w := range turned {
+		slog.Info(fmt.Sprintf("store: questions turned on in workspace %q (%s)", w.name, w.id))
+	}
 }
 
 func checkForeignKeys(tx *sql.Tx) error {

@@ -25,7 +25,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 	before := seen()
 
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	checkout, made, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "")
+	checkout, made, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "", false)
 	if err != nil {
 		t.Fatalf("CreateSpareCheckoutAt: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 		t.Fatalf("a fetch after the claim, which made %s:\n%s", branch, got)
 	}
 
-	if _, _, err = e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare2", base, "main", ""); err != nil {
+	if _, _, err = e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare2", base, "main", "", false); err != nil {
 		t.Fatalf("CreateSpareCheckoutAt: %v", err)
 	}
 	if err = e.ReleaseSpareBranch(ctx, "ws1", "run-spare2"); err != nil {

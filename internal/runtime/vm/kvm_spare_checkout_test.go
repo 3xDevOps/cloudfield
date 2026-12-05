@@ -52,7 +52,7 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 	}
 	before := offered()
 
-	checkout, made, err := h.git.CreateSpareCheckoutAt(ctx, ws, run, base, "main", "")
+	checkout, made, err := h.git.CreateSpareCheckoutAt(ctx, ws, run, base, "main", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

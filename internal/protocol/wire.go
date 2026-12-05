@@ -92,13 +92,14 @@ type Run struct {
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
 	// every process, AsleepInMemory while it keeps them in memory, not yet
-	// saved to disk, Waking while a wake starts it, WakeError is the
-	// last wake's failure and WakeErrorSince when the wakes that failed
-	// without a break began.
+	// saved to disk, Waking while a wake starts it and WakingSince when
+	// that wake began, WakeError is the last wake's failure and
+	// WakeErrorSince when the wakes that failed without a break began.
 	AsleepSince    *string `json:"asleep_since,omitempty"`
 	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
 	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
 	Waking         bool    `json:"waking,omitempty"`
+	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
@@ -884,13 +885,17 @@ type RunSeenParams struct {
 }
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
-// "admins_only". Questions, when set, turns the workspace's questions on
-// or off; a request that sets it and has no steer_others key changes
-// only questions.
+// "admins_only"; nil leaves the key out. Questions, when set, turns the
+// workspace's questions on or off; a request that sets it and has no
+// steer_others key changes only questions. Knowledge works the same way
+// for the knowledge switch, which no help text or dashboard control names
+// until Release 1 of the knowledge layer is on (docs/knowledge.md). A
+// request with none of the three keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
-	WorkspaceID string `json:"workspace_id"`
-	SteerOthers string `json:"steer_others"`
-	Questions   *bool  `json:"questions,omitempty"`
+	WorkspaceID string  `json:"workspace_id"`
+	SteerOthers *string `json:"steer_others,omitempty"`
+	Questions   *bool   `json:"questions,omitempty"`
+	Knowledge   *bool   `json:"knowledge,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {

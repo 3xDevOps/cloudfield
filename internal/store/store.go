@@ -57,8 +57,11 @@ type Store interface {
 	// field untouched.
 	SetWorkspaceSteerOthers(ctx context.Context, id domain.WorkspaceID, steerOthers string) error
 	// SetWorkspaceQuestions sets only whether the workspace's sessions
-	// may ask their owners questions.
-	SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool) error
+	// may ask their owners questions, and records the member who chose.
+	SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool, by domain.MemberID) error
+	// SetWorkspaceKnowledge sets only whether the workspace's sessions
+	// may reach the knowledge methods.
+	SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, on bool) error
 
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.

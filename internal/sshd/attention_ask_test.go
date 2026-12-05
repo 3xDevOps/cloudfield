@@ -143,7 +143,7 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false); err != nil {
+	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	off := attentionResult(t, e, e.member.ID)

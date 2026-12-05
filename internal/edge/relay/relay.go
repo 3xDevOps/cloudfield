@@ -28,7 +28,9 @@ import (
 
 // Directory is what the relay needs from the edge's account service.
 // Every error it returns for a refusal is an edgeproto.Refusal; any other
-// error is logged and answered as an internal error.
+// error is logged and answered as an internal error, except a claim or
+// signing record that failed to write, which closes the server's control
+// channel with its cause.
 type Directory interface {
 	// Authenticate returns the account and device a device token belongs
 	// to, or edgeproto.RefusalTokenRevoked for a token it does not hold.
@@ -48,12 +50,20 @@ type Directory interface {
 	// limit per account, per address or per server, and
 	// edgeproto.RefusalClaimed when serverID has an owner.
 	AdmitClaim(ctx context.Context, serverID string, account edgeproto.Account, addr netip.Addr) error
-	// Enroll reports whether serverID is claimed, and records name,
-	// policy and agentVersion, from its hello, and origin, the relay
-	// origin it enrolled at, for a server that is. It returns
+	// Enroll reports whether serverID is claimed and, for a server that
+	// is, since when it signs its control messages to this edge (zero
+	// when not recorded), and records name, policy and agentVersion, from
+	// its hello, and origin, the relay origin it enrolled at. It records
+	// nothing for a server recorded as signing unless verified is set,
+	// the connection's first message having verified. It returns
 	// edgeproto.RefusalServerBlocked for a server id the operator
 	// blocked.
-	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (claimed bool, err error)
+	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
+	// RecordSigning records that the claimed server serverID signs its
+	// control messages to this edge, and reports whether serverID is
+	// claimed and whether it wrote that: it writes nothing for a server
+	// that is not claimed or is recorded already.
+	RecordSigning(ctx context.Context, serverID string) (claimed, written bool, err error)
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran
@@ -66,7 +76,9 @@ type Directory interface {
 	// after serverID reported that a claim connection the relay opened
 	// for owner presented its claim code. name, policy and agentVersion
 	// are from its hello, and origin the relay origin it enrolled at.
-	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error
+	// With signs set, it records in the same write that serverID signs
+	// its control messages, as RecordSigning does.
+	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error
 	// ClaimedBy reports whether owner owns serverID.
 	ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error)
 	// TransferOwner records owner as the owner of the claimed server

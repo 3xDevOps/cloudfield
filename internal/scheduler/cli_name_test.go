@@ -82,7 +82,7 @@ func TestWakePromptNamesTheContainersCommand(t *testing.T) {
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	inbox := protocol.CoordInboxContext(1)
-	reminder := coordhooks.ReportReminder(coordhooks.Guide{Role: coordhooks.RoleInteractive, Wake: true})
+	reminder := coordhooks.ReportReminder(coordhooks.Guide{Role: coordhooks.RoleInteractive, Wake: true, Questions: true})
 	wake := func(prompt, want string) {
 		t.Helper()
 		if err := e.sched.Wake(t.Context(), run.ID, prompt); err != nil {
