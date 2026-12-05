@@ -139,19 +139,23 @@ type memberSpare struct {
 }
 
 // spareTargetOf returns the kind of launch run is, a session's subsession
-// or a member's own, and whether a spare can stand in for it: an Enhanced session on a
-// member's default login, in one repository, at the workspace's base or its
-// parent's commit, that no issue and no waiting launch asked for, of an
-// agent that takes an effort on a live session. None stands in for a
-// subsession in a workspace ws with a setup script, which ran in the spare
-// at another commit than the subsession's.
+// or a member's own, and whether a spare can stand in for it: an Enhanced
+// session on a member's default login, in one repository, at the
+// workspace's base or its parent's commit, that no issue and no waiting
+// launch asked for, of an agent that takes an effort on a live session and
+// the model outside its environment. None stands in for a subsession in a
+// workspace ws with a setup script, which ran in the spare at another commit
+// than the subsession's. A spare starts with what is in its kind and
+// nothing else of a launch: whatever more of one reaches the sandbox the
+// claim compares (specDigest) has to be refused here, or the launch only
+// removes the spare it takes.
 func spareTargetOf(run *domain.Run, ws *domain.Workspace, opts domain.LaunchOptions, profile harness.Profile, subsession bool) (spareTarget, bool) {
 	target := spareTarget{
 		workspace: run.WorkspaceID, harness: run.Harness, account: run.AccountMember(),
 		// No tier named is the default tier.
 		permission: cmp.Or(run.Permission, domain.PermissionDefault), limits: run.Limits, subsession: subsession,
 	}
-	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs &&
+	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs && len(profile.ModelLaunchEnv(run.Model)) == 0 &&
 		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
 		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == !subsession &&
 		(!subsession || ws.Environment.SetupPolicy.Script == "")
@@ -419,23 +423,30 @@ func (s *Scheduler) takeSpare(member domain.MemberID, target spareTarget, reserv
 // ReserveSpare returns the session ID of a ready spare of c's owner that
 // c, a subsession parent is about to start, can start as: c is then
 // reserved under it so its launch claims that spare. It returns "" when
-// they have none of c's kind, or when no spare stands in for c, whose
-// launch would remove the one it was reserved under, as every subsession's
-// does in a workspace with a setup script. Whichever session of the member
-// parent is, the spare is of the same member, workspace, agent, account and
-// permission tier as the subsession.
+// they have none of c's kind, or when no spare stands in for the launch c
+// is started with, which would remove the one it was reserved under.
+// Whichever session of the member parent is, the spare is of the same
+// member, workspace, agent, account and permission tier as the subsession.
 func (s *Scheduler) ReserveSpare(ctx context.Context, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
-	if c.Mode != domain.LaunchACP || c.AccountLogin.Added() || len(parent.Extras) > 0 ||
-		parent.LinearIssueURL != "" || linear.FindIssueURL(c.Task) != "" {
+	// A workspace or an agent that cannot be read fails the launch.
+	ws, err := s.cfg.Store.GetWorkspace(ctx, c.WorkspaceID)
+	if err != nil {
 		return ""
 	}
-	// A workspace that cannot be read fails the subsession's launch.
-	if ws, err := s.cfg.Store.GetWorkspace(ctx, c.WorkspaceID); err != nil || ws.Environment.SetupPolicy.Script != "" {
+	profile, _, err := s.launchProfile(ctx, c.OwnerID, c.AccountID, c.Harness)
+	if err != nil {
 		return ""
 	}
-	target := spareTarget{
-		workspace: c.WorkspaceID, harness: c.Harness, account: c.AccountID,
-		permission: cmp.Or(parent.Permission, domain.PermissionDefault), subsession: true,
+	// The launch the subsession is started with, as far as it is known
+	// before its account's logins are measured.
+	launch := &domain.Run{
+		WorkspaceID: c.WorkspaceID, MemberID: c.OwnerID, AccountMemberID: c.AccountID, AccountLogin: loginOf(c.AccountLogin),
+		Harness: c.Harness, Mode: c.Mode, ACP: c.Mode == domain.LaunchACP, Model: c.Model, Permission: parent.Permission,
+		Extras: parent.Extras, LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}
+	target, spareable := spareTargetOf(launch, ws, domain.LaunchOptions{FromCommit: c.BaseCommit}, profile, true)
+	if !spareable {
+		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

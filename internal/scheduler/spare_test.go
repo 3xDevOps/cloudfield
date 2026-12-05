@@ -334,6 +334,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		return &domain.Run{MemberID: "m", AccountMemberID: "m", Mode: domain.LaunchACP, ACP: true}
 	}
 	codex, _ := harness.Lookup("codex")
+	openCode, _ := harness.Lookup("opencode")
 	effort := claude
 	effort.ACPEffortArgs = true
 	for name, c := range map[string]struct {
@@ -354,16 +355,18 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 			opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent",
 			ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}},
 		},
-		"Standard":                        {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
-		"Background":                      {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
-		"from a session not its parent":   {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
-		"a launch that waited for room":   {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
-		"extra repository":                {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
-		"added login":                     {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
-		"login billed per use":            {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
-		"requested account":               {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
-		"Linear issue":                    {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
-		"effort set at the agent's start": {profile: effort},
+		"Standard":                         {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
+		"Background":                       {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
+		"from a session not its parent":    {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
+		"a launch that waited for room":    {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
+		"extra repository":                 {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
+		"added login":                      {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
+		"login billed per use":             {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
+		"requested account":                {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
+		"Linear issue":                     {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
+		"effort set at the agent's start":  {profile: effort},
+		"model set on the agent's session": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: claude, spareable: true},
+		"model in the agent's environment": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: openCode},
 	} {
 		run := eligible()
 		if c.run != nil {
