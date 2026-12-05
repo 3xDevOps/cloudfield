@@ -180,7 +180,7 @@ func TestClaimPresentsTheCodeAsTheSSHUser(t *testing.T) {
 	}
 }
 
-const claimAdvice = "The claim was not confirmed. Run the same command again; " +
+const claimAdvice = "The claim was not confirmed. Claim again with the same code; " +
 	"if the claim code is refused, get a new one with sudo cloudfield-server edge claim-code."
 
 type tcpConnKey struct{}

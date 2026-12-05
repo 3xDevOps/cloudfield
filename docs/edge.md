@@ -365,9 +365,9 @@ shows `ownership report refused: <reason>`.
 When the claim's connection ends before the server answers (EOF, a reset, an
 edge that stops and closes it with `server is not connected to the edge`, or
 no answer within the client's 20 second handshake limit), `cloudfield link
---claim` prints that error, then `The claim was not confirmed. Run the same
-command again; if the claim code is refused, get a new one with sudo
-cloudfield-server edge claim-code.` The server spends the code when it reports
+--claim` (and the dashboard's claim form) prints that error, then `The claim
+was not confirmed. Claim again with the same code; if the claim code is
+refused, get a new one with sudo cloudfield-server edge claim-code.` The server spends the code when it reports
 the claim to the edge, before the edge has stored it, so the next run shows
 which case you are in:
 

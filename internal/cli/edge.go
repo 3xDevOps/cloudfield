@@ -212,7 +212,7 @@ func unconfirmedClaim(err error, timedOut bool) error {
 	return &claimNotConfirmed{err}
 }
 
-const claimNotConfirmedAdvice = "The claim was not confirmed. Run the same command again; " +
+const claimNotConfirmedAdvice = "The claim was not confirmed. Claim again with the same code; " +
 	"if the claim code is refused, get a new one with sudo cloudfield-server edge claim-code."
 
 type claimNotConfirmed struct{ err error }
