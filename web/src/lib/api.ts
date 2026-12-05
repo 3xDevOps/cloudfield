@@ -105,6 +105,13 @@ import type {
   MemberImportParams,
   MemberImportResult,
   MemberExportParams,
+  MemberDeviceResult,
+  MemberSignInsExportParams,
+  MemberSignInsExportResult,
+  MemberSignInsImportParams,
+  MemberSignInsImportResult,
+  AuditListParams,
+  AuditListResult,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -939,10 +946,7 @@ export const api = {
     call<{ device: Device }>('member.device.approve', { device_id: deviceID, code }).then(
       (r) => r.device,
     ),
-  memberDeviceRevoke: (deviceID: string) =>
-    call<{ device: Device }>('member.device.revoke', { device_id: deviceID }).then(
-      (r) => r.device,
-    ),
+  memberDeviceRevoke: (deviceID: string) => call<MemberDeviceResult>('member.device.revoke', { device_id: deviceID }),
   memberIdentityList: (memberID: string) => call<MemberIdentities>('member.identity.list', { member_id: memberID }),
   /** Names an account the caller links to their own member; the link is shown only here. */
   memberIdentityLink: (params: { login?: string; email?: string }) =>
@@ -1152,6 +1156,9 @@ export const api = {
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
+  memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),
+  memberSignInsImport: (params: MemberSignInsImportParams, signal?: AbortSignal) => call<MemberSignInsImportResult>('member.signins.import', params, signal),
+  auditList: (params: AuditListParams) => call<AuditListResult>('audit.list', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),
   watchUpdate: (params: WatchUpdateParams) => call<WatchResult>('watch.update', params),

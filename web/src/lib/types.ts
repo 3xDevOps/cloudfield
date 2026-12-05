@@ -2785,6 +2785,15 @@ export interface SlackLinkResult {
 
 export interface SlackUnlinkResult {
   link: SlackLink
+  /** Why the link's last message, sent before it ended, did not reach Slack. */
+  last_message_error?: string
+}
+
+/** member.device.approve and member.device.revoke. */
+export interface MemberDeviceResult {
+  device: Device
+  /** Why the last message of the Slack link a revoked device ended did not reach Slack. */
+  slack_message_error?: string
 }
 
 /** What a watch follows (docs/watches.md). */
@@ -3068,6 +3077,103 @@ export interface MemberImportResult {
   left_alone: string[]
   /** How many more such sections the secret scanner flags by name; never named. */
   left_alone_flagged?: number
+}
+
+/** member.signins.export (docs/local-gateway.md). The passphrase is never stored, logged or returned. */
+export interface MemberSignInsExportParams {
+  passphrase?: string
+  dry_run?: boolean
+  /** The dry run's; the server refuses an export whose sign-ins changed with -32003. */
+  inventory?: string
+}
+
+export interface MemberSignIn {
+  agent: string
+  login: string
+  kind: string
+  /** What the server recorded, never proof of whose it is. */
+  account?: string
+  /** The vendor replaces it at each refresh, so it works on one server at a time. */
+  moves?: boolean
+  /** Fields of its file left out. */
+  dropped?: number
+}
+
+export interface MemberSignInsExportResult {
+  inventory: string
+  /** Absent on a dry run. */
+  content_base64?: string
+  size?: number
+  sha256?: string
+  sign_ins: MemberSignIn[]
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+  /** Why the Slack notice failed; the file was still returned. */
+  slack_error?: string
+}
+
+export interface MemberSignInsImportParams {
+  content_base64: string
+  passphrase: string
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+}
+
+export interface MemberSignInImport {
+  agent: string
+  /** For Claude Code, the name it is added under. */
+  login: string
+  kind: string
+  /** What the file says of its account, which nothing proves. */
+  account?: string
+  moves?: boolean
+  outcome: 'add' | 'skip' | 'failed'
+  reason?: string
+}
+
+export interface MemberSignInsImportResult {
+  sha256: string
+  plan: string
+  exported_at: string
+  format: number
+  sign_ins: MemberSignInImport[]
+  /** Agents of the file to sign in again here. */
+  sign_in_again?: string[]
+  slack_error?: string
+}
+
+export interface AuditListParams {
+  connector_id?: string
+  method?: string
+  /** Only the security entries. */
+  security?: boolean
+  /** Only the caller's own entries, also for an admin. */
+  mine?: boolean
+  limit?: number
+  before?: number
+}
+
+export interface AuditEntry {
+  seq: number
+  at: string
+  member_id: string
+  via: 'dashboard' | 'cli' | 'connector' | 'assistant'
+  connector_id?: string
+  /** A sign-ins export or import from a cloudfield client: the release it gives. */
+  client?: string
+  method: string
+  workspace_id?: string
+  target?: string
+  outcome: 'ok' | 'error'
+  code?: number
+  /** A security entry; absent from a server older than the filter, which cannot tell. */
+  security?: boolean
+}
+
+export interface AuditListResult {
+  entries: AuditEntry[]
+  next_before?: number
 }
 
 /** The Linear issue a launch links its session to. */

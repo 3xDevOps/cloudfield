@@ -22,9 +22,11 @@ export function DeviceCard({ need }: { need: DeviceNeed }) {
   const act = async (verb: 'Approve' | 'Deny') => {
     setPending(verb)
     try {
+      let slackError: string | undefined
       if (verb === 'Approve') await api.memberDeviceApprove(device.id)
-      else await api.memberDeviceRevoke(device.id)
+      else slackError = (await api.memberDeviceRevoke(device.id)).slack_message_error
       toast.success(`${device.label} ${verb === 'Approve' ? 'approved' : 'denied'}`)
+      if (slackError) toast.warning(slackError)
     } catch (err) {
       toast.error(`${verb} failed: ${errorSentence(err)}`)
     } finally {
