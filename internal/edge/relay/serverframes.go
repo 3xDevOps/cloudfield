@@ -306,7 +306,7 @@ func (e signingWriteError) reason() string {
 // apply. The server tells it from an applied leave by the close status.
 type leaveRefusedError struct{ reason string }
 
-func (e leaveRefusedError) Error() string { return "leave refused: " + e.reason }
+func (e leaveRefusedError) Error() string { return edgeproto.CloseLeaveRefused + e.reason }
 
 // leaveRefused logs that the edge kept claimed server serverID, which
 // asked to leave on a connection whose messages are not signed for

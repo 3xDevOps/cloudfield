@@ -936,53 +936,83 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 	}
 }
 
-// ErrLeaveRefused is an edge's refusal of a leave: it keeps the server and
+// ErrLeaveRefused is an edge's answer to a leave that keeps the server and
 // its owner.
 var ErrLeaveRefused = errors.New("the edge kept this server")
 
+// ErrLeaveUnsigned is ErrLeaveRefused for a leave on a connection whose
+// control messages the edge did not take as signed.
+var ErrLeaveUnsigned = fmt.Errorf("%w", ErrLeaveRefused)
+
+// LeaveAnswer is how an edge answered a leave it did not refuse.
+type LeaveAnswer int
+
+const (
+	// LeaveUnanswered is an edge that did not close the connection within
+	// the wait.
+	LeaveUnanswered LeaveAnswer = iota
+	// LeaveApplied is an edge that removed the server.
+	LeaveApplied
+	// LeaveNotListed is an edge that had already removed the server.
+	LeaveNotListed
+)
+
 // Leave tells the edge the operator removed this server and waits up to
-// wait for the edge to close the connection. Unless the edge refused, with
-// ErrLeaveRefused, it then forgets the owner and the claim code; answered
-// is false when the edge did not close the connection in time. The
+// wait for the edge to close the connection. Unless the edge kept the
+// server, with ErrLeaveRefused, or ctx ended first, it then forgets the
+// owner and the claim code. The answer holds only without an error. The
 // pinned edge key is kept.
-func (a *Agent) Leave(ctx context.Context, wait time.Duration) (answered bool, err error) {
+func (a *Agent) Leave(ctx context.Context, wait time.Duration) (LeaveAnswer, error) {
 	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
-		return false, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+		return 0, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
 	e.pin.close()
 	defer cancel()
 	defer c.CloseNow() //nolint:errcheck // the connection is done either way
 	s := &session{c: c, signer: e.signer}
 	if err = s.send(edgeproto.Unenroll{}); err != nil {
-		return false, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+		return 0, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
-	if answered, err = leaveAnswer(ctx, c, wait); err != nil {
-		return true, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+	answer, err := leaveAnswer(ctx, c, wait)
+	if err != nil {
+		return 0, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
-	return answered, errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
+	return answer, errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
 }
 
-// leaveAnswer reads c until the edge closes it or wait passes, and
-// returns whether it closed. A close with status 1008 (policy violation)
-// is the edge's refusal; an edge that applied the leave, and one from
-// before refusals, close it otherwise.
-func leaveAnswer(ctx context.Context, c *websocket.Conn, wait time.Duration) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
+// leaveAnswer reads c until the edge closes it, wait passes or ctx ends,
+// and reads the edge's answer from the close: see edgeproto.CloseUnenrolled.
+// An edge from before its leave answers closes with status 1000 and no
+// reason.
+func leaveAnswer(ctx context.Context, c *websocket.Conn, wait time.Duration) (LeaveAnswer, error) {
+	rctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for {
-		_, _, err := c.Read(ctx)
+		_, _, err := c.Read(rctx)
 		if err == nil {
 			continue
 		}
 		var closed websocket.CloseError
 		if !errors.As(err, &closed) {
-			return false, nil
+			if ctx.Err() != nil {
+				return 0, fmt.Errorf("wait for the edge's answer: %w", context.Cause(ctx))
+			}
+			return LeaveUnanswered, nil
 		}
-		if closed.Code == websocket.StatusPolicyViolation {
-			return true, fmt.Errorf("%w: %w", ErrLeaveRefused, edgeClosed{closed})
+		kept := edgeClosed{closed}
+		switch {
+		case closed.Code != websocket.StatusPolicyViolation:
+			if strings.HasPrefix(closed.Reason, edgeproto.CloseReplaced) || strings.HasPrefix(closed.Reason, edgeproto.CloseForgetFailed) {
+				return 0, fmt.Errorf("%w: %w", ErrLeaveRefused, kept)
+			}
+			return LeaveApplied, nil
+		case closed.Reason == edgeproto.CloseUnenrolled:
+			return LeaveNotListed, nil
+		case strings.HasPrefix(closed.Reason, edgeproto.CloseLeaveRefused):
+			return 0, fmt.Errorf("%w: %w", ErrLeaveUnsigned, kept)
 		}
-		return true, nil
+		return 0, fmt.Errorf("%w: %w", ErrLeaveRefused, kept)
 	}
 }
 

@@ -22,10 +22,10 @@ import (
 // Reasons a control channel closes, sent to the server as the close
 // reason.
 var (
-	errReplaced      = errors.New("replaced by a newer connection of this server")
+	errReplaced      = errors.New(edgeproto.CloseReplaced)
 	errUnclaimed     = fmt.Errorf("unclaimed for %s: an unclaimed server is relayed only claim connections, for this long", edgeproto.UnclaimedTTL)
 	errDraining      = errors.New("edge is shutting down")
-	errUnenrolled    = errors.New("server is no longer enrolled at this edge")
+	errUnenrolled    = errors.New(edgeproto.CloseUnenrolled)
 	errClaimRecorded = errors.New("claim recorded after this connection enrolled; reconnect to learn it")
 )
 
@@ -1122,7 +1122,7 @@ func (r *Relay) leave(reg *registration) error {
 	defer cancel()
 	release, err := r.turn(ctx, reg.id)
 	if err != nil {
-		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+		return fmt.Errorf(edgeproto.CloseForgetFailed+"%s: %w", reg.id, err)
 	}
 	defer release()
 	r.mu.Lock()
@@ -1144,7 +1144,7 @@ func (r *Relay) leave(reg *registration) error {
 		return errUnenrolled
 	}
 	if err := r.dir.Unenroll(ctx, reg.id); err != nil {
-		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+		return fmt.Errorf(edgeproto.CloseForgetFailed+"%s: %w", reg.id, err)
 	}
 	return errUnenrolled
 }

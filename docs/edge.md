@@ -393,19 +393,30 @@ remove the server, and changes neither `edge-url` nor the owner:
 
 ```
 edgeagent: leave https://<edge-host>: the edge kept this server: the edge closed the control connection (status 1008): leave refused: DSA host key signs no control messages (sign_frames)
-edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames), and this server's host key, <data-dir>/ssh/host_ed25519_key, is DSA, which never signs them; a new host key is a new server id, so leaving with one does not remove this server. To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove <server id>`
+edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove <server id>`
 to stop using the edge without telling it, run:
   cloudfield-server config set edge-url ""
 ```
 
-For a server that is not DSA the reason reads `this connection's control messages
-were not signed` instead. The owner's **Remove** on the Servers page
+The owner's **Remove** on the Servers page
 (`https://auth.cloudfield.ai/servers` on the project's edge) works while the
 server is offline; `servers remove` is in [Operator
-commands](#operator-commands). An edge that closes the connection without
-status 1008 removed the server. One that does not answer within 15 seconds
-gets the leave as before: `edge leave` forgets the owner, empties `edge-url`
-and prints, after `left <url>; members keep direct and tailnet access`:
+commands](#operator-commands).
+
+`edge leave` reads the edge's answer from how it closes the connection. The
+edge removed the server when it closes with status 1000 and any reason except
+`replaced by a newer connection of this server` (the server connected again
+while the leave waited) or one that starts `relay: forget server` (the edge
+could not delete its record). It had already removed the server when it closes
+with status 1008 and `server is no longer enrolled at this edge`. In both cases
+`edge leave` forgets the owner, empties `edge-url` and prints `left <url>;
+members keep direct and tailnet access`, followed in the second by `the edge no
+longer lists this server`. Any other close kept the server: `edge leave`
+prints the edge's reason followed by `edge-url is unchanged`, and changes
+neither `edge-url` nor the owner. An edge that does not answer within 15
+seconds gets the leave as before: `edge leave` forgets the owner, empties
+`edge-url` and prints, after `left <url>; members keep direct and tailnet
+access`:
 
 ```
 the edge did not answer within 15s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page

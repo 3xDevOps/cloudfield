@@ -86,10 +86,13 @@ func TestLeaveNeedsSignedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.proxy.setPlainToEdge(t, true)
-	for _, want := range []string{"unsigned; signed since", "leave refused: control messages not signed (sign_frames)"} {
+	for _, row := range []struct {
+		want     string
+		unsigned bool
+	}{{"unsigned; signed since", false}, {"leave refused: control messages not signed (sign_frames)", true}} {
 		_, err := leaver.Leave(context.Background(), waitTimeout)
-		if !errors.Is(err, edgeagent.ErrLeaveRefused) || !strings.Contains(err.Error(), want) {
-			t.Fatalf("plain leave = %v, want refused with %q", err, want)
+		if !errors.Is(err, edgeagent.ErrLeaveRefused) || errors.Is(err, edgeagent.ErrLeaveUnsigned) != row.unsigned || !strings.Contains(err.Error(), row.want) {
+			t.Fatalf("plain leave = %v, want refused with %q, unsigned %v", err, row.want, row.unsigned)
 		}
 		t.Logf("plain leave: %v", err)
 		if owner := h.edgeOwner(s.id); owner == nil || owner.Login != alice.Login {
@@ -104,8 +107,8 @@ func TestLeaveNeedsSignedMessages(t *testing.T) {
 	}
 
 	h.proxy.setPlainToEdge(t, false)
-	if answered, err := leaver.Leave(context.Background(), waitTimeout); err != nil || !answered {
-		t.Fatalf("signed leave = %v, %v", answered, err)
+	if answer, err := leaver.Leave(context.Background(), waitTimeout); err != nil || answer != edgeagent.LeaveApplied {
+		t.Fatalf("signed leave = %v, %v", answer, err)
 	}
 	if _, err := es.Server(context.Background(), s.id); !errors.Is(err, edgestore.ErrNotFound) {
 		t.Fatalf("edge record after a signed leave: %v, want none", err)
@@ -120,7 +123,8 @@ func TestLeaveNeedsSignedMessages(t *testing.T) {
 // leave displaced, reconnected with an unchanged hello and read the
 // claim, and before that reconnect installed its registration. The
 // reconnect is told the server is claimed, the leave's registration was
-// replaced and removes nothing, and the server stays claimed.
+// replaced and removes nothing, and the server stays claimed. The leave
+// returns the edge's reason and keeps the server's claim code.
 func TestLeaveDuringAReconnect(t *testing.T) {
 	h := newHarness(t)
 	s := seedStorm(t, filepath.Join(h.edgeDir, "edge.db"), 1)[0]
@@ -129,13 +133,37 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 	h.directory = func(d relay.Directory) relay.Directory { return claimRead{d, read, proceed} }
 	h.stopEdge()
 	h.startEdge()
+	h.proxy.addServerKey(s.signer)
+	unenroll, sendUnenroll := make(chan struct{}), make(chan struct{})
+	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
+		if _, ok := e.msg.(edgeproto.Unenroll); ok && !e.fromEdge {
+			close(unenroll)
+			<-sendUnenroll
+		}
+		return e.msg, true
+	})
 
-	proceed <- struct{}{}
-	leaver := h.helloAs(s)
-	if ready, ok := leaver.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
-		t.Fatalf("leave: edge sent %+v, want ready and claimed", ready)
+	dir := t.TempDir()
+	state := edgeagent.OpenState(dir)
+	if _, _, err := state.IssueClaimCode(s.id, "", time.Now()); err != nil {
+		t.Fatal(err)
 	}
+	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: dir, HostKey: s.signer, AccessPolicy: edgeproto.PolicyAccount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proceed <- struct{}{}
+	left := make(chan error, 1)
+	go func() {
+		_, leaveErr := leaver.Leave(context.Background(), waitTimeout)
+		left <- leaveErr
+	}()
 	<-read
+	select {
+	case <-unenroll:
+	case <-time.After(waitTimeout):
+		t.Fatal("the leave sent no Unenroll")
+	}
 
 	daemon := h.helloAs(s)
 	select {
@@ -146,20 +174,18 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("the reconnect did not read the claim")
 	}
-	leaver.send(edgeproto.Unenroll{})
+	close(sendUnenroll)
 	close(proceed)
 	if ready, ok := daemon.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
 		t.Errorf("reconnect across the leave: edge sent %+v, want ready and claimed", ready)
 	}
-	for {
-		_, _, err := leaver.c.Read(t.Context())
-		if err == nil {
-			continue
-		}
-		if websocket.CloseStatus(err) == -1 {
-			t.Fatalf("leave: control channel ended with %v, want a close", err)
-		}
-		break
+	err = <-left
+	if !errors.Is(err, edgeagent.ErrLeaveRefused) || !strings.Contains(err.Error(), "(status 1000): replaced by a newer connection of this server") {
+		t.Fatalf("leave = %v, want the edge's reason it kept the server", err)
+	}
+	t.Logf("leave: %v", err)
+	if _, code, err := state.ClaimCode(); err != nil || !code {
+		t.Errorf("claim code after a leave the edge did not apply: %v, %v; want kept", code, err)
 	}
 	if _, err := h.edgeStore().Server(context.Background(), s.id); err != nil {
 		t.Errorf("the server is no longer stored after a leave its reconnect replaced: %v", err)

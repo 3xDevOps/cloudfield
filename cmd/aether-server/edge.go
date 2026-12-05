@@ -638,22 +638,23 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 	if err != nil {
 		return err
 	}
-	answered, err := agent.Leave(context.Background(), wait)
-	if errors.Is(err, edgeagent.ErrLeaveRefused) {
-		why := "this connection's control messages were not signed"
-		if edgeagent.IsDSA(hostKey.PublicKey()) {
-			why = fmt.Sprintf("this server's host key, %s, is DSA, which never signs them; a new host key is a new server id, so leaving with one does not remove this server",
-				server.HostKeyPath(dataDir))
-		}
-		err = fmt.Errorf("%w\nedge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames), and %s. "+
-			"To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove %s`", err, why, edgeproto.ServerID(hostKey.PublicKey()))
+	answer, err := agent.Leave(context.Background(), wait)
+	switch {
+	case errors.Is(err, edgeagent.ErrLeaveUnsigned):
+		err = fmt.Errorf("%w\nedge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). "+
+			"To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove %s`", err, edgeproto.ServerID(hostKey.PublicKey()))
+	case errors.Is(err, edgeagent.ErrLeaveRefused):
+		err = fmt.Errorf("%w\nedge-url is unchanged", err)
 	}
 	if err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", err)
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set%s edge-url \"\"", err, configFlag(configPath))
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
-	if !answered {
+	switch answer {
+	case edgeagent.LeaveUnanswered:
 		_, _ = fmt.Fprintf(w, "the edge did not answer within %s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n", wait)
+	case edgeagent.LeaveNotListed:
+		_, _ = fmt.Fprintln(w, "the edge no longer lists this server")
 	}
 	return configSet(w, configPath, "edge-url", "")
 }
