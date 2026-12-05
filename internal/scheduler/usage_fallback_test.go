@@ -887,6 +887,67 @@ func TestMoveKeepsOnlyTheReplacementsLimit(t *testing.T) {
 	}
 }
 
+// A request the replacement's agent opens before its terminal attaches is
+// the run's, while a report that reaches the scheduler from the replaced
+// container during the move is still refused.
+func TestMoveTakesARequestTheReplacementOpensBeforeItsTerminalAttaches(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e.share(t)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	old := e.rt.byName(string(run.ID)).id
+	request := permissionInput("open")
+	late := make(chan error, 2)
+	var created atomic.Bool
+	e.rt.createHook = func() {
+		if !created.Swap(true) {
+			late <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		}
+	}
+	opened := make(chan error, 1)
+	e.rt.mu.Lock()
+	e.rt.destroyHook = func(id runtime.ID) {
+		if id == old {
+			late <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		}
+	}
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		opened <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		return e.rt.Attach(ctx, id)
+	}
+	e.rt.mu.Unlock()
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	e.assertMovedToOwner(t, run.ID, notes)
+	for range 2 {
+		if err := <-late; err == nil || !strings.Contains(err.Error(), "no longer active") {
+			t.Fatalf("the replaced container's report during the move: %v, want it refused", err)
+		}
+	}
+	if err := <-opened; err != nil {
+		t.Fatalf("the replacement's request before its terminal attached: %v", err)
+	}
+	want := domain.RunInputRequest{ID: "permission-1", SessionID: "session-1", Kind: "permission"}
+	if got := e.sched.PendingInputs(run.ID); !slices.Equal(got, []domain.RunInputRequest{want}) {
+		t.Fatalf("open requests after the move = %+v, want the replacement's", got)
+	}
+	waitFor(t, "the session needing a member", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Activity == domain.ActivityNeedsYou
+	})
+}
+
 // A Background run moved to another account whose agent refuses the run's
 // model ends instead of continuing on the agent's default model, as a fresh
 // open does.

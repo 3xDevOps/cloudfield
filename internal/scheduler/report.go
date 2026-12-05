@@ -96,8 +96,11 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if entry.status == domain.RunProvisioning {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: %w", run, errProvisioning)
 	}
+	// A move removes the container it replaces before it creates the
+	// replacement, whose agent can report before the move lets the run go.
+	replacing := entry.moving && entry.containerID != "" && entry.containerID != entry.moveFrom
 	if (entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention) ||
-		entry.exitObserved || entry.finalizing || entry.retained || entry.destroyPending {
+		entry.exitObserved || entry.finalizing && !replacing || entry.retained || entry.destroyPending {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: the session is no longer active (%s)", run, entry.status)
 	}
 	entry.usageReplay = nil
