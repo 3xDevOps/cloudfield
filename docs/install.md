@@ -1286,9 +1286,25 @@ same filesystem, so that `mv` renames instead of copying:
 sudo stat -c %d <snapshot> "$(dirname "$db")"
 ```
 
-If the two numbers differ, stop before removing anything: copy the
-snapshot beside the database with `sudo cp -n <snapshot> "$(dirname "$db")/"`,
-then run these steps again with that copy as `<snapshot>`. If they match:
+If the numbers differ, copy the snapshot to a new file in the database's
+directory, so the later `mv` is one rename, and go on only if the copy and
+the compare succeed. `mktemp` makes a file that does not exist yet, and
+`--preserve=mode,ownership` gives the copy the snapshot's mode and owner:
+
+```sh
+tmp=$(sudo mktemp -p "$(dirname "$db")" restore.XXXXXX) && sudo cp --preserve=mode,ownership <snapshot> "$tmp" && sudo cmp <snapshot> "$tmp"
+```
+
+If any of these fails, run `sudo rm -f "$tmp"` and stop: the database and
+the snapshot are untouched. Then remove the write-ahead files and rename the
+copy onto the database:
+
+```sh
+sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
+sudo mv "$tmp" "$db"
+```
+
+If the numbers match, rename the snapshot itself:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
