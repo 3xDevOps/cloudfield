@@ -102,7 +102,8 @@ func (g *Git) Close() error { return g.conn.Close() }
 // Checkout is the identity of a checkout the configuration mounted under
 // Key: on its first boot it gets Branch at Base, and Origin as its origin
 // remote when set. UID and GID are the session user, who must own its
-// files.
+// files. Spare marks a spare session's checkout, whose first boot also
+// refreshes its index for the Switch of a claim.
 type Checkout struct {
 	Key        string
 	Workspace  string
@@ -111,6 +112,7 @@ type Checkout struct {
 	BaseBranch string
 	Origin     string
 	UID, GID   int
+	Spare      bool
 }
 
 // Setup sets up the checkouts, which must come before the session's first
@@ -120,7 +122,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID),
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare,
 		})
 	}
 	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
@@ -361,19 +363,35 @@ type RefUpdate struct {
 	Ref, New, Old string
 }
 
-// Install adds pack's objects to the checkout and applies updates with
-// reflogMessage. A non-empty index makes the index Stage wrote for a
-// commit the checkout's, when its tree is index.
+// Install adds pack's objects to the checkout, synced to disk, and applies
+// updates with reflogMessage. A non-empty index makes the index Stage wrote
+// for a commit the checkout's, when its tree is index.
 func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	return g.install(ctx, first, pack)
+}
+
+// InstallUnsynced adds pack's objects to the checkout without syncing a
+// small pack's to disk. It is for the Switch of a spare's claim, whose own
+// writes to the files, the index and the refs are not synced either. The
+// session is a person's from then on, and a VM that stops without a clean
+// shutdown before those writes reach the disk can keep refs that name
+// missing or empty objects. The helper bounds that: it syncs the checkout's
+// filesystem as soon as Switch is done, without holding its reply.
+func (g *Git) InstallUnsynced(ctx context.Context, key string, pack io.Reader) error {
+	return g.install(ctx, &guestpb.InstallChunk{Key: key, Unsynced: true}, pack)
+}
+
+func (g *Git) install(ctx context.Context, first *guestpb.InstallChunk, pack io.Reader) error {
+	key := first.GetKey()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := g.api.Install(ctx)
 	if err != nil {
 		return gitErr("install", key, err)
-	}
-	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
-	for _, u := range updates {
-		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
 	}
 	buf := make([]byte, ObjectsChunk)
 	chunk := first
@@ -400,16 +418,18 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 
 // Switch moves the checkout c names, which nothing has written to since it
 // was set up at the commit from, to c.Base, a commit Install brought, and
-// starts its identity, snapshot store and diff watch again from there.
-func (g *Git) Switch(ctx context.Context, c Checkout, from string) error {
-	_, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
+// starts its identity, snapshot store and diff watch again from there. It
+// returns the helper's own steps; a helper from before it timed them
+// returns none.
+func (g *Git) Switch(ctx context.Context, c Checkout, from string) ([]Step, error) {
+	reply, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
 		Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
 		Uid: uint32(c.UID), Gid: uint32(c.GID),
 	}})
 	if err != nil {
-		return gitErr("switch", c.Key, err)
+		return nil, gitErr("switch", c.Key, err)
 	}
-	return nil
+	return steps(reply.GetSteps()), nil
 }
 
 // TreeEntry is one child of a checkout directory.

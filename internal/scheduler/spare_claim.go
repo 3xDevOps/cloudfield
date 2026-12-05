@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -114,12 +115,13 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	// its workspace's setup would have run in: its agent has opened no
 	// conversation yet, and opens it in the switched checkout.
 	switching := time.Now()
+	var baseSteps []guest.Step
 	if run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch {
 		if plan.SetupScript != "" {
 			miss("its workspace's setup ran at another commit than the launch's base")
 			return nil, nil
 		}
-		if err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {
+		if baseSteps, err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {
 			miss("switch its checkout to the launch's base: " + err.Error())
 			return nil, nil
 		}
@@ -202,10 +204,14 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			if !s.acp.openBehindLaunch(ctx, entry) {
 				s.acp.connect(ctx, entry, openNew)
 			}
-			slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID,
+			line := []any{"member", sp.member, "run", run.ID,
 				"took", time.Since(began).Round(time.Millisecond), "compare", resuming.Sub(began).Round(time.Millisecond),
 				"resume", resumed.Round(time.Millisecond), "base", switched.Round(time.Millisecond),
-				"session", readied.Round(time.Millisecond), "waited", waited.Round(time.Second))
+				"session", readied.Round(time.Millisecond), "waited", waited.Round(time.Second)}
+			for _, step := range baseSteps {
+				line = append(line, "base_"+step.Name, step.Took.Round(time.Millisecond))
+			}
+			slog.Info("scheduler: launch claimed the spare session", line...)
 		}
 	}
 	if err != nil {

@@ -472,7 +472,7 @@ type BootReply struct {
 	SetupOutputCut bool `protobuf:"varint,3,opt,name=setup_output_cut,json=setupOutputCut,proto3" json:"setup_output_cut,omitempty"`
 	// boot_steps are what the helper did as PID 1, in the order each ended,
 	// with how long each took. A helper from before the field sends none.
-	BootSteps     []*BootStep `protobuf:"bytes,4,rep,name=boot_steps,json=bootSteps,proto3" json:"boot_steps,omitempty"`
+	BootSteps     []*Step `protobuf:"bytes,4,rep,name=boot_steps,json=bootSteps,proto3" json:"boot_steps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -528,14 +528,15 @@ func (x *BootReply) GetSetupOutputCut() bool {
 	return false
 }
 
-func (x *BootReply) GetBootSteps() []*BootStep {
+func (x *BootReply) GetBootSteps() []*Step {
 	if x != nil {
 		return x.BootSteps
 	}
 	return nil
 }
 
-type BootStep struct {
+// Step is one thing the helper did and how long it took.
+type Step struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Micros        uint64                 `protobuf:"varint,2,opt,name=micros,proto3" json:"micros,omitempty"`
@@ -543,20 +544,20 @@ type BootStep struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BootStep) Reset() {
-	*x = BootStep{}
+func (x *Step) Reset() {
+	*x = Step{}
 	mi := &file_guest_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BootStep) String() string {
+func (x *Step) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BootStep) ProtoMessage() {}
+func (*Step) ProtoMessage() {}
 
-func (x *BootStep) ProtoReflect() protoreflect.Message {
+func (x *Step) ProtoReflect() protoreflect.Message {
 	mi := &file_guest_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -568,19 +569,19 @@ func (x *BootStep) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BootStep.ProtoReflect.Descriptor instead.
-func (*BootStep) Descriptor() ([]byte, []int) {
+// Deprecated: Use Step.ProtoReflect.Descriptor instead.
+func (*Step) Descriptor() ([]byte, []int) {
 	return file_guest_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *BootStep) GetName() string {
+func (x *Step) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *BootStep) GetMicros() uint64 {
+func (x *Step) GetMicros() uint64 {
 	if x != nil {
 		return x.Micros
 	}
@@ -2187,14 +2188,14 @@ const file_guest_proto_rawDesc = "" +
 	"\fsetup_script\x18\x02 \x01(\tR\vsetupScript\x12#\n" +
 	"\rnested_docker\x18\x03 \x01(\bR\fnestedDocker\x12\x1d\n" +
 	"\n" +
-	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xba\x01\n" +
+	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xb6\x01\n" +
 	"\tBootReply\x12&\n" +
 	"\x0fsetup_exit_code\x18\x01 \x01(\x05R\rsetupExitCode\x12!\n" +
 	"\fsetup_output\x18\x02 \x01(\fR\vsetupOutput\x12(\n" +
-	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x128\n" +
+	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x124\n" +
 	"\n" +
-	"boot_steps\x18\x04 \x03(\v2\x19.aether.guest.v1.BootStepR\tbootSteps\"6\n" +
-	"\bBootStep\x12\x12\n" +
+	"boot_steps\x18\x04 \x03(\v2\x15.aether.guest.v1.StepR\tbootSteps\"2\n" +
+	"\x04Step\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06micros\x18\x02 \x01(\x04R\x06micros\"B\n" +
 	"\fSpawnRequest\x122\n" +
@@ -2339,7 +2340,7 @@ var file_guest_proto_goTypes = []any{
 	(*Process)(nil),              // 5: aether.guest.v1.Process
 	(*BootRequest)(nil),          // 6: aether.guest.v1.BootRequest
 	(*BootReply)(nil),            // 7: aether.guest.v1.BootReply
-	(*BootStep)(nil),             // 8: aether.guest.v1.BootStep
+	(*Step)(nil),                 // 8: aether.guest.v1.Step
 	(*SpawnRequest)(nil),         // 9: aether.guest.v1.SpawnRequest
 	(*SpawnReply)(nil),           // 10: aether.guest.v1.SpawnReply
 	(*SpawnFailure)(nil),         // 11: aether.guest.v1.SpawnFailure
@@ -2377,7 +2378,7 @@ var file_guest_proto_goTypes = []any{
 var file_guest_proto_depIdxs = []int32{
 	4,  // 0: aether.guest.v1.Process.terminal:type_name -> aether.guest.v1.Size
 	5,  // 1: aether.guest.v1.BootRequest.main:type_name -> aether.guest.v1.Process
-	8,  // 2: aether.guest.v1.BootReply.boot_steps:type_name -> aether.guest.v1.BootStep
+	8,  // 2: aether.guest.v1.BootReply.boot_steps:type_name -> aether.guest.v1.Step
 	5,  // 3: aether.guest.v1.SpawnRequest.process:type_name -> aether.guest.v1.Process
 	0,  // 4: aether.guest.v1.ReadRequest.stream:type_name -> aether.guest.v1.Stream
 	4,  // 5: aether.guest.v1.ResizeRequest.size:type_name -> aether.guest.v1.Size

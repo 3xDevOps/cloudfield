@@ -106,10 +106,11 @@ message BootReply {
   bool setup_output_cut = 3;
   // boot_steps are what the helper did as PID 1, in the order each ended,
   // with how long each took. A helper from before the field sends none.
-  repeated BootStep boot_steps = 4;
+  repeated Step boot_steps = 4;
 }
 
-message BootStep {
+// Step is one thing the helper did and how long it took.
+message Step {
   string name = 1;
   uint64 micros = 2;
 }
