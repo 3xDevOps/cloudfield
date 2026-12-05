@@ -1,6 +1,7 @@
 package edgeproto
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +20,10 @@ const hostKeyKind = "host"
 // TranscriptSize is the length of ServerFrameTranscript's result.
 const TranscriptSize = sha256.Size
 
+const sshDSS = ssh.InsecureKeyAlgoDSA //nolint:staticcheck // named to refuse it
+
+var errDSAServerFrame = errors.New("edgeproto: server messages are not signed with DSA host keys (ssh-dss signs with SHA-1); the server needs an Ed25519, ECDSA or RSA host key")
+
 // serverFrameEnvelopeOverhead is the envelope around an empty frame at the
 // largest seq, with a host key signature of the size a hello may carry.
 const serverFrameEnvelopeOverhead = len(`{"type":"signed","key":"host","seq":18446744073709551615,"frame":"","sig":""}`) +
@@ -32,7 +37,7 @@ const MaxServerFrameSize = (MaxControlMessageSize - serverFrameEnvelopeOverhead)
 // ServerFrameTranscript is the SHA-256 of the Challenge, Hello and Ready
 // that opened a control connection, each as the bytes on the connection
 // and preceded by its length in 8 bytes big-endian. A server frame signed
-// over it fails when any of the three was changed on the way.
+// over it verifies only for the same three messages.
 func ServerFrameTranscript(challenge, hello, ready []byte) []byte {
 	h := sha256.New()
 	for _, m := range [][]byte{challenge, hello, ready} {
@@ -77,6 +82,9 @@ func checkServerFrame(serverID, origin string, nonce, transcript []byte, protoco
 // the server dialed, whose Challenge carried nonce and opened the
 // connection with transcript, from ServerFrameTranscript.
 func SignServerFrame(hostKey ssh.Signer, origin string, nonce, transcript []byte, protocol int, seq uint64, frame []byte) ([]byte, error) {
+	if hostKey.PublicKey().Type() == sshDSS {
+		return nil, errDSAServerFrame
+	}
 	serverID := ServerID(hostKey.PublicKey())
 	if err := checkServerFrame(serverID, origin, nonce, transcript, protocol, frame); err != nil {
 		return nil, err
@@ -124,6 +132,14 @@ func VerifyServerFrame(hostKey ssh.PublicKey, origin string, nonce, transcript [
 	// spelling.
 	if len(sig.Rest) != 0 {
 		return nil, errors.New("edgeproto: the frame signature has bytes after it")
+	}
+	if sig.Format == sshDSS {
+		return nil, errDSAServerFrame
+	}
+	if k, ok := hostKey.(ssh.CryptoPublicKey); ok {
+		if ed, ok := k.CryptoPublicKey().(ed25519.PublicKey); ok && !ValidEdgeKey(ed) {
+			return nil, errors.New("edgeproto: the server's Ed25519 host key is of small order; server messages are not verified with it")
+		}
 	}
 	if err := hostKey.Verify(serverFrameMessage(f.Key, serverID, origin, nonce, transcript, protocol, seq, f.Frame), sig); err != nil {
 		return nil, fmt.Errorf("edgeproto: the frame is not signed by the host key for this address, nonce, transcript and protocol: %w", err)

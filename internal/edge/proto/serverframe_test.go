@@ -2,7 +2,9 @@ package edgeproto
 
 import (
 	"bytes"
+	"crypto/dsa" //nolint:staticcheck // a DSA host key still loads, and must sign no server frame
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -292,5 +294,57 @@ func TestServerFrameSize(t *testing.T) {
 	}
 	if _, err := VerifyServerFrame(host.PublicKey(), noticeOrigin, nonce, transcript, frameProtocol, 0, overEnv); err == nil {
 		t.Error("VerifyServerFrame accepts a frame past MaxServerFrameSize")
+	}
+}
+
+// DSA signs with SHA-1: a DSA host key still enrolls, but signs and
+// verifies no server frame.
+func TestServerFrameDSARefused(t *testing.T) {
+	var key dsa.PrivateKey
+	if err := dsa.GenerateParameters(&key.Parameters, rand.Reader, dsa.L1024N160); err != nil {
+		t.Fatal(err)
+	}
+	if err := dsa.GenerateKey(&key, rand.Reader); err != nil {
+		t.Fatal(err)
+	}
+	host := newSigner(t, &key)
+	hello, err := SignEnrollment(host, noticeOrigin, testNonce(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = VerifyEnrollment(host.PublicKey(), noticeOrigin, testNonce(2), hello); err != nil {
+		t.Fatalf("VerifyEnrollment refuses a DSA host key: %v", err)
+	}
+	env, err := SignServerFrame(host, noticeOrigin, testNonce(2), testTranscript(), frameProtocol, frameSeq, testFrame)
+	if !errors.Is(err, errDSAServerFrame) {
+		t.Errorf("SignServerFrame with a DSA host key = %s, %v; want %v", env, err, errDSAServerFrame)
+	}
+	sig, err := signWithHostKey(host, "frame", serverFrameMessage(hostKeyKind, ServerID(host.PublicKey()), noticeOrigin, testNonce(2), testTranscript(), frameProtocol, frameSeq, testFrame))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	if got, err := verifyTestServerFrame(host.PublicKey(), serverEnvelopeOf(frameSeq, b64(testFrame), b64(sig))); !errors.Is(err, errDSAServerFrame) {
+		t.Errorf("VerifyServerFrame of an ssh-dss signature = %s, %v; want %v", got, err, errDSAServerFrame)
+	}
+}
+
+// An Ed25519 host key of small order verifies a signature its holder never
+// made; no server frame verifies under one.
+func TestServerFrameSmallOrderHostKeyRefused(t *testing.T) {
+	identity := make([]byte, ed25519.PublicKeySize)
+	identity[0] = 1
+	host, err := ssh.NewPublicKey(ed25519.PublicKey(identity))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := &ssh.Signature{Format: ssh.KeyAlgoED25519, Blob: append(bytes.Clone(identity), make([]byte, 32)...)}
+	msg := serverFrameMessage(hostKeyKind, ServerID(host), noticeOrigin, testNonce(2), testTranscript(), frameProtocol, frameSeq, testFrame)
+	if err := host.Verify(msg, sig); err != nil {
+		t.Fatalf("the identity key does not verify the zero signature, so this test shows nothing: %v", err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	if got, err := verifyTestServerFrame(host, serverEnvelopeOf(frameSeq, b64(testFrame), b64(ssh.Marshal(sig)))); err == nil {
+		t.Errorf("VerifyServerFrame with a small-order host key accepts and returns %s", got)
 	}
 }
