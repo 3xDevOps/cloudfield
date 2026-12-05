@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,12 @@ func init() {
 	registerGuarded(protocol.MethodMemberExport, permissions.View, nil, preferenceMethod(func(s *Server, prefs PreferenceService, ctx context.Context, m domain.MemberID, p protocol.MemberExportParams) (any, error) {
 		return s.memberExport(ctx, prefs, m, p)
 	}))
+}
+
+// noteKinds is the version-1 kind of an item no note made.
+var noteKinds = map[store.KnowledgeType]store.MemoryKind{
+	store.KnowledgeRule: store.MemoryConvention, store.KnowledgeDecision: store.MemoryDecision,
+	store.KnowledgeFact: store.MemoryGotcha, store.KnowledgeLesson: store.MemoryGotcha,
 }
 
 // memberExport builds the caller's portable file in memory and returns it;
@@ -89,10 +96,33 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			if !ok {
 				continue
 			}
-			f.AddNote(fmt.Sprintf("%s note in %s, added %s", n.Kind, name, n.CreatedAt.Format(time.DateOnly)), portable.Note{
-				Workspace: name, Kind: string(n.Kind), Text: n.Body, Files: n.Files, Scope: string(n.Scope),
-				PinnedForMe: n.PinnedAt != nil && n.PinnedBy == member && n.Scope == store.MemoryScopeMember,
-			})
+			kind := cmp.Or(n.NoteKind, noteKinds[n.Type])
+			item := fmt.Sprintf("%s note in %s, added %s", kind, name, n.CreatedAt.Format(time.DateOnly))
+			// A note's copy names whoever pinned it for themselves, who may
+			// be an admin; the note is still its author's, as before.
+			foreign := false
+			if n.NoteKind == "" && n.ScopeKind == store.KnowledgeScopeMember {
+				holder, survivorErr := s.survivor(ctx, domain.MemberID(n.ScopeRef))
+				if survivorErr != nil {
+					return protocol.MemberExportResult{}, survivorErr
+				}
+				foreign = holder != member
+			}
+			switch {
+			case foreign:
+				f.Leave(item, "it is for another member; a version-1 member note is its holder's own")
+			case n.Directive:
+				f.Leave(item, "it is a directive, which expires; version 1 has no expiry")
+			case n.ScopeKind != store.KnowledgeScopeWorkspace && n.ScopeKind != store.KnowledgeScopeMember:
+				f.Leave(item, fmt.Sprintf("its scope is %s; version 1 holds only workspace and member notes", n.ScopeKind))
+			case len(n.Current.Body) > protocol.MemoryMaxBodyBytes:
+				f.Leave(item, fmt.Sprintf("its text is %d bytes; version 1 holds at most %d", len(n.Current.Body), protocol.MemoryMaxBodyBytes))
+			default:
+				f.AddNote(item, portable.Note{
+					Workspace: name, Kind: string(kind), Text: n.Current.Body, Files: n.Current.Files, Scope: string(n.ScopeKind),
+					PinnedForMe: n.PinnedAt != nil && n.PinnedBy == member && n.ScopeKind == store.KnowledgeScopeMember,
+				})
+			}
 		}
 	}
 	if include[portable.SectionFiles] {

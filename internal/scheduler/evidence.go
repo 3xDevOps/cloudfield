@@ -142,14 +142,20 @@ func (s *Scheduler) captureStoppedVM(ctx context.Context, r *domain.Run, cause e
 	return protocol.EvidencePacket{}, nil
 }
 
-// captureBootWait is the error of a capture that only waits for the backoff
-// of the boot that commits a stopped VM's work, which ends at at.
+// captureBootWait is the error of a capture that only waits for the boot
+// that commits a stopped VM's work: for its backoff, which ends at at, or
+// for the boot under way that running describes, which gives up at at
+// unless at is zero.
 type captureBootWait struct {
-	cause error
-	at    time.Time
+	cause   error
+	at      time.Time
+	running string
 }
 
 func (w *captureBootWait) Error() string {
+	if w.running != "" {
+		return fmt.Sprintf("%v; %s", w.cause, w.running)
+	}
 	return fmt.Sprintf("%v; Cloudfield boots the VM to commit it again at %s", w.cause, w.at.Format(time.RFC3339))
 }
 
@@ -168,16 +174,24 @@ func (f *captureBootFailure) firstLine() string {
 	return line
 }
 
+// closing marks the context of a close, whose boots of a VM whose capture
+// was given up back off as the periodic ones did.
+type closing struct{}
+
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
-// has no periodic boot to wait for: each try at it is a member's, and
-// boots. Caller holds s.mu.
-func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
-	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+// has no periodic boot to wait for: each try at it is a member's, and only
+// a close's waits for the backoff. Caller holds s.mu.
+func (s *Scheduler) captureBootPendingLocked(ctx context.Context, r *domain.Run, cause error) error {
+	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() && ctx.Value(closing{}) == nil {
 		return nil
 	}
 	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
-		return &captureBootWait{cause: cause, at: retry.next}
+		wait := &captureBootWait{cause: cause, at: retry.next}
+		if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+			wait.running = "a close after " + retry.next.Format(time.RFC3339) + " boots the VM to commit it again"
+		}
+		return wait
 	}
 	return nil
 }
@@ -187,89 +201,6 @@ func finishedAt(r *domain.Run) time.Time {
 		return time.Time{}
 	}
 	return *r.FinishedAt
-}
-
-// bootToCapture boots run's stopped VM without its main command, makes the
-// session's final commit and publishes its branch as a close does, captures
-// it, and stops the VM. One capture boot runs at a time on the server, and
-// one that waited for another captures first, in case that boot made the
-// commit. A host short of memory, as reserveBoot measures it, defers the
-// boot to the next try. A boot that fails otherwise backs off; one a
-// shutdown cut short does not.
-func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID, cause error, capture func(context.Context) (protocol.EvidencePacket, error)) (protocol.EvidencePacket, error) {
-	waited := false
-	select {
-	case s.captureBootGate <- struct{}{}:
-	default:
-		waited = true
-		select {
-		case s.captureBootGate <- struct{}{}:
-		case <-ctx.Done():
-			return protocol.EvidencePacket{}, fmt.Errorf("%w; waiting for another capture boot: %w", cause, ctx.Err())
-		}
-	}
-	defer func() { <-s.captureBootGate }()
-	s.mu.Lock()
-	pending := s.captureBootPendingLocked(r, cause)
-	s.mu.Unlock()
-	if pending != nil {
-		return protocol.EvidencePacket{}, pending
-	}
-	if waited {
-		if packet, err := capture(ctx); !errors.Is(err, guest.ErrVMNotRunning) {
-			return packet, err
-		}
-	}
-	release, err := s.reserveBoot(ctx, r.ID, cid)
-	if err != nil {
-		return protocol.EvidencePacket{}, fmt.Errorf("%w; Cloudfield boots the VM to commit it once the host has memory: %w", cause, err)
-	}
-	defer release()
-	msg := "wip: "
-	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
-		msg = completedCommitPrefix
-	}
-	var packet protocol.EvidencePacket
-	var captureErr error
-	err = func() error {
-		// The VM is removed with the session; one left running only waits
-		// for that.
-		defer func() {
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
-			defer cancel()
-			if stopErr := s.cfg.Runtime.Stop(stopCtx, cid, s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
-				slog.Warn("scheduler: stop the VM booted to commit its work", "run", r.ID, "error", stopErr)
-			}
-		}()
-		if bootErr := booter.BootForCapture(ctx, cid); bootErr != nil {
-			bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
-			if ctx.Err() != nil {
-				return bootErr
-			}
-			return &captureBootFailure{bootErr}
-		}
-		if _, commitErr := s.commitAll(ctx, r.ID, msg+taskLine(r.Task)); commitErr != nil {
-			return fmt.Errorf("scheduler: commit the stopped VM's work: %w", commitErr)
-		}
-		if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, r.ID); publishErr != nil {
-			return fmt.Errorf("scheduler: publish the stopped VM's work: %w", publishErr)
-		}
-		packet, captureErr = capture(ctx)
-		return nil
-	}()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case err == nil:
-		delete(s.captureBoots, r.ID)
-		return packet, captureErr
-	case ctx.Err() == nil:
-		if s.captureBoots == nil {
-			s.captureBoots = make(map[domain.RunID]cleanupRetry)
-		}
-		s.captureBoots[r.ID] = s.captureBoots[r.ID].failed(finishedAt(r), s.cfg.Now())
-	}
-	return protocol.EvidencePacket{}, err
 }
 
 // onlyCheckoutNotFound reports whether err is gitengine.ErrCheckoutNotFound
@@ -294,6 +225,11 @@ func onlyCheckoutNotFound(err error) bool {
 }
 
 func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigger store.EvidenceTrigger, idempotency string, cleanup func(context.Context) error) error {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
+	defer release()
 	s.mu.Lock()
 	service := s.evidence
 	s.mu.Unlock()
@@ -319,10 +255,13 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		}
 		return nil
 	}
-	// A VM whose boot to commit is under way or backing off still holds the
-	// work; trying the capture again now would only fail the same way.
+	// A VM whose boot to commit failed or backs off still holds the work;
+	// trying the capture again now would only fail the same way.
+	if err = s.takeFailedCapture(run); err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
 	s.mu.Lock()
-	err = s.captureBootPendingLocked(r, guest.ErrVMNotRunning)
+	err = s.captureBootPendingLocked(ctx, r, guest.ErrVMNotRunning)
 	s.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("scheduler: capture evidence: %w", err)
@@ -909,6 +848,8 @@ func (s *Scheduler) giveUpCapture(ctx context.Context, entry *supervised) error 
 		return err
 	}
 	bootErr := strings.TrimPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix)
+	// The failed boot the person was shown is not the delete's try.
+	delete(s.captureFailed, entry.runID)
 	s.publishRetentionLocked(entry.runID)
 	s.mu.Unlock()
 	if !before.spent() {
@@ -934,6 +875,10 @@ func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {
 	entry.evidencePending = true
 	entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
 	entry.finalizing = false
+	if entry.kept != nil {
+		close(entry.kept)
+		entry.kept = nil
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist evidence-retained sidecar", "run", entry.runID, "error", err)
 	}
@@ -993,11 +938,13 @@ func (s *Scheduler) persistEvidencePendingErr(run domain.RunID, identity, cause 
 	return nil
 }
 
-func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string) {
+// persistEvidencePending records run's capture that failed with err as
+// pending, keeping a failed boot's own words (captureCause).
+func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistEvidencePendingErr(run, identity, cleanupEvidenceError); err != nil {
-		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", err)
+	if persistErr := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); persistErr != nil {
+		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", persistErr)
 	}
 	s.publishRetentionLocked(run)
 }
@@ -1007,7 +954,10 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 		identity = "none"
 	}
 	if err := s.captureFinishEvidence(ctx, run, outcome, identity); err != nil {
-		s.recordRunCleanupError(run, cleanupEvidenceError)
+		s.mu.Lock()
+		cause := captureCause(err, s.cleanupErrorLocked(run))
+		s.mu.Unlock()
+		s.recordRunCleanupError(run, cause)
 		return err
 	}
 	s.mu.Lock()
@@ -1051,4 +1001,17 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 	}
 	s.publishRetention(run)
 	return nil
+}
+
+// cleanupErrorLocked is run's cleanup error: its owner's or, with none, its
+// sidecar's. Caller holds s.mu.
+func (s *Scheduler) cleanupErrorLocked(run domain.RunID) string {
+	if entry := s.runs[run]; entry != nil {
+		return entry.cleanupError
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil {
+		return ""
+	}
+	return sc.CleanupError
 }

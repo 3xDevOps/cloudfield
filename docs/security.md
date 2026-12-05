@@ -377,6 +377,11 @@ is the agent's: read it before you allow it.
 - When the shim goes away (the agent's tool timed out, Ctrl-C), a waiting
   request is withdrawn and a running command's process group is killed.
   Processes a command leaves behind when it ends by itself keep running.
+- Closing or stopping the session hides a waiting request. A decision sent
+  for it from the moment the close or stop begins is refused with `session
+  <id> is closing, so its sudo request cannot be answered` (`closed` or
+  `being stopped` in place of `closing`), and the command does not run. A
+  Relaunch that thaws the same agent within the 10 minutes shows it again.
 - The shim accepts `sudo [-u user] [-E] [-H] [-n] [--] command [args...]`.
   `-E` and `-H` change nothing. `-n` fails instead of asking, with `sudo: a
   person must allow this command; -n cannot wait for one`. Any other flag
@@ -485,11 +490,20 @@ any subsession with `--account` ([teams.md](teams.md#subsessions)).
 
 Their session uses their own image and home plus your agent login file, mounted
 read-write because a token refresh rewrites it. The server checks the mounted
-file is yours before their agent starts. Their own login is mounted in place in
-all their containers, so a refresh in another of their sessions cannot replace the
-file yours is mounted over and detach it. For `claude` that is
+file is yours before their agent starts. Their own
+`~/.claude/.credentials.json` and `~/.gemini/oauth_creds.json` are mounted in
+place in their other containers, so a refresh in another of their sessions
+does not replace the file yours is mounted over. For `claude` that is
 `~/.claude/.credentials.json`;
-[harnesses.md](harnesses.md#per-agent-setup) gives each agent's path. A Claude
+[harnesses.md](harnesses.md#per-agent-setup) gives each agent's path.
+
+A login you share is readable and usable by every session that runs on it, as
+long as the share lasts. Share it only with someone you would give that
+sign-in to. Revoking moves their sessions off it but does not end tokens a session already
+read: those may keep working until they expire or the agent's vendor ends that
+sign-in, which Cloudfield cannot do for you.
+
+A Claude
 Code sign-in through the Anthropic Console lives elsewhere in your home
 (`primaryApiKey` in `~/.claude.json`, or `~/.config/anthropic`) and is never
 mounted into their session; an added Console login, outside your home, can be
@@ -664,7 +678,7 @@ Only the member signs a login in, or imports one from a sign-ins file
 they made (`cloudfield import --logins`,
 [privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off
 for shares, and refuses anything but a subscription sign-in. `agent.login.add`, `agent.login.result`,
-`agent.login.cancel` and the sign-in's terminal refuse the assistant with
+`agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
 assistant cannot`, and its tools offer no `agent.login` method. No connector
 can call an `agent.login` method or open a terminal, and a session's

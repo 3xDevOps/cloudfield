@@ -122,10 +122,11 @@ func extractImage(ctx context.Context, img v1.Image, dir string) error {
 	defer func() { _ = root.Close() }()
 	rc := mutate.Extract(img)
 	err = extract(ctx, rc, root)
-	if err == nil {
-		// mutate.Extract ends the tar cleanly even when a layer fails and
-		// reports the failure after it, so read on to the end.
-		_, err = io.Copy(io.Discard, rc)
+	// mutate.Extract ends the tar cleanly even when a layer fails and
+	// reports the failure after it, so a read past where extract stopped
+	// returns that failure, or data when extract stopped on its own error.
+	if _, readErr := rc.Read(make([]byte, 1)); readErr != nil && !errors.Is(readErr, io.EOF) {
+		err = sourceError{fmt.Errorf("vmimage: read image layers: %w", readErr)}
 	}
 	return errors.Join(err, rc.Close())
 }

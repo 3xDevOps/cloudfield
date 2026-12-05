@@ -7438,7 +7438,14 @@ says "Your default login, kept in your home. It cannot be renamed or
 removed." A login that cannot sign Claude Code in shows why verbatim (the
 default login's `login_problem` from `agent.list`, an added login's `problem`).
 The default login then has **Sign in again** under it, or **Sign in** with
-none found. Every added login has **Sign in again** under its facts,
+none found; signed in with no problem, it has **Switch account** (named
+"Switch the account of default") when `agent.list` gives Claude Code a
+`console_login_command`, as without one the dialog offers no choice of kind.
+While the list is hidden, a Claude Code default login that `agent.list`
+reads as found with no `login_problem`, with a `console_login_command`, puts
+**Switch account** ("Switch the account of Claude Code") beside **Run** on the
+agent's row (`agent-list.tsx` `switchAccount`). Both open
+`{ agent: 'claude', mode: 'again', switching: true }`. Every added login has **Sign in again** under its facts,
 whether or not it shows a problem, as the vendor can reject a login whose
 files look fine. Each opens the sign-in dialog on that login. Below
 1024px the switches sit under the facts and above the usage bars, and the
@@ -7449,7 +7456,7 @@ share line and the Automatic line each sit under the switch they explain.
 `openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
 signs a default login in, `add` adds a Claude Code login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
-`login`, an added one); `onAdded` hears of the login an `add` added, which
+`login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
 the launch dialog picks. The store holds only that, never anything typed, and
 is not persisted. Surfaces open it only where the gateway serves the terminal
 socket (`useCanSignIn`). It is a portal over the page, so the signed-out
@@ -7610,14 +7617,33 @@ A default login signs in as `cloudfield agent login` does: the agent's
 chosen, runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
 after the agent exits reaches a shell. The description above names the
-command. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
+command. Opened with `switching`, it first calls `agent.login.check`:
+"Checking the sessions on your default login…", then the refusal verbatim
+with **Retry** and **Cancel**, or the choice; method not found (an older
+server) passes. **Start sign-in** checks again, showing a refusal the same
+way, and types the command only once the check passes; **Start again**
+checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
 command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
 later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
 shows the login it found, or why the agent is still signed out. For
 Claude Code, **Done** shows the default login's facts and switches only
 from the `agent.login.list` read after the exit: "Reading your logins…"
-until it lands, and a failed read verbatim with **Retry**. A default
+until it lands, and a failed read verbatim with **Retry**. When the kind
+read back is not the one chosen (a subscription after "Anthropic Console",
+or a Console profile or API key after "Claude subscription"), the callout
+turns needs-you, its heading shows the kind and plan without the email or
+organization (those come from Claude Code's configuration, which the new
+sign-in may have written), and an alert says what Cloudfield found in which file
+(`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
+`primaryApiKey`), then what Anthropic documents Claude Code uses;
+for a subscription read after the Console it also says Cloudfield cannot
+tell which of a subscription and a saved API key Claude Code uses. After a
+switch, a default login read back with the kind it had in the list at
+**Start sign-in**, and the same organization id and email, at least one of them recorded, turns the callout needs-you with
+"Your default login did not change: …", after the kind alert when the kind
+is not the one chosen, and puts **Start again** beside
+**Done**, since the terminal's exit carries no result. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
 kind of login.", as on its row. A dropped
 connection leaves the tab running and says so.
@@ -8302,7 +8328,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
@@ -8680,6 +8706,13 @@ Categories:
     error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
+- **Live sessions per member**, a row in **Server › Admin**, for super admins
+  when the server answers `server.live_session_limit`: a text field with a
+  numeric keyboard, empty for no limit, digits for a limit, and anything else
+  refused with Save disabled, **Save**, and **Use <n>** that fills in the suggested
+  value, the most live sessions any member owns now. The help line says the
+  saved limit and the suggestion. A failed read shows the error and **Try
+  again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. Memory is

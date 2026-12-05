@@ -136,6 +136,14 @@ func (s *Server) homeLocks(ctx context.Context, member domain.MemberID, params j
 	target := opened.(*os.File)
 	defer func() { _ = target.Close() }()
 	locks, unknown, err := s.cfg.Runs.HomeLockHolders(ctx, member, target)
+	var old *hostproc.OldKernelError
+	if errors.As(err, &old) {
+		found := "this host runs Linux " + old.Release
+		if old.Release == "" {
+			found = "this host's kernel release could not be read"
+		}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "home.locks needs a host kernel of Linux 5.14 or newer; " + found}
+	}
 	if err != nil {
 		slog.Warn("sshd: home.locks: read the host's locks", "member", member, "error", err)
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "could not read the host's locks; the server log has the cause"}

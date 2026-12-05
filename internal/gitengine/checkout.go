@@ -327,9 +327,10 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 // server-owned scratch repository that borrows only the workspace
 // repository, under the fork point's attributes as a diff snapshot is. The
 // checkout's own objects it needs come in through upload-pack from a
-// private scratch repository that reads the checkout's objects. A pack of the new objects, the
-// branch and the index are then written into the checkout's .git through
-// handles opened without following a link, with git's lock files.
+// private scratch repository holding links to the checkout's object files.
+// A pack of the new objects, the branch and the index are then written into
+// the checkout's .git through handles opened without following a link, with
+// git's lock files.
 func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
@@ -366,11 +367,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	// reader reads the checkout's objects and serves them through
+	// reader holds the checkout's objects and serves them through
 	// upload-pack; source receives them and borrows the workspace
 	// repository; work stages and commits on top of source.
 	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
-	borrows := map[string]string{reader: filepath.Join(checkout, ".git", "objects"), source: "", work: filepath.Join(source, "objects")}
+	borrows := map[string]string{reader: "", source: "", work: filepath.Join(source, "objects")}
 	if repo != "" {
 		borrows[source] = filepath.Join(repo, "objects")
 	}
@@ -414,6 +415,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	wanted := append([]string{head}, merges...)
 	if pick != "" {
 		wanted = append(wanted, pick)
+	}
+	// Taken after the index and the refs are read, so the objects they name,
+	// which git writes first, are there.
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
+		return "", err
 	}
 	commits, err := e.fetchCheckoutCommits(ctx, reader, source, wanted)
 	if err != nil {
@@ -473,13 +479,16 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	if err = e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents); err != nil {
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	if err = writeIndex(lock, index); err != nil {
 		return "", err
 	}
-	if err = e.writeCheckoutRef(checkout, ref, commit, head); err != nil {
+	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
+	if err = writeCheckoutRef(gitDir, ref, commit, head, same); err != nil {
 		return "", err
 	}
 	for _, name := range commitStateFiles {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -172,7 +173,8 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 // file value it names, so it gets escapeInvisible alone, which doubles no
 // backslash. An item whose workspace id is in byID, the person's
 // --workspace targets, was mapped by id and also shows the id, since two
-// workspaces may share a name.
+// workspaces may share a name. The status column is as wide as the widest
+// status beside a text, so a long reason does not run into its text.
 func renderImport(res protocol.MemberImportResult, preview bool, byID map[string]bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
@@ -180,6 +182,8 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 	}
 	var b strings.Builder
 	adds, notes, files, memory := 0, false, false, false
+	var rows [][3]string
+	width := 34
 	for _, it := range res.Items {
 		status, text := labels[it.Outcome]+escapeInvisible(it.Reason), ""
 		where := quoted(it.Workspace)
@@ -238,10 +242,16 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 				status += ", turned off"
 			}
 		}
-		if text == "" {
-			_, _ = fmt.Fprintf(&b, "%-14s %s\n", it.Item, status)
+		rows = append(rows, [3]string{it.Item, status, text})
+		if text != "" {
+			width = max(width, utf8.RuneCountInString(status))
+		}
+	}
+	for _, r := range rows {
+		if r[2] == "" {
+			_, _ = fmt.Fprintf(&b, "%-14s %s\n", r[0], r[1])
 		} else {
-			_, _ = fmt.Fprintf(&b, "%-14s %-34s %s\n", it.Item, status, text)
+			_, _ = fmt.Fprintf(&b, "%-14s %-*s %s\n", r[0], width, r[1], r[2])
 		}
 	}
 	for _, s := range res.LeftAlone {

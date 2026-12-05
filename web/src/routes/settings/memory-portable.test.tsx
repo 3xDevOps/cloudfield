@@ -464,6 +464,31 @@ describe('import', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('says nothing is left to import when the rest is left out', async () => {
+    const memberImport = vi.fn(async () => preview([
+      item({ item: 'preference 1', text: undefined, enabled: undefined, outcome: 'leave', reason: 'secret detected at 1:9 (generic-api-key)' }),
+      item({ item: 'note 1', text: 'Squash-merge', kind: 'decision', workspace: 'main-repo', workspace_id: workspace.id, outcome: 'skip', reason: 'superseded on 2026-12-04' }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('Nothing to import: every item is already here, left out, or was removed, superseded or invalidated in this workspace.')
+  })
+
+  it('says why it will not bring back a note removed, superseded or invalidated in this workspace', async () => {
+    const memberImport = vi.fn(async () => preview([
+      item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'main-repo', workspace_id: workspace.id, outcome: 'skip', reason: 'already a note' }),
+      item({ item: 'note 2', text: 'Squash-merge', kind: 'decision', workspace: 'main-repo', workspace_id: workspace.id, outcome: 'skip', reason: 'removed by Alice on 2026-12-04' }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('Nothing new: every item is already here, or was removed, superseded or invalidated in this workspace.')
+    const notes = within(within(dialog).getByRole('list', { name: 'Team-memory notes' })).getAllByRole('listitem')
+    expect(notes.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^"Use bun".*Already here$/),
+      expect.stringMatching(/^"Squash-merge".*Removed by Alice on 2026-12-04Skipped$/),
+    ])
+    expect(notes[0]!.textContent).not.toContain('already a note')
+    expect(within(dialog).getByRole('list', { name: 'Team-memory notes' }).previousElementSibling!.textContent).toBe('Team-memory notes1 already here, 1 skipped')
+  })
+
   it('keeps rows in file order as a workspace is chosen', async () => {
     const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => preview([
       item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'main-repo', workspace_id: workspace.id }),

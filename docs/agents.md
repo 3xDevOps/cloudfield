@@ -341,6 +341,11 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   once its login is signed out. This signs in the agent's default login. Only
   an agent with a login command has it, as the shipped agents do; sign an agent
   without one in from your Environment terminal with its own login command.
+- **Agents**, **Switch account** beside a Claude Code default login that is
+  signed in with no problem: on the default login's row, or beside **Run**
+  while that row is hidden, on a server whose Claude Code has a Console
+  sign-in command. It signs the default login in again, with either kind
+  ([Switch the default login's account](#switch-the-default-logins-account)).
 - **Agents**, **Add login**: adds a Claude Code login beside the default one
   ([Several logins](#several-logins)). **Sign in again** on an added login's
   row signs that login in again.
@@ -384,6 +389,50 @@ cloudfield agent login claude --console    # your default login, through the Ant
 cloudfield agent login claude --as work    # add a login named work
 cloudfield agent login claude --attach lgn-…
 ```
+
+### Switch the default login's account
+
+**Switch account** opens the sign-in dialog on your signed-in default login,
+with **Sign in with** as above, so you can move it to another account or from
+a Claude subscription to an Anthropic Console account. The CLI is
+`cloudfield agent login claude`, with `--console` for the Console.
+
+The sign-in rewrites the login files in your home that every session on the
+default login reads. So before anything runs, the dialog and the CLI ask the
+server with `agent.login.check`, which refuses while Claude Code sessions use
+the default login, in the words a login removal uses: your own sessions by id, your
+teammates' counted. The dialog shows the refusal with **Retry**; the CLI
+stops with it:
+
+```text
+cloudfield: rpc error -32003: your default login is in use by your sessions run-… (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+```
+
+A spare session, made ahead of a launch and hidden from everyone, does not
+count, nor does another agent's session on your account: it reads other
+files. The dialog checks when it opens, again on **Start sign-in**, and on
+**Start again**; a session started while the sign-in runs is not refused. The CLI checks only a default login that is
+signed in with no problem, and the dialog only from **Switch account**: the
+other entries (**Sign in again** on a signed-out login, a session's Chat, the
+Usage page) answer a refused sign-in, and the sessions waiting for it would
+otherwise hold it up. A server without `agent.login.check` checks nothing.
+
+**Done** reads the default login back. When it is the same kind, with the
+same recorded organization and email, as before the sign-in, Done says the default login did not change and offers
+**Start again**: a sign-in that failed in the terminal leaves the old login in
+place. When its kind is not the one you
+chose, it says what Cloudfield found in which file instead of a plain
+success, then what Anthropic documents Claude Code uses. Anthropic documents
+that a keyless Console sign-in signs out a claude.ai login stored on the
+machine; when `~/.claude/.credentials.json` still holds a subscription
+afterwards, a claude.ai login that still works ranks above the active Console
+profile (`~/.config/anthropic/credentials/<profile>.json`), so the login
+still reads as a subscription and Claude Code may still use it. Anthropic does
+not document which of a subscription sign-in and a saved Console API key
+Claude Code uses; when the sign-in may have saved one, Done says Cloudfield
+cannot tell. How Cloudfield labels a home holding several sign-ins, and when
+that label may not be the account Claude Code bills, is in
+[harnesses.md](harnesses.md#claude-code). Cloudfield deletes no login file.
 
 ### Claude subscription or Anthropic Console
 

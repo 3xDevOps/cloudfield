@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { MessageRow } from '@/components/messages/message-row'
 import type { Api } from '@/lib/api'
 import { eventLabel } from '@/lib/events'
 import type { Event, RunMessage, TimelinePage, TimelineQuery } from '@/lib/types'
@@ -468,6 +469,23 @@ describe('agent message history', () => {
       'rewrite the checkout flow',
       'Thread',
     ])
+  })
+
+  it('lays placeholders out in the message row\'s regions, in the same order', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={fakeApi({ ...feedApi(), coordMessagesList: vi.fn(() => new Promise<never>(() => {})) })} />)
+    await showMessages()
+    const placeholder = (await screen.findByRole('status', { name: 'Loading agent messages' }, { timeout: 3000 })).firstElementChild!
+    const { container } = render(<MessageRow message={mail[2]} />)
+    const row = container.querySelector('article')!
+
+    const classes = (element: Element) => element.className.split(' ')
+    const regions = (element: Element) => [element, element.children[1], ...element.children[1].children]
+    expect(placeholder.children).toHaveLength(row.children.length)
+    expect(regions(placeholder)).toHaveLength(regions(row).length)
+    regions(row).forEach((region, i) => expect(classes(regions(placeholder)[i])).toEqual(expect.arrayContaining(classes(region))))
+    expect(classes(placeholder.children[2])).toContain('col-start-2')
+    expect(classes(row.children[2])).toContain('col-start-2')
   })
 
   it('searches the loaded bodies', async () => {

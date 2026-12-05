@@ -120,7 +120,7 @@ var writeOps = []Op{
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
-		protocol.MethodRunRoomList),
+		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
@@ -769,6 +769,20 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question: %s.", in.RunID, res.Status), map[string]any{"run_id": in.RunID, "status": res.Status}, nil
+	case protocol.AttentionKindAsk:
+		// The assistant answers no question a session asked a person:
+		// that waits for grants.
+		if c.surface == Assistant {
+			return "", nil, invalid("the assistant does not answer a session's question to its owner; the member answers it in Needs you or with cloudfield answer")
+		}
+		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
+			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
+		}
+		var res protocol.QuestionAnswerResult
+		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer}, &res); err != nil {
+			return "", nil, controlHeld(err)
+		}
+		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil
 	}
 	return "", nil, invalid("this item is a %s, which is answered with %s", it.Kind, answerWith(it))
 }

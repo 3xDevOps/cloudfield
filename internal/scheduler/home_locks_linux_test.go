@@ -33,11 +33,11 @@ func (r *lockRuntime) Cgroups(context.Context) func(runtime.ID) (string, error) 
 	}
 }
 
-func (r *lockRuntime) InitPID(_ context.Context, id runtime.ID) (int, error) { return r.vms[id], nil }
-func (r *lockRuntime) Saves(id runtime.ID) bool                              { _, ok := r.vms[id]; return ok }
-func (r *lockRuntime) Save(context.Context, runtime.ID) error                { return nil }
-func (r *lockRuntime) Restore(context.Context, runtime.ID) error             { return nil }
-func (r *lockRuntime) SavedMemory(runtime.ID) (uint64, error)                { return 0, nil }
+func (r *lockRuntime) InitPID(_ context.Context, id runtime.ID) (int, error)   { return r.vms[id], nil }
+func (r *lockRuntime) Saves(id runtime.ID) bool                                { _, ok := r.vms[id]; return ok }
+func (r *lockRuntime) Save(context.Context, runtime.ID) error                  { return nil }
+func (r *lockRuntime) Restore(context.Context, runtime.ID) error               { return nil }
+func (r *lockRuntime) SavedMemory(context.Context, runtime.ID) (uint64, error) { return 0, nil }
 func (r *lockRuntime) SetCommand(context.Context, runtime.ID, []string) error {
 	return nil
 }

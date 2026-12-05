@@ -25,6 +25,7 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginAdd, (*Server).agentLoginAdd)
 	registerMethod(protocol.MethodAgentLoginResult, (*Server).agentLoginResult)
 	registerMethod(protocol.MethodAgentLoginCancel, (*Server).agentLoginCancel)
+	registerMethod(protocol.MethodAgentLoginCheck, (*Server).agentLoginCheck)
 	registerMethod(protocol.MethodAgentLoginRename, (*Server).agentLoginRename)
 	registerMethod(protocol.MethodAgentLoginRemove, (*Server).agentLoginRemove)
 	registerMethod(protocol.MethodAgentLoginOrder, (*Server).agentLoginOrder)
@@ -53,9 +54,10 @@ type LoginSignIns interface {
 	// ReconcileLogins moves the login directories a merge gave another
 	// member to them and removes those with no row.
 	ReconcileLogins(ctx context.Context, member domain.MemberID) error
-	// LoginInUse lists the sessions on an added login, moving to it, or
-	// queued to start on it, each with the member who owns it.
-	LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error)
+	// LoginInUse lists agent's sessions on a login, moving to it, or queued
+	// to start on it, each with the member who owns it; spares are not
+	// listed.
+	LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error)
 	// RevokeLogin moves teammates' running sessions off a login its owner
 	// turned off for shares.
 	RevokeLogin(login domain.Account)
@@ -267,6 +269,59 @@ func (s *Server) agentLoginCancel(ctx context.Context, member domain.MemberID, r
 	return struct{}{}, nil
 }
 
+// agentLoginCheck answers before the caller's default login is signed in
+// again: that sign-in runs in their Environment terminal, outside the
+// server, and rewrites the files the sessions on the login read.
+func (s *Server) agentLoginCheck(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := signInInPerson(ctx, protocol.MethodAgentLoginCheck); perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.AgentLoginParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if _, perr = s.agentLoginCaller(ctx, member, p.Agent); perr != nil {
+		return nil, perr
+	}
+	signIns, perr := s.loginSignIns()
+	if perr != nil {
+		return nil, perr
+	}
+	s.authorizationMu.Lock()
+	inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member}, p.Agent)
+	s.authorizationMu.Unlock()
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if len(inUse) > 0 {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse))}
+	}
+	return struct{}{}, nil
+}
+
+// inUseBy names the sessions on one of member's logins as member may see
+// them: their own by id, a teammate's only counted.
+func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID) string {
+	var own []string
+	teammates := 0
+	for id, owner := range inUse {
+		if owner == member {
+			own = append(own, string(id))
+		} else {
+			teammates++
+		}
+	}
+	slices.Sort(own)
+	var parts []string
+	if len(own) > 0 {
+		parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (end them, or free the sandbox of one that has ended)")
+	}
+	if teammates > 0 {
+		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)", teammates))
+	}
+	return strings.Join(parts, " and ")
+}
+
 func (s *Server) agentLoginResult(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	if perr := signInInPerson(ctx, protocol.MethodAgentLoginResult); perr != nil {
 		return nil, perr
@@ -341,31 +396,12 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 		return nil, perr
 	}
 	if signIns := s.cfg.LoginSignIns; signIns != nil {
-		inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member, Login: login.ID})
+		inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member, Login: login.ID}, p.Agent)
 		if err != nil {
 			return nil, rpcError(err)
 		}
 		if len(inUse) > 0 {
-			// The owner sees their own sessions; a teammate's are counted, not
-			// named.
-			var own []string
-			teammates := 0
-			for id, owner := range inUse {
-				if owner == member {
-					own = append(own, string(id))
-				} else {
-					teammates++
-				}
-			}
-			slices.Sort(own)
-			var parts []string
-			if len(own) > 0 {
-				parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (end them, or free the sandbox of one that has ended)")
-			}
-			if teammates > 0 {
-				parts = append(parts, fmt.Sprintf("%d of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)", teammates))
-			}
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, strings.Join(parts, " and "))}
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, inUseBy(member, inUse))}
 		}
 	}
 	// The directory goes first, wherever a merge left it, so a removal that

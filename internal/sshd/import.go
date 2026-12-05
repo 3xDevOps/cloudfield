@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -116,7 +118,7 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		if notes, perr = s.memory(method); perr != nil {
 			return protocol.MemberImportResult{}, perr
 		}
-		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace)...)
+		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace, s.memberName(ctx, actor))...)
 	}
 	files, contents := s.planFiles(member, f.Files, p)
 	out.Items = append(out.Items, files...)
@@ -282,7 +284,7 @@ func planPreferences(ctx context.Context, prefs PreferenceService, member domain
 	return items, nil
 }
 
-func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, list []portable.Note, workspace workspaceMatch) []protocol.MemberImportItem {
+func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, list []portable.Note, workspace workspaceMatch, name func(domain.MemberID) (string, error)) []protocol.MemberImportItem {
 	type key struct {
 		workspace domain.WorkspaceID
 		hash      string
@@ -306,16 +308,100 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 			continue
 		}
 		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		var match *store.KnowledgeMatch
+		var gone string
+		if err == nil && dup == "" {
+			if match, err = svc.Match(ctx, member, id, text); err == nil && match != nil && match.State == "live" {
+				dup = match.ItemID
+			} else if match != nil {
+				gone, err = skipLabel(match, name)
+			}
+		}
 		k := key{id, store.MemoryHash(text)}
 		switch {
 		case err != nil:
 			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
 		case dup != "" || planned[k]:
 			it.Outcome, it.Reason, it.ID = protocol.ImportSkip, "already a note", dup
+		case gone != "":
+			it.Outcome, it.Reason = protocol.ImportSkip, gone
 		default:
 			it.Outcome, planned[k] = protocol.ImportAdd, true
 		}
 		items = append(items, it)
 	}
 	return items
+}
+
+// skipLabel is why a note matching m is skipped. It asks name for the
+// member a removal or supersession recorded, and names them only when
+// name gives one.
+func skipLabel(m *store.KnowledgeMatch, name func(domain.MemberID) (string, error)) (string, error) {
+	on := m.At.Format(time.DateOnly)
+	switch m.State {
+	case "removed", string(store.KnowledgeSuperseded):
+		who, err := name(m.By)
+		switch {
+		case err != nil:
+			return "", err
+		case who != "" && m.State == "removed":
+			return "removed by " + who + " on " + on, nil
+		case who != "":
+			return fmt.Sprintf("superseded on %s by %s", on, who), nil
+		}
+	case string(store.KnowledgeInvalidated):
+		if m.Why != "" {
+			return fmt.Sprintf("invalidated on %s (%s)", on, m.Why), nil
+		}
+	}
+	return m.State + " on " + on, nil
+}
+
+// memberName is the display name of the member id is now, after any merge
+// that absorbed it, when actor sees them; empty for one actor does not see
+// or who no longer exists. Who actor sees is read on the first id.
+func (s *Server) memberName(ctx context.Context, actor permissions.Actor) func(domain.MemberID) (string, error) {
+	var sees func(domain.MemberID) bool
+	return func(id domain.MemberID) (string, error) {
+		if id == "" {
+			return "", nil
+		}
+		if sees == nil {
+			var err error
+			if sees, err = s.visibleMembers(ctx, actor); err != nil {
+				return "", err
+			}
+		}
+		id, err := s.survivor(ctx, id)
+		if err != nil || !sees(id) {
+			return "", err
+		}
+		m, err := s.cfg.Store.GetMember(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return m.DisplayName, nil
+	}
+}
+
+// survivor is id, or the member a merge that absorbed it made it; a merge
+// moves the earlier merges into its survivor too, so one step is enough.
+func (s *Server) survivor(ctx context.Context, id domain.MemberID) (domain.MemberID, error) {
+	ms, ok := s.cfg.Store.(store.MergeStore)
+	if !ok {
+		return id, nil
+	}
+	into, err := ms.MergedInto(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return id, nil
+	case err != nil:
+		return "", err
+	case into != "":
+		return into, nil
+	}
+	return id, nil
 }

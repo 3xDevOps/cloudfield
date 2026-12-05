@@ -65,7 +65,10 @@ func agentLogin(args []string) error {
 	if err := withControl(func(c *protocol.Client) error {
 		var err error
 		agent, found, err = loginAgent(c, name, added)
-		return err
+		if err != nil || !found || added != "" {
+			return err
+		}
+		return checkDefaultSignIn(c, agent)
 	}); err != nil {
 		return err
 	}
@@ -164,6 +167,22 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 		}
 	}
 	return lookupAgent(c, name)
+}
+
+// checkDefaultSignIn stops a sign-in of Claude Code's signed-in default
+// login, with the server's words, while sessions use it. A login that is
+// signed out or missing is not checked, so a session waiting for its
+// sign-in does not hold it up; a server without agent.login.check checks
+// nothing.
+func checkDefaultSignIn(c *protocol.Client, agent protocol.AgentInfo) error {
+	if agent.Name != addedLoginsAgent || agent.LoginFound == nil || !*agent.LoginFound || agent.LoginProblem != "" {
+		return nil
+	}
+	err := c.Call(protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: agent.Name}, nil)
+	if rpcErr := (*protocol.Error)(nil); errors.As(err, &rpcErr) && rpcErr.Code == protocol.CodeMethodNotFound {
+		return nil
+	}
+	return err
 }
 
 // deviceLogin runs the sign-in in a new tab each time: a tab found by name

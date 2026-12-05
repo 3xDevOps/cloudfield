@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -236,30 +237,39 @@ func TestFailedStagingLeavesNoSharedIndexInTheStore(t *testing.T) {
 	}
 }
 
-func TestAnOlderCopyStaysWhileAGitReadsIt(t *testing.T) {
-	e, checkout, store, base := movedCheckout(t, "ws-reader", "run-reader")
-	if _, err := e.FilesTree(t.Context(), "ws-reader", "run-reader", "", ""); err != nil {
+type diffResult struct {
+	files []events.FileDiffStat
+	err   error
+}
+
+// holdADiff lists the run's checkout, so its store exists, then starts a
+// diff whose git the wrapper holds, and returns once that git has started
+// with the wrapper's directory and the diff's result to come.
+func holdADiff(t *testing.T, e *Engine, ws domain.WorkspaceID, run domain.RunID, checkout, base string) (string, <-chan diffResult) {
+	t.Helper()
+	if _, err := e.FilesTree(t.Context(), ws, run, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	dir := wrapGit(t, e)
 	writeGitFile(t, filepath.Join(dir, "hold"), "")
-	type result struct {
-		files []events.FileDiffStat
-		err   error
-	}
-	held := make(chan result, 1)
+	held := make(chan diffResult, 1)
 	go func() {
-		files, _, err := e.diffStats(t.Context(), "run-reader", checkout, base)
-		held <- result{files, err}
+		files, _, err := e.diffStats(t.Context(), run, checkout, base)
+		held <- diffResult{files, err}
 	}()
 	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
-			break
+			return dir, held
 		}
 		if time.Since(start) > 30*time.Second {
 			t.Fatal("the held diff never started")
 		}
 	}
+}
+
+func TestAnOlderCopyStaysWhileAGitReadsIt(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-reader", "run-reader")
+	dir, held := holdADiff(t, e, "ws-reader", "run-reader", checkout, base)
 	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
 	gitIndex(t, checkout, filepath.Join(checkout, ".git", "index"), "add", "added.txt")
 	if _, err := e.FilesTree(t.Context(), "ws-reader", "run-reader", "", ""); err != nil {
@@ -333,5 +343,92 @@ func TestADetachedStoreKeepsNoCopy(t *testing.T) {
 	}
 	if copies := indexCopies(t, store); len(copies) != 0 {
 		t.Fatalf("index copies after a diff of the detached store = %v, want none", copies)
+	}
+}
+
+// TestRemovingAStoreWaitsForAGitReadingIt removes a run's snapshot store,
+// once as removing a checkout that recorded no snapshot does and once as
+// removing the run's history does, while a diff's git reads the store's
+// index copy. The removal waits for that git, and another run's listing
+// does not wait for the removal.
+func TestRemovingAStoreWaitsForAGitReadingIt(t *testing.T) {
+	removals := map[string]func(ctx context.Context, e *Engine, run domain.RunID) error{
+		"checkout": func(ctx context.Context, e *Engine, run domain.RunID) error { return e.RemoveRunCheckout(ctx, run) },
+		"history":  func(ctx context.Context, e *Engine, run domain.RunID) error { return e.RemoveRunHistory(ctx, run) },
+	}
+	for name, remove := range removals {
+		t.Run(name, func(t *testing.T) {
+			ws, run, other := domain.WorkspaceID("ws-remove-"+name), domain.RunID("run-remove-"+name), domain.RunID("run-other-"+name)
+			e, checkout, store, base := movedCheckout(t, ws, run)
+			if _, _, err := e.CreateRunCheckout(t.Context(), ws, other, "main", "capture", ""); err != nil {
+				t.Fatal(err)
+			}
+			dir, held := holdADiff(t, e, ws, run, checkout, base)
+			released := false
+			release := func() {
+				if !released {
+					released = true
+					writeGitFile(t, filepath.Join(dir, "release"), "")
+				}
+			}
+			t.Cleanup(release)
+			removed := make(chan error, 1)
+			go func() { removed <- remove(t.Context(), e, run) }()
+			// A pending writer makes TryRLock fail.
+			copies := &e.storeLocksOf(run).copies
+			for deadline := time.Now().Add(30 * time.Second); copies.TryRLock(); time.Sleep(10 * time.Millisecond) {
+				copies.RUnlock()
+				select {
+				case err := <-removed:
+					t.Fatalf("the removal finished while a git read the store: %v", err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the removal never waited for the git reading the store")
+				}
+			}
+			if _, err := os.Stat(filepath.Join(checkout, "file.txt")); name == "history" && err != nil {
+				t.Fatalf("the checkout went while a git read its index copy: %v", err)
+			}
+			listed := make(chan error, 1)
+			go func() {
+				_, err := e.FilesTree(t.Context(), ws, other, "", "")
+				listed <- err
+			}()
+			select {
+			case err := <-listed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("another run's listing waited for this run's removal")
+			}
+			release()
+			select {
+			case got := <-held:
+				// The diff's later git calls may fail once the removal goes
+				// on; a diff that finishes must not have read a removed copy.
+				for _, file := range got.files {
+					if got.err == nil && file.Path == "file.txt" {
+						t.Errorf("the held diff reported file.txt as %q", file.Status)
+					}
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the held diff never finished")
+			}
+			select {
+			case err := <-removed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the removal never finished")
+			}
+			// The diff's next git call, after the read lock is released and
+			// before the checkout goes, may set the store up again.
+			if _, err := os.Lstat(store); name == "history" && !os.IsNotExist(err) {
+				t.Fatalf("the store after removal: %v", err)
+			}
+		})
 	}
 }

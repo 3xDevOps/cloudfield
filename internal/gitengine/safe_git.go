@@ -470,7 +470,7 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return "", false, err
 	}
-	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return "", false, err
 	}
@@ -492,7 +492,7 @@ func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout str
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return nil, nil, nil, err
 	}
-	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -535,7 +535,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
-	rel, err := filepath.Rel(e.cfg.CheckoutsDir, checkout)
+	rel, err := relToCheckouts(e.cfg.CheckoutsDir, checkout)
 	if err != nil || rel == "." || strings.ContainsRune(rel, filepath.Separator) {
 		return "", ErrCheckoutNotFound
 	}
@@ -545,30 +545,28 @@ func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
 	return domain.RunID(rel), nil
 }
 
-// writeCheckoutRef sets the checkout's ref to commit without git, as a loose
-// ref file written through the checkout's root and never through a link. It
-// fails when the ref's value is not old, or the ref exists while old is
-// empty. ref is a ref under refs/, or HEAD when it is detached. No reflog
-// entry is written.
-func (e *Engine) writeCheckoutRef(checkout, ref, commit, old string) (err error) {
+// writeCheckoutRef sets ref in a checkout's opened .git to commit without
+// git, as a loose ref file written never through a link. It fails when the
+// ref's value is not old, or the ref exists while old is empty. ref is a ref
+// under refs/, or HEAD when it is detached. check, when set, runs under the
+// ref's lock right before the ref is put in place. No reflog entry is
+// written.
+func writeCheckoutRef(gitDir *os.Root, ref, commit, old string, check func() error) (err error) {
 	if (ref != "HEAD" && !validCheckoutRef(ref)) || !validObjectID(commit) || (old != "" && !validObjectID(old)) {
 		return fmt.Errorf("gitengine: write checkout ref %q: %w", ref, ErrInvalidObjectID)
 	}
-	root, err := e.openCheckoutRoot(checkout)
+	dir, err := rootfs.OpenRoot(gitDir, ".")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
-	dir := root
-	parts := strings.Split(".git/"+ref, "/")
+	parts := strings.Split(ref, "/")
 	for _, part := range parts[:len(parts)-1] {
 		if mkErr := dir.Mkdir(part, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			_ = dir.Close()
 			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, mkErr)
 		}
 		next, openErr := rootfs.OpenRoot(dir, part)
-		if dir != root {
-			_ = dir.Close()
-		}
+		_ = dir.Close()
 		if openErr != nil {
 			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, openErr)
 		}
@@ -586,7 +584,7 @@ func (e *Engine) writeCheckoutRef(checkout, ref, commit, old string) (err error)
 			_ = dir.Remove(name + ".lock")
 		}
 	}()
-	current, err := e.resolveCheckoutRef(checkout, ref)
+	current, err := resolveRefIn(gitDir, ref)
 	if errors.Is(err, os.ErrNotExist) {
 		current, err = "", nil
 	}
@@ -602,8 +600,32 @@ func (e *Engine) writeCheckoutRef(checkout, ref, commit, old string) (err error)
 	if err = lock.Close(); err != nil {
 		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
 	}
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
+	}
 	if err = dir.Rename(name+".lock", name); err != nil {
 		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
 	}
 	return nil
+}
+
+// resolveRefIn is resolveCheckoutRef in a checkout's opened .git.
+func resolveRefIn(gitDir *os.Root, ref string) (string, error) {
+	loose, err := readGitFile(gitDir, ref, maxCheckoutRefBytes)
+	if err == nil {
+		return strings.TrimSpace(string(loose)), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
+	if err != nil {
+		return "", err
+	}
+	if value := packedRefValue(string(packed), ref); value != "" {
+		return value, nil
+	}
+	return "", fmt.Errorf("%s is unavailable: %w", ref, os.ErrNotExist)
 }
