@@ -178,7 +178,9 @@ by its member, among the largest storage owners.
   spare serves whichever lead starts one next. You keep a **pool** of 2
   spares for each kind you launched in the last 8 hours, and 3 for 2 hours
   after two launches of the kind came within 10 seconds, at most 12 in
-  all, and the server keeps at most 16 for all members. At 12, a kind that
+  all, and the server keeps at most 16 for all members. 12 are four kinds
+  at 3 or six at 2; on the production host no member launched more than
+  four kinds of subsession in 8 hours. At 12, a kind that
   has no spare takes the place of one of the kind you launched longest ago.
   On the production host the 2 would have served 91 to 94 of 100
   subsessions, where a spare for each lead served 31 to 66.
@@ -188,9 +190,13 @@ by its member, among the largest storage owners.
   starts. A launch on an added or per-use login, one moved to another
   account by usage fallback, one with extra repositories or a Linear issue,
   one that waited for room, one of an agent that takes its effort only
-  when it starts (GitHub Copilot CLI), and a subsession in a workspace with
-  a [setup script](environments.md#setup-script) leaves no spare and claims
-  none.
+  when it starts (GitHub Copilot CLI), one that names a model for an agent
+  that takes it in its environment (OpenCode with `--model`), and a
+  subsession in a workspace with a
+  [setup script](environments.md#setup-script) leaves no spare and claims
+  none. The rule behind the list: a spare's sandbox started with what is in
+  its kind and nothing else of a launch, so a launch that would start in
+  another sandbox is one no spare stands in for.
   A launch a template's schedule fired does not count as you being at work,
   but claims your spare when it matches.
 - **When one is made.** Once the agent of a launch has opened its
@@ -201,7 +207,9 @@ by its member, among the largest storage owners.
   about 10 seconds of a VM's CPU, which the session that just began would
   wait for. Opening the launch dialog in a workspace counts as a launch for
   the kinds you launched there yourself: their 8 hours start again and
-  missing spares are made. A launch of yours while a spare still starts
+  missing spares are made. It is no launch for the 10 seconds above: the
+  launch that follows the dialog does not make the pool 3. A launch of
+  yours while a spare still starts
   cancels that start, which begins again after the launch. A kind whose
   spare could not be made, as when memory is short, gets no more until your
   next launch of it.
@@ -251,7 +259,8 @@ by its member, among the largest storage owners.
   lead: the lead is recorded with the reservation, and the agent's
   instructions name it when the conversation opens. A subsession no spare
   can stand in for (extra repositories, a Linear issue in its task or on
-  its lead, an added login, a workspace with a setup script) reserves
+  its lead, an added login, a workspace with a setup script, a model its
+  agent takes in its environment) reserves
   none. Nor does one that is queued behind its lead's limit of busy
   subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
   stays for your other leads. A spare whose subsession is cancelled or
@@ -272,17 +281,24 @@ by its member, among the largest storage owners.
   when you or the owner of the account it runs on are removed, merged into
   another member, change role or lose a workspace grant.
 - **Server restart.** A spare that waits with its vCPUs stopped stays as it
-  is while the server restarts or updates. The next server keeps it for the
-  same kind of launch after it has checked again what the start of a new
-  spare checks: you, the account's owner and the workspace exist, the agent
+  is while the server restarts or updates. The next server keeps it in the
+  pool of the same kind of launch, a spare for subsessions under no lead as
+  before, after it has checked again what the start of a new spare checks: you, the account's owner and the workspace exist, the agent
   still starts an Enhanced session that takes an effort while it runs, the
   account's default login is shared with you, signed in and not billed per
   use, and you and the account's owner reach the workspace. It removes a
   spare that fails a check, so a share revoked while no server ran leaves
   none. It also removes one made more than 8 hours ago, one that was
   still starting, being claimed or reserved for a subsession when the server
-  stopped, one past the limits above, and one whose VM a server with another
-  [guest protocol](vm-guest.md) started. The next server does not run a kept
+  stopped, one past the limits above or past 3 of its kind, one a server
+  from before the pools made for the subsessions of one lead, and one whose
+  VM a server with another
+  [guest protocol](vm-guest.md) started. Kept spares count toward the
+  pool's 2, so none is made beside them; a kind that had 3 keeps them and
+  is filled to 2 again, since the next server does not know of the burst.
+  A kept spare is at the commit the base branch had when it was made, and
+  the claim switches its checkout to your launch's commit as it does for
+  any spare. The next server does not run a kept
   spare's VM and starts no agent in it. The claim runs the VM and attaches
   to the agent the last server started, through that agent's
   [keeper](#restarts-and-failures), which kept what the agent answered when
@@ -343,16 +359,19 @@ What follows from an agent whose process started before the launch:
   ([vm-guest.md](vm-guest.md#kernel-command-line)).
 
 On a bare-metal test host with a scripted agent, a launch that claimed a
-spare returned in 25 to 50 ms, of which running the VM again took 2 to
+spare returned in 25 to 70 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
 launch with no spare in 511 to 704 ms. A claim with a task and a model
 returned in 25 to 50 ms, whether the agent answered the task at once or
-sent nothing for 3 s. A claim that switches the checkout waits for the
-switch. On a quiet host that was about 0.1 s for a checkout of 50 files
-(79 to 118 ms: one commit ahead, 7 files behind, or a diverged branch with
-a changed `.gitattributes`, where every file is checked out again) and
-0.5 s (488 to 567 ms) for one of 20,000 files to a commit in which 10,005
-differ; while other builds ran on the host, up to 275 ms and 748 ms.
+sent nothing for 3 s. A claim of a spare kept over a server restart
+returned in 60 ms, 33 ms of it attaching to the agent, and the same launch
+after a restart with no spare in 618 ms. A claim that switches the
+checkout waits for the switch. On a quiet host that was about 0.1 s for a
+checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
+diverged branch, also after a restart, or one with a changed
+`.gitattributes`, where every file is checked out again) and 0.5 s (488 to
+579 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+other builds ran on the host, up to 275 ms and 748 ms.
 
 What the launch does not wait for is the agent's own: opening the
 conversation. The scripted agent opens one at once. Made to take 1.8 s, as
