@@ -38,6 +38,13 @@ instructions, MCP servers, skills, memories and Codex's `session_index.jsonl`
 and `state_*.sqlite` files are deleted, and `~/.claude.json` is written again
 with only the onboarding flag.
 
+The assistant starts again after every turn. When a turn ends, the server
+stops the adapter and everything the turn started, including commands left
+running in the assistant's shell and the agent's own timers, then starts the
+next adapter in a new container, which resumes the conversation. When the
+stop or that start fails, the old container ends at the next start that
+succeeds. A message sent the moment a turn ends waits for that start.
+
 The sign-in file must hold only what a sign-in writes. Claude Code's
 `.credentials.json` keeps `claudeAiOauth`; Codex's `auth.json` keeps
 `auth_mode` (`chatgpt` or `apikey`), `OPENAI_API_KEY`, `tokens` and
@@ -488,10 +495,9 @@ is refused with `the workspace's ceiling does not allow <capability>`. A
 call is checked against the grant and the ceiling as they are then.
 
 `cfd grant pause` stops every grant you hold until `cfd grant
-resume`; only you resume. Once you hold a grant in any workspace, revoked
-included, or have paused, a call of the assistant that no running turn of
-it asked for waits on a card or is refused, and approval rules and
-auto-approval never pass it. While paused, a card a rule or auto-approval
+resume`; only you resume. A call of the assistant that no running turn of
+it asked for waits on a 24-hour card or is refused, grant or not, and
+approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
 

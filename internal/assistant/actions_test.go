@@ -151,7 +151,7 @@ func newActionService(t *testing.T) (*Service, *member, *memStore) {
 	db := newMemStore()
 	svc := New(Config{Dir: t.TempDir(), Store: db, Host: &fakeHost{}})
 	t.Cleanup(func() { _ = svc.Close() })
-	return svc, svc.member("m1"), db
+	return svc, inTurn(svc.member("m1")), db
 }
 
 func TestApprovedLaunchRecordsApprovalThenTheLaunchedRun(t *testing.T) {
@@ -396,7 +396,7 @@ func TestAnApprovalThatCannotBeReadOrCountedIsRecordedAsFailed(t *testing.T) {
 	db := &failingSettings{memStore: newMemStore()}
 	svc := New(Config{Dir: t.TempDir(), Store: db, Host: &fakeHost{}})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	sock, fake := serveTools(t, svc, m)
 	stop := protocol.RunIDParams{RunID: "run-1"}
 
@@ -451,6 +451,7 @@ func TestAResetBetweenApprovalAndCallKeepsItsRecordsOutOfTheNewConversation(t *t
 	if got := actions(t, svc, m); len(got) != 0 {
 		t.Fatalf("records after the reset = %+v, want none in the new conversation", got)
 	}
+	inTurn(m)
 
 	if err := answerCard(t, svc, m, c, true); err != nil {
 		t.Fatal(err)
