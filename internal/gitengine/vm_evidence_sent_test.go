@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -37,7 +38,11 @@ func (g paddingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStr
 		return err
 	}
 	cmd := exec.Command("git", "-C", g.checkout, "pack-objects", "--stdout", "--quiet")
-	cmd.Stdin = strings.NewReader(string(listed) + strings.Join(*g.pad, "\n") + "\n")
+	objects := string(listed)
+	for _, id := range *g.pad {
+		objects += id + "\n"
+	}
+	cmd.Stdin = strings.NewReader(objects)
 	pack, err := cmd.Output()
 	if err != nil {
 		return err
@@ -45,8 +50,9 @@ func (g paddingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStr
 	return stream.Send(&guestpb.Chunk{Data: pack})
 }
 
-// paddedReceive is started with a VM whose guest is older than Counted and
-// pads its pack with a blob of padBytes that no tree names, returned too.
+// paddedReceive is started with a VM whose guest is older than Counted and,
+// with padBytes above 0, pads its pack with a blob of padBytes that no tree
+// names, returned too.
 func paddedReceive(t *testing.T, padBytes int) (*baseReceive, string) {
 	t.Helper()
 	var pad []string
@@ -57,28 +63,45 @@ func paddedReceive(t *testing.T, padBytes int) (*baseReceive, string) {
 		t.Fatal(err)
 	}
 	r.e.markRecordedPinned(r.repo)
+	if padBytes == 0 {
+		return r, ""
+	}
 	path := filepath.Join(t.TempDir(), "pad.bin")
 	bigFile(t, path, 7, padBytes)
 	pad = append(pad, gitOutput(t, r.checkout, "hash-object", "-w", path))
 	return r, pad[0]
 }
 
-func TestEvidenceRefusesAVMPackWhoseObjectsTogetherPassTheLimit(t *testing.T) {
-	r, pad := paddedReceive(t, MaxEvidenceInputBytes+8)
-	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+// chargeEachObject makes each object a VM sends count bytes, until t ends.
+func chargeEachObject(t *testing.T, bytes uint64) {
+	t.Helper()
+	was := sentObjectBytes
+	sentObjectBytes = bytes
+	t.Cleanup(func() { sentObjectBytes = was })
+}
+
+func (r *baseReceive) size(t *testing.T, ids ...string) uint64 {
+	t.Helper()
 	var total uint64
-	for _, id := range []string{pad, tree, gitOutput(t, r.checkout, "rev-parse", "HEAD:notes.txt")} {
+	for _, id := range ids {
 		size, err := strconv.ParseUint(gitOutput(t, r.checkout, "cat-file", "-s", id), 10, 64)
 		if err != nil {
 			t.Fatal(err)
 		}
 		total += size
 	}
+	return total
+}
+
+func TestEvidenceRefusesAVMPackWhoseObjectsTogetherPassTheLimit(t *testing.T) {
+	r, pad := paddedReceive(t, MaxEvidenceInputBytes+8)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	total := 4*sentObjectBytes + r.size(t, pad, tree, gitOutput(t, r.checkout, "rev-parse", "HEAD:notes.txt"))
 	_, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
 	if !errors.Is(err, ErrEvidenceStorageLimit) {
-		t.Fatalf("evidence of a pack of %d bytes, %d of them in a blob no tree names: %v, want %v", total, MaxEvidenceInputBytes+8, err, ErrEvidenceStorageLimit)
+		t.Fatalf("evidence of a pack counting %d bytes, %d of them in a blob no tree names: %v, want %v", total, MaxEvidenceInputBytes+8, err, ErrEvidenceStorageLimit)
 	}
-	if want := fmt.Sprintf("4 objects holding %d bytes the workspace repository does not have, over the limit of %d bytes", total, MaxEvidenceInputBytes); !strings.Contains(err.Error(), want) {
+	if want := fmt.Sprintf("sent 4 objects counting %d bytes, %d for each object and the rest content the workspace repository does not have, over the limit of %d bytes", total, sentObjectBytes, MaxEvidenceInputBytes); !strings.Contains(err.Error(), want) {
 		t.Fatalf("refusal %q does not say %q", err, want)
 	}
 	if r.e.hasObject(context.Background(), r.store(t), pad) {
@@ -86,16 +109,59 @@ func TestEvidenceRefusesAVMPackWhoseObjectsTogetherPassTheLimit(t *testing.T) {
 	}
 }
 
-func TestEvidenceKeepsOnlyWhatTheTreeNames(t *testing.T) {
+func TestEvidenceRefusesObjectsTheTreeDoesNotReach(t *testing.T) {
 	r, pad := paddedReceive(t, 4096)
-	tree, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
-	if err != nil {
-		t.Fatal(err)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	_, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
+	if !errors.Is(err, ErrInvalidObjectID) {
+		t.Fatalf("evidence of tree %s padded with blob %s: %v, want %v", tree, pad, err, ErrInvalidObjectID)
 	}
-	if got := gitOutput(t, r.store(t), "cat-file", "-p", tree+":notes.txt"); got != "a change" {
-		t.Fatalf("notes.txt of the received tree reads %q", got)
+	if want := fmt.Sprintf("sent 1 objects that %s does not reach", tree); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
+	}
+	if r.e.hasObject(context.Background(), r.store(t), pad) || r.e.hasObject(context.Background(), r.store(t), tree) {
+		t.Fatal("the store holds objects of a refused pack")
+	}
+}
+
+func TestSnapshotRefusesObjectsItsTreeAndHeadDoNotReach(t *testing.T) {
+	r, pad := paddedReceive(t, 4096)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	_, err := r.e.checkVMSnapshot(context.Background(), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, "")
+	if !errors.Is(err, ErrInvalidObjectID) {
+		t.Fatalf("snapshot padded with blob %s: %v, want %v", pad, err, ErrInvalidObjectID)
+	}
+	if want := fmt.Sprintf("sent 1 objects that %s or %s does not reach", tree, head); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
 	}
 	if r.e.hasObject(context.Background(), r.store(t), pad) {
-		t.Fatalf("the store holds blob %s, which the evidence tree %s does not name", pad, tree)
+		t.Fatal("the store holds the padding of a refused snapshot")
+	}
+}
+
+func TestEvidenceRefusesMoreObjectsThanTheLimitAllowsFromTheIndex(t *testing.T) {
+	r, _ := paddedReceive(t, 0)
+	chargeEachObject(t, MaxEvidenceInputBytes/2)
+	_, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
+	if !errors.Is(err, ErrEvidenceStorageLimit) {
+		t.Fatalf("evidence of 3 objects where 2 fit the limit: %v, want %v", err, ErrEvidenceStorageLimit)
+	}
+	if want := fmt.Sprintf("sent 3 objects, over the 2 that the limit of %d bytes allows at %d bytes for each object", MaxEvidenceInputBytes, MaxEvidenceInputBytes/2); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
+	}
+}
+
+func TestEvidenceChargesEachObjectItsOverhead(t *testing.T) {
+	r, _ := paddedReceive(t, 0)
+	chargeEachObject(t, MaxEvidenceInputBytes/3)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	total := 3*sentObjectBytes + r.size(t, tree, gitOutput(t, r.checkout, "rev-parse", "HEAD:notes.txt"))
+	_, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
+	if !errors.Is(err, ErrEvidenceStorageLimit) {
+		t.Fatalf("evidence of 3 objects counting %d bytes: %v, want %v", total, err, ErrEvidenceStorageLimit)
+	}
+	if want := fmt.Sprintf("sent 3 objects counting %d bytes", total); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
 	}
 }

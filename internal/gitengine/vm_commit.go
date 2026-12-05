@@ -272,7 +272,7 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	}
 	haves := []string{meta.Base, e.lastSnapshotTree(run)}
 	var tree string
-	check := func(env, sent []string, held heldContent) error {
+	check := func(env []string, sent *sentPack, held heldContent) error {
 		if kind := e.objectTypeIn(ctx, store, env, tree); kind != "tree" {
 			return fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
 		}
@@ -293,7 +293,7 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if err = e.pinBorrowed(ctx, held.repo, run, meta, []string{tree}, haves); err != nil {
 			return "", err
 		}
-		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, nil, ErrEvidenceStorageLimit, func(env, sent []string) error {
+		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, MaxEvidenceInputBytes, nil, ErrEvidenceStorageLimit, func(env []string, sent *sentPack) error {
 			return check(env, sent, held)
 		})
 		var over *packOverBound
@@ -305,5 +305,5 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return tree, e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, ErrEvidenceStorageLimit, check)
+	return tree, e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, MaxEvidenceInputBytes, ErrEvidenceStorageLimit, check)
 }

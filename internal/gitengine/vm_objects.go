@@ -165,7 +165,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, nil, nil, nil)
+	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, 0, nil, nil, nil)
 }
 
 // receiveVMCounted receives a counted snapshot or evidence tree of run into
@@ -176,7 +176,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 // is held, so no prune can take it from under the store. A guest older than
 // Counted sends every object not in haves, and check counts every blob, as
 // before; a refusal for size then names the cure.
-func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limitErr error, check func(env, sent []string, held heldContent) error) error {
+func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit uint64, limitErr error, check func(env []string, sent *sentPack, held heldContent) error) error {
 	held, err := e.heldBy(meta)
 	if err != nil {
 		return err
@@ -184,11 +184,11 @@ func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta ru
 	if err = e.pinBorrowed(ctx, held.repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	err = e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, e.pinnedHeld(run, meta, held.repo), limitErr, func(env, sent []string) error {
+	err = e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, limit, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string, sent *sentPack) error {
 		return check(env, sent, held)
 	})
 	if errors.Is(err, guest.ErrGuestOutdated) {
-		return outdatedGuest(e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, nil, limitErr, func(env, sent []string) error {
+		return outdatedGuest(e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, limit, nil, limitErr, func(env []string, sent *sentPack) error {
 			return check(env, sent, heldContent{})
 		}))
 	}
@@ -440,10 +440,11 @@ func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[strin
 
 // receiveVMObjects receives from the VM the objects wants reach and the
 // haves store holds do not, into a quarantine. With check nil every received
-// object joins the store. Otherwise check runs on the quarantine's env and
-// the ids of every object the VM sent, and only what wants reach joins the
-// store; the rest goes with the quarantine.
-func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64, held guest.Held, limitErr error, check func(env, sent []string) error) error {
+// object joins the store. Otherwise the pack may hold no more objects than
+// content allows (readSentPack), check runs on the quarantine's env and the
+// pack's objects, and the pack joins the store only when wants reach each
+// of its objects the store lacks.
+func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
 	var missing []string
 	for _, id := range wants {
 		if !validObjectID(id) {
@@ -455,7 +456,7 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	}
 	if len(missing) == 0 {
 		if check != nil {
-			return check(nil, nil)
+			return check(nil, &sentPack{})
 		}
 		return nil
 	}
@@ -560,130 +561,17 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	if check == nil {
 		return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
 	}
-	sent, err := e.packedObjects(ctx, store, filepath.Join(quarantine, "pack"))
+	sent, err := e.readSentPack(ctx, store, filepath.Join(quarantine, "pack"), content, limitErr)
 	if err != nil {
-		return fmt.Errorf("gitengine: list objects of session %s: %w", run, err)
+		return fmt.Errorf("gitengine: objects of session %s: %w", run, err)
 	}
 	if err = check(env, sent); err != nil {
 		return err
 	}
-	kept, err := e.keepReachable(ctx, store, env, quarantine, sent, missing, present)
-	if err != nil {
-		return fmt.Errorf("gitengine: keep the objects session %s named: %w", run, err)
+	if err = e.checkSentReached(ctx, store, env, sent, missing, present); err != nil {
+		return fmt.Errorf("gitengine: refuse objects of session %s: %w", run, err)
 	}
-	return migrateQuarantine(kept, filepath.Join(store, "objects", "pack"))
-}
-
-// packedObjects lists the ids of the objects in the packs of dir, read in
-// store for its object format.
-func (e *Engine) packedObjects(ctx context.Context, store, dir string) ([]string, error) {
-	indexes, err := filepath.Glob(filepath.Join(dir, "*.idx"))
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for _, index := range indexes {
-		data, err := os.ReadFile(index)
-		if err != nil {
-			return nil, err
-		}
-		out, err := e.gitInput(ctx, store, e.gitEnv(), data, "show-index")
-		if err != nil {
-			return nil, err
-		}
-		for line := range strings.SplitSeq(out, "\n") {
-			if fields := strings.Fields(line); len(fields) >= 2 && validObjectID(fields[1]) {
-				ids = append(ids, fields[1])
-			}
-		}
-	}
-	return ids, nil
-}
-
-// checkSentBounds refuses what a VM sent, read with env, when its objects
-// together pass limit: every object, but no blob held's repository has, or
-// every blob with no repository.
-func (e *Engine) checkSentBounds(ctx context.Context, store string, env []string, held heldContent, sent []string, limit uint64, limitErr error) error {
-	if len(sent) == 0 {
-		return nil
-	}
-	out, err := e.gitInput(ctx, store, env, []byte(strings.Join(sent, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)")
-	if err != nil {
-		return err
-	}
-	var total uint64
-	sizes := make(map[string]uint64)
-	for line := range strings.SplitSeq(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			return fmt.Errorf("gitengine: size of a received object: unexpected %q", line)
-		}
-		size, parseErr := strconv.ParseUint(fields[2], 10, 64)
-		if parseErr != nil {
-			return fmt.Errorf("gitengine: size of a received object: %w", parseErr)
-		}
-		if fields[1] == "blob" {
-			sizes[fields[0]] = size
-		} else {
-			total += size
-		}
-	}
-	var lacks map[string]bool
-	if !held.none() {
-		if lacks, err = e.lacked(ctx, held, slices.Collect(maps.Keys(sizes))); err != nil {
-			return unanswered(err, limitErr, limit)
-		}
-	}
-	for id, size := range sizes {
-		if held.none() || lacks[id] {
-			total += size
-		}
-	}
-	if total > limit {
-		return fmt.Errorf("%w: the session's VM sent %d objects holding %d bytes the workspace repository does not have, over the limit of %d bytes", limitErr, len(sent), total, limit)
-	}
-	return nil
-}
-
-// keepReachable returns a directory whose pack directory holds, of sent,
-// what wants reach and present does not, read with env, whose objects are
-// quarantine's: quarantine itself when that is all of sent.
-func (e *Engine) keepReachable(ctx context.Context, store string, env []string, quarantine string, sent, wants, present []string) (string, error) {
-	var revs strings.Builder
-	for _, id := range wants {
-		revs.WriteString(id + "\n")
-	}
-	for _, id := range present {
-		revs.WriteString("^" + id + "\n")
-	}
-	out, err := e.gitInput(ctx, store, env, []byte(revs.String()), "rev-list", "--objects", "--no-object-names", "--stdin")
-	if err != nil {
-		return "", err
-	}
-	isSent := make(map[string]bool, len(sent))
-	for _, id := range sent {
-		isSent[id] = true
-	}
-	var keep strings.Builder
-	kept := 0
-	for id := range strings.SplitSeq(out, "\n") {
-		if isSent[id] {
-			keep.WriteString(id + "\n")
-			kept++
-		}
-	}
-	if kept == len(sent) {
-		return quarantine, nil
-	}
-	dir := filepath.Join(quarantine, "kept")
-	if err = os.MkdirAll(filepath.Join(dir, "pack"), 0o700); err != nil {
-		return "", err
-	}
-	args := append(slices.Clone(guestReceiveConfig), "pack-objects", "-q", "--window=0", filepath.Join(dir, "pack", "pack"))
-	if _, err = e.gitInput(ctx, store, env, []byte(keep.String()), args...); err != nil {
-		return "", err
-	}
-	return dir, nil
+	return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
 }
 
 // migrateQuarantine moves the packs index-pack wrote into quarantine to
