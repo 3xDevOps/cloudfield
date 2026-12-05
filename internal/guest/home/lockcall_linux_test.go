@@ -120,7 +120,7 @@ func lockMount(t *testing.T, answer func(ctx context.Context, c fakeCall) (proto
 	root.AddChild("0", dir, false)
 	n := &node{fsys: fsys, share: 0, opened: version{node: 7}}
 	dir.AddChild("f", dir.NewPersistentInode(t.Context(), n, fs.StableAttr{Mode: syscall.S_IFREG, Ino: ino(0, 7)}), false)
-	f := &file{handle: &guestpb.HomeHandle{Id: 1, Node: 7}, inode: n.EmbeddedInode(), fsys: fsys}
+	f := &file{handle: &guestpb.HomeHandle{Id: 1, Node: 7, Share: proto.Uint32(0)}, inode: n.EmbeddedInode(), fsys: fsys}
 	if errno := f.opened(t.Context()); errno != 0 {
 		t.Fatal(errno)
 	}
