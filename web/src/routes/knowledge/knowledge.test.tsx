@@ -3,6 +3,7 @@ import { ApiError, type Api } from '@/lib/api'
 import type { KnowledgeItem, KnowledgeState } from '@/lib/knowledge-types'
 import { surfaces, withheld } from '@/lib/surfaces'
 import type { Member } from '@/lib/types'
+import { CenterView } from '@/components/shell/center-view'
 import { KnowledgeRoute } from '@/routes/knowledge'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -104,7 +105,7 @@ describe('knowledge page, Rules tab', () => {
     expect(row('make fmt-check').textContent).toContain('v3')
     expect(row('make fmt-check').textContent).toContain('Approved by you')
     expect(within(screen.getByRole('list', { name: 'Directives' })).getByText('Hold merges to main.')).toBeDefined()
-    expect(screen.getByText('Temporary orders that expire within a day, such as a hold on merges.')).toBeDefined()
+    expect(screen.getByText('Temporary orders that expire within a day, such as a hold on merges. A go is a directive that lifts a hold before it expires.')).toBeDefined()
     expect(screen.getByText('Standing instructions every session in their scope follows.')).toBeDefined()
     const prop = row('Name the lock')
     expect(prop.textContent).toContain('Paths internal/scheduler/**, docs/*.md')
@@ -132,7 +133,7 @@ describe('knowledge page, Rules tab', () => {
     expect(buttons('make fmt-check')).toEqual([])
     expect(buttons('Hold merges')).toEqual([])
     expect(buttons('Name the lock')).toEqual(['Edit', 'Withdraw'])
-    expect(row('Name the lock').textContent).toContain('Waiting for a person who may make it active.')
+    expect(row('Name the lock').textContent).toContain('Waiting for a workspace admin to approve it.')
     unmount()
 
     seed(vera, 'viewer')
@@ -221,18 +222,20 @@ describe('knowledge page, Rules tab', () => {
     expect(knowledgeWrite).toHaveBeenCalledTimes(1)
   })
 
-  it('writes a directive and says when the server keeps it as a proposal', async () => {
+  it('sends a collaborator\'s workspace directive as a proposal, never a write', async () => {
     seed(bob, 'collaborator')
-    const knowledgeWrite = vi.fn<Api['knowledgeWrite']>(async () => ({ item: item({ id: 'kn-new0000001', state: 'proposed' }) }))
-    render(<KnowledgeRoute params={{}} client={client({ knowledgeWrite })} />)
+    const knowledgeWrite = vi.fn<Api['knowledgeWrite']>()
+    const knowledgePropose = vi.fn<Api['knowledgePropose']>(async () => ({ item: item({ id: 'kn-new0000001', state: 'proposed' }) }))
+    render(<KnowledgeRoute params={{}} client={client({ knowledgeWrite, knowledgePropose })} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
     const form = within(screen.getByRole('region', { name: 'Write a rule' }))
     expect(form.getByText(on.name)).toBeDefined()
     fireEvent.change(form.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Hold releases.' } })
     fireEvent.click(form.getByRole('checkbox', { name: 'Make it a directive that expires' }))
     fireEvent.click(form.getByRole('button', { name: 'Propose rule' }))
-    await waitFor(() => expect(knowledgeWrite).toHaveBeenCalled())
-    const params = knowledgeWrite.mock.calls[0]![0]
+    await waitFor(() => expect(knowledgePropose).toHaveBeenCalled())
+    expect(knowledgeWrite).not.toHaveBeenCalled()
+    const params = knowledgePropose.mock.calls[0]![0]
     expect(params).toMatchObject({ workspace_id: on.id, type: 'rule', text: 'Hold releases.', scope: 'workspace', directive: true })
     expect(Date.parse(params.expires_at!) - Date.now()).toBeGreaterThan(3.9 * 3_600_000)
     expect(await screen.findByText('Proposed kn-new0000001; a person who may make it active approves it')).toBeDefined()
@@ -243,7 +246,7 @@ describe('knowledge page, Rules tab', () => {
     const many = Array.from({ length: 100 }, (_, i) => item({ id: `kn-p${i}`, state: 'proposed', owner_id: bob.id, body: `Proposal ${i}` }))
     render(<KnowledgeRoute params={{}} client={client({}, { active: [longRule], proposed: many })} />)
     const proposals = await screen.findByRole('region', { name: 'Proposals' })
-    expect(within(proposals).getByRole('status').textContent).toContain('Showing the newest 100.')
+    expect(within(proposals).getByRole('status').textContent).toContain('Showing the newest 100 proposals.')
     expect(within(screen.getByRole('region', { name: 'Rules' })).queryByRole('status')).toBeNull()
   })
 
@@ -276,5 +279,95 @@ describe('knowledge page, Rules tab', () => {
     const now = vi.mocked(api.knowledgeRules).mock.calls.length
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     await waitFor(() => expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBeGreaterThan(now))
+  })
+  it('proposes a session rule when the page cannot tell the session is yours, and writes it once run.get says so', async () => {
+    seed(bob, 'collaborator')
+    const knowledgeWrite = vi.fn<Api['knowledgeWrite']>(async () => ({ item: item({ id: 'kn-w' }) }))
+    const knowledgePropose = vi.fn<Api['knowledgePropose']>(async () => ({ item: item({ id: 'kn-p', state: 'proposed' }) }))
+    const runGet = vi.fn<Api['runGet']>(async (id) => {
+      if (id === 'run_mine') return run({ id, member_id: bob.id })
+      throw new ApiError(404, 'store: not found', -32004)
+    })
+    render(<KnowledgeRoute params={{}} client={client({ knowledgeWrite, knowledgePropose, runGet })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
+    const form = within(screen.getByRole('region', { name: 'Write a rule' }))
+    fireEvent.change(form.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Keep the old branch.' } })
+    fireEvent.click(form.getByRole('combobox', { name: 'Applies to' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
+    fireEvent.change(form.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_unknown' } })
+    await waitFor(() => expect(runGet).toHaveBeenCalledWith('run_unknown'))
+    fireEvent.click(form.getByRole('button', { name: 'Propose rule' }))
+    await waitFor(() => expect(knowledgePropose).toHaveBeenCalledWith(expect.objectContaining({ scope: 'run', scope_ref: 'run_unknown' })))
+    expect(knowledgeWrite).not.toHaveBeenCalled()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
+    const again = within(screen.getByRole('region', { name: 'Write a rule' }))
+    fireEvent.change(again.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Keep my branch.' } })
+    fireEvent.click(again.getByRole('combobox', { name: 'Applies to' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
+    fireEvent.change(again.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_mine' } })
+    fireEvent.click(await again.findByRole('button', { name: 'Write rule' }))
+    await waitFor(() => expect(knowledgeWrite).toHaveBeenCalledWith(expect.objectContaining({ scope: 'run', scope_ref: 'run_mine' })))
+  })
+
+  it('reads again soon for a directive that was already due when the list arrived, and again while it stays', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      seed(alice, 'admin')
+      const due = { ...hold, expires_at: new Date(Date.now() - 1000).toISOString() }
+      const api = client({}, { active: [due], proposed: [] })
+      render(<KnowledgeRoute params={{}} client={api} />)
+      await screen.findByRole('list', { name: 'Directives' })
+      const reads = vi.mocked(api.knowledgeRules).mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBe(reads + 2)
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(vi.mocked(api.knowledgeRules).mock.calls.length).toBe(reads + 4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers the Knowledge page only once live workspace state is known, and keeps a deep link until then', async () => {
+    seed(alice, 'admin')
+    useStore.setState({ staleSince: Date.now() })
+    expect(surfaces(renderHook(() => useCapability()).result.current).map((s) => s.name)).not.toContain('knowledge')
+
+    useStore.setState({ workspaces: { [workspace.id]: workspace }, route: { name: 'knowledge', params: {} } })
+    render(<CenterView />)
+    expect(useStore.getState().route.name).toBe('knowledge')
+    expect(screen.queryByRole('heading', { name: 'Knowledge' })).toBeNull()
+  })
+
+  it('asks run.get again at the next read when a session owner lookup failed', async () => {
+    seed(bob, 'collaborator')
+    const archived = item({ id: 'kn-run0000001', scope: 'run', scope_ref: 'run_old', approved_by: bob.id, body: 'Keep the old branch.' })
+    const runGet = vi.fn<Api['runGet']>()
+      .mockRejectedValueOnce(new Error('server unreachable'))
+      .mockResolvedValue(run({ id: 'run_old', member_id: bob.id }))
+    render(<KnowledgeRoute params={{}} client={client({ runGet }, { active: [archived], proposed: [] })} />)
+    await screen.findByRole('list', { name: 'Rules' })
+    await waitFor(() => expect(runGet).toHaveBeenCalledTimes(1))
+    expect(buttons('Keep the old branch.')).toEqual([])
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await waitFor(() => expect(buttons('Keep the old branch.')).toEqual(['Edit', 'Withdraw']))
+  })
+
+  it('says the active list stops at 100 before splitting it, and claims no absence then', async () => {
+    seed(alice, 'admin')
+    const directives = Array.from({ length: 100 }, (_, i) => item({ id: `kn-d${i}`, directive: true, expires_at: '2099-01-01T00:00:00Z', body: `Directive ${i}` }))
+    render(<KnowledgeRoute params={{}} client={client({}, { active: directives, proposed: [] })} />)
+    await screen.findByRole('list', { name: 'Directives' })
+    expect(screen.getByText(/Showing the newest 100 active rules and directives\./)).toBeDefined()
+    expect(screen.queryByText('No active rules in this workspace.')).toBeNull()
+  })
+
+  it('says what a go is, and puts Replace with a go beside Edit and Withdraw as their equal', async () => {
+    seed(alice, 'admin')
+    render(<KnowledgeRoute params={{}} client={client()} />)
+    await screen.findByRole('list', { name: 'Directives' })
+    expect(within(screen.getByRole('region', { name: 'Directives' })).getByText(/A go is a directive that lifts a hold before it expires\./)).toBeDefined()
+    const replace = within(row('Hold merges')).getByRole('button', { name: 'Replace with a go' })
+    expect(replace.className).toBe(within(row('Hold merges')).getByRole('button', { name: 'Edit' }).className)
   })
 })

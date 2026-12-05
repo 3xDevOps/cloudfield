@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FormField } from '@/components/ui/form-field'
@@ -21,8 +21,9 @@ const scopes: { value: KnowledgeScope; label: string; ref?: string }[] = [
   { value: 'run', label: 'One session', ref: 'Session id' },
 ]
 
-/** knowledge.write: active at once for whoever may make the scope active, a
- * proposal for anyone else, as the server decides. */
+/** knowledge.write for whoever the page knows may make the scope active,
+ * knowledge.propose otherwise: a rule the page offered as a proposal never
+ * goes live because the page lacked a session's owner. */
 export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client, onDone, onCancel }: {
   workspaceID: string
   workspaceName: string
@@ -40,18 +41,29 @@ export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const refLabel = scopes.find((s) => s.value === scope)?.ref
-  const verb = mayDecide({ scope, scope_ref: ref }, actor, runOwner) ? 'Write rule' : 'Propose rule'
+  const [owners, setOwners] = useState<Record<string, string>>({})
+  const session = scope === 'run' ? ref.trim() : ''
+  useEffect(() => {
+    if (!session || runOwner(session) !== undefined || session in owners) return
+    const timer = setTimeout(() => {
+      client.runGet(session).then((run) => setOwners((o) => ({ ...o, [session]: run.member_id })), () => {})
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [session, runOwner, owners, client])
+  const writes = actor.role !== null && mayDecide({ scope, scope_ref: scope === 'run' ? session : ref }, actor, (id) => runOwner(id) ?? owners[id])
+  const verb = writes ? 'Write rule' : 'Propose rule'
 
   const write = async () => {
     setBusy(true)
     setError(null)
     try {
-      const { item } = await client.knowledgeWrite({
+      const send = writes ? client.knowledgeWrite : client.knowledgePropose
+      const { item } = await send({
         workspace_id: workspaceID,
         type: 'rule',
         text,
         scope,
-        ...(refLabel ? { scope_ref: ref } : {}),
+        ...(refLabel ? { scope_ref: scope === 'run' ? session : ref } : {}),
         ...(directive ? { directive: true, expires_at: new Date(Date.now() + Number(hours) * 3_600_000).toISOString() } : {}),
       })
       onDone(item.state === 'proposed' ? `Proposed ${item.id}; a person who may make it active approves it` : `Wrote ${item.id}`)

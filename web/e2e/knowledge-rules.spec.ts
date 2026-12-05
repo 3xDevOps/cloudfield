@@ -19,7 +19,9 @@ async function shots(browser: Browser, url: string, name: string, ready: (page: 
     const page = await context.newPage()
     await page.goto(url)
     await ready(page)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    const { scroll, inner } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }))
+    expect(scroll, `${name} at ${width} px scrolls sideways`).toBeLessThanOrEqual(inner)
+    expect(inner).toBe(width)
     await page.screenshot({ path: `${dir}/${name}-${width}.png`, fullPage: true })
     await context.close()
   }
@@ -118,6 +120,10 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
   await expect(other.getByRole('button', { name: 'Propose rule' })).toBeVisible()
   await other.close()
   await shots(browser, knowledge(bob.url), 'rules-collaborator', async (p) => { await expect(rowOf(p, 'Name the lock')).toBeVisible() })
+  await shots(browser, knowledge(bob.url), 'rules-collaborator-form', async (p) => {
+    await p.getByRole('button', { name: 'Propose rule' }).click()
+    await expect(p.getByRole('region', { name: 'Write a rule' }).getByRole('button', { name: 'Propose rule' })).toBeVisible()
+  })
 
   await proposal.getByRole('button', { name: 'Approve' }).click()
   const approved = page.getByRole('list', { name: 'Rules' }).getByRole('article').filter({ hasText: 'Name the lock' })
@@ -168,7 +174,7 @@ test('a workspace with 101 proposals says the list stops at the newest 100', asy
   await page.goto(knowledge(alice.url))
   const proposals = page.getByRole('region', { name: 'Proposals' })
   await expect(proposals.getByRole('article')).toHaveCount(100)
-  await expect(proposals.getByRole('status')).toContainText('Showing the newest 100.')
+  await expect(proposals.getByRole('status')).toContainText('Showing the newest 100 proposals.')
   await expect(rowOf(page, 'Proposal number 100.')).toBeVisible()
   await expect(rowOf(page, 'Proposal number 0.')).toHaveCount(0)
 })

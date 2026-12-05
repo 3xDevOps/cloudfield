@@ -62,6 +62,12 @@ function provenance(item: KnowledgeItem, names: ReturnType<typeof useNames>): st
   return item.run_id ? `${who} in session ${names.session(item.run_id)}` : who
 }
 
+function waiting(item: KnowledgeItem, names: ReturnType<typeof useNames>): string {
+  if (item.scope === 'member' && item.scope_ref) return `Waiting for ${names.member(item.scope_ref)} or a workspace admin to approve it.`
+  if (item.scope === 'run') return "Waiting for the session's owner or a workspace admin to approve it."
+  return 'Waiting for a workspace admin to approve it.'
+}
+
 export function RuleRow({ item, rights, client, onDone, onReload }: {
   item: KnowledgeItem
   rights: RowRights
@@ -127,7 +133,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
   const buttons = mode === 'view' && (
     <div className="flex shrink-0 flex-wrap gap-2">
       {proposal && rights.decide && <Button size="sm" variant="confirm" disabled={busy} onClick={approve}>Approve</Button>}
-      {!proposal && item.directive && rights.decide && <Button size="sm" variant="secondary" disabled={busy} onClick={() => open('replace')}>Replace with a go</Button>}
+      {!proposal && item.directive && rights.decide && <Button size="sm" variant="ghost" hint="Write a go: a directive that replaces this one by id and lifts it" disabled={busy} onClick={() => open('replace')}>Replace with a go</Button>}
       {canEdit && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('edit')}>Edit</Button>}
       {canTakeBack && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('withdraw')}>{takeBack}</Button>}
     </div>
@@ -148,7 +154,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
               {item.expires_at && <span>Expires <RelativeTime at={item.expires_at} /></span>}
               <span className="font-code text-muted">{item.id}</span>
             </p>
-            {proposal && !rights.decide && <p className="text-ui-sm text-muted">Waiting for a person who may make it active.</p>}
+            {proposal && !rights.decide && <p className="text-ui-sm text-muted">{waiting(item, names)}</p>}
           </div>
           {buttons}
         </div>

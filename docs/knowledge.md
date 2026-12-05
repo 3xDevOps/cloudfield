@@ -118,7 +118,8 @@ same session, is refused with error code -32003 naming that rule.
 
 The dashboard's **Knowledge** page sits beside **Memory** in the navigation
 while a workspace you reach has the knowledge switch on, and follows the
-switch as it changes. It acts on the workspace chosen at its top, the
+switch as it changes. Until the dashboard has read the server live, not
+from its saved copy, the page shows nothing. It acts on the workspace chosen at its top, the
 dashboard's active workspace; while that workspace has the switch off, the
 page says so and reads nothing. It has one tab, **Rules**: proposals, then
 the active directives and rules, each with its exact text, scope, version,
@@ -126,7 +127,8 @@ approver or proposer, expiry and id. A collaborator sees proposals last.
 
 | Button | On | Calls |
 | --- | --- | --- |
-| **Write rule**, or **Propose rule** where the server keeps your rule as a proposal | The page | `knowledge.write`, with a scope and, for a directive, an expiry 1 to 12 hours ahead |
+| **Write rule** | The page, where you may make the chosen scope active | `knowledge.write`, with a scope and, for a directive, an expiry 1 to 12 hours ahead |
+| **Propose rule** | The page, anywhere else, including a session the page cannot confirm is yours | `knowledge.propose`, with the same fields |
 | **Edit** | A rule or directive | `knowledge.write` with `id` and the version shown |
 | **Edit** | A proposal | `knowledge.propose` with `id` and the version shown, so it stays a proposal |
 | **Withdraw** | A rule or directive, or your own proposal | `knowledge.invalidate`, with an optional reason |

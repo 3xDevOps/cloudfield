@@ -23,6 +23,9 @@ type Load = { kind: 'loading' } | { kind: 'failed'; error: string } | { kind: 'r
 
 /** The longest a timer may wait; setTimeout fires at once past 2^31 - 1 ms. */
 const maxWait = 24 * 3_600_000
+/** How soon to read again for a directive already due by this browser's
+ * clock, which the server's may not have reached yet. */
+const dueWait = 8_000
 
 export function KnowledgeRoute({ client = api }: RouteProps & { client?: Api }) {
   // A painted snapshot may be out of date about the switch and about reach.
@@ -35,11 +38,12 @@ export function KnowledgeRoute({ client = api }: RouteProps & { client?: Api }) 
   const target = switchedOn.find((w) => w.id === activeWorkspace)
   const activeName = useStore((s) => s.workspaces[s.activeWorkspace]?.name)
 
+  if (!fresh) return null
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader
         title="Knowledge"
-        actions={fresh && (
+        actions={(
           <Select value={target?.id ?? ''} onValueChange={setActiveWorkspace}>
             <SelectTrigger aria-label="Workspace" className="w-44 max-w-full">
               <SelectValue placeholder="Choose a workspace" />
@@ -106,12 +110,12 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
 
   const items = useMemo(() => (load.kind === 'ready' ? [...load.active, ...load.proposed] : []), [load])
 
-  // A directive leaves the server's list when it expires; read again then.
+  // A directive leaves the server's list when it expires; read again then, and while it stays.
   useEffect(() => {
     const now = Date.now()
-    const next = Math.min(...items.flatMap((item) => (item.expires_at && Date.parse(item.expires_at) > now ? [Date.parse(item.expires_at)] : [])))
+    const next = Math.min(...items.flatMap((item) => (item.expires_at ? [Date.parse(item.expires_at)] : [])))
     if (!Number.isFinite(next)) return
-    const timer = setTimeout(() => void read(), Math.min(next - now + 1000, maxWait))
+    const timer = setTimeout(() => void read(), next > now ? Math.min(next - now + 1000, maxWait) : dueWait)
     return () => clearTimeout(timer)
   }, [items, read])
 
@@ -121,7 +125,8 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
       const id = item.scope === 'run' ? item.scope_ref : undefined
       if (!id || runs[id] || asked.current.has(id)) continue
       asked.current.add(id)
-      client.runGet(id).then((run) => setFetched((f) => ({ ...f, [id]: run.member_id })), () => {})
+      // A failed lookup is asked again at the next read.
+      client.runGet(id).then((run) => setFetched((f) => ({ ...f, [id]: run.member_id })), () => asked.current.delete(id))
     }
   }, [items, runs, client])
 
@@ -137,11 +142,7 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
         <SectionLabel as="h2">{label}</SectionLabel>
         <p className="text-ui-sm text-muted">{about}</p>
       </div>
-      {capped && (
-        <p role="status" className="px-4 pb-1 text-ui-sm text-muted">
-          Showing the newest {listLimit}. Older ones are not listed: <Code>knowledge.list</Code> and <Code>cloudfield knowledge ls</Code> stop at {listLimit}; <Code>cloudfield knowledge show ID</Code> reads one by id.
-        </p>
-      )}
+      {capped && <Capped what="proposals" />}
       <ul aria-label={label} className="divide-y divide-seam">
         {list.map((item) => <RuleRow key={`${item.id}@${item.version}`} item={item} rights={rights(item)} client={client} onDone={done} onReload={() => void read()} />)}
       </ul>
@@ -158,7 +159,8 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
   }
   const directives = load.active.filter((item) => item.directive)
   const rules = load.active.filter((item) => !item.directive)
-  const proposals = load.proposed.length > 0 && section('Proposals', 'Rules a collaborator or a session wrote, waiting for a person who may make them active.', load.proposed, load.proposed.length === listLimit)
+  const activeCapped = load.active.length === listLimit
+  const proposals = load.proposed.length > 0 && section('Proposals', 'Rules a collaborator or a session wrote.', load.proposed, load.proposed.length === listLimit)
   const reviewer = load.proposed.some((item) => rights(item).decide)
   const proposeOnly = !mayDecide({ scope: 'workspace' }, actor, runOwner)
   return (
@@ -172,12 +174,21 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
           </div>
         )}
       {reviewer && proposals}
-      {directives.length > 0 && section('Directives', 'Temporary orders that expire within a day, such as a hold on merges.', directives, false)}
+      {activeCapped && <Capped what="active rules and directives" />}
+      {directives.length > 0 && section('Directives', 'Temporary orders that expire within a day, such as a hold on merges. A go is a directive that lifts a hold before it expires.', directives, false)}
       {rules.length > 0
-        ? section('Rules', 'Standing instructions every session in their scope follows.', rules, load.active.length === listLimit)
-        : <p className="px-4 py-6 text-ui text-muted">No active rules in this workspace.</p>}
+        ? section('Rules', 'Standing instructions every session in their scope follows.', rules, false)
+        : !activeCapped && <p className="px-4 py-6 text-ui text-muted">No active rules in this workspace.</p>}
       {!reviewer && proposals}
     </div>
+  )
+}
+
+function Capped({ what }: { what: string }) {
+  return (
+    <p role="status" className="px-4 pt-3 pb-1 text-ui-sm text-muted">
+      Showing the newest {listLimit} {what}. Older ones are not listed: <Code>knowledge.list</Code> and <Code>cloudfield knowledge ls</Code> stop at {listLimit}; <Code>cloudfield knowledge show ID</Code> reads one by id.
+    </p>
   )
 }
 

@@ -1744,6 +1744,15 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
     expect(store.getState().workspaces[workspace.id].knowledge).toBeUndefined()
   })
+  it('hides the knowledge switch and asks for a repair when the read after a knowledge note fails', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, knowledge: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => { throw new Error('server unreachable') }) })
+    const applied = await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
+    expect(applied).toBe(false)
+    expect(store.getState().workspaces[workspace.id].knowledge).toBeFalsy()
+  })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
