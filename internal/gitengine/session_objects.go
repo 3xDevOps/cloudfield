@@ -37,7 +37,7 @@ type sessionObjects struct {
 
 // refuseUnheld refuses the first object unheld returns.
 func (e *Engine) refuseUnheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool, own ...string) error {
-	rest, err := e.unheld(ctx, s, dir, env, tips, sent, own...)
+	rest, err := e.unheld(ctx, s, dir, env, tips, sent, nil, own...)
 	if err != nil || len(rest) == 0 {
 		return err
 	}
@@ -48,12 +48,13 @@ func (e *Engine) refuseUnheld(ctx context.Context, s sessionObjects, dir string,
 // reaches, does not, and returns those that are none of: in sent, indexed
 // from the session's bytes; in one of own, object folders the server's git
 // wrote from the session's bytes; held by the session under its own content
-// (sessionHolds). The objects tips reach in dir, read with env, are indexed
-// by their content into a scratch repository that borrows only the
+// (sessionHolds); dropped by holds, when given; a tree whose entries are
+// all held (listedTrees). The objects tips reach in dir, read with env, are
+// indexed by their content into a scratch repository that borrows only the
 // workspace repository, and the listing is made there, so it reads no
 // object under an id its content does not hash to. An object neither holds
 // fails the listing.
-func (e *Engine) unheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool, own ...string) ([]string, error) {
+func (e *Engine) unheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool, holds func([]string) ([]string, error), own ...string) ([]string, error) {
 	scratch, err := e.scratchBeside(s.run, "reach")
 	if err != nil {
 		return nil, err
@@ -113,7 +114,60 @@ func (e *Engine) unheld(ctx context.Context, s sessionObjects, dir string, env [
 	if held, err = e.sessionHolds(ctx, s.run, s.store, s.checkout, rest); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rest, func(id string) bool { return held[id] }), nil
+	rest = slices.DeleteFunc(rest, func(id string) bool { return held[id] })
+	if holds != nil {
+		if rest, err = holds(rest); err != nil {
+			return nil, err
+		}
+	}
+	return e.listedTrees(ctx, scratch, rest)
+}
+
+// listedTrees drops from rest, until none is left to drop, each tree none
+// of whose entries, as scratch reads them, is in rest. A tree is only the
+// names, modes and ids of its entries, so a session that holds every entry
+// of one could write it itself, as git write-tree skips a tree the
+// workspace repository already holds.
+func (e *Engine) listedTrees(ctx context.Context, scratch string, rest []string) ([]string, error) {
+	if len(rest) == 0 {
+		return rest, nil
+	}
+	types, err := e.gitInput(ctx, scratch, e.gitEnv(), []byte(strings.Join(rest, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	entries := make(map[string][]string)
+	for line := range strings.SplitSeq(types, "\n") {
+		id, kind, _ := strings.Cut(line, " ")
+		if kind != "tree" {
+			continue
+		}
+		listing, err := e.git(ctx, scratch, "ls-tree", "-z", id)
+		if err != nil {
+			return nil, err
+		}
+		entries[id] = []string{}
+		for entry := range strings.SplitSeq(listing, "\x00") {
+			meta, _, _ := strings.Cut(entry, "\t")
+			if fields := strings.Fields(meta); len(fields) == 3 && fields[1] != "commit" {
+				entries[id] = append(entries[id], fields[2])
+			}
+		}
+	}
+	left := make(map[string]bool, len(rest))
+	for _, id := range rest {
+		left[id] = true
+	}
+	for dropped := true; dropped; {
+		dropped = false
+		for tree, ids := range entries {
+			if left[tree] && !slices.ContainsFunc(ids, func(id string) bool { return left[id] }) {
+				delete(left, tree)
+				dropped = true
+			}
+		}
+	}
+	return slices.DeleteFunc(rest, func(id string) bool { return !left[id] }), nil
 }
 
 // sharedObjects calls each with every object given reaches in repo, listed
@@ -208,10 +262,8 @@ func (e *Engine) refuseCommitUnheld(ctx context.Context, run domain.RunID, check
 		return err
 	}
 	s := sessionObjects{run: run, store: store, checkout: checkout, repo: repo, given: given}
-	rest, err := e.unheld(ctx, s, work, e.gitEnv(), []string{commit}, nil, filepath.Join(work, "objects"), filepath.Join(source, "objects"))
-	if err == nil {
-		rest, err = e.workTreeHolds(ctx, checkout, work, index, rest)
-	}
+	holds := func(ids []string) ([]string, error) { return e.workTreeHolds(ctx, checkout, work, index, ids) }
+	rest, err := e.unheld(ctx, s, work, e.gitEnv(), []string{commit}, nil, holds, filepath.Join(work, "objects"), filepath.Join(source, "objects"))
 	if err != nil || len(rest) == 0 {
 		return err
 	}
@@ -545,7 +597,7 @@ func (e *Engine) checkSharedStore(ctx context.Context, key domain.RunID) (checke
 		return false, false, err
 	}
 	s := sessionObjects{run: key, store: store, repo: repo, given: []string{strings.TrimSpace(base)}}
-	rest, err := e.unheld(ctx, s, store, e.gitEnv(), strings.Fields(roots), nil)
+	rest, err := e.unheld(ctx, s, store, e.gitEnv(), strings.Fields(roots), nil, nil)
 	if ctx.Err() != nil {
 		return false, false, ctx.Err()
 	}

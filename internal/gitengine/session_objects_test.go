@@ -552,3 +552,37 @@ func TestASharedHistoryIsCheckedOnce(t *testing.T) {
 		t.Fatalf("a marked history was checked again: it borrows %q (%v)", borrowed, borrowErr)
 	}
 }
+
+// TestCommitOfAFolderTheWorkspaceGainedLater commits a folder, with a
+// folder in it, whose files another session published the same: the
+// commit succeeds and the checkout holds the folder's tree.
+func TestCommitOfAFolderTheWorkspaceGainedLater(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-folder", "run-folder")
+	repo, err := e.repoPath("ws-folder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"gen/a.txt":     "made-up a " + rand.Text() + "\n",
+		"gen/b.txt":     "made-up b " + rand.Text() + "\n",
+		"gen/sub/c.txt": "made-up c " + rand.Text() + "\n",
+	}
+	other := t.TempDir()
+	gitFileTest(t, other, "clone", "-q", "--branch", "main", repo, ".")
+	for name, content := range files {
+		putFile(t, filepath.Join(other, name), content)
+		putFile(t, filepath.Join(checkout, name), content)
+	}
+	gitFileTest(t, other, "add", "-A")
+	gitFileTest(t, other, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "gen")
+	gitFileTest(t, other, "push", "-q", repo, "HEAD:refs/heads/other")
+	folder := runCheckoutGit(t, repo, "--git-dir", repo, "rev-parse", "refs/heads/other:gen")
+	commit, err := e.CommitAll(t.Context(), "run-folder", "made-up", domain.GitIdentity{}, nil)
+	if err != nil {
+		t.Fatalf("CommitAll: %v", err)
+	}
+	if got := runCheckoutGit(t, checkout, "rev-parse", commit+":gen"); got != folder {
+		t.Fatalf("gen is %s in the commit, want %s", got, folder)
+	}
+	runCheckoutGit(t, checkout, "cat-file", "-e", folder)
+}

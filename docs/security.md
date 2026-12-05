@@ -306,7 +306,8 @@ workspace repository's refs the session holds with content that hashes to
 their ids and, for a publish, the branch's tip. Each listed object must
 have come from the session as bytes the server indexed, be in the
 session's own objects with content that hashes to its id, or, for the
-commit, be what the file or link the index names it for hashes to. Otherwise the server refuses with `session <id> names
+commit, be what the file or link the index names it for hashes to. A
+folder's tree counts when every entry it lists does. Otherwise the server refuses with `session <id> names
 object <id>, which it does not hold under that id`, and no ref moves.
 When a checkout is removed, its history borrows the workspace
 repository's objects for the fork point only if its own pack, indexed by
