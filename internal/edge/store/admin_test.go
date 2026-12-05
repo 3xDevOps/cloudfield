@@ -528,3 +528,60 @@ func TestExpiryPrunesUseAnIndex(t *testing.T) {
 		}
 	}
 }
+
+// The record that a server signs its control messages: EnrollServer
+// reports it on either path, the first time stays, AcceptUnsigned clears
+// it, and removing the server drops it with the row.
+func TestSigningRecord(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	signs := func(name string) time.Time {
+		t.Helper()
+		claimed, _, since, err := s.EnrollServer(ctx, serverA, name, edgeproto.PolicyAccount, testEnrollment)
+		if err != nil || !claimed {
+			t.Fatalf("enroll as %s: %v %v", name, claimed, err)
+		}
+		return since
+	}
+	if since := signs("alpha"); !since.IsZero() {
+		t.Fatalf("signs since %s before any record", since)
+	}
+	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSigning(ctx, serverA, testNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if since := signs("alpha"); !since.Equal(testNow) {
+		t.Fatalf("read path: signs since %s, want %s", since, testNow)
+	}
+	if since := signs("renamed"); !since.Equal(testNow) {
+		t.Fatalf("write path: signs since %s, want %s", since, testNow)
+	}
+	if rows, err := s.ListServers(ctx); err != nil || len(rows) != 1 || !rows[0].SignsSince.Equal(testNow) {
+		t.Fatalf("servers %+v, %v", rows, err)
+	}
+	if err := s.RecordSigning(ctx, serverB, testNow); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("record of a server that is not claimed: %v", err)
+	}
+	if err := s.AcceptUnsigned(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptUnsigned(ctx, serverA); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second accept: %v", err)
+	}
+	if since := signs("renamed"); !since.IsZero() {
+		t.Fatalf("signs since %s after accept", since)
+	}
+	if err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteServer(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, serverA, "alpha", owner())
+	if since := signs("alpha"); !since.IsZero() {
+		t.Fatalf("signs since %s after removal and a new claim", since)
+	}
+}

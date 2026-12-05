@@ -138,28 +138,28 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 // announced, the relay origin it enrolled at and the build it reported,
 // and queues its enrollment time for the next flushEnrolled when nothing
 // else changed and the stored time is stale. It returns the server's
-// state for edgeproto.Ready, or
-// edgeproto.RefusalServerBlocked for a server id the operator blocked.
-func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (string, error) {
+// state for edgeproto.Ready and since when it signs its control messages,
+// or edgeproto.RefusalServerBlocked for a server id the operator blocked.
+func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (state string, signsSince time.Time, err error) {
 	blocked, err := s.store.ServerBlocked(ctx, serverID)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if blocked {
-		return "", edgeproto.RefusalServerBlocked
+		return "", time.Time{}, edgeproto.RefusalServerBlocked
 	}
 	e := s.enrollment(origin, agentVersion)
-	claimed, stale, err := s.store.EnrollServer(ctx, serverID, name, policy, e)
+	claimed, stale, signsSince, err := s.store.EnrollServer(ctx, serverID, name, policy, e)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if stale {
 		s.queueEnrolled(edgestore.Seen{ID: serverID, RelayOrigin: e.RelayOrigin, At: e.At})
 	}
 	if !claimed {
-		return edgeproto.StateUnclaimed, nil
+		return edgeproto.StateUnclaimed, time.Time{}, nil
 	}
-	return edgeproto.StateClaimed, nil
+	return edgeproto.StateClaimed, signsSince, nil
 }
 
 // Refusals of an ownership report, which the relay sends the server that

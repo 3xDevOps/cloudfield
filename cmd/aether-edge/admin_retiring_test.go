@@ -77,7 +77,7 @@ func populate(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err = s.EnrollServer(ctx, testServer, "workstation", edgeproto.PolicyAccount,
+	if _, _, _, err = s.EnrollServer(ctx, testServer, "workstation", edgeproto.PolicyAccount,
 		edgestore.Enrollment{RelayOrigin: pairRelayB, AgentVersion: "v0.9.1", At: enrolledAt}); err != nil {
 		t.Fatal(err)
 	}

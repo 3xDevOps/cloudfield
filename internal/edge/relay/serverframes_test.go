@@ -1,0 +1,411 @@
+package relay
+
+import (
+	"bytes"
+	"crypto/dsa" //nolint:staticcheck // a DSA host key still enrolls, and signs no server message
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/coder/websocket"
+	"golang.org/x/crypto/ssh"
+)
+
+// signingServer is a server whose control messages the test sends signed
+// with its host key, as a server that signs them does, or plain.
+type signingServer struct {
+	t          *testing.T
+	ws         *websocket.Conn
+	signer     ssh.Signer
+	id, origin string
+	nonce      []byte
+	transcript []byte
+	seq        uint64
+}
+
+// enrollSigning enrolls a server with signer, claimed by account "owner"
+// when claimed is set, and reads the ready and carried. It keeps what the
+// server signs its messages for: the challenge's nonce and the transcript
+// of the challenge, hello and ready as they were on the connection.
+func enrollSigning(t *testing.T, e *env, signer ssh.Signer, claimed bool) *signingServer {
+	t.Helper()
+	id := edgeproto.ServerID(signer.PublicKey())
+	if claimed {
+		e.dir.mu.Lock()
+		e.dir.owners[id] = true
+		e.dir.ownerOf[id] = edgeproto.AccountPrincipal(account("owner"))
+		e.dir.mu.Unlock()
+	}
+	ws := dialControl(t, e)
+	_, challengeData, err := ws.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := edgeproto.DecodeControl(challengeData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.(edgeproto.Challenge)
+	helloData, err := edgeproto.EncodeControl(helloFor(t, signer, e.origin, c.Nonce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ws.Write(t.Context(), websocket.MessageText, helloData); err != nil {
+		t.Fatal(err)
+	}
+	_, readyData, err := ws.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err = edgeproto.DecodeControl(readyData); err != nil || !m.(edgeproto.Ready).SignFrames {
+		t.Fatalf("ready %s, %v: want one that asks for signed messages", readyData, err)
+	}
+	if _, ok := recvT(t, ws).(edgeproto.Carried); !ok {
+		t.Fatal("want carried after ready")
+	}
+	return &signingServer{t: t, ws: ws, signer: signer, id: id, origin: e.origin, nonce: c.Nonce,
+		transcript: edgeproto.ServerFrameTranscript(challengeData, helloData, readyData)}
+}
+
+func recvT(t *testing.T, ws *websocket.Conn) edgeproto.Message {
+	t.Helper()
+	m, err := recv(t.Context(), ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// signed is m signed as message seq of this connection.
+func (s *signingServer) signed(m edgeproto.Message, seq uint64) []byte {
+	s.t.Helper()
+	frame, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	env, err := edgeproto.SignServerFrame(s.signer, s.origin, s.nonce, s.transcript, edgeproto.Version, seq, frame)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return env
+}
+
+func (s *signingServer) write(data []byte) {
+	s.t.Helper()
+	if err := s.ws.Write(s.t.Context(), websocket.MessageText, data); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// sendSigned sends m signed as the next message.
+func (s *signingServer) sendSigned(m edgeproto.Message) {
+	s.t.Helper()
+	s.write(s.signed(m, s.seq))
+	s.seq++
+}
+
+// ping sends a signed ping and waits for its pong: every message sent
+// before it has been handled.
+func (s *signingServer) ping() {
+	s.t.Helper()
+	s.sendSigned(edgeproto.Ping{})
+	for {
+		if _, ok := recvT(s.t, s.ws).(edgeproto.Pong); ok {
+			return
+		}
+	}
+}
+
+// closeReason waits for the edge to close s and returns the reason.
+func (s *signingServer) closeReason() string {
+	s.t.Helper()
+	var ce websocket.CloseError
+	if err := waitClosed(s.t, s.ws); !errors.As(err, &ce) {
+		s.t.Fatalf("control connection ended with %v, want a close frame", err)
+	}
+	return ce.Reason
+}
+
+func (e *env) signingWrites() int {
+	e.dir.mu.Lock()
+	defer e.dir.mu.Unlock()
+	return e.dir.signingWrites
+}
+
+// The edge records that a server signs its control messages only once a
+// signed Signing arrived; then it refuses a connection from that server
+// whose messages are not signed, with a reason that names the three ways
+// back, and accepts one whose messages are.
+func TestSigningIsRecordedOnlyAfterSigning(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	s := enrollSigning(t, e, signer, true)
+	s.ping()
+	if n := e.signingWrites(); n != 0 {
+		t.Fatalf("recorded after a signed ping: %d writes", n)
+	}
+	send(t, s.ws, edgeproto.Signing{})
+	if reason := s.closeReason(); !strings.HasPrefix(reason, "frame 1: ") {
+		t.Fatalf("plain signing on a signed connection: closed with %q", reason)
+	}
+	if n := e.signingWrites(); n != 0 {
+		t.Fatalf("recorded after a plain signing: %d writes", n)
+	}
+
+	s = enrollSigning(t, e, signer, true)
+	s.sendSigned(edgeproto.Signing{})
+	s.ping()
+	if n := e.signingWrites(); n != 1 {
+		t.Fatalf("signed signing recorded %d times, want once", n)
+	}
+
+	plain := enrollSigning(t, e, signer, true)
+	send(t, plain.ws, edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(account("new"))})
+	reason := plain.closeReason()
+	e.dir.mu.Lock()
+	since := e.dir.signsSince[s.id]
+	e.dir.mu.Unlock()
+	want := "unsigned; signed since " + since.UTC().Format(time.DateOnly) +
+		": update the server again, or edge operator: accept-unsigned, or remove and claim again"
+	if reason != want {
+		t.Fatalf("plain connection after the record closed with %q, want %q", reason, want)
+	}
+	t.Logf("close reason the server shows: %s", reason)
+	if owner, _ := e.dir.owner(s.id); owner != edgeproto.AccountPrincipal(account("owner")) {
+		t.Fatalf("refused transfer recorded owner %+v", owner)
+	}
+
+	again := enrollSigning(t, e, signer, true)
+	again.sendSigned(edgeproto.Signing{})
+	again.ping()
+	if n := e.signingWrites(); n != 1 {
+		t.Fatalf("a recorded server's signing wrote again: %d writes", n)
+	}
+
+	e.dir.mu.Lock()
+	delete(e.dir.signsSince, s.id)
+	e.dir.mu.Unlock()
+	accepted := enrollSigning(t, e, signer, true)
+	send(t, accepted.ws, edgeproto.Ping{})
+	if _, ok := recvT(t, accepted.ws).(edgeproto.Pong); !ok {
+		t.Fatal("a plain connection after the record was cleared is not served")
+	}
+}
+
+// The close reason fits a WebSocket close frame whole, at any date.
+func TestUnsignedRefusalFitsACloseFrame(t *testing.T) {
+	err := unsignedRefusal{since: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)}
+	if reason := closeReason(err); reason != err.Error() {
+		t.Fatalf("close reason %q cuts %q", reason, err.Error())
+	}
+	for _, way := range []string{"update the server again", "accept-unsigned", "remove and claim again"} {
+		if !strings.Contains(err.Error(), way) {
+			t.Errorf("refusal %q does not name %q", err, way)
+		}
+	}
+}
+
+// A server that signs while unclaimed is recorded once it is claimed on
+// that connection; a plain Signing on a plain connection records nothing.
+func TestSigningOfAnUnclaimedServerIsRecordedAtItsClaim(t *testing.T) {
+	e := newEnv(t)
+	plain := enrollSigning(t, e, newSigner(t), true)
+	send(t, plain.ws, edgeproto.Signing{})
+	send(t, plain.ws, edgeproto.Ping{})
+	if _, ok := recvT(t, plain.ws).(edgeproto.Pong); !ok {
+		t.Fatal("want pong")
+	}
+	if n := e.signingWrites(); n != 0 {
+		t.Fatalf("plain signing recorded: %d writes", n)
+	}
+
+	s := enrollSigning(t, e, newSigner(t), false)
+	s.sendSigned(edgeproto.Signing{})
+	s.ping()
+	if n := e.signingWrites(); n != 0 {
+		t.Fatalf("unclaimed server recorded: %d writes", n)
+	}
+	acct := account("7")
+	conn := edgeproto.NewConnID()
+	e.r.mu.Lock()
+	e.r.claims[conn] = claimGrant{serverID: s.id, account: acct, expires: time.Now().Add(time.Minute)}
+	e.r.mu.Unlock()
+	s.sendSigned(edgeproto.Claimed{ConnID: conn, Owner: edgeproto.AccountPrincipal(acct)})
+	s.ping()
+	if n := e.signingWrites(); n != 1 {
+		t.Fatalf("claimed signing server recorded %d times, want once", n)
+	}
+}
+
+// On a connection whose messages came signed, a message signed with
+// another key, for another connection, with a number already used or
+// skipped, or not signed, closes the connection and is not applied,
+// whatever it is.
+func TestBadServerMessageClosesAndAppliesNothing(t *testing.T) {
+	other := newSigner(t)
+	newOwner := edgeproto.AccountPrincipal(account("new"))
+	messages := []struct {
+		name string
+		m    edgeproto.Message
+	}{
+		{"owner transferred", edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: newOwner}},
+		{"ownerless", edgeproto.Ownerless{}},
+		{"unenroll", edgeproto.Unenroll{}},
+		{"directory", edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+			{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "77", Role: "admin"}}}},
+		{"claimed", edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: newOwner}},
+	}
+	faults := []struct {
+		name string
+		data func(s *signingServer, m edgeproto.Message) []byte
+	}{
+		{"another key", func(s *signingServer, m edgeproto.Message) []byte {
+			o := *s
+			o.signer = other
+			return o.signed(m, 1)
+		}},
+		{"another connection", func(s *signingServer, m edgeproto.Message) []byte {
+			o := *s
+			o.transcript = bytes.Repeat([]byte{9}, edgeproto.TranscriptSize)
+			return o.signed(m, 1)
+		}},
+		{"a used number", func(s *signingServer, m edgeproto.Message) []byte { return s.signed(m, 0) }},
+		{"a skipped number", func(s *signingServer, m edgeproto.Message) []byte { return s.signed(m, 2) }},
+		{"unsigned", func(_ *signingServer, m edgeproto.Message) []byte {
+			data, _ := edgeproto.EncodeControl(m)
+			return data
+		}},
+	}
+	for _, msg := range messages {
+		for _, fault := range faults {
+			t.Run(msg.name+"/"+fault.name, func(t *testing.T) {
+				e := newEnv(t)
+				s := enrollSigning(t, e, newSigner(t), true)
+				s.ping()
+				s.write(fault.data(s, msg.m))
+				if reason := s.closeReason(); !strings.HasPrefix(reason, "frame 1: ") {
+					t.Fatalf("closed with %q, want frame 1's error", reason)
+				}
+				e.dir.mu.Lock()
+				defer e.dir.mu.Unlock()
+				if e.dir.ownerOf[s.id] != edgeproto.AccountPrincipal(account("owner")) || !e.dir.owners[s.id] ||
+					len(e.dir.unenrolled) != 0 || e.dir.dirWrites != 0 || len(e.dir.dirs[s.id]) != 0 || e.dir.claimsRecorded != 0 {
+					t.Fatalf("applied: owner %+v, claimed %v, unenrolled %v, directory writes %d, claims %d",
+						e.dir.ownerOf[s.id], e.dir.owners[s.id], e.dir.unenrolled, e.dir.dirWrites, e.dir.claimsRecorded)
+				}
+			})
+		}
+	}
+}
+
+// The same messages signed as the next number are applied, as a plain
+// message from a server that never signs is.
+func TestSignedServerMessagesAreApplied(t *testing.T) {
+	newOwner := edgeproto.AccountPrincipal(account("new"))
+	for _, signs := range []bool{true, false} {
+		e := newEnv(t)
+		s := enrollSigning(t, e, newSigner(t), true)
+		sendM := func(m edgeproto.Message) {
+			if signs {
+				s.sendSigned(m)
+			} else {
+				send(t, s.ws, m)
+			}
+		}
+		id := edgeproto.NewConnID()
+		sendM(edgeproto.OwnerTransferred{ID: id, Owner: newOwner})
+		if res, ok := recvT(t, s.ws).(edgeproto.OwnerTransferResult); !ok || res.ID != id || res.Error != "" {
+			t.Fatalf("signed %v: transfer answered %+v", signs, res)
+		}
+		sendM(edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+			{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "77", Role: "admin"}}})
+		eventually(t, "directory stored", func() bool {
+			e.dir.mu.Lock()
+			defer e.dir.mu.Unlock()
+			return len(e.dir.dirs[s.id]) == 1
+		})
+		sendM(edgeproto.Ownerless{})
+		sendM(edgeproto.Unenroll{})
+		if reason := s.closeReason(); reason != errUnenrolled.Error() {
+			t.Fatalf("signed %v: unenroll closed with %q", signs, reason)
+		}
+		e.dir.mu.Lock()
+		_, owned := e.dir.ownerOf[s.id]
+		unenrolled := e.dir.unenrolled
+		e.dir.mu.Unlock()
+		if owned || len(unenrolled) != 1 {
+			t.Fatalf("signed %v: owned %v after ownerless, unenrolled %v", signs, owned, unenrolled)
+		}
+	}
+}
+
+// A server whose first message is plain stays plain for the connection:
+// a later envelope is skipped, and nothing is recorded.
+func TestPlainConnectionSkipsEnvelopes(t *testing.T) {
+	e := newEnv(t)
+	s := enrollSigning(t, e, newSigner(t), true)
+	send(t, s.ws, edgeproto.Ping{})
+	if _, ok := recvT(t, s.ws).(edgeproto.Pong); !ok {
+		t.Fatal("want pong")
+	}
+	s.write(s.signed(edgeproto.Signing{}, 0))
+	s.write(s.signed(edgeproto.Ownerless{}, 1))
+	send(t, s.ws, edgeproto.Ping{})
+	if _, ok := recvT(t, s.ws).(edgeproto.Pong); !ok {
+		t.Fatal("want pong")
+	}
+	if owner, ok := e.dir.owner(s.id); !ok || owner != edgeproto.AccountPrincipal(account("owner")) || e.signingWrites() != 0 {
+		t.Fatalf("an envelope on a plain connection was applied: owner %+v %v, signing writes %d", owner, ok, e.signingWrites())
+	}
+}
+
+// A message signed with a DSA host key is refused with the reason
+// edgeproto gives; a DSA server that sends plain messages is served and
+// never recorded.
+func TestDSASignedServerMessageRefused(t *testing.T) {
+	var key dsa.PrivateKey
+	if err := dsa.GenerateParameters(&key.Parameters, rand.Reader, dsa.L1024N160); err != nil {
+		t.Fatal(err)
+	}
+	if err := dsa.GenerateKey(&key, rand.Reader); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(&key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	s := enrollSigning(t, e, signer, true)
+	if _, err = edgeproto.SignServerFrame(signer, s.origin, s.nonce, s.transcript, edgeproto.Version, 0, []byte(`{"type":"signing"}`)); err == nil {
+		t.Fatal("SignServerFrame signs with a DSA host key")
+	}
+	frame := []byte(`{"type":"signing"}`)
+	msg := []byte("aether-server-frame-v1\x00host\x00" + s.id + "\x00" + s.origin + "\x00")
+	msg = append(append(msg, s.nonce...), s.transcript...)
+	msg = binary.BigEndian.AppendUint32(msg, uint32(edgeproto.Version))
+	msg = binary.BigEndian.AppendUint64(msg, 0)
+	sig, err := signer.Sign(rand.Reader, append(msg, frame...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	s.write([]byte(`{"type":"signed","key":"host","seq":0,"frame":"` + b64(frame) + `","sig":"` + b64(ssh.Marshal(sig)) + `"}`))
+	if reason := s.closeReason(); !strings.HasPrefix(reason, "frame 0: edgeproto: server messages are not signed with DSA host keys") {
+		t.Fatalf("DSA-signed message closed with %q", reason)
+	}
+
+	plain := enrollSigning(t, e, signer, true)
+	send(t, plain.ws, edgeproto.Signing{})
+	send(t, plain.ws, edgeproto.Ping{})
+	if _, ok := recvT(t, plain.ws).(edgeproto.Pong); !ok {
+		t.Fatal("a DSA server's plain messages are not served")
+	}
+	if n := e.signingWrites(); n != 0 {
+		t.Fatalf("DSA server recorded: %d writes", n)
+	}
+}

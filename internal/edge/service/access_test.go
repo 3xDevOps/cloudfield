@@ -217,7 +217,7 @@ func TestOwnershipComesFromServerReports(t *testing.T) {
 	if err := h.svc.RecordClaim(ctx, blocked, "blocked", edgeproto.PolicyAccount, owner, testRelay, "v1.0.0"); !errors.Is(err, edgeproto.RefusalServerBlocked) {
 		t.Fatalf("claim of a blocked server: %v", err)
 	}
-	if _, err := h.svc.ServerConnected(ctx, blocked, "blocked", edgeproto.PolicyAccount, testRelay, "v1.0.0"); !errors.Is(err, edgeproto.RefusalServerBlocked) {
+	if _, _, err := h.svc.ServerConnected(ctx, blocked, "blocked", edgeproto.PolicyAccount, testRelay, "v1.0.0"); !errors.Is(err, edgeproto.RefusalServerBlocked) {
 		t.Fatalf("blocked server enrolls: %v", err)
 	}
 	if err := h.svc.DropOwner(ctx, testServerID(t)); !errors.Is(err, refusalNeverClaimed) {
@@ -369,7 +369,7 @@ func TestRemoveServer(t *testing.T) {
 	if len(h.link.unenroll) != 1 || h.link.unenroll[0] != mine {
 		t.Errorf("unenrolled = %v, want [%s]", h.link.unenroll, mine)
 	}
-	if state, err := h.svc.ServerConnected(ctx, mine, "mine", edgeproto.PolicyAccount, testRelay, "v1.0.0"); err != nil || state != edgeproto.StateUnclaimed {
+	if state, _, err := h.svc.ServerConnected(ctx, mine, "mine", edgeproto.PolicyAccount, testRelay, "v1.0.0"); err != nil || state != edgeproto.StateUnclaimed {
 		t.Errorf("removed server state = %q, %v", state, err)
 	}
 }

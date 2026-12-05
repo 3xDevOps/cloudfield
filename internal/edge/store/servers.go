@@ -82,34 +82,70 @@ const enrolledInterval = time.Hour
 
 // EnrollServer records the name and access policy a claimed server
 // announced when it enrolled, with its enrollment, and reports whether it
-// is claimed. An unclaimed server records nothing, and neither does an
-// enrollment of a claimed server that would change nothing stored but
-// its enrollment time: it reads on the read pool and does not wait for
-// the writer. Such an enrollment reports stale when the stored time is
-// more than enrolledInterval older than e.At, for the caller to record
-// it with RefreshEnrolled. Any other outcome of that read, an unknown
-// server included, takes the writer, so an enrollment during the
-// server's first claim waits for that claim.
-func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed, stale bool, err error) {
+// is claimed and since when it signs its control messages to this edge,
+// zero when it has not said so (RecordSigning). An unclaimed server
+// records nothing, and neither does an enrollment of a claimed server
+// that would change nothing stored but its enrollment time: it reads on
+// the read pool and does not wait for the writer. Such an enrollment
+// reports stale when the stored time is more than enrolledInterval older
+// than e.At, for the caller to record it with RefreshEnrolled. Any other
+// outcome of that read, an unknown server included, takes the writer, so
+// an enrollment during the server's first claim waits for that claim.
+func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed, stale bool, signsSince time.Time, err error) {
 	origin, build, at := e.columns()
 	var storedName string
 	var storedPolicy edgeproto.AccessPolicy
 	var storedOrigin, storedBuild sql.NullString
-	var storedAt sql.NullInt64
-	read := s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
-		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil
+	var storedAt, signs sql.NullInt64
+	read := s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at, signs_since FROM servers WHERE id = ?`, id).
+		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt, &signs) == nil
 	if read && storedName == name && storedPolicy == policy &&
 		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
-		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nil
+		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nullTime(signs), nil
 	}
-	err = oneRow(s.exec(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy), enrollQuery, name, policy, origin, build, at, id))
+	c, done, err := s.writer(ctx, wEnrollServer.normalUnless(!read || storedPolicy != policy))
+	if err != nil {
+		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
+	}
+	err = c.QueryRowContext(ctx, enrollQuery+` RETURNING signs_since`, name, policy, origin, build, at, id).Scan(&signs)
+	done()
 	switch {
-	case errors.Is(err, ErrNotFound):
-		return false, false, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, false, time.Time{}, nil
 	case err != nil:
-		return false, false, fmt.Errorf("edgestore: enroll server: %w", err)
+		return false, false, time.Time{}, fmt.Errorf("edgestore: enroll server: %w", err)
 	}
-	return true, false, nil
+	return true, false, nullTime(signs), nil
+}
+
+// nullTime is the time a nullable time column holds, zero for NULL.
+func nullTime(n sql.NullInt64) time.Time {
+	if !n.Valid {
+		return time.Time{}
+	}
+	return fromUnix(n.Int64)
+}
+
+// RecordSigning records that the claimed server id signs its control
+// messages to this edge since now, unless a time is recorded already. It
+// returns ErrNotFound for a server that is not claimed.
+func (s *Store) RecordSigning(ctx context.Context, id string, now time.Time) error {
+	err := oneRow(s.exec(ctx, wRecordSigning, `UPDATE servers SET signs_since = COALESCE(signs_since, ?) WHERE id = ?`, unix(now), id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("edgestore: record signing of %s: %w", id, err)
+	}
+	return err
+}
+
+// AcceptUnsigned forgets that server id signs its control messages, so
+// that the edge accepts unsigned ones from it again from its next
+// enrollment. It returns ErrNotFound when no such time is recorded.
+func (s *Store) AcceptUnsigned(ctx context.Context, id string) error {
+	err := oneRow(s.exec(ctx, wAcceptUnsigned, `UPDATE servers SET signs_since = NULL WHERE id = ? AND signs_since IS NOT NULL`, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("edgestore: accept unsigned messages from %s: %w", id, err)
+	}
+	return err
 }
 
 // Seen is an enrollment of a claimed server, by its id, that changed

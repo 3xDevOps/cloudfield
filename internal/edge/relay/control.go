@@ -90,6 +90,15 @@ type registration struct {
 	// claimsClosed is set when the server leaves or its owner removes it:
 	// it takes no more claim connections. Guarded by Relay.mu.
 	claimsClosed bool
+	// frames reads the server's messages. signsSince is when the edge
+	// recorded that the server signs them, as read at enrollment. signing
+	// is set once a signed Signing arrived on this connection, and
+	// recorded once the edge holds the record; both are guarded by
+	// Relay.mu.
+	frames     *serverFrames
+	signsSince time.Time
+	signing    bool
+	recorded   bool
 }
 
 // send writes m once Ready is sent, or fails when g ends first.
@@ -105,61 +114,65 @@ func (g *registration) sendWithin(ctx context.Context, m edgeproto.Message) erro
 	case <-ctx.Done():
 		return fmt.Errorf("relay: send to server %s: %w", g.id, context.Cause(ctx))
 	}
-	return g.writeWithin(ctx, m)
+	_, err := g.writeWithin(ctx, m)
+	return err
 }
 
-// write writes m. The write is not bound to g.ctx: cancelling the context
-// of a write in progress drops the socket without the close frame that
-// gives the server the cause.
-func (g *registration) write(m edgeproto.Message) error {
+// write writes m and returns the bytes it wrote. The write is not bound
+// to g.ctx: cancelling the context of a write in progress drops the
+// socket without the close frame that gives the server the cause.
+func (g *registration) write(m edgeproto.Message) ([]byte, error) {
 	return g.writeWithin(context.Background(), m)
 }
 
-func (g *registration) writeWithin(ctx context.Context, m edgeproto.Message) error {
+func (g *registration) writeWithin(ctx context.Context, m edgeproto.Message) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	select {
 	case g.writing <- struct{}{}:
 	case <-ctx.Done():
-		return fmt.Errorf("relay: send to server %s: %w", g.id, context.Cause(ctx))
+		return nil, fmt.Errorf("relay: send to server %s: %w", g.id, context.Cause(ctx))
 	}
 	defer func() { <-g.writing }()
 	if g.failed != nil {
-		return fmt.Errorf("relay: send to server %s: an earlier signed message failed: %w", g.id, g.failed)
+		return nil, fmt.Errorf("relay: send to server %s: an earlier signed message failed: %w", g.id, g.failed)
 	}
 	data, err := edgeproto.EncodeControl(m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if g.signs {
 		if data, err = edgeproto.SignFrame(g.key, g.id, g.origin, g.nonce[:], g.version, g.seq, data); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := g.ws.Write(ctx, websocket.MessageText, data); err != nil {
 		if g.signs {
 			g.failed = err
 		}
-		return fmt.Errorf("relay: send to server %s: %w", g.id, err)
+		return nil, fmt.Errorf("relay: send to server %s: %w", g.id, err)
 	}
 	g.seq++
-	return nil
+	return data, nil
 }
 
-func writeControl(ctx context.Context, ws *websocket.Conn, m edgeproto.Message) error {
+// writeControl writes m and returns the bytes it wrote.
+func writeControl(ctx context.Context, ws *websocket.Conn, m edgeproto.Message) ([]byte, error) {
 	data, err := edgeproto.EncodeControl(m)
-	if err != nil {
-		return err
-	}
-	return ws.Write(ctx, websocket.MessageText, data)
-}
-
-func readControl(ctx context.Context, ws *websocket.Conn) (edgeproto.Message, error) {
-	_, data, err := ws.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return edgeproto.DecodeControl(data)
+	return data, ws.Write(ctx, websocket.MessageText, data)
+}
+
+// readControl reads one message and returns it with the bytes it came in.
+func readControl(ctx context.Context, ws *websocket.Conn) (edgeproto.Message, []byte, error) {
+	_, data, err := ws.Read(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := edgeproto.DecodeControl(data)
+	return m, data, err
 }
 
 // closeReason fits err into a WebSocket close frame.
@@ -214,10 +227,11 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	defer stop()
 	nonce := make([]byte, edgeproto.NonceSize)
 	_, _ = rand.Read(nonce) // crypto/rand.Read never returns an error.
-	if err := writeControl(context.Background(), ws, edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: origin}); err != nil {
+	challengeData, err := writeControl(context.Background(), ws, edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: origin})
+	if err != nil {
 		return nil, fmt.Errorf("relay: send challenge: %w", cmp.Or(context.Cause(ctx), err))
 	}
-	m, err := readControl(context.Background(), ws)
+	m, helloData, err := readControl(context.Background(), ws)
 	if err != nil {
 		return nil, fmt.Errorf("relay: read hello: %w", cmp.Or(context.Cause(ctx), err))
 	}
@@ -248,7 +262,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", id, err)
 	}
 	defer release()
-	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
+	claimed, signsSince, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
 	var refusal edgeproto.Refusal
 	if errors.As(err, &refusal) {
 		return nil, refusal
@@ -259,7 +273,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{}), writing: make(chan struct{}, 1),
-		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize}
+		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize, signsSince: signsSince}
 	if reg.signs {
 		reg.nonce = [edgeproto.NonceSize]byte(hello.NoticeNonce)
 	}
@@ -270,7 +284,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		return nil, errDraining
 	}
 	if !claimed {
-		if err := r.admitUnclaimedLocked(addr, id); err != nil {
+		if err = r.admitUnclaimedLocked(addr, id); err != nil {
 			r.mu.Unlock()
 			return nil, err
 		}
@@ -309,11 +323,15 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		state = edgeproto.StateClaimed
 	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
-	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: reg.key.Public().(ed25519.PublicKey), RelayOrigins: r.announced,
-		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays, ConfirmsClaims: true}); err != nil {
+	readyData, err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: reg.key.Public().(ed25519.PublicKey), RelayOrigins: r.announced,
+		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays, ConfirmsClaims: true,
+		SignFrames: true})
+	if err != nil {
 		r.unregister(reg, err)
 		return nil, err
 	}
+	reg.frames = &serverFrames{ws: ws, hostKey: hostKey, origin: origin, nonce: nonce, protocol: version,
+		transcript: edgeproto.ServerFrameTranscript(challengeData, helloData, readyData), signsSince: signsSince}
 	// Written before reg.ready is released, so the server reads it before
 	// any open or close on reg. A server below the version holds no such
 	// connection any more.
@@ -322,7 +340,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		for _, c := range carried {
 			held.Conns = append(held.Conns, edgeproto.CarriedConn{ConnID: c.id})
 		}
-		if err := reg.write(held); err != nil {
+		if _, err := reg.write(held); err != nil {
 			r.unregister(reg, err)
 			return nil, err
 		}
@@ -470,7 +488,7 @@ func (r *Relay) serveRegistration(reg *registration) {
 	go r.deliverDeletions(reg)
 
 	for {
-		m, err := readControl(context.Background(), reg.ws)
+		m, err := reg.frames.read()
 		idle.Reset(r.idleTimeout)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
 			continue
@@ -479,7 +497,11 @@ func (r *Relay) serveRegistration(reg *registration) {
 			err = r.handle(reg, m)
 		}
 		if err != nil {
-			if reg.ctx.Err() == nil {
+			var refusal unsignedRefusal
+			switch {
+			case errors.As(err, &refusal):
+				refusedUnsigned(reg.id, refusal)
+			case reg.ctx.Err() == nil:
 				slog.Info("relay: control channel closed", "server", reg.id, "error", err)
 			}
 			r.unregister(reg, err)
@@ -563,6 +585,14 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		return nil
 	case edgeproto.Unenroll:
 		return r.leave(reg)
+	case edgeproto.Signing:
+		if reg.frames.signed {
+			r.mu.Lock()
+			reg.signing = true
+			r.mu.Unlock()
+			r.recordSigning(reg)
+		}
+		return nil
 	}
 	return fmt.Errorf("relay: unexpected %T from server", m)
 }
@@ -668,6 +698,7 @@ func (r *Relay) markClaimed(reg *registration) {
 	cur := r.servers[reg.id]
 	stale := cur != nil && cur != reg && !cur.claimed
 	r.mu.Unlock()
+	r.recordSigning(reg)
 	if stale {
 		// The server enrolled again before this report was recorded and
 		// was told it is unclaimed.

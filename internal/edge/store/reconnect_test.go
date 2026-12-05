@@ -124,7 +124,7 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	defer cancel()
 	for i, r := range servers {
 		for _, e := range []Enrollment{{}, testEnrollment} {
-			if claimed, _, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
+			if claimed, _, _, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
 				t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
 			}
 		}
@@ -166,7 +166,7 @@ func TestReconnectDuringFirstClaim(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		claimed, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
+		claimed, _, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
 		done <- result{claimed, err}
 	}()
 	var res result
@@ -204,7 +204,7 @@ func TestFailedComparisonWrites(t *testing.T) {
 	if err := s.rdb.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, _, err := s.EnrollServer(ctx, r.id, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
+	if claimed, _, _, err := s.EnrollServer(ctx, r.id, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
 		t.Errorf("enroll: claimed %v, %v", claimed, err)
 	}
 	if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(other)); err != nil {
@@ -354,7 +354,7 @@ func TestRealChangeIsStored(t *testing.T) {
 		}
 		want := stateOf(r, stored, r.entries, r.owner)
 		want.name, want.policy = name, policy
-		claimed, _, err := s.EnrollServer(ctx, r.id, name, policy, e)
+		claimed, _, _, err := s.EnrollServer(ctx, r.id, name, policy, e)
 		if err == nil && !claimed {
 			err = errors.New("enrolled as unclaimed")
 		}
@@ -486,7 +486,7 @@ func TestRealChangeIsStored(t *testing.T) {
 	if err := s.DropOwner(ctx, "unknown"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("ownerless report of an unknown server: %v", err)
 	}
-	if claimed, _, err := s.EnrollServer(ctx, "unknown", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
+	if claimed, _, _, err := s.EnrollServer(ctx, "unknown", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
 		t.Errorf("enroll an unknown server: claimed %v, %v", claimed, err)
 	}
 	if err := s.BlockAccount(ctx, r.owner.Provider, r.owner.Subject, testNow); err != nil {
@@ -521,7 +521,7 @@ func TestEnrollmentTimeBatched(t *testing.T) {
 		e := testEnrollment
 		e.At = e.At.Add(after)
 		for _, r := range servers {
-			claimed, stale, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e)
+			claimed, stale, _, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e)
 			if err != nil || !claimed || stale != (after > time.Hour) {
 				t.Fatalf("enroll %s %v after its stored time: claimed %v, stale %v, %v", r.id, after, claimed, stale, err)
 			}
@@ -586,7 +586,7 @@ func TestLateRefreshChangesNothing(t *testing.T) {
 	moved, refreshed, again := servers[0], servers[1], servers[2]
 	stale := testEnrollment.At.Add(2 * time.Hour)
 	move := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: testEnrollment.AgentVersion, At: stale.Add(-90 * time.Minute)}
-	if _, _, err := s.EnrollServer(ctx, moved.id, moved.name, edgeproto.PolicyAccount, move); err != nil {
+	if _, _, _, err := s.EnrollServer(ctx, moved.id, moved.name, edgeproto.PolicyAccount, move); err != nil {
 		t.Fatal(err)
 	}
 	newer := testEnrollment

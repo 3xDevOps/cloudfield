@@ -76,6 +76,11 @@ type fakeDir struct {
 	// <relay origin>" for each ConnectorUsed.
 	enrollments   []string
 	connectorUses []string
+	// signsSince is when each server was recorded as signing its control
+	// messages, and signingWrites counts the RecordSigning calls that
+	// recorded it.
+	signsSince    map[string]time.Time
+	signingWrites int
 }
 
 type tokenEntry struct {
@@ -167,22 +172,35 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 	return nil
 }
 
-func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
+func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, time.Time, error) {
 	d.mu.Lock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.blocked[serverID] {
 		d.mu.Unlock()
-		return false, edgeproto.RefusalServerBlocked
+		return false, time.Time{}, edgeproto.RefusalServerBlocked
 	}
 	if d.owners[serverID] {
 		d.policies[serverID] = policy
 	}
-	claimed, hook := d.owners[serverID], d.enrollHook
+	claimed, hook, signs := d.owners[serverID], d.enrollHook, d.signsSince[serverID]
 	d.mu.Unlock()
 	if hook != nil {
 		hook(policy, claimed)
 	}
-	return claimed, nil
+	if !claimed {
+		signs = time.Time{}
+	}
+	return claimed, signs, nil
+}
+
+func (d *fakeDir) RecordSigning(_ context.Context, serverID string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.owners[serverID] && d.signsSince[serverID].IsZero() {
+		d.signsSince[serverID] = time.Now()
+		d.signingWrites++
+	}
+	return nil
 }
 
 func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) error {
@@ -413,6 +431,7 @@ func newEnvKeyed(t *testing.T, key ed25519.PrivateKey, budget int64, egress *fak
 			admittedCalls: map[edgeproto.Principal]int{},
 			pending:       map[string][]edgeproto.AccountDeleted{},
 			owedAt:        map[string]time.Time{},
+			signsSince:    map[string]time.Time{},
 		},
 		egress:  egress,
 		edgeKey: key,
@@ -503,7 +522,7 @@ func dialControl(t *testing.T, e *env) *websocket.Conn {
 
 func send(t *testing.T, ws *websocket.Conn, m edgeproto.Message) {
 	t.Helper()
-	if err := writeControl(t.Context(), ws, m); err != nil {
+	if _, err := writeControl(t.Context(), ws, m); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -511,7 +530,8 @@ func send(t *testing.T, ws *websocket.Conn, m edgeproto.Message) {
 func recv(ctx context.Context, ws *websocket.Conn) (edgeproto.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return readControl(ctx, ws)
+	m, _, err := readControl(ctx, ws)
+	return m, err
 }
 
 func challenge(t *testing.T, ws *websocket.Conn) edgeproto.Challenge {
@@ -603,7 +623,7 @@ func claimedAgentWith(t *testing.T, e *env, signer ssh.Signer) *agent {
 
 func (a *agent) run() {
 	for {
-		m, err := readControl(context.Background(), a.ws)
+		m, _, err := readControl(context.Background(), a.ws)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
 			continue
 		}
@@ -614,11 +634,11 @@ func (a *agent) run() {
 		}
 		switch m := m.(type) {
 		case edgeproto.Ping:
-			_ = writeControl(context.Background(), a.ws, edgeproto.Pong{})
+			_, _ = writeControl(context.Background(), a.ws, edgeproto.Pong{})
 			continue
 		case edgeproto.Open:
 			if a.attach {
-				_ = writeControl(context.Background(), a.ws, edgeproto.OpenResult{ConnID: m.ConnID})
+				_, _ = writeControl(context.Background(), a.ws, edgeproto.OpenResult{ConnID: m.ConnID})
 				if m.RegionalRelay != "" {
 					break
 				}
