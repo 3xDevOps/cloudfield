@@ -59,10 +59,10 @@ func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resum
 // calls when the first fails (chAPI.move); a resume and a stop first ask
 // for its state. A stop then thaws the session, signals Main twice and
 // powers the VM off. A boot waits for the guest's helper, then sets up its
-// checkouts, each for up to bootTimeout.
+// checkouts, each for up to BootTimeout.
 const (
-	BootBound    = 2*bootTimeout + time.Minute
-	RestoreBound = restoreTimeout + bootTimeout + time.Minute
+	BootBound    = 2*BootTimeout + time.Minute
+	RestoreBound = restoreTimeout + BootTimeout + time.Minute
 	PauseBound   = 2*chAPITimeout + time.Minute
 	ResumeBound  = 3*chAPITimeout + sessionFreezeTimeout + time.Minute
 	StopBound    = 3*chAPITimeout + sessionFreezeTimeout + 2*helperCallTimeout + defaultStopGrace + killGrace + powerOffTimeout + time.Minute

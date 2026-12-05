@@ -170,7 +170,17 @@ type Client struct {
 // Cloud Hypervisor vsock device. It does not connect yet: the first call
 // does, and the client reconnects by itself after the VM is restored.
 func Dial(vsockPath string) (*Client, error) {
-	conn, err := dial(vsockPath, APIPort)
+	return NewClient(vsockDialer(vsockPath, APIPort))
+}
+
+// Dialer opens one connection to a port of a VM's guest.
+type Dialer func(ctx context.Context) (net.Conn, error)
+
+// NewClient returns a client of the helper over the connections dial
+// opens, as a host's tunnel does for a VM on another machine; it connects
+// and reconnects as Dial's does.
+func NewClient(dial Dialer) (*Client, error) {
+	conn, err := dialWith(dial)
 	if err != nil {
 		return nil, err
 	}
@@ -186,12 +196,14 @@ func (c *Client) Redial() {
 	}
 }
 
-func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
+func vsockDialer(vsockPath string, port uint32) Dialer {
+	return func(ctx context.Context) (net.Conn, error) { return DialVsock(ctx, vsockPath, port) }
+}
+
+func dialWith(dial Dialer) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient("passthrough:///guest",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return DialVsock(ctx, vsockPath, port)
-		}),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dial(ctx) }),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
 			MinConnectTimeout: 5 * time.Second,

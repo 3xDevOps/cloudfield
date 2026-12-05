@@ -131,8 +131,9 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 }
 
 // An answer to an ended subsession's question goes to its live parent
-// while it is still attached, as its reports do; a detached one's goes
-// nowhere.
+// while it is still attached, as its reports do; a detached one's, which
+// nothing would read, is refused, and so is a needs-input question's of
+// an attached one, whose answer is a prompt and not mail.
 func TestAnswerOfAnEndedSubsessionGoesToItsAttachedParent(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -156,13 +157,27 @@ func TestAnswerOfAnEndedSubsessionGoesToItsAttachedParent(t *testing.T) {
 		_, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "a", AnsweredBy: m.ID, At: now,
 			Reply: mail("to the asker"), ParentReply: mail("to the parent")})
 		switch {
+		case detached && !errors.Is(err, ErrQuestionNoReader):
+			t.Fatalf("detached subsession's answer = %+v, %v; want ErrQuestionNoReader", wrote, err)
+		case detached:
+			if got, getErr := db.QuestionByID(ctx, q.ID); getErr != nil || got.State != "open" {
+				t.Fatalf("refused answer left %+v, %v; want it open", got, getErr)
+			}
 		case err != nil:
-			t.Fatalf("detached %t: answer = %v", detached, err)
-		case detached && wrote != nil:
-			t.Fatalf("detached subsession's answer went to %s", wrote.ToRun)
-		case !detached && (wrote == nil || wrote.ToRun != lead.ID || wrote.Body != "to the parent"):
+			t.Fatalf("attached subsession's answer = %v", err)
+		case wrote == nil || wrote.ToRun != lead.ID || wrote.Body != "to the parent":
 			t.Fatalf("attached subsession's answer = %+v, want the parent's mail to %s", wrote, lead.ID)
 		}
+	}
+	sub := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	attachChild(t, db, lead, sub)
+	needs := &Question{RunID: sub.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:1", Text: "Which region?", Urgency: "blocking"}
+	if _, err := db.CreateQuestion(ctx, needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	endRun(t, db, sub.ID)
+	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: needs.ID, To: "answered", Answer: "eu-west", AnsweredBy: m.ID, At: now}); !errors.Is(err, ErrQuestionNoReader) {
+		t.Fatalf("needs-input answer of an ended subsession = %v, want ErrQuestionNoReader", err)
 	}
 }
 

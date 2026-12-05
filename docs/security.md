@@ -484,11 +484,20 @@ any subsession with `--account` ([teams.md](teams.md#subsessions)).
 
 Their session uses their own image and home plus your agent login file, mounted
 read-write because a token refresh rewrites it. The server checks the mounted
-file is yours before their agent starts. Their own login is mounted in place in
-all their containers, so a refresh in another of their sessions cannot replace the
-file yours is mounted over and detach it. For `claude` that is
+file is yours before their agent starts. Their own
+`~/.claude/.credentials.json` and `~/.gemini/oauth_creds.json` are mounted in
+place in their other containers, so a refresh in another of their sessions
+does not replace the file yours is mounted over. For `claude` that is
 `~/.claude/.credentials.json`;
-[harnesses.md](harnesses.md#per-agent-setup) gives each agent's path. A Claude
+[harnesses.md](harnesses.md#per-agent-setup) gives each agent's path.
+
+A login you share is readable and usable by every session that runs on it, as
+long as the share lasts. Share it only with someone you would give that
+sign-in to. Revoking moves their sessions off it but does not end tokens a session already
+read: those may keep working until they expire or the agent's vendor ends that
+sign-in, which Cloudfield cannot do for you.
+
+A Claude
 Code sign-in through the Anthropic Console lives elsewhere in your home
 (`primaryApiKey` in `~/.claude.json`, or `~/.config/anthropic`) and is never
 mounted into their session; an added Console login, outside your home, can be

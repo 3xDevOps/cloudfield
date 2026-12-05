@@ -104,6 +104,10 @@ export function usePrimaryAction(run: RunRecord, view: RunView, agent: AgentTerm
     }
     case 'terminal':
       return openTerminal()
+    case 'question': {
+      const question = useStore.getState().askItems?.[run.id]?.question
+      return question ? { label: action.label, act: () => useStore.getState().navigate('needs-you', { question }) } : null
+    }
     case 'run':
       return null
   }

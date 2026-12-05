@@ -203,75 +203,92 @@ func writeIndexCopy(index checkoutIndex, dst string) error {
 // writes into it carries over from one read to the next.
 const checkoutIndexPrefix = "checkout-index-"
 
-func (e *Engine) indexCopyLock(run domain.RunID) *sync.RWMutex {
+// storeLocks are one run's snapshot store locks. alternates makes the
+// store's alternates check and rewrite one step, so a checkout read cannot
+// undo the switch that shares the store, and covers seeding an index copy
+// until it is read-locked. copies is held for reading by every git that
+// reads one of the run's index copies; older copies go under a write lock
+// that TryLock got, and every other removal of a copy or of the store takes
+// alternates and then copies (holdIndexCopies). No reader takes alternates
+// while it holds copies, and no lock a checkout read takes is held while
+// waiting for either; a removal also holds repoMaintenanceMu, which can
+// delay another run's capture by one git.
+type storeLocks struct {
+	alternates sync.Mutex
+	copies     sync.RWMutex
+}
+
+func (e *Engine) storeLocksOf(run domain.RunID) *storeLocks {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.indexCopyLocks == nil {
-		e.indexCopyLocks = make(map[domain.RunID]*sync.RWMutex)
+	if e.runStoreLocks == nil {
+		e.runStoreLocks = make(map[domain.RunID]*storeLocks)
 	}
-	lock := e.indexCopyLocks[run]
-	if lock == nil {
-		lock = &sync.RWMutex{}
-		e.indexCopyLocks[run] = lock
+	locks := e.runStoreLocks[run]
+	if locks == nil {
+		locks = &storeLocks{}
+		e.runStoreLocks[run] = locks
 	}
-	return lock
+	return locks
 }
 
 // checkoutIndexCopy returns a server-owned copy of the checkout's index for
 // git to read and write its stat refresh into, the checkout's object-store
-// path, and release, which ends the use of the copy. It is the store's copy
-// while the store reads the checkout's objects, and a temporary one before
-// the store exists or once it borrows a workspace repository.
-func (e *Engine) checkoutIndexCopy(run domain.RunID, checkout string) (index, objects string, release func(), err error) {
+// path, whether the checkout has an index, and release, which ends the use
+// of the copy. It is the store's copy while the store reads the checkout's
+// objects, and a temporary one before the store exists or once it borrows
+// a workspace repository.
+func (e *Engine) checkoutIndexCopy(run domain.RunID, checkout string) (index, objects string, present bool, release func(), err error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", false, nil, err
 	}
 	read, objects, err := e.readCheckoutIndex(checkout)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", false, nil, err
 	}
-	e.alternatesMu.Lock()
-	defer e.alternatesMu.Unlock()
+	present = read.data != nil
+	locks := e.storeLocksOf(run)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
 	borrowed, err := e.borrowedRepo(store)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", false, nil, err
 	}
 	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); statErr != nil || borrowed != "" {
 		dir, tempErr := os.MkdirTemp("", "cloudfield-checkout-index-")
 		if tempErr != nil {
-			return "", "", nil, fmt.Errorf("gitengine: copy the index of %s: %w", run, tempErr)
+			return "", "", false, nil, fmt.Errorf("gitengine: copy the index of %s: %w", run, tempErr)
 		}
 		release = func() { _ = os.RemoveAll(dir) }
 		if err = writeIndexCopy(read, filepath.Join(dir, "index")); err != nil {
 			release()
-			return "", "", nil, err
+			return "", "", false, nil, err
 		}
-		return filepath.Join(dir, "index"), objects, release, nil
+		return filepath.Join(dir, "index"), objects, present, release, nil
 	}
 	sum := "none"
-	if read.data != nil {
+	if present {
 		hash := sha256.Sum256(read.data)
 		sum = hex.EncodeToString(hash[:])
 	}
 	dir := filepath.Join(store, checkoutIndexPrefix+sum)
 	if _, err = os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err = seedIndexCopy(read, dir); err != nil {
-			return "", "", nil, err
+			return "", "", false, nil, err
 		}
 	} else if err != nil {
-		return "", "", nil, fmt.Errorf("gitengine: inspect the index copy of %s: %w", run, err)
+		return "", "", false, nil, fmt.Errorf("gitengine: inspect the index copy of %s: %w", run, err)
 	}
-	lock := e.indexCopyLock(run)
-	if lock.TryLock() {
+	if locks.copies.TryLock() {
 		err = removeOlderIndexCopies(store, dir)
-		lock.Unlock()
+		locks.copies.Unlock()
 		if err != nil {
-			return "", "", nil, err
+			return "", "", false, nil, err
 		}
 	}
-	lock.RLock()
-	return filepath.Join(dir, "index"), objects, lock.RUnlock, nil
+	locks.copies.RLock()
+	return filepath.Join(dir, "index"), objects, present, locks.copies.RUnlock, nil
 }
 
 // seedIndexCopy writes read into a new directory and renames it to dir, so
@@ -324,10 +341,24 @@ func removeOlderIndexCopies(store, keep string) error {
 // removeIndexCopies removes all of store's index copy directories once no
 // git reads them.
 func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
-	lock := e.indexCopyLock(run)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := e.holdIndexCopies(run)
+	defer unlock()
 	return removeOlderIndexCopies(store, "")
+}
+
+// holdIndexCopies keeps every git off run's index copies until unlock, for
+// removing them, the store that holds them or the checkout they copy. It
+// takes the run's alternates lock first, which checkoutIndexCopy holds from
+// seeding a copy to read-locking it, then the copies write lock, which waits
+// for the gits reading a copy.
+func (e *Engine) holdIndexCopies(run domain.RunID) (unlock func()) {
+	locks := e.storeLocksOf(run)
+	locks.alternates.Lock()
+	locks.copies.Lock()
+	return func() {
+		locks.copies.Unlock()
+		locks.alternates.Unlock()
+	}
 }
 
 // seedCheckoutIndex copies the checkout's index, by way of its copy that
@@ -336,13 +367,13 @@ func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
 // dst, so nothing else is left beside dst. A checkout without an index
 // writes nothing. It returns the object-store path.
 func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checkout, dst string) (objects string, err error) {
-	src, objects, release, err := e.checkoutIndexCopy(run, checkout)
+	src, objects, present, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return "", err
 	}
 	defer release()
 	info, err := os.Stat(src)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && !present {
 		return objects, nil
 	}
 	if err != nil {
