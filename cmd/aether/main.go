@@ -107,7 +107,11 @@ func dispatch(args []string) error {
 	case errors.Is(err, flag.ErrHelp), c.name != "knowledge" && slices.ContainsFunc(args[1:], isHelpFlag):
 		return writeHelp(os.Stdout, c, helpFlags.Name(), helpFlags)
 	case err != nil:
-		return fmt.Errorf("%w; see cloudfield %s --help", err, helpFlags.Name())
+		sep := "; "
+		if strings.Contains(err.Error(), "\n") {
+			sep = "\n"
+		}
+		return fmt.Errorf("%w%ssee cloudfield %s --help", err, sep, helpFlags.Name())
 	}
 	return nil
 }

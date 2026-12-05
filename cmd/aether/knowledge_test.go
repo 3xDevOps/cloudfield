@@ -75,6 +75,16 @@ func TestKnowledgeHelpAfterDashesIsText(t *testing.T) {
 	}
 }
 
+// After a flag error the usage is printed whole and the help hint, naming
+// the subcommand that failed, follows on its own line.
+func TestKnowledgeFlagErrorHintOnItsOwnLine(t *testing.T) {
+	err := dispatch([]string{"knowledge", "withdraw", "--scope", "x", "kn-x"})
+	want := "knowledge withdraw: flag provided but not defined: -scope\n" + knowledgeUsage + "\nsee cloudfield knowledge withdraw --help"
+	if err == nil || err.Error() != want {
+		t.Fatalf("dispatch = %v\nwant %s", err, want)
+	}
+}
+
 // ls prints a scope ref's control characters as spaces, as show does.
 func TestKnowledgeLsPrintsTheScopeRefSafely(t *testing.T) {
 	var out strings.Builder
