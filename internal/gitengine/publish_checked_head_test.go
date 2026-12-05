@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
@@ -50,9 +51,7 @@ func TestAWatchPublishesTheHEADItChecked(t *testing.T) {
 		"echo \"$tip\" > '" + moved + "'\n" +
 		"'" + realGit + "' -C '" + checkout + "' reset --quiet --hard " + first + "\n" +
 		";; esac; fi\nexec '" + realGit + "' \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	replaceWrapper(t, wrapper, script)
 	commitRandom(t, checkout, "big.bin", 100_000)
 	waitFor(t, func() bool { return told.tries() > 0 })
 	if err = os.WriteFile(armed, nil, 0o644); err != nil {
@@ -105,9 +104,7 @@ func TestAPublishMovesTheBranchOnlyFromItsOwnTipOrForward(t *testing.T) {
 		"'" + realGit + "' -C '" + repo + "' update-ref " + ref + " \"$tip\"\n" +
 		"echo \"$tip\" > '" + moved + "'\n" +
 		";; esac; fi\nexec '" + realGit + "' \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	replaceWrapper(t, wrapper, script)
 	if err = os.WriteFile(armed, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -309,9 +306,7 @@ func TestAWatchDoesNotTakeAMovedHEADForTheOneItChecked(t *testing.T) {
 		"'" + realGit + "' -C '" + checkout + "' reset --quiet --hard \"$(cat '" + checkedFile + "')\"\n" +
 		"exit $rc\n" +
 		";; esac; fi\nexec '" + realGit + "' \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	replaceWrapper(t, wrapper, script)
 	if err = os.WriteFile(armed, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -321,8 +316,28 @@ func TestAWatchDoesNotTakeAMovedHEADForTheOneItChecked(t *testing.T) {
 		_, backErr := os.Stat(back)
 		return os.IsNotExist(armErr) && os.IsNotExist(backErr)
 	})
+	// The watch publishes the return on a later check of its own.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if runCheckoutGit(t, repo, "rev-parse", ref) == checked {
+			break
+		}
+	}
 	e.StopDiffWatch("run1")
 	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != checked {
 		t.Fatalf("%s = %s, want %s, the HEAD the checkout returned to", branch, tip, checked)
+	}
+}
+
+// replaceWrapper puts script in place of the git wrapper at path in one
+// rename: writing over a file a running watch may be executing fails the
+// exec with "text file busy".
+func replaceWrapper(t *testing.T, path, script string) {
+	t.Helper()
+	next := path + ".next"
+	if err := os.WriteFile(next, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
 	}
 }
