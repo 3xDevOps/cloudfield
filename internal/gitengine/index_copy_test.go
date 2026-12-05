@@ -432,3 +432,30 @@ func TestRemovingAStoreWaitsForAGitReadingIt(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovingAllCopiesLeavesOtherLockFiles(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-sweep", "run-sweep")
+	if _, _, err := e.diffStats(t.Context(), "run-sweep", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 1 {
+		t.Fatalf("index copies = %v, want one", copies)
+	}
+	work := t.TempDir()
+	t.Chdir(work)
+	lock := filepath.Join(work, "other.lock")
+	writeGitFile(t, lock, "")
+	old := time.Now().Add(-2 * snapshotTimeout)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.removeIndexCopies("run-sweep", store); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 0 {
+		t.Fatalf("index copies after removing them = %v, want none", copies)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("a lock file in the working directory after removing the copies: %v", err)
+	}
+}
