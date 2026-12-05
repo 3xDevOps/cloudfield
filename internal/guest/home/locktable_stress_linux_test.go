@@ -1,0 +1,633 @@
+package home
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// TestLockTableStress drives the table through a seeded random schedule of
+// opens, lock calls, unlocks, conversions, closes, refusals, calls without
+// an answer, lapses, fences outside a recovery and recoveries, against a
+// model of the service, and checks after every step that what the table
+// believes held is held by the service, that whatever the service holds of
+// the guest is held through a handle still open, so it ends at that
+// handle's Release, that neither believes anything held through a handle
+// after its Release ran, that no program call begins during a recovery,
+// that recovered never ends one with its calls out, and that no answer
+// finds its handle's entry gone. LOCKTABLE_STRESS_SEEDS raises the number
+// of seeds; LOCKTABLE_STRESS_SEED replays one, or with
+// LOCKTABLE_STRESS_SEEDS starts the run there.
+func TestLockTableStress(t *testing.T) {
+	first, seeds := uint64(1), uint64(50)
+	if v := os.Getenv("LOCKTABLE_STRESS_SEEDS"); v != "" {
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeds = n
+	}
+	if v := os.Getenv("LOCKTABLE_STRESS_SEED"); v != "" {
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = n
+		if os.Getenv("LOCKTABLE_STRESS_SEEDS") == "" {
+			seeds = 1
+		}
+	}
+	failed := 0
+	var n stressStats
+	for seed := first; seed < first+seeds; seed++ {
+		if err := stressRun(seed, 300, &n); err != nil {
+			t.Error(err)
+			if failed++; failed == 5 {
+				t.Fatal("five seeds failed")
+			}
+		}
+	}
+	t.Logf("%d seeds from %d: %+v", seeds, first, n)
+}
+
+// stressStats counts what the seeds exercised.
+type stressStats struct {
+	Lapses, Recoveries, Retakes, Closes, Refused, NoAnswers, Compared, OutsideFences, OverHeld int
+}
+
+const (
+	flockOnly = iota
+	fcntlOnly
+	bothKinds
+)
+
+const (
+	callRange = iota
+	callFlock
+	callRelease
+	callRetake
+	callFlockRetake
+)
+
+type stressCall struct {
+	kind    int
+	c       *lockCall
+	h       uint64
+	id      lockID
+	typ     int16
+	ran     bool
+	a       lockAnswer
+	program bool
+	rt      lockRetake
+}
+
+type stressHandle struct {
+	file    fileKey
+	kind    int
+	busy    bool
+	closing bool
+}
+
+// stressRecord is one owner's lock on a file at the service: its type and
+// the handles it was taken through; a handle's Release unlinks it, and the
+// record ends at its last link.
+type stressRecord struct {
+	typ   int16
+	links []uint64
+}
+
+// stressService is the service as the guest sees it: the guest's locks per
+// owner and per handle, another session's exclusive locks, and lock_gen.
+type stressService struct {
+	gen, seq   uint64
+	posix      map[lockID]stressRecord
+	flock      map[uint64]int16
+	open       map[uint64]fileKey
+	otherPosix map[fileKey]bool
+	otherFlock map[fileKey]bool
+}
+
+func (s *stressService) answer(errno unix.Errno) lockAnswer {
+	s.seq++
+	return lockAnswer{run: lockRun, seq: s.seq, gen: s.gen, errno: errno}
+}
+
+func (s *stressService) posixFree(id lockID, typ int16) bool {
+	file := fileKey{id.share, id.node}
+	if s.otherPosix[file] {
+		return false
+	}
+	for o, rec := range s.posix {
+		if o != id && o.share == id.share && o.node == id.node && (typ == unix.F_WRLCK || rec.typ == unix.F_WRLCK) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *stressService) flockFree(h uint64, file fileKey, typ int16) bool {
+	if s.otherFlock[file] {
+		return false
+	}
+	for o, ot := range s.flock {
+		if o != h && s.open[o] == file && (typ == unix.F_WRLCK || ot == unix.F_WRLCK) {
+			return false
+		}
+	}
+	return true
+}
+
+// run decides c as the service does.
+func (s *stressService) run(c *stressCall, r *rand.Rand) lockAnswer {
+	file, open := s.open[c.h]
+	switch c.kind {
+	case callRange, callRetake:
+		switch {
+		case !open:
+			return s.answer(unix.EBADF)
+		case c.typ == unix.F_UNLCK:
+			delete(s.posix, c.id)
+		case !s.posixFree(c.id, c.typ):
+			return s.answer(unix.EAGAIN)
+		default:
+			rec := s.posix[c.id]
+			rec.typ = c.typ
+			if !slices.Contains(rec.links, c.h) {
+				rec.links = append(slices.Clone(rec.links), c.h)
+			}
+			s.posix[c.id] = rec
+		}
+	case callFlock, callFlockRetake:
+		switch {
+		case !open:
+			return s.answer(unix.EBADF)
+		case c.typ == unix.F_UNLCK:
+			delete(s.flock, c.h)
+		case !s.flockFree(c.h, file, c.typ):
+			if held, ok := s.flock[c.h]; ok && held != c.typ {
+				delete(s.flock, c.h)
+			}
+			return s.answer(unix.EAGAIN)
+		default:
+			s.flock[c.h] = c.typ
+		}
+	case callRelease:
+		if r.IntN(3) == 0 {
+			return lockAnswer{run: lockRun, gen: s.gen, errno: unix.EBUSY}
+		}
+		delete(s.flock, c.h)
+		for id, rec := range s.posix {
+			if i := slices.Index(rec.links, c.h); i >= 0 {
+				rec.links = slices.Delete(slices.Clone(rec.links), i, i+1)
+				s.posix[id] = rec
+				if len(rec.links) == 0 {
+					delete(s.posix, id)
+				}
+			}
+		}
+		delete(s.open, c.h)
+	}
+	return s.answer(0)
+}
+
+type stress struct {
+	r          *rand.Rand
+	tab        *lockTable
+	s          *stressService
+	handles    map[uint64]*stressHandle
+	closed     []uint64
+	calls      []*stressCall
+	next       uint64
+	recovering bool
+	recovery   int
+	n          *stressStats
+}
+
+func stressRun(seed uint64, steps int, n *stressStats) (err error) {
+	st := &stress{
+		r:       rand.New(rand.NewPCG(seed, seed)),
+		tab:     newLockTable(),
+		handles: map[uint64]*stressHandle{},
+		n:       n,
+		next:    1,
+		s: &stressService{
+			gen: 1, posix: map[lockID]stressRecord{}, flock: map[uint64]int16{}, open: map[uint64]fileKey{},
+			otherPosix: map[fileKey]bool{}, otherFlock: map[fileKey]bool{},
+		},
+	}
+	st.tab.newRun(lockRun)
+	step := 0
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("seed %d step %d: panic: %v", seed, step, p)
+		}
+	}()
+	for ; step < steps; step++ {
+		if err := st.step(); err != nil {
+			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
+		}
+		if err := st.check(); err != nil {
+			return fmt.Errorf("seed %d step %d: %w", seed, step, err)
+		}
+	}
+	for ; step < steps+2000; step++ {
+		done, err := st.drain()
+		if err == nil {
+			err = st.check()
+		}
+		if err != nil {
+			return fmt.Errorf("seed %d step %d (draining): %w", seed, step, err)
+		}
+		if done {
+			return st.settled()
+		}
+	}
+	return fmt.Errorf("seed %d: did not settle", seed)
+}
+
+func (st *stress) step() error {
+	switch n := st.r.IntN(100); {
+	case n < 8:
+		st.open()
+	case n < 38:
+		return st.program()
+	case n < 58:
+		st.serve()
+	case n < 78:
+		return st.deliver()
+	case n < 81:
+		return st.noAnswer()
+	case n < 84:
+		st.lapse()
+	case n < 87:
+		st.lost(st.tab.heard(lockRun, st.s.seq, st.s.gen))
+	case n < 89:
+		clear(st.s.otherPosix)
+		clear(st.s.otherFlock)
+	case n < 91:
+		st.fenceOutside()
+	case n < 96:
+		return st.recover()
+	default:
+		return st.recovered()
+	}
+	return nil
+}
+
+func (st *stress) lost(lost, _ bool) {
+	st.recovering = st.recovering || lost
+}
+
+func (st *stress) open() {
+	if len(st.handles) >= 5 {
+		return
+	}
+	file := fileKey{0, uint64(1 + st.r.IntN(2))}
+	if st.tab.fencedFile(file) {
+		return
+	}
+	h := st.next
+	st.next++
+	st.s.open[h] = file
+	st.tab.opened(h, file.share, file.node)
+	st.handles[h] = &stressHandle{file: file, kind: st.r.IntN(3)}
+}
+
+func (st *stress) pick() (uint64, *stressHandle) {
+	var hs []uint64
+	for _, h := range slices.Sorted(maps.Keys(st.handles)) {
+		if !st.handles[h].busy {
+			hs = append(hs, h)
+		}
+	}
+	if len(hs) == 0 {
+		return 0, nil
+	}
+	h := hs[st.r.IntN(len(hs))]
+	return h, st.handles[h]
+}
+
+// fenceOutside fences the file of an open handle with no recovery running,
+// as G2 does for a refused Write; program calls go on.
+func (st *stress) fenceOutside() {
+	if st.recovering || len(st.handles) == 0 {
+		return
+	}
+	hs := slices.Sorted(maps.Keys(st.handles))
+	st.tab.fence(st.handles[hs[st.r.IntN(len(hs))]].file)
+	st.n.OutsideFences++
+}
+
+// program starts one call of a program on a handle with no call of its
+// own out: a close, or on a handle not fenced a lock call its kind allows.
+// A range call's owner is one of two per file, so an owner can lock
+// through more than one handle.
+func (st *stress) program() error {
+	h, sh := st.pick()
+	if sh == nil {
+		return nil
+	}
+	id := lockID{share: sh.file.share, node: sh.file.node, owner: uint64(1 + st.r.IntN(2))}
+	types := []int16{unix.F_RDLCK, unix.F_WRLCK, unix.F_UNLCK}
+	c := &stressCall{h: h, id: id, typ: types[st.r.IntN(3)], program: true}
+	switch op := st.r.IntN(5); {
+	case sh.closing || op == 0 || st.tab.fenced(h):
+		c.kind = callRelease
+	case sh.kind == flockOnly || (sh.kind == bothKinds && op%2 == 0):
+		c.kind = callFlock
+	default:
+		c.kind = callRange
+	}
+	var err error
+	switch c.kind {
+	case callRelease:
+		c.c, err = st.tab.releasing(noWait(), h)
+	case callFlock:
+		c.c, err = st.tab.beginFlock(noWait(), h)
+	default:
+		c.c, err = st.tab.begin(noWait(), id)
+	}
+	if err != nil {
+		return nil
+	}
+	if st.recovering {
+		return fmt.Errorf("a program call began during a recovery: %+v", *c)
+	}
+	sh.busy, sh.closing = true, c.kind == callRelease
+	st.calls = append(st.calls, c)
+	return nil
+}
+
+func (st *stress) serve() {
+	var ready []*stressCall
+	for _, c := range st.calls {
+		if !c.ran {
+			ready = append(ready, c)
+		}
+	}
+	if len(ready) == 0 {
+		return
+	}
+	c := ready[st.r.IntN(len(ready))]
+	c.ran, c.a = true, st.s.run(c, st.r)
+}
+
+func (st *stress) take(i int) *stressCall {
+	c := st.calls[i]
+	st.calls = append(st.calls[:i], st.calls[i+1:]...)
+	if c.program {
+		st.handles[c.h].busy = false
+	} else {
+		st.recovery--
+	}
+	return c
+}
+
+func (st *stress) deliver() error {
+	var ran []int
+	for i, c := range st.calls {
+		if c.ran {
+			ran = append(ran, i)
+		}
+	}
+	if len(ran) == 0 {
+		return nil
+	}
+	c := st.take(ran[st.r.IntN(len(ran))])
+	if c.kind == callFlockRetake && st.tab.files[c.h] == nil {
+		return fmt.Errorf("the entry of handle %d was gone when its recovery call %d answered", c.h, c.kind)
+	}
+	switch c.kind {
+	case callRange:
+		st.lost(st.tab.ranged(c.c, c.a, c.h, 0, 9, c.typ, 0))
+	case callFlock:
+		st.lost(st.tab.flocked(c.c, c.a, false, c.typ))
+	case callRelease:
+		st.lost(st.tab.released(c.c, c.a))
+		if c.a.errno == 0 {
+			delete(st.handles, c.h)
+			st.n.Closes++
+			st.closed = append(st.closed, c.h)
+		}
+	case callRetake:
+		st.lost(st.tab.ranged(c.c, c.a, c.rt.h, c.rt.start, c.rt.end, unix.F_RDLCK, c.rt.pid))
+	case callFlockRetake:
+		st.lost(st.tab.flocked(c.c, c.a, false, unix.F_RDLCK))
+	}
+	if c.a.errno != 0 {
+		st.n.Refused++
+	}
+	if (c.kind == callRetake || c.kind == callFlockRetake) && c.a.errno != 0 {
+		st.tab.fence(fileKey{c.rt.id.share, c.rt.id.node})
+	}
+	return nil
+}
+
+// noAnswer ends a call that will get no answer, whether or not the service
+// ran it. Releases are sent until answered.
+func (st *stress) noAnswer() error {
+	var some []int
+	for i, c := range st.calls {
+		if c.kind != callRelease {
+			some = append(some, i)
+		}
+	}
+	if len(some) == 0 {
+		return nil
+	}
+	c := st.take(some[st.r.IntN(len(some))])
+	st.n.NoAnswers++
+	switch {
+	case c.kind == callFlock && c.typ == unix.F_UNLCK:
+		st.recovering = st.tab.lostFlockUnlock(c.c) || st.recovering
+	case c.kind == callRange && c.typ == unix.F_UNLCK:
+		st.recovering = st.tab.lostUnlock(c.c, 0, 9) || st.recovering
+	default:
+		st.recovering = st.tab.failed(c.c) || st.recovering
+	}
+	return nil
+}
+
+func (st *stress) lapse() {
+	st.s.gen++
+	st.n.Lapses++
+	clear(st.s.posix)
+	clear(st.s.flock)
+	file := fileKey{0, uint64(1 + st.r.IntN(2))}
+	if st.r.IntN(2) == 0 {
+		st.s.otherPosix[file] = true
+	} else {
+		st.s.otherFlock[file] = true
+	}
+}
+
+func (st *stress) recover() error {
+	if !st.recovering || st.recovery > 0 {
+		return nil
+	}
+	_, retakes, err := st.tab.recover(noWait())
+	if err != nil {
+		return nil
+	}
+	var add []*stressCall
+	for _, rt := range retakes {
+		c := &stressCall{kind: callRetake, c: rt.c, h: rt.h, id: rt.id, typ: unix.F_RDLCK, rt: rt}
+		if rt.flock {
+			c.kind = callFlockRetake
+		}
+		add = append(add, c)
+	}
+	// The table decides in map order; the schedule must not depend on it.
+	slices.SortFunc(add, func(a, b *stressCall) int {
+		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.h, b.h), cmp.Compare(a.id.node, b.id.node), cmp.Compare(a.id.owner, b.id.owner))
+	})
+	st.calls = append(st.calls, add...)
+	st.recovery += len(add)
+	st.n.Retakes += len(add)
+	return nil
+}
+
+func (st *stress) recovered() error {
+	if !st.recovering {
+		return nil
+	}
+	ended := st.tab.recovered()
+	if ended && st.recovery > 0 {
+		return fmt.Errorf("recovered ended the recovery with %d of its calls out", st.recovery)
+	}
+	st.recovering = !ended
+	if ended {
+		st.n.Recoveries++
+	}
+	return nil
+}
+
+// check tests what holds after every step.
+func (st *stress) check() error {
+	t := st.tab
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := st.overHeld(); err != nil {
+		return err
+	}
+	for _, h := range st.closed {
+		if t.files[h] != nil {
+			return fmt.Errorf("handle %d has an entry after its Release ran", h)
+		}
+		for id, r := range t.records {
+			if slices.Contains(r.now().links, h) {
+				return fmt.Errorf("owner %d's record is linked to handle %d after its Release ran", id.owner, h)
+			}
+		}
+		if _, ok := st.s.flock[h]; ok {
+			return fmt.Errorf("the service holds the flock of handle %d after its Release ran", h)
+		}
+		for id, rec := range st.s.posix {
+			if slices.Contains(rec.links, h) {
+				return fmt.Errorf("the service holds owner %d's lock through handle %d after its Release ran", id.owner, h)
+			}
+		}
+	}
+	if st.recovering || t.gen != st.s.gen {
+		return nil
+	}
+	for id, r := range t.records {
+		if len(r.out) > 0 || r.lost {
+			continue
+		}
+		for _, g := range r.now().ranges {
+			st.n.Compared++
+			if st.s.posix[id].typ != g.typ {
+				return fmt.Errorf("owner %d believes it holds %d, the service holds %d", id.owner, g.typ, st.s.posix[id].typ)
+			}
+		}
+	}
+	for h, f := range t.files {
+		if len(f.flock.out) > 0 || f.flock.lost || f.fenced {
+			continue
+		}
+		for _, g := range f.flock.now().ranges {
+			st.n.Compared++
+			if st.s.flock[h] != g.typ {
+				return fmt.Errorf("handle %d believes it holds flock %d, the service holds %d", h, g.typ, st.s.flock[h])
+			}
+		}
+	}
+	return nil
+}
+
+// overHeld checks the bound of what the service holds of the guest beyond
+// what the table believes, or on a fenced file: it is held through a handle
+// still open, so it ends at that handle's Release. t.mu is held.
+func (st *stress) overHeld() error {
+	t := st.tab
+	for id, rec := range st.s.posix {
+		r := t.records[id]
+		if t.fencedLocked(fileKey{id.share, id.node}) || r == nil || len(r.now().ranges) == 0 {
+			st.n.OverHeld++
+		}
+		if !slices.ContainsFunc(rec.links, func(h uint64) bool { _, open := st.s.open[h]; return open && !slices.Contains(st.closed, h) }) {
+			return fmt.Errorf("the service holds owner %d's lock on file %d with no open handle linked", id.owner, id.node)
+		}
+	}
+	for h := range st.s.flock {
+		f := t.files[h]
+		if f == nil || f.fenced || len(f.flock.now().ranges) == 0 {
+			st.n.OverHeld++
+		}
+		if _, open := st.s.open[h]; !open || slices.Contains(st.closed, h) {
+			return fmt.Errorf("the service holds the flock of handle %d, which is closed", h)
+		}
+	}
+	return nil
+}
+
+// drain answers every call, ends the recovery and closes every handle;
+// done once nothing is open or out.
+func (st *stress) drain() (bool, error) {
+	if len(st.calls) > 0 {
+		if st.r.IntN(2) == 0 {
+			st.serve()
+			return false, nil
+		}
+		return false, st.deliver()
+	}
+	if st.recovering {
+		if err := st.recover(); err != nil {
+			return false, err
+		}
+		return false, st.recovered()
+	}
+	if len(st.handles) == 0 {
+		return true, nil
+	}
+	h := slices.Min(slices.Collect(maps.Keys(st.handles)))
+	sh := st.handles[h]
+	sh.closing = true
+	c := &stressCall{kind: callRelease, h: h, program: true}
+	var err error
+	if c.c, err = st.tab.releasing(noWait(), h); err != nil {
+		return false, fmt.Errorf("a Release waited with no recovery running: %w", err)
+	}
+	sh.busy = true
+	st.calls = append(st.calls, c)
+	return false, nil
+}
+
+// settled checks that the guest holds nothing once every handle closed.
+func (st *stress) settled() error {
+	if len(st.s.posix) > 0 || len(st.s.flock) > 0 {
+		return fmt.Errorf("the service still holds %v and flocks %v after every handle closed", st.s.posix, st.s.flock)
+	}
+	if st.tab.holding() {
+		return fmt.Errorf("the table holds a lock after every handle closed")
+	}
+	return nil
+}
