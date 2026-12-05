@@ -380,6 +380,51 @@ keeps the owner and logs a warning, `relay: kept the owner of a server that
 reported itself ownerless: the edge records an ownership change only from
 signed control messages`, with the server id and the text above.
 
+The edge removes a claimed server at its request (`cloudfield-server edge
+leave`) only over a connection whose control messages are signed. On any other
+connection it keeps the server and its owner, logs `relay: kept a server that
+asked to leave: the edge removes a server at its request only on a connection
+whose control messages are signed` with the server id and the reason, and
+closes the connection with status 1008 and `leave refused: control messages
+not signed (sign_frames)` (`leave refused: DSA host key signs no control
+messages (sign_frames)` for a DSA key). `edge leave` waits up to 15 seconds
+for that answer. On a refusal it prints the edge's reason and the ways to
+remove the server, and changes neither `edge-url` nor the owner:
+
+```
+edgeagent: leave https://<edge-host>: the edge kept this server: the edge closed the control connection (status 1008): leave refused: DSA host key signs no control messages (sign_frames)
+edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove <server id>`
+to stop using the edge without telling it, run:
+  cloudfield-server config set edge-url ""
+```
+
+The owner's **Remove** on the Servers page
+(`https://auth.cloudfield.ai/servers` on the project's edge) works while the
+server is offline; `servers remove` is in [Operator
+commands](#operator-commands).
+
+`edge leave` reads the edge's answer from how it closes the connection. It
+counts the server as removed when the edge closes with status 1000 and any
+reason except `replaced by a newer connection of this server` (the server
+connected again while the leave waited) or one that starts `relay: forget
+server` (the edge could not delete its record). An edge that shuts down while
+the leave waits also closes with 1000 (`edge is shutting down`) and may keep
+the server; the edge's Servers page shows whether it is still listed. The edge
+had already removed the server when it closes
+with status 1008 and `server is no longer enrolled at this edge`. In both cases
+`edge leave` forgets the owner, empties `edge-url` and prints `left <url>;
+members keep direct and tailnet access`, followed in the second by `the edge no
+longer lists this server`. Any other close kept the server: `edge leave`
+prints the edge's reason followed by `edge-url is unchanged`, and changes
+neither `edge-url` nor the owner. An edge that does not answer within 15
+seconds gets the leave as before: `edge leave` forgets the owner, empties
+`edge-url` and prints, after `left <url>; members keep direct and tailnet
+access`:
+
+```
+the edge did not answer within 15s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page
+```
+
 On a server that already has members (its first super admin joined with an SSH key or
 over the tailnet), a super admin claims it under **Settings → Remote access → Connect
 my GitHub account**, or from a linked terminal:
@@ -871,6 +916,10 @@ traffic is the exception to end to end encryption, under both policies.
 | `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
+
+When you revoke the device, unlink the account or remove the member your own
+connection signed in with, that connection closes right after the server
+writes its reply, so the command still prints its result.
 
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the
@@ -2517,17 +2566,24 @@ records stay in `edge.db`, and the edge refuses again once it is updated again.
 
 #### Update servers that must stay claimable first
 
-An edge from the release with the manual step `signed-claims` takes a claim only
-from a server whose control messages are signed ([Server id and
-claiming](#server-id-and-claiming)). Before you update it, every server that
-must stay claimable or re-claimable through this edge runs a release whose
-server signs its control messages (`sign_frames`) and has a host key that is
-not DSA, which never signs; any other server cannot be claimed or re-claimed
-through this edge until it is updated or given a host key of another type.
-Claimed servers keep working. The step is blocking, so `aether-edge-update` holds until
+An edge from the release with the manual step `signed-claims` takes a claim,
+and a claimed server's request to leave, only from a server whose control
+messages are signed ([Server id and claiming](#server-id-and-claiming)).
+Before you update it, every server that must stay claimable, re-claimable or
+able to leave through this edge runs a release whose server signs its control
+messages (`sign_frames`) and has a host key that is not DSA, which never
+signs; any other server cannot be claimed, re-claimed or leave through this
+edge until it is updated or given a host key of another type, and its owner
+can still remove it with **Remove** on the edge's Servers page. Claimed
+servers keep working. The step is blocking, so `aether-edge-update` holds until
 you run `sudo aether-edge-update --manual-steps-done` ([When an update
 stops](#when-an-update-stops)). The updater's protocol check does not cover
 this: signing is a capability, not an edge protocol number.
+
+A release below the one that waits for the edge's answer prints `left <url>`
+even when the edge refuses its leave, forgets its owner and empties
+`edge-url`, while the edge keeps the server. You can also remove it with
+`aether-edge servers remove <server id>`.
 
 ### Automatic updates
 

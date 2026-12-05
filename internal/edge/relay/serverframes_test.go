@@ -386,18 +386,63 @@ func TestSignedServerMessagesAreApplied(t *testing.T) {
 			t.Fatalf("signed %v: owner %+v, %v after the transfer and ownerless", signs, owner, owned)
 		}
 		sendM(edgeproto.Unenroll{})
-		if reason := s.closeReason(); reason != errUnenrolled.Error() {
-			t.Fatalf("signed %v: unenroll closed with %q", signs, reason)
+		closeWant := websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: errUnenrolled.Error()}
+		if !signs {
+			closeWant = websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: control messages not signed (sign_frames)"}
+		}
+		if ce := s.closed(); ce != closeWant {
+			t.Fatalf("signed %v: unenroll closed with %v, want %v", signs, ce, closeWant)
 		}
 		e.dir.mu.Lock()
 		unenrolled := e.dir.unenrolled
 		e.dir.mu.Unlock()
-		if len(unenrolled) != 1 {
+		if signs != (len(unenrolled) == 1) || len(unenrolled) > 1 {
 			t.Fatalf("signed %v: unenrolled %v", signs, unenrolled)
+		}
+		if owner, owned := e.dir.owner(s.id); !signs && (!owned || owner != edgeproto.AccountPrincipal(account("owner"))) {
+			t.Fatalf("plain unenroll: owner %+v, %v; want kept", owner, owned)
 		}
 	}
 	if n := strings.Count(logged.String(), "kept the owner of a server that reported itself ownerless"); n != 1 {
 		t.Fatalf("logged the kept owner %d times, want once: %s", n, logged.String())
+	}
+	if n := strings.Count(logged.String(), "kept a server that asked to leave"); n != 1 {
+		t.Fatalf("logged the kept server %d times, want once: %s", n, logged.String())
+	}
+}
+
+// A claimed server with a DSA host key, which never signs, asks to leave
+// in a plain message: the edge keeps it and its owner, logs why and
+// closes with the reason. An unclaimed server's plain leave still ends its
+// connection: the edge stores nothing for it.
+func TestPlainLeave(t *testing.T) {
+	var logged lockedLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
+	e := newEnv(t)
+	s := enrollSigning(t, e, dsaSigner(t), true)
+	send(t, s.ws, edgeproto.Unenroll{})
+	want := websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: DSA host key signs no control messages (sign_frames)"}
+	if ce := s.closed(); ce != want {
+		t.Fatalf("DSA leave closed with %v, want %v", ce, want)
+	}
+	if owner, owned := e.dir.owner(s.id); !owned || owner != edgeproto.AccountPrincipal(account("owner")) {
+		t.Fatalf("DSA leave: owner %+v, %v; want kept", owner, owned)
+	}
+	if !strings.Contains(logged.String(), "kept a server that asked to leave") || !strings.Contains(logged.String(), "server="+s.id) {
+		t.Fatalf("DSA leave not logged: %s", logged.String())
+	}
+
+	u := enrollSigning(t, e, newSigner(t), false)
+	send(t, u.ws, edgeproto.Unenroll{})
+	if ce := u.closed(); ce.Code != websocket.StatusNormalClosure || ce.Reason != errUnenrolled.Error() {
+		t.Fatalf("unclaimed plain leave closed with %v", ce)
+	}
+	e.dir.mu.Lock()
+	defer e.dir.mu.Unlock()
+	if len(e.dir.unenrolled) != 0 {
+		t.Fatalf("unenrolled %v, want none", e.dir.unenrolled)
 	}
 }
 

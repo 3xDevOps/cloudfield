@@ -52,6 +52,9 @@ type connIdentity struct {
 // its grant.
 type connIdentityKey struct{}
 
+// ownConnKey carries the transport a request arrived on.
+type ownConnKey struct{}
+
 func (s *Server) identityStore() (store.IdentityStore, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
 	if !ok {
@@ -971,6 +974,33 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 	s.mu.Unlock()
 	for _, c := range doomed {
 		_ = c.Close()
+	}
+}
+
+// closeConnsAfterReply closes the connections match picks, except the
+// caller's own, which closes once the caller has the reply. watchDevice
+// closes a revoked device's connection within revalidateInterval even if
+// that reply's write never returns.
+func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
+	own, _ := ctx.Value(ownConnKey{}).(net.Conn)
+	var doomed []net.Conn
+	closeOwn := false
+	s.mu.Lock()
+	for c, id := range s.connIdentities {
+		switch {
+		case !match(id):
+		case c == own:
+			closeOwn = true
+		default:
+			doomed = append(doomed, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range doomed {
+		_ = c.Close()
+	}
+	if closeOwn && !deferUntilResponded(ctx, func() { _ = own.Close() }) {
+		_ = own.Close()
 	}
 }
 

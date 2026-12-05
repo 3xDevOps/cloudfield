@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -627,6 +628,66 @@ func TestEdgeDeviceRevokeRefusesAndCloses(t *testing.T) {
 	}
 	waitClosed(t, live)
 	e.mustRefuseEdge(t, octo, laptop, "laptop", `device "laptop" was revoked`)
+}
+
+// Revoking the device, removing the account or removing the member a
+// connection signed in with answers on that connection before closing it. An hour's
+// revalidateInterval leaves the close to the revoke itself.
+func TestSelfRevokeRepliesThenCloses(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop, phone := newSigner(t), newSigner(t)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, laptop, "laptop"))
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	self := controlClientOn(t, live)
+	m := serverInfoMember(t, self)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, phone, "phone"))
+	other := e.mustDialEdge(t, octo, phone, "phone")
+	serverInfoMember(t, controlClientOn(t, other))
+
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(phone.PublicKey()))
+	if err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	var revoked protocol.MemberDeviceResult
+	if err = controlClientOn(t, other).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, &revoked); err != nil {
+		t.Fatalf("revoke the device of this connection: %v", err)
+	}
+	if revoked.Device.Status != string(domain.DeviceRevoked) {
+		t.Fatalf("revoked device = %+v", revoked.Device)
+	}
+	waitClosed(t, other)
+	serverInfoMember(t, self)
+	tablet := newSigner(t)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, tablet, "tablet"))
+	bystander := e.mustDialEdge(t, octo, tablet, "tablet")
+
+	var removed protocol.MemberIdentityRemoveResult
+	if err = self.Call(protocol.MethodMemberIdentityRemove,
+		protocol.MemberIdentityRemoveParams{MemberID: m.ID, Provider: octo.Provider, Subject: octo.Subject}, &removed); err != nil {
+		t.Fatalf("remove the account of this connection: %v", err)
+	}
+	if !slices.ContainsFunc(removed.Revoked, func(d protocol.Device) bool {
+		return d.Label == "laptop" && d.Status == string(domain.DeviceRevoked)
+	}) {
+		t.Fatalf("revoked %+v, want the laptop among them", removed.Revoked)
+	}
+	waitClosed(t, bystander)
+	waitClosed(t, live)
+
+	asSuperAdmin(t, e)
+	signer, admin := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	conn, err := e.dialWith(signer, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err = controlClientOn(t, conn).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(admin.ID)}, nil); err != nil {
+		t.Fatalf("remove the member of this connection: %v", err)
+	}
+	waitClosed(t, conn)
 }
 
 func TestEdgeMemberRemovalClosesLiveConnections(t *testing.T) {

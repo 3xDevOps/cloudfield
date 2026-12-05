@@ -48,9 +48,8 @@ func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 // member may be watching keeps the call waiting until it is decided or
 // expires; one from a connector turn parks, and the call returns at once.
 // A call that stops waiting leaves its card open, and approving it later
-// runs the call on the server (runParked). For a member who uses grants, a
-// call no running turn vouches for parks or is refused, and no rule or
-// auto-approval passes it. A passed call is in the transcript before it
+// runs the call on the server (runParked). A call no running turn vouches
+// for parks or is refused, and no rule or auto-approval passes it. A passed call is in the transcript before it
 // runs; one that cannot be recorded does not run.
 func (s *Service) approver(m *member) func(context.Context, protocol.AssistantConfirmation) error {
 	return func(ctx context.Context, c protocol.AssistantConfirmation) error {
@@ -66,7 +65,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			origin.Scopes, err = nil, nil
 		}
 		turn := origin.ForGrant(entry != "")
-		d, derr := s.grants.Decide(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
+		d, derr := s.authority(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)

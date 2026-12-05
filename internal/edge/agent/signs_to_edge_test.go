@@ -318,7 +318,7 @@ func TestEdgeThatDoesNotAskGetsPlainMessages(t *testing.T) {
 func TestLeaveSignsItsUnenroll(t *testing.T) {
 	edge := askingEdge(t)
 	a := serverWith(t, edge.srv.URL, t.TempDir(), newFakeSSH(), newHostKey(t))
-	if err := a.Leave(t.Context()); err != nil {
+	if _, err := a.Leave(t.Context(), waitFor); err != nil {
 		t.Fatal(err)
 	}
 	ec := edge.nextControl(t)

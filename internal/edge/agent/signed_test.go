@@ -403,7 +403,7 @@ func TestLeaveRefusesAConnectionWithoutKeyProof(t *testing.T) {
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), noProofRefusal) {
+	if _, err := a.Leave(context.Background(), waitFor); err == nil || !strings.Contains(err.Error(), noProofRefusal) {
 		t.Fatalf("leave = %v, want refused without the key proof", err)
 	}
 	noMessages(t, edge.nextControl(t))

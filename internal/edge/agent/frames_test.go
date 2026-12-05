@@ -307,7 +307,7 @@ func TestMoveAndLeaveRefuseAPlainReadyAfterSignedOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := newAgent(t, edge.srv.URL, dir, nil)
-		if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), unsignedFramesRefusal) {
+		if _, err := a.Leave(context.Background(), waitFor); err == nil || !strings.Contains(err.Error(), unsignedFramesRefusal) {
 			t.Fatalf("leave = %v, want refused without signed control messages", err)
 		}
 		noMessages(t, edge.nextControl(t))

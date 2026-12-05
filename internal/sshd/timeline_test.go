@@ -80,7 +80,7 @@ func TestHandoffAndWorkspaceTimeline(t *testing.T) {
 	if moved.Status != domain.RunRunning {
 		t.Fatalf("status = %q, want running", moved.Status)
 	}
-	want := fmt.Sprintf("handoff:%s:%s", e.run.ID, e.member.ID)
+	want := fmt.Sprintf("handoff-operation:%s:%s", e.run.ID, e.member.ID)
 	if calls := e.runs.Calls(); len(calls) != 1 || calls[0] != want {
 		t.Fatalf("handoff asked the scheduler for %v, want only %q", calls, want)
 	}
