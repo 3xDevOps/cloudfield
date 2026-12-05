@@ -184,6 +184,9 @@ type modeSwitch struct {
 	profile harness.Profile
 	cid     runtime.ID
 	session string
+	// pack is the open that gives the terminal its context pack; a new
+	// open when nil.
+	pack *packRoute
 }
 
 func (m modeSwitch) toStandard(ctx context.Context) error {
@@ -329,10 +332,15 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	}
 	tui := *m.run
 	tui.Mode, tui.ACP = domain.LaunchTUI, false
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid))
+	route := m.pack
+	if route == nil {
+		route = openRoute("", false)
+	}
+	instructions, pack, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), route)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
+	m.s.writePack(ctx, m.entry.runID, pack)
 	launch, err := newCoordinationLaunch(m.c.enabled, &tui, m.profile, native, instructions)
 	if err != nil {
 		return nil, nil, 0, false, err

@@ -188,17 +188,36 @@ func newCoordinationLaunch(enabled bool, run *domain.Run, profile harness.Profil
 }
 
 func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI())
+	// A launch gives the pack its own route; an Enhanced one gives it as
+	// its agent opens, and a launch that carries it in its task resolved it
+	// already.
+	var route *packRoute
+	s.mu.Lock()
+	pack, moving := entry.launchPack, entry.accountSwap != nil
+	s.mu.Unlock()
+	switch {
+	case run.ACP:
+	case moving:
+		pack, route = nil, openRoute("", false)
+	case pack == nil:
+		route = launchRoute("")
+	}
+	instructions, resolved, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), route)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if resolved != nil {
+		pack = resolved
 	}
 	launch, err := newCoordinationLaunch(c.enabled, run, profile, native, instructions)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	maps.Copy(launch.files, pack.packFiles())
 	reporter := launch.reporter
 	launchArgs, launchEnv = launch.args, launch.env
 	dir, err := c.svc.Provision(ctx, run.ID, launch.files)
+	s.recordPackWrite(ctx, run.ID, pack, err)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("provision coordination directory: %w", err)
 	}

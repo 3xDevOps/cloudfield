@@ -395,7 +395,7 @@ func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrie
 			continue
 		}
 		items = append(items, line{fmt.Sprintf("- %s %s (pinned note from team memory, not reviewed)\n", m.ID, quoteTitle(m.Title)),
-			protocol.KnowledgeContextLine{ID: m.ID, Block: refBlock, Shown: "title", Why: "pinned note"}})
+			protocol.KnowledgeContextLine{ID: m.ID, Version: m.Version, Block: refBlock, Shown: "title", Why: "pinned note"}})
 	}
 	for _, p := range proposals {
 		items = append(items, line{fmt.Sprintf("- your proposal, not active: %s %s\n", p.ID, quoteTitle(p.Current.Title)),
@@ -416,7 +416,7 @@ func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrie
 	for _, r := range brief.Runs {
 		if r.ID != sc.run.ID && len(runs) < protocol.MemoryBriefMaxRuns {
 			runs = append(runs, line{defuse(runLine(r, now)) + "\n",
-				protocol.KnowledgeContextLine{ID: string(r.ID), Block: refBlock, Shown: "title", Why: "finished in the last " + strconv.Itoa(int(protocol.MemoryBriefWindow.Hours())) + "h"}})
+				protocol.KnowledgeContextLine{ID: string(r.ID), Session: true, Block: refBlock, Shown: "title", Why: "finished in the last " + strconv.Itoa(int(protocol.MemoryBriefWindow.Hours())) + "h"}})
 		}
 	}
 	if len(items)+len(runs) == 0 {

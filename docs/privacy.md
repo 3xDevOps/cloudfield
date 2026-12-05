@@ -531,6 +531,20 @@ Withdrawing, rejecting or superseding a rule keeps every version of its
 text. A rule stays when the session that proposed it is deleted, and is
 deleted only with its workspace.
 
+In a workspace whose knowledge switch is on, the server keeps every
+[context pack](knowledge.md#the-context-pack) it gives a session
+(`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
+the pack's full text, which quotes rules in full and pinned notes,
+proposals, decision notes and recent sessions by title; each item version
+and session it names and why; whether it came with a launch or a reopen;
+the route; and whether its `/run/aether/context.md` was written, with
+the write's error. It also keeps, per session, the last error of a pack
+that could not be built (`knowledge_resolves`). A pack is a record and is
+never given again. Deleting a session deletes its packs and the packs of
+other sessions that name it; removing or purging a note or rule version
+deletes every pack holding it, keeping the list of what the pack named.
+The rest goes with the session or its workspace.
+
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an

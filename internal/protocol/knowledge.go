@@ -221,12 +221,14 @@ type KnowledgeContextResult struct {
 	Lines    []KnowledgeContextLine `json:"lines"`
 }
 
-// KnowledgeContextLine is why the pack names ID, an item or a session, in
-// Block, authority or reference, and how: Shown is full, indexed (over
-// budget, named by id), title, or omitted (left out to fit the budget).
+// KnowledgeContextLine is why the pack names ID, an item version or, with
+// Session, a session, in Block, authority or reference, and how: Shown is
+// full, indexed (over budget, named by id), title, or omitted (left out to
+// fit the budget).
 type KnowledgeContextLine struct {
 	ID      string `json:"id"`
 	Version int    `json:"version,omitempty"`
+	Session bool   `json:"session,omitempty"`
 	Block   string `json:"block"`
 	Shown   string `json:"shown"`
 	Why     string `json:"why"`

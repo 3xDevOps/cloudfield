@@ -874,6 +874,40 @@ func TestMemoryBriefInputs(t *testing.T) {
 	}
 }
 
+// The brief reads pins and note counts from the knowledge store: a pin
+// names its item's version, and a rule is no note.
+func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	note := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Kind: MemoryConvention, Source: MemoryFromMember, Body: "Use bun in web/."})
+	if _, err := db.PinMemory(ctx, w.ID, note.ID, ada.ID, MemoryScopeWorkspace, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Never push to main.", Source: MemoryFromMember, AuthorID: ada.ID}})
+	read := func() *MemoryBrief {
+		t.Helper()
+		brief, err := db.ReadMemoryBrief(ctx, MemoryBriefQuery{Workspace: w.ID, Member: ada.ID, Since: time.Now().Add(-time.Hour), Runs: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brief
+	}
+	brief := read()
+	if len(brief.Pinned) != 1 || *brief.Pinned[0] != (MemoryPin{ID: note.ID, Version: 1, Kind: MemoryConvention, Scope: MemoryScopeWorkspace,
+		Title: note.Title, PinnedBy: ada.ID, PinnedByName: ada.DisplayName}) || brief.Notes != 1 || brief.AgentNotes != 0 {
+		t.Fatalf("brief %+v, pins %+v; want the one pin at version 1 and one note", brief, brief.Pinned)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE knowledge_items SET pinned_at = NULL WHERE id = ?`, note.ID); err != nil {
+		t.Fatal(err)
+	}
+	if brief = read(); len(brief.Pinned) != 0 {
+		t.Fatalf("pins %+v once the knowledge store holds none", brief.Pinned)
+	}
+}
+
 // v75 applies to a database the previous release left at v74.
 func TestMemoryMigrationFromV74(t *testing.T) {
 	t.Parallel()

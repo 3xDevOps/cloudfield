@@ -141,6 +141,10 @@ const runReached = `r.workspace_id IN (SELECT value FROM json_each(?)) AND NOT E
 // workspaces it had is no longer known.
 const memoryReached = `(m.run_id = '' OR EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = m.run_id AND ` + runReached + `))`
 
+// noteReached is memoryReached for a note in the knowledge store, read
+// through its current version v.
+const noteReached = `(v.run_id = '' OR EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = v.run_id AND ` + runReached + `))`
+
 // unlinkHidden clears, for a reader limited to workspaces, the replacement
 // a note names when that replacement is a note the reader cannot see.
 func (d *DB) unlinkHidden(ctx context.Context, workspaces []domain.WorkspaceID, notes ...*Memory) error {
@@ -845,15 +849,27 @@ type MemoryBriefQuery struct {
 	Runs       int
 }
 
-// MemoryBrief is what a launch brief is built from. Pinned holds the
-// workspace pins, then the member's own; Notes counts live notes and
-// AgentNotes the unpinned ones agents wrote.
+// MemoryBrief is what a launch brief is built from, read from the
+// knowledge store's notes. Pinned holds the workspace pins, then the
+// member's own; Notes counts live notes and AgentNotes the unpinned ones
+// agents wrote.
 type MemoryBrief struct {
-	Pinned     []*Memory
+	Pinned     []*MemoryPin
 	Runs       []*MemoryBriefRun
 	LiveRuns   int
 	Notes      int
 	AgentNotes int
+}
+
+// MemoryPin is a pinned note as a brief names it, at its current version.
+type MemoryPin struct {
+	ID           string
+	Version      int
+	Kind         MemoryKind
+	Scope        MemoryScope
+	Title        string
+	PinnedBy     domain.MemberID
+	PinnedByName string
 }
 
 // MemoryBriefRun is a run that finished since the query's Since. Outcome
@@ -887,17 +903,23 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 		if reach, err = reachArgs(q.Workspaces); err != nil {
 			return nil, fmt.Errorf("store: read memory brief: %w", err)
 		}
-		notesReached, runsReached = memoryReached, runReached
+		notesReached, runsReached = noteReached, runReached
 	}
 	var brief MemoryBrief
-	rows, err := tx.QueryContext(ctx, `SELECT `+memoryCols+` FROM memory m`+memoryJoins+`
-		WHERE m.workspace_id = ? AND m.pinned_at IS NOT NULL AND `+memoryLive+`
-		  AND (m.scope = 'workspace' OR m.pinned_by = ?) AND `+notesReached+`
-		ORDER BY m.scope = 'member', m.pinned_at, m.rowid`, append([]any{q.Workspace, q.Member}, reach...)...)
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.version, i.note_kind, i.scope_kind, v.title, i.pinned_by, COALESCE(pinner.display_name, '')
+		FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+		LEFT JOIN members pinner ON pinner.id = i.pinned_by
+		WHERE i.workspace_id = ? AND i.note_kind <> '' AND i.pinned_at IS NOT NULL AND i.state = 'active'
+		  AND (i.scope_kind = 'workspace' OR i.pinned_by = ?) AND `+notesReached+`
+		ORDER BY i.scope_kind = 'member', i.pinned_at, i.rowid`, append([]any{q.Workspace, q.Member}, reach...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read memory brief: pins: %w", err)
 	}
-	if brief.Pinned, err = collect(rows, scanMemory); err != nil {
+	brief.Pinned, err = collect(rows, func(row interface{ Scan(...any) error }) (*MemoryPin, error) {
+		var p MemoryPin
+		return &p, row.Scan(&p.ID, &p.Version, &p.Kind, &p.Scope, &p.Title, &p.PinnedBy, &p.PinnedByName)
+	})
+	if err != nil {
 		return nil, err
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE(member.display_name, ''), r.harness, r.status,
@@ -935,8 +957,10 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 		append(append([]any{q.Workspace, q.Self}, statuses...), reach...)...).Scan(&brief.LiveRuns); err != nil {
 		return nil, fmt.Errorf("store: read memory brief: live sessions: %w", err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE m.source = 'agent' AND m.pinned_at IS NULL)
-		FROM memory m WHERE m.workspace_id = ? AND `+memoryLive+` AND `+notesReached, append([]any{q.Workspace}, reach...)...).Scan(&brief.Notes, &brief.AgentNotes); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE v.source = 'agent' AND i.pinned_at IS NULL)
+		FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+		WHERE i.workspace_id = ? AND i.note_kind <> '' AND i.state = 'active' AND `+notesReached,
+		append([]any{q.Workspace}, reach...)...).Scan(&brief.Notes, &brief.AgentNotes); err != nil {
 		return nil, fmt.Errorf("store: read memory brief: notes: %w", err)
 	}
 	return &brief, nil

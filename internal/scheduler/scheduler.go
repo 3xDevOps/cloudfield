@@ -466,6 +466,9 @@ type supervised struct {
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
 	task        string
+	// launchPack is the context pack a launch carries in its task, which
+	// is resolved before its session directory exists.
+	launchPack *contextPack
 	// memberID identifies the persistent home the container mounts
 	// (domain.Run.HomeMember), shared by every live container of that member.
 	memberID domain.MemberID

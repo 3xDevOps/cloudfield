@@ -596,9 +596,18 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			mode = recorded
 		}
 	}
-	instructions, err := d.s.briefedInstructions(ctx, d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid)), run.Extras, run.WorkspaceID, run.MemberID)
-	if err != nil {
-		return err
+	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid))
+	var packed bool
+	if !run.Spare {
+		if packed, err = d.s.carriesPack(ctx, run.WorkspaceID); err != nil {
+			return err
+		}
+	}
+	var instructions string
+	if !packed {
+		if instructions, _, err = d.s.briefedInstructions(ctx, guide, run, nil); err != nil {
+			return err
+		}
 	}
 	runtime.Part(ctx, "agent_prep")
 	var exec, bridge runtime.ManagedExec
@@ -644,6 +653,23 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it restarted the agent and restored its session: "+err.Error())
 		}
+	}
+	if packed {
+		// Only once the keeper is reattached or not is it known whether the
+		// running agent gets the pack: an adopted session is sent no system
+		// prompt, and a restored one that has answered no first prompt.
+		route := openRoute(channelSystemPrompt, adopt != nil)
+		if !profile.ACPSystemPrompt {
+			route = openRoute(channelFirstMessage, adopt != nil || !fresh)
+		}
+		if how == openNew {
+			route = launchRoute(route.channel)
+		}
+		var pack *contextPack
+		if instructions, pack, err = d.s.briefedInstructions(ctx, guide, run, route); err != nil {
+			return err
+		}
+		d.s.writePack(ctx, entry.runID, pack)
 	}
 	stderr := &tailBuffer{max: acpStderrTail}
 	var stdout io.Reader

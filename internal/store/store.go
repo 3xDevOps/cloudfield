@@ -63,6 +63,13 @@ type Store interface {
 	// may reach the knowledge methods.
 	SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, on bool) error
 
+	// The context packs given to sessions (knowledge_delivery.go).
+	MarkKnowledgeResolve(ctx context.Context, run domain.RunID, cause string) (int64, error)
+	FailKnowledgeResolve(ctx context.Context, run domain.RunID, gen int64, resolveErr error) error
+	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*KnowledgeDelivery, error)
+	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
+	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
+
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.
 	SetWorkspaceOrigin(ctx context.Context, id domain.WorkspaceID, origin string) error
