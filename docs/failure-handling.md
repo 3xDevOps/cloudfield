@@ -847,7 +847,10 @@ other probes.
 A launch or wake that memory refuses first saves idle session VMs to disk,
 those asleep in memory before any that is awake, the longest asleep or
 idle first, until twice the floor plus what the start and the
-starts in flight take is free, then checks once more. It waits at most 30
+starts in flight take is free, then checks once more. The launches and
+wakes of a burst take this step one at a time, each measuring again first:
+it counts the room the saves before it freed and what the starts admitted
+before it have yet to take, so it saves only what is still missing. It waits at most 30
 seconds for any one save: a save still running then goes on alone, and the
 check runs at once, so the launch or wake is likely refused until that save
 lands. It never saves a VM
