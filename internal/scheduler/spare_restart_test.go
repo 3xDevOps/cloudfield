@@ -45,8 +45,10 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	// lookup that is still due.
 	want := e.agentOf(t, rt.all(), first.ID).settled(t, strings.NewReplacer(string(first.ID), "RUN"))
 	sub := e.subscribe(t)
+	swept := e.awaitStartupSweep(t)
 	e.sched = e.restartACP(t)
 	withCoordination(t, e)
+	swept()
 	if !rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 0 {
 		t.Fatalf("the restart left the spare's VM halted %v after %d unhalts, want it halted and never run", rt.Halted(t.Context(), cid), rt.halts.unhalts.Load())
 	}
@@ -128,6 +130,7 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 			cid := e.cid(t, spare)
 			agent := rt.all()[len(rt.all())-1]
 			agents := agentsIn(rt, cid)
+			swept := e.awaitStartupSweep(t)
 			e.sched = e.restartAfter(t, func() {
 				if tc.down != nil {
 					tc.down(t, e, spare, cid)
@@ -136,6 +139,7 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 			if kept := e.spare(); kept != spare {
 				t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
 			}
+			swept()
 			if tc.up != nil {
 				tc.up(t, e, spare, cid)
 			}

@@ -129,6 +129,7 @@ same session, is refused with error code -32003 naming that rule.
 | `cloudfield knowledge supersede ID TEXT` | Replace an active rule with a new one in its scope, such as a hold with a go |
 | `cloudfield knowledge withdraw [--reason R] ID` | Withdraw a rule or reject a proposal |
 | `cloudfield knowledge restore ID` | Bring back a withdrawn rule; an expired directive stays expired |
+| `cloudfield knowledge context --session SESSION` | Print the context pack that session would get now, then why each line is in it |
 
 A session uses `cloudfield-internal knowledge list|search|show|propose`, or the
 MCP tools `aether_knowledge_search` and `aether_knowledge_propose`.
@@ -150,5 +151,46 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 | `knowledge.supersede` | `id`, `text`, `directive`, `expires_at` | Replace an active rule with a new one in its scope, such as a hold with a go |
 | `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
 | `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
+| `knowledge.context` | `run_id` | The context pack that session would get now, and why each line is in it; reading it records nothing |
 
-Every method takes `workspace_id`; a session's calls use its own workspace.
+Every method but `knowledge.context` takes `workspace_id`; a session's
+calls use its own workspace. `knowledge.context` needs permission to view
+the session, and no session can call it.
+
+## The context pack
+
+The **context pack** is the text that will replace the team memory brief
+in a session's instructions. Nothing hands it to a session yet;
+`knowledge.context` shows what it would hold, to a member who may view the
+session, refused while the session's owner or that member does not reach
+every workspace it mounts. A member's own rules, pins and decisions appear
+only when that member reads their own session. It has two blocks:
+
+- `<cloudfield-context>`: the active rules, directives and decisions a
+  person approved whose scope covers the session, each in full with its
+  id, version, approver and scope. A `path` rule counts once a file it
+  matches is in the session's latest diff of any of its repositories, or
+  its task names one (a word with a slash or a dot, such as `go.mod`, but
+  not `./...`).
+  Directives come first, then decisions, then path rules matching a
+  changed file, then path rules matching only a named file, then the
+  rest. The block holds at most 8 KiB: the longest run of items in that
+  order that fits in full, then as many of the rest as fit by id with
+  `cloudfield-internal knowledge show <id>`, then a line counting those
+  left. Once one item is not in full, the pack is marked `overflow`. The
+  member preview, `knowledge.context` and `cloudfield knowledge context`,
+  lists every id, the counted ones as `omitted`. A path rule whose glob is not valid is
+  left out and listed with the reason; `knowledge.write` refuses such a
+  glob. The `hash` is a SHA-256 over each selected item's id, version and
+  rendered text, sorted by id, those listed by id or counted included, so
+  it changes only when an item in the block changes.
+- `<cloudfield-reference>`: data, not instructions, framed as team memory
+  is today: pinned notes by title, the session's own proposals, up to 10
+  recorded decisions (decision notes nobody approved, those citing a
+  changed or named file first), and the sessions that finished in the
+  last 48 hours. It holds at most 2 KiB, dropping session lines first,
+  then items from the end, and counting what it dropped in its last line.
+
+Text from items, notes and tasks cannot open or close either block: every
+pack tag in it is broken, and control characters are removed, keeping line
+breaks and tabs in a rule's text.

@@ -63,7 +63,7 @@ describe('export', () => {
     await within(dialog).findByText('2 notes in 1 workspace')
     expect(within(dialog).getByText('3 preferences')).toBeDefined()
     expect(dialog.textContent).toContain('preference added 2026-11-02: secret detected at 1:9 (generic-api-key)')
-    expect(dialog.textContent).toContain('Never included: agent logins, tokens.')
+    expect(dialog.textContent).toContain('Never in the JSON file: agent logins, tokens.')
     expect(dialog.textContent).toContain('Secret scan: gitleaks 8.30.1, 1 item left out.')
 
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Preferences/ }))
@@ -86,7 +86,7 @@ describe('export', () => {
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
     expect(within(dialog).getByText('Choose at least one section.')).toBeDefined()
-    expect(within(dialog).getByRole('button', { name: /^Download/ }).hasAttribute('disabled')).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Nothing to export yet' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('saves nothing when the file arrives damaged, and shows the server’s own refusal', async () => {

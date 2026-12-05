@@ -25,6 +25,35 @@ func TestKnowledgeWithdrawShowsTheRefusal(t *testing.T) {
 	}
 }
 
+// cloudfield knowledge context sends only the session and prints the pack
+// with its line breaks and tabs, then why each line is in it.
+func TestKnowledgeContextPrintsThePackAndWhy(t *testing.T) {
+	pack := protocol.KnowledgeContextResult{Text: "<cloudfield-context session=\"run-1\" hash=\"sha256:ab\">\n## Rules\n[rule kn-1 v2]\n1. Lint\n\tthen test\n</cloudfield-context>\n",
+		Lines: []protocol.KnowledgeContextLine{{ID: "kn-1", Version: 2, Block: "authority", Shown: "full", Why: "always on for this workspace"},
+			{ID: "note-1", Block: "reference", Shown: "title", Why: "pinned note"}}}
+	c, reply := memoryControl(t, protocol.MethodKnowledgeContext, pack)
+	call, err := parseKnowledge([]string{"context", "--session", "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err = call(c, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := pack.Text + "\nID      VERSION  BLOCK      SHOWN  WHY\nkn-1    v2       authority  full   always on for this workspace\nnote-1  -        reference  title  pinned note\n"
+	if out.String() != want {
+		t.Errorf("output =\n%q\nwant\n%q", out.String(), want)
+	}
+	if got := string(reply.params()); got != `{"run_id":"run-1"}` {
+		t.Errorf("knowledge.context params = %s", got)
+	}
+	for _, args := range [][]string{{"context"}, {"context", "--session", "run-1", "extra"}, {"context", "--workspace", "api", "--session", "run-1"}} {
+		if _, err = parseKnowledge(args); err == nil {
+			t.Errorf("parseKnowledge(%q) = nil; want refused", args)
+		}
+	}
+}
+
 // parseKnowledge refuses, before any call, an empty item ID and a flag the
 // command would not send.
 func TestParseKnowledgeRefusesWhatItWouldDrop(t *testing.T) {
