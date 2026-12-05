@@ -1,0 +1,305 @@
+package home
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+)
+
+// busyPause is how long a call the service refused for room (EBUSY) waits
+// before it is sent again as a new operation; repeatPause, how long a lock
+// operation waits before its next attempt.
+const (
+	busyPause   = 100 * time.Millisecond
+	repeatPause = 10 * time.Millisecond
+)
+
+// flushOwners gives file.Flush the kernel's lock owner of the FLUSH, which
+// go-fuse does not pass on: keyed by the request's cancel channel, which no
+// other request in flight shares, and only while the call runs, since
+// go-fuse reuses requests.
+type flushOwners struct {
+	fuse.RawFileSystem
+	fsys *filesystem
+}
+
+func (r flushOwners) Flush(cancel <-chan struct{}, in *fuse.FlushIn) fuse.Status {
+	r.fsys.flushing.Store(cancel, in.LockOwner)
+	defer r.fsys.flushing.Delete(cancel)
+	return r.RawFileSystem.Flush(cancel, in)
+}
+
+// lockOp runs one lock operation until the service answers it other than
+// EINPROGRESS. Every attempt carries the operation's id: neither a cut
+// connection nor the time limit ends it, since the service may have run it
+// and its repeat learns how. The interrupt of a wait cancels the attempt
+// out, so that the service ends the slice, and the repeat gets its answer.
+// It returns the run that answered, and refused when the service refused
+// the repeat as lost (DataLoss), which ends the operation without an answer.
+func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(context.Context, ...grpc.CallOption) (R, error)) (r R, run string, refused bool) {
+	n, heard := fsys.ops.begin()
+	defer fsys.ops.end(n)
+	id := fsys.ops.boot + "-" + strconv.FormatUint(n, 10)
+	for attempt := 1; ; attempt++ {
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+		stop := func() bool { return false }
+		if wait && ctx.Err() == nil {
+			stop = context.AfterFunc(ctx, cancel)
+		}
+		var md metadata.MD
+		var err error
+		r, err = op(metadata.AppendToOutgoingContext(actx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
+			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard), grpc.Header(&md))
+		stop()
+		cancel()
+		if s := md.Get(ServiceKey); len(s) == 1 {
+			run = s[0]
+		}
+		switch code := status.Code(err); {
+		case err == nil && r.GetErrno() != int32(unix.EINPROGRESS):
+			return r, run, false
+		case code == codes.DataLoss:
+			return r, run, true
+		case err != nil && code != codes.Canceled && attempt == 1:
+			slog.Warn("guest: home file service: a lock call is repeated until answered", "error", err)
+		}
+		time.Sleep(repeatPause)
+	}
+}
+
+func answerOf(r *guestpb.HomeErrnoReply, run string) lockAnswer {
+	return lockAnswer{run: run, seq: r.GetLockSeq(), gen: r.GetLockGen(), errno: syscall.Errno(r.GetErrno())}
+}
+
+func (f *file) lockID(owner uint64) lockID {
+	return lockID{share: f.share, node: f.handle.GetNode(), owner: owner}
+}
+
+// opened registers the handle with the lock table. A handle whose file was
+// fenced while its Open was out is closed again, and the open fails.
+func (f *file) opened(ctx context.Context) syscall.Errno {
+	if f.fsys.locks == nil || !f.fsys.locks.opened(f.handle.GetId(), f.share, f.handle.GetNode()) {
+		return 0
+	}
+	_ = f.Release(ctx)
+	return syscall.EIO
+}
+
+func (f *file) Getlk(ctx context.Context, owner uint64, lk *fuse.FileLock, _ uint32, out *fuse.FileLock) syscall.Errno {
+	if f.fsys.locks.fenced(f.handle.GetId()) {
+		return syscall.EIO
+	}
+	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid}
+	r, run, _ := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeLockReply, error) {
+		return f.fsys.api.Getlk(ctx, req, opts...)
+	})
+	f.fsys.locks.heard(run, 0, r.GetLockGen())
+	if errno := syscall.Errno(r.GetErrno()); errno != 0 {
+		return errno
+	}
+	*out = fuse.FileLock{Start: r.GetStart(), End: r.GetEnd(), Typ: r.GetType(), Pid: r.GetPid()}
+	return 0
+}
+
+func (f *file) Setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flags uint32) syscall.Errno {
+	return f.setlk(ctx, owner, lk, flags&fuse.LK_FLOCK != 0, false)
+}
+
+func (f *file) Setlkw(ctx context.Context, owner uint64, lk *fuse.FileLock, flags uint32) syscall.Errno {
+	return f.setlk(ctx, owner, lk, flags&fuse.LK_FLOCK != 0, true)
+}
+
+func (f *file) setlk(ctx context.Context, owner uint64, lk *fuse.FileLock, flock, wait bool) syscall.Errno {
+	if f.fsys.locks.fenced(f.handle.GetId()) {
+		return syscall.EIO
+	}
+	typ := int16(lk.Typ)
+	wait = wait && typ != unix.F_UNLCK
+	if flock {
+		return f.flock(ctx, typ, wait)
+	}
+	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid}
+	if !wait {
+		return f.rangeLock(ctx, req)
+	}
+	waiting := &guestpb.HomeLockRequest{Handle: f.handle, Owner: owner, Type: lk.Typ, Start: lk.Start, End: lk.End, Pid: lk.Pid, Wait: true}
+	return waitFor(ctx, func() syscall.Errno { return f.rangeLock(ctx, waiting) })
+}
+
+// waitFor runs a blocking lock request as the service waits: one operation
+// per slice of up to 10 seconds, a new one after a slice that ended with
+// nothing taken (EAGAIN), and after busyPause when the service already has
+// as many waiters as it serves (EBUSY). An interrupt ends the wait with
+// EINTR once its slice answered EAGAIN; a slice that took the lock decides,
+// and nothing is unlocked to make up for it.
+func waitFor(ctx context.Context, slice func() syscall.Errno) syscall.Errno {
+	for {
+		switch errno := slice(); errno {
+		case unix.EAGAIN:
+			if ctx.Err() != nil {
+				return syscall.EINTR
+			}
+		case unix.EBUSY:
+			select {
+			case <-ctx.Done():
+				return syscall.EINTR
+			case <-time.After(busyPause):
+			}
+		default:
+			return errno
+		}
+	}
+}
+
+// rangeLock sends one range Lock through the lock table, again as a new
+// operation when its answer came from another run than the one it was
+// begun under.
+func (f *file) rangeLock(ctx context.Context, req *guestpb.HomeLockRequest) syscall.Errno {
+	t := f.fsys.locks
+	for {
+		c, err := t.begin(ctx, f.lockID(req.GetOwner()))
+		if err != nil {
+			return syscall.EINTR
+		}
+		r, run, refused := lockOp(ctx, f.fsys, req.GetWait(), func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
+			return f.fsys.api.Lock(ctx, req, opts...)
+		})
+		switch {
+		case refused && run != c.run:
+			t.failed(c)
+		case refused && req.GetType() == unix.F_UNLCK:
+			t.lostUnlock(c, req.GetStart(), req.GetEnd())
+			return 0
+		case refused:
+			t.failed(c)
+			return syscall.EIO
+		default:
+			a := answerOf(r, run)
+			if _, stale := t.ranged(c, a, f.handle.GetId(), req.GetStart(), req.GetEnd(), int16(req.GetType()), req.GetPid()); !stale {
+				return a.errno
+			}
+		}
+	}
+}
+
+// flock takes, converts or drops the open file's flock. The service's wait
+// only takes: a blocking conversion is a non-waiting one first, the wait
+// only after that answered EAGAIN, and the non-waiting one again after the
+// wait answered EEXIST, the open file still holding the other type.
+func (f *file) flock(ctx context.Context, typ int16, wait bool) syscall.Errno {
+	for {
+		errno := f.flockOp(ctx, typ, false)
+		if !wait || errno != unix.EAGAIN {
+			return errno
+		}
+		if ctx.Err() != nil {
+			return syscall.EINTR
+		}
+		if errno = waitFor(ctx, func() syscall.Errno { return f.flockOp(ctx, typ, true) }); errno != unix.EEXIST {
+			return errno
+		}
+	}
+}
+
+func (f *file) flockOp(ctx context.Context, typ int16, wait bool) syscall.Errno {
+	t := f.fsys.locks
+	req := &guestpb.HomeLockRequest{Handle: f.handle, Flock: true, Type: uint32(typ), Wait: wait}
+	for {
+		c, err := t.beginFlock(ctx, f.handle.GetId())
+		if err != nil {
+			return syscall.EINTR
+		}
+		r, run, refused := lockOp(ctx, f.fsys, wait, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
+			return f.fsys.api.Lock(ctx, req, opts...)
+		})
+		switch {
+		case refused && run != c.run:
+			t.failed(c)
+		case refused && typ == unix.F_UNLCK:
+			t.lostFlockUnlock(c)
+			return 0
+		case refused:
+			t.failed(c)
+			return syscall.EIO
+		default:
+			a := answerOf(r, run)
+			if _, stale := t.flocked(c, a, wait, typ); !stale {
+				return a.errno
+			}
+		}
+	}
+}
+
+// releaseOwner sends the LockRelease of the closing owner, if it may hold
+// a lock on the file. close(2) waits for it, even when interrupted.
+func (f *file) releaseOwner(ctx context.Context) syscall.Errno {
+	owner, ok := f.fsys.flushing.Load(ctx.(*fuse.Context).Cancel)
+	if !ok {
+		return 0
+	}
+	t, id := f.fsys.locks, f.lockID(owner.(uint64))
+	if !t.owned(id) {
+		return 0
+	}
+	ctx = context.WithoutCancel(ctx)
+	req := &guestpb.HomeLockRequest{Handle: f.handle, Owner: id.owner}
+	for {
+		c, _ := t.begin(ctx, id)
+		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
+			return f.fsys.api.LockRelease(ctx, req, opts...)
+		})
+		switch {
+		case refused && run != c.run:
+			t.failed(c)
+		case refused:
+			t.lostUnlock(c, 0, offsetMax)
+			return 0
+		default:
+			if _, stale := t.ownerReleased(c, answerOf(r, run)); !stale {
+				return 0
+			}
+		}
+	}
+}
+
+// release closes the handle through the lock table: sent again as a new
+// operation after EBUSY, a refusal for room, after busyPause; after an
+// answer from another run; and after DataLoss, which leaves unknown whether
+// it ran: a second Release ends no lock the first did not.
+func (f *file) release(ctx context.Context) syscall.Errno {
+	t := f.fsys.locks
+	ctx = context.WithoutCancel(ctx)
+	req := &guestpb.HomeHandleRequest{Handle: f.handle}
+	for {
+		c, _ := t.releasing(ctx, f.handle.GetId())
+		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
+			return f.fsys.api.Release(ctx, req, opts...)
+		})
+		switch {
+		case refused && run != c.run:
+			t.failed(c)
+		case refused:
+			t.lostRelease(c)
+		default:
+			a := answerOf(r, run)
+			if _, stale := t.released(c, a); stale {
+				continue
+			}
+			if a.errno != unix.EBUSY {
+				return a.errno
+			}
+			time.Sleep(busyPause)
+		}
+	}
+}

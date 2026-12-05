@@ -51,9 +51,20 @@ const (
 // VM powers off. dial connects to the service; it runs again whenever the
 // connection drops, as it does across a save and restore.
 func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
+	return mount(dir, dial, false)
+}
+
+// mount with locks forwards the programs' flock and fcntl locks to the
+// service; without, the guest kernel holds them, inside the VM only.
+func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool) error {
 	o, err := newOps()
 	if err != nil {
 		return err
+	}
+	fsys := &filesystem{ops: o}
+	if locks {
+		o.locks, o.runs = newLockTable(), map[string]bool{}
+		fsys.locks = o.locks
 	}
 	conn, err := grpc.NewClient("passthrough:///home",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -70,8 +81,8 @@ func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
 		return err
 	}
 	ttl := cacheTTL
-	root := &node{fsys: &filesystem{api: guestpb.NewHomeClient(conn), ops: o}, share: -1}
-	_, err = fs.Mount(dir, root, &fs.Options{
+	fsys.api = guestpb.NewHomeClient(conn)
+	opts := &fs.Options{
 		EntryTimeout: &ttl, AttrTimeout: &ttl, NegativeTimeout: &ttl,
 		MountOptions: fuse.MountOptions{
 			FsName: "aether-home", Name: "aether", AllowOther: true,
@@ -84,8 +95,18 @@ func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
 			// Requests in flight live in PID 1, outside the session's
 			// memory cap; the kernel queues the rest.
 			MaxInflightRequestBytes: 8 << 20,
+			EnableLocks:             locks,
 		},
-	})
+	}
+	raw := fs.NewNodeFS(&node{fsys: fsys, share: -1}, opts)
+	if locks {
+		raw = flushOwners{RawFileSystem: raw, fsys: fsys}
+	}
+	server, err := fuse.NewServer(raw, dir, &opts.MountOptions)
+	if err == nil {
+		go server.Serve()
+		err = server.WaitMount()
+	}
 	if err != nil {
 		_ = conn.Close()
 		return err
@@ -105,6 +126,10 @@ type filesystem struct {
 	api     guestpb.HomeClient
 	handles atomic.Uint64
 	ops     *ops
+	// locks is nil on a mount without locks.
+	locks *lockTable
+	// flushing maps each FLUSH in flight to its lock owner (flushOwners).
+	flushing sync.Map
 }
 
 // ops numbers the mount's operations, so the service can tell a repeat
@@ -117,6 +142,10 @@ type ops struct {
 	flying map[uint64]struct{}
 	// heard is the service run that answered last.
 	heard string
+	// locks learns each run of the service from its first reply; runs are
+	// those heard, so a late reply of an older run is not taken for a new.
+	locks *lockTable
+	runs  map[string]bool
 }
 
 func newOps() (*ops, error) {
@@ -143,6 +172,12 @@ func (o *ops) hear(ctx context.Context, method string, req, reply any, cc *grpc.
 	if s := md.Get(ServiceKey); len(s) == 1 {
 		o.mu.Lock()
 		o.heard = s[0]
+		if o.locks != nil && !o.runs[s[0]] {
+			o.runs[s[0]] = true
+			// Before the reply's answer is applied: answers to calls sent
+			// to the run before are then stale.
+			o.locks.newRun(s[0])
+		}
 		o.mu.Unlock()
 	}
 	return err
@@ -414,7 +449,11 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	}
 	h.Node = r.GetAttr().GetNode()
 	child := n.newChild(ctx, name, r.GetAttr(), out)
-	return child, &file{handle: h, inode: child, fsys: n.fsys}, fuse.FOPEN_KEEP_CACHE, 0
+	f := &file{handle: h, inode: child, fsys: n.fsys, share: uint32(n.childShare(name))}
+	if errno = f.opened(ctx); errno != 0 {
+		return nil, nil, 0, errno
+	}
+	return child, f, fuse.FOPEN_KEEP_CACHE, 0
 }
 
 // Open keeps the guest's cached pages and attributes of the file only while
@@ -436,7 +475,10 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 		return nil, 0, errno
 	}
 	h.Node = r.GetAttr().GetNode()
-	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys}
+	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys, share: uint32(n.share)}
+	if errno = f.opened(ctx); errno != 0 {
+		return nil, 0, errno
+	}
 	n.mu.Lock()
 	v := versionOf(r.GetAttr())
 	if v == n.opened {
@@ -474,6 +516,8 @@ type file struct {
 	handle *guestpb.HomeHandle
 	inode  *fs.Inode
 	fsys   *filesystem
+	// share is the share the handle was opened through.
+	share uint32
 }
 
 var (
@@ -482,6 +526,9 @@ var (
 	_ fs.FileFsyncer  = (*file)(nil)
 	_ fs.FileFlusher  = (*file)(nil)
 	_ fs.FileReleaser = (*file)(nil)
+	_ fs.FileGetlker  = (*file)(nil)
+	_ fs.FileSetlker  = (*file)(nil)
+	_ fs.FileSetlkwer = (*file)(nil)
 )
 
 func handleOf(f fs.FileHandle) *guestpb.HomeHandle {
@@ -514,10 +561,19 @@ func (f *file) Fsync(ctx context.Context, flags uint32) syscall.Errno {
 	return errno
 }
 
-// Flush has nothing to send: every write already reached the host.
-func (f *file) Flush(context.Context) syscall.Errno { return 0 }
+// Flush has no data to send: every write already reached the host. With
+// locks it ends the owner's byte-range locks on the file, as close(2) does.
+func (f *file) Flush(ctx context.Context) syscall.Errno {
+	if f.fsys.locks == nil {
+		return 0
+	}
+	return f.releaseOwner(ctx)
+}
 
 func (f *file) Release(ctx context.Context) syscall.Errno {
+	if f.fsys.locks != nil {
+		return f.release(ctx)
+	}
 	req := &guestpb.HomeHandleRequest{Handle: f.handle}
 	_, errno := call(context.WithoutCancel(ctx), f.fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) { return f.fsys.api.Release(ctx, req) })
 	return errno
