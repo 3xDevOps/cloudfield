@@ -368,7 +368,7 @@ func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta run
 }
 
 func (e *Engine) isAncestor(ctx context.Context, store, ancestor, commit string) bool {
-	_, _, err := e.gitBareBounded(ctx, store, 0, "-c", "core.commitGraph=false", "merge-base", "--is-ancestor", ancestor, commit)
+	_, _, err := e.gitBareBounded(ctx, store, 0, "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "merge-base", "--is-ancestor", ancestor, commit)
 	return err == nil
 }
 

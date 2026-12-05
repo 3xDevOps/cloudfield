@@ -513,7 +513,7 @@ func (e *Engine) publishedTip(ctx context.Context, run domain.RunID, meta runMet
 // failure, such as a config git cannot parse, is an error, never a missing
 // ref.
 func (e *Engine) refTip(ctx context.Context, repo, ref string) (string, error) {
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "rev-parse", "--verify", "--quiet", ref)
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-parse", "--verify", "--quiet", ref)
 	cmd.Env = e.gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
