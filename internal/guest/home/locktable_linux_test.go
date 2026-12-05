@@ -59,7 +59,13 @@ func started(c *lockCall, err error) *lockCall {
 	return c
 }
 
-func testBegin(tab *lockTable, id lockID) *lockCall { return started(tab.begin(noWait(), id)) }
+// testBegin begins a range call through handle 0, which has no entry, so no
+// fence refuses it.
+func testBegin(tab *lockTable, id lockID) *lockCall { return started(tab.begin(noWait(), id, 0)) }
+
+func testReleasingOwner(tab *lockTable, id lockID) *lockCall {
+	return started(tab.releasingOwner(noWait(), id))
+}
 
 func testBeginFlock(tab *lockTable, h uint64) *lockCall {
 	return started(tab.beginFlock(noWait(), h))
@@ -160,7 +166,7 @@ func TestNewerLockGenIsReportedOnce(t *testing.T) {
 		t.Error("lock_gen 3 was reported twice")
 	}
 	unhold(tab)
-	if lost, _ := tab.ownerReleased(testBegin(tab, id), answer(6, 4)); !lost {
+	if lost, _ := tab.ownerReleased(testReleasingOwner(tab, id), answer(6, 4)); !lost {
 		t.Error("a LockRelease under lock_gen 4 did not report the lapse")
 	}
 	unhold(tab)
@@ -391,10 +397,10 @@ func TestOwnerReleaseEndsTheOwnersLocksOnTheFile(t *testing.T) {
 	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
 	refused := answer(2, 1)
 	refused.errno = unix.EBADFD
-	if tab.ownerReleased(testBegin(tab, id), refused); heldOf(tab, id) == nil {
+	if tab.ownerReleased(testReleasingOwner(tab, id), refused); heldOf(tab, id) == nil {
 		t.Fatal("a refused LockRelease changed the record")
 	}
-	tab.ownerReleased(testBegin(tab, id), answer(3, 1))
+	tab.ownerReleased(testReleasingOwner(tab, id), answer(3, 1))
 	if tab.owned(id) {
 		t.Errorf("after the LockRelease: held %v", heldOf(tab, id))
 	}
@@ -406,7 +412,7 @@ func TestRecordsAreKeptPerShare(t *testing.T) {
 	tab := lockTableFor(t)
 	take(tab, home, 1, 1, 0, 9, unix.F_WRLCK)
 	take(tab, pin, 2, 2, 0, 9, unix.F_WRLCK)
-	tab.ownerReleased(testBegin(tab, home), answer(3, 1))
+	tab.ownerReleased(testReleasingOwner(tab, home), answer(3, 1))
 	if tab.owned(home) || !tab.owned(pin) {
 		t.Errorf("after a LockRelease through share 0: owned %v through share 0, %v through share 2", tab.owned(home), tab.owned(pin))
 	}
@@ -931,7 +937,7 @@ func TestExclusiveWhileLostFencesTheFile(t *testing.T) {
 	tab = lockTableFor(t)
 	tab.opened(1, 0, 9)
 	take(tab, unlocked, 1, 1, 0, 9, unix.F_RDLCK)
-	release, write := testBegin(tab, unlocked), testBegin(tab, unlocked)
+	release, write := testReleasingOwner(tab, unlocked), testBegin(tab, unlocked)
 	tab.lostUnlock(release, 0, offsetMax)
 	tab.ranged(write, answer(2, 1), 1, 0, 9, unix.F_WRLCK, 0)
 	if fence, retakes := recoverAll(t, tab); !slices.Equal(fence, []fileKey{{0, 9}}) || retakes != nil {
@@ -979,9 +985,9 @@ func TestRecoveryHoldsLockCalls(t *testing.T) {
 	tab.opened(2, 0, 8)
 	take(tab, held, 1, 1, 0, 9, unix.F_RDLCK)
 	take(tab, other, 2, 2, 0, 9, unix.F_RDLCK)
-	release, write := testBegin(tab, other), testBegin(tab, other)
+	release, write := testReleasingOwner(tab, other), testBegin(tab, other)
 	tab.heard(lockRun, 3, 2)
-	if _, err := tab.begin(noWait(), held); err == nil {
+	if _, err := tab.begin(noWait(), held, 1); err == nil {
 		t.Fatal("a call began after the loss")
 	}
 	if _, err := tab.beginFlock(noWait(), 1); err == nil {
@@ -994,12 +1000,12 @@ func TestRecoveryHoldsLockCalls(t *testing.T) {
 	defer giveUp()
 	gaveUp := make(chan error, 1)
 	go func() {
-		_, err := tab.begin(waiting, held)
+		_, err := tab.begin(waiting, held, 1)
 		gaveUp <- err
 	}()
 	upgrade := make(chan *lockCall, 1)
 	go func() {
-		c, err := tab.begin(ctx, held)
+		c, err := tab.begin(ctx, held, 1)
 		if err != nil {
 			t.Error(err)
 		}
@@ -1105,9 +1111,13 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 	errs := make(chan string, 64)
 	// started checks the hold: a call whose start began after the loss was
 	// seen (epoch odd) returns only after recovered was called (epoch moved).
+	// A lock call through a handle the recovery fenced is refused.
 	started := func(start func(context.Context) (*lockCall, error)) *lockCall {
 		before := epoch.Load()
 		c, err := start(ctx)
+		if errors.Is(err, errFenced) {
+			return nil
+		}
 		if err != nil {
 			errs <- "a call never began: " + err.Error()
 			return nil
@@ -1139,8 +1149,8 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 			return true
 		}
 	}
-	begin := func(id lockID) *lockCall {
-		return started(func(ctx context.Context) (*lockCall, error) { return tab.begin(ctx, id) })
+	begin := func(id lockID, h uint64) *lockCall {
+		return started(func(ctx context.Context) (*lockCall, error) { return tab.begin(ctx, id, h) })
 	}
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -1157,7 +1167,7 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 		defer wg.Done()
 		<-start
 		for range 20 {
-			c := begin(sliced)
+			c := begin(sliced, 2)
 			if c == nil {
 				return
 			}
@@ -1173,7 +1183,7 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 		<-start
 		for range 20 {
 			for _, typ := range []int16{unix.F_RDLCK, unix.F_UNLCK} {
-				c := begin(taker)
+				c := begin(taker, 3)
 				if c == nil {
 					return
 				}
@@ -1182,7 +1192,8 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 		}
 	}()
 	// Handles opened, locked and closed: a flock only (take, conversion,
-	// unlock), a range only, or both, each ended by its Release.
+	// unlock), a range only, or both, each ended by its Release, also after
+	// a lock call refused as the recovery fenced the handle's file.
 	go func() {
 		defer wg.Done()
 		<-start
@@ -1193,7 +1204,7 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 				for _, typ := range []int16{unix.F_RDLCK, unix.F_WRLCK, unix.F_UNLCK, unix.F_RDLCK} {
 					c := started(func(ctx context.Context) (*lockCall, error) { return tab.beginFlock(ctx, h) })
 					if c == nil {
-						return
+						break
 					}
 					flockOut.Store(1)
 					runtime.Gosched()
@@ -1202,11 +1213,9 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 				}
 			}
 			if i%3 != 0 {
-				c := begin(lockID{node: h, owner: h})
-				if c == nil {
-					return
+				if c := begin(lockID{node: h, owner: h}, h); c != nil {
+					tab.ranged(c, answer(seq.Add(1), gen.Load()), h, 0, 9, unix.F_RDLCK, 0)
 				}
-				tab.ranged(c, answer(seq.Add(1), gen.Load()), h, 0, 9, unix.F_RDLCK, 0)
 			}
 			if !release(h, i%2 == 0) {
 				return
@@ -1226,7 +1235,7 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 	defer giveUp()
 	gaveUp := make(chan error, 1)
 	go func() {
-		_, err := tab.begin(waiting, quitter)
+		_, err := tab.begin(waiting, quitter, 0)
 		gaveUp <- err
 	}()
 	for first := true; ; first = false {
