@@ -279,7 +279,9 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 		} else {
 			err = p.writeToEdge(ctx, l, typ, data, raw, changed)
 		}
-		if err != nil {
+		// A pump that returned on a closed dst would let serveControl's
+		// CloseNow cut off the close frame the other pump is passing on.
+		if err != nil && !errors.Is(err, net.ErrClosed) {
 			return
 		}
 	}
