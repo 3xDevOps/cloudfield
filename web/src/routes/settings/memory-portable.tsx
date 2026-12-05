@@ -36,7 +36,7 @@ export const stickyFooter = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-s
 
 type SavedFile = { name: string; size: number; sha256: string }
 /** signIns.requested: its download was asked for; a sign-ins file made and never saved is still in the audit history. */
-type Saved = { readable?: SavedFile; signIns?: SavedFile & { slackError?: string; requested: boolean } }
+type Saved = { readable?: SavedFile; signIns?: SavedFile & { slackError?: string; panelError?: string; requested: boolean } }
 
 /** A file's SHA-256 as code, with a button that copies it. */
 export function Sha256Row({ sum, label }: { sum: string; label: string }) {
@@ -146,6 +146,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
             </div>
           )}
           {saved?.signIns?.slackError && <Callout tone="failed" role="alert">Slack notice failed: {saved.signIns.slackError}</Callout>}
+          {saved?.signIns?.panelError && <Callout tone="failed" role="alert">Assistant panel notice failed: {saved.signIns.panelError}</Callout>}
           {(signInsOut || signInsIn) && <LastSignIns client={client} refresh={audited} />}
         </SettingRow>
       </SettingsSection>
@@ -226,7 +227,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   // The sign-ins file the server made, kept until the dialog closes so its own button can save it again.
   // The server is making the sign-ins file, which it audits and announces; closing now would drop it.
   const [sealing, setSealing] = useState(false)
-  const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string }; requested: boolean } | null>(null)
+  const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string; panelError?: string }; requested: boolean } | null>(null)
   const open = useRef(true)
   const bound = useGatewayBinding(client)
   // Leaving drops the dialog, and with it a sign-ins file being made or not yet saved.
@@ -322,7 +323,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
       if (sum !== result.sha256) throw new Error(`${started}the sign-ins file arrived damaged: its SHA-256 is ${sum}, the server sent ${result.sha256}; it was not saved, and its export is in your audit history`)
-      setSealed({ bytes, file: { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }) }, requested: false })
+      setSealed({ bytes, file: { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }), ...(result.panel_error && { panelError: result.panel_error }) }, requested: false })
     } catch (err) {
       if (open.current) setError(errorSentence(err))
     } finally {

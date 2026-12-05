@@ -504,7 +504,7 @@ func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 		"dev":                               false,
 	} {
 		ctx := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{client: selfupdate.Release{Version: version}})
-		if _, err := e.srv.tellSignInsExported(ctx, "mem-test"); err != nil {
+		if _, _, err := e.srv.tellSignInsExported(ctx, "mem-test"); err != nil {
 			t.Fatal(err)
 		}
 		told := notices.notices()

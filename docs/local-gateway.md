@@ -3253,7 +3253,9 @@ member as `actor_id`. It is private: the server sends it, on the stream and in
  "body":"Question: Which database should the test use?"}}
 ```
 
-`kind` is `finished`, `needs_input` or `needs_attention`.
+`kind` is `finished`, `needs_input` or `needs_attention`. A notice about no
+session, such as the one of a sign-ins export or import, has no `run_id` and
+`kind` `needs_attention`.
 The event is published once per announced state.
 
 ### Branch and pull request events
