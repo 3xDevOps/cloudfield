@@ -85,7 +85,8 @@ func (g *Git) Close() error { return g.conn.Close() }
 // Checkout is the identity of a checkout the configuration mounted under
 // Key: on its first boot it gets Branch at Base, and Origin as its origin
 // remote when set. UID and GID are the session user, who must own its
-// files.
+// files. Spare marks a spare session's checkout, whose first boot also
+// refreshes its index for the Switch of a claim.
 type Checkout struct {
 	Key        string
 	Workspace  string
@@ -94,6 +95,7 @@ type Checkout struct {
 	BaseBranch string
 	Origin     string
 	UID, GID   int
+	Spare      bool
 }
 
 // Setup sets up the checkouts, which must come before the session's first
@@ -103,7 +105,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID),
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare,
 		})
 	}
 	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
@@ -376,16 +378,18 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 
 // Switch moves the checkout c names, which nothing has written to since it
 // was set up at the commit from, to c.Base, a commit Install brought, and
-// starts its identity, snapshot store and diff watch again from there.
-func (g *Git) Switch(ctx context.Context, c Checkout, from string) error {
-	_, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
+// starts its identity, snapshot store and diff watch again from there. It
+// returns the helper's own steps; a helper from before it timed them
+// returns none.
+func (g *Git) Switch(ctx context.Context, c Checkout, from string) ([]Step, error) {
+	reply, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
 		Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
 		Uid: uint32(c.UID), Gid: uint32(c.GID),
 	}})
 	if err != nil {
-		return gitErr("switch", c.Key, err)
+		return nil, gitErr("switch", c.Key, err)
 	}
-	return nil
+	return steps(reply.GetSteps()), nil
 }
 
 // TreeEntry is one child of a checkout directory.

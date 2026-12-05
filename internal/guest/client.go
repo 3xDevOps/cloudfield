@@ -134,17 +134,27 @@ type BootSpec struct {
 	PidsLimit    int64
 }
 
-// BootStep is one thing the helper did as PID 1 and how long it took.
-type BootStep struct {
+// Step is one thing the helper did and how long it took.
+type Step struct {
 	Name string
 	Took time.Duration
 }
 
-// bootStepLimit bounds the steps of one boot, and bootStepName what a step
-// may be called: the server logs each under its name.
-const bootStepLimit = 32
+// stepLimit bounds the steps of one reply, and stepName what a step may be
+// called: the server logs each under its name.
+const stepLimit = 32
 
-var bootStepName = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
+var stepName = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
+
+func steps(reply []*guestpb.Step) []Step {
+	var out []Step
+	for _, s := range reply {
+		if len(out) < stepLimit && stepName.MatchString(s.GetName()) && s.GetMicros() <= uint64(time.Hour.Microseconds()) {
+			out = append(out, Step{Name: s.GetName(), Took: time.Duration(s.GetMicros()) * time.Microsecond})
+		}
+	}
+	return out
+}
 
 // State is a process's lifecycle.
 type State struct {
@@ -313,7 +323,7 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 // failed. Every later call, including one from a restarted server, returns
 // the first call's result. A helper from before it timed its steps returns
 // none.
-func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]BootStep, error) {
+func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]Step, error) {
 	req := &guestpb.BootRequest{
 		Main: spec.Main.proto(), SetupScript: spec.SetupScript, NestedDocker: spec.NestedDocker, PidsLimit: spec.PidsLimit,
 	}
@@ -332,13 +342,7 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]BootStep, error) {
 		}
 		return nil, &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
 	}
-	var steps []BootStep
-	for _, s := range reply.GetBootSteps() {
-		if len(steps) < bootStepLimit && bootStepName.MatchString(s.GetName()) && s.GetMicros() <= uint64(time.Hour.Microseconds()) {
-			steps = append(steps, BootStep{Name: s.GetName(), Took: time.Duration(s.GetMicros()) * time.Microsecond})
-		}
-	}
-	return steps, nil
+	return steps(reply.GetBootSteps()), nil
 }
 
 // Spawn starts a process. A spec whose ID was already used fails, also when

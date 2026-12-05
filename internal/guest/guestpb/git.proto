@@ -7,6 +7,8 @@ package aether.guest.v1;
 
 option go_package = "github.com/3xDevOps/cloudfield/internal/guest/guestpb";
 
+import "guest.proto";
+
 service Git {
   // Setup gives each checkout the run branch on its first boot and its files
   // to the session user, records its identity and starts its diff watch. It is called before the session's
@@ -90,6 +92,10 @@ message Checkout {
   string origin = 6;
   uint32 uid = 7;
   uint32 gid = 8;
+  // spare marks a spare session's checkout. Its first boot refreshes its
+  // index, whose stat data are the server's, so that Switch's check of a
+  // claim reads no file.
+  bool spare = 9;
 }
 
 message SetupReply {}
@@ -232,7 +238,11 @@ message SwitchRequest {
   string from = 2;
 }
 
-message SwitchReply {}
+message SwitchReply {
+  // steps are the parts of the switch in the order each ended, with how
+  // long each took. A helper from before the field sends none.
+  repeated Step steps = 1;
+}
 
 message TreeRequest {
   string key = 1;
