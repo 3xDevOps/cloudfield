@@ -366,30 +366,38 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 	if len(args) > 0 && args[0] == "diff" {
 		args = append([]string{"diff", "--no-ext-diff"}, args[1:]...)
 	}
-	// The two commands that walk the worktree for untracked files leave
-	// linked worktrees out by pathspec, which no ignore rule in the
-	// checkout can negate.
-	var worktrees []string
-	if len(args) > 0 && (args[0] == "add" || args[0] == "ls-files") {
-		if worktrees, err = e.linkedWorktreeDirs(workTree); err != nil {
-			return "", false, err
-		}
-		args = excludePathspecs(args, worktrees)
+	plan, err := e.leaveOutNested(ctx, workTree, argv, env, args)
+	if err != nil {
+		return "", false, err
 	}
-	var gitlinks []string
-	if len(args) > 0 && args[0] == "add" {
-		if args, gitlinks, err = e.leaveOutGitlinks(ctx, workTree, argv, env, worktrees, args); err != nil {
-			return "", false, err
-		}
+	if plan != nil {
+		args = excludePathspecs(args, plan.pathspec())
 	}
 	out, over, err := e.runGitWith(ctx, argv, env, nil, limit, args...)
-	if err == nil {
-		err = e.recordGitlinks(ctx, argv, env, gitlinks)
+	if err == nil && plan != nil {
+		err = e.settleGitlinks(ctx, argv, env, plan)
 	}
 	if err != nil {
 		return "", false, err
 	}
 	return out, over, nil
+}
+
+// leaveOutNested plans git add, which walks the worktree, around every
+// folder git could read as a repository of its own, and writes the records
+// due before it runs.
+func (e *Engine) leaveOutNested(ctx context.Context, workTree string, argv, env, args []string) (*nestedPlan, error) {
+	if len(args) == 0 || args[0] != "add" {
+		return nil, nil
+	}
+	plan, err := e.planNested(ctx, workTree, argv, env)
+	if err != nil {
+		return nil, err
+	}
+	if err = e.stageRecords(ctx, workTree, argv, env, plan); err != nil {
+		return nil, err
+	}
+	return plan, e.updateIndex(ctx, argv, env, plan.before)
 }
 
 // runGitWith runs git with the leading arguments argv, environment env and
@@ -455,30 +463,32 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 // listings. It reads the agent's current index but never lets Git use the
 // checkout's .git directory as its repository or configuration source.
 func (e *Engine) gitCheckout(ctx context.Context, run domain.RunID, checkout string, args ...string) (string, error) {
-	out, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, args...)
+	out, err := e.gitCheckoutOutput(ctx, run, checkout, args...)
 	return strings.TrimSpace(out), err
 }
 
-func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, checkout string, limit int, args ...string) (string, bool, error) {
+// gitCheckoutOutput is gitCheckout with git's output as it is.
+func (e *Engine) gitCheckoutOutput(ctx context.Context, run domain.RunID, checkout string, args ...string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
-		return "", false, objectsErr
+		return "", objectsErr
 	}
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
-		return "", false, err
+		return "", err
 	}
 	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer release()
-	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
+	out, _, err := e.gitWorktree(ctx, checkout, store, index, -1, args...)
+	return out, err
 }
 
-// checkoutGit is gitCheckoutBounded's setup: the arguments and environment
+// checkoutGit is gitCheckoutOutput's setup: the arguments and environment
 // it runs git with, over a copy of the checkout's index that release
 // removes.
 func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout string) (argv, env []string, release func(), err error) {

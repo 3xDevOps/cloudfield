@@ -193,20 +193,29 @@ func knownID(known map[string]treeEntry, file treeEntry) (string, bool) {
 }
 
 // changedFiles lists, in checkout, the untracked files and the tracked ones
-// whose stat differs from their entry in index: the files git add must read.
+// whose stat differs from their entry in index: the files git add must read,
+// none inside a folder staging leaves out (planNested).
 // It compares the stat itself rather than ask git ls-files --modified, which
 // reads a file whose size did not change to compare its content. A file
 // written in the second the index was written may not show in its stat, so
 // it is listed too.
 func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Root, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
-	listing, over, err := e.gitStaged(ctx, checkout, index, listingLimit, "ls-files", "-z", "--others", "--exclude-standard")
+	argv, env, err := e.worktreeGit(ctx, checkout, filepath.Dir(index), index, filepath.Join(filepath.Dir(index), "objects"))
+	if err != nil {
+		return nil, err
+	}
+	plan, err := e.planNested(ctx, checkout, argv, env)
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: list evidence input for session %s: %w", run, err)
 	}
-	if over {
-		return nil, fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+	paths, err := listedFiles(plan.untracked, listingLimit, limitErr)
+	if err != nil {
+		return nil, err
 	}
-	paths := strings.Split(listing, "\x00")
+	listed := 0
+	for _, name := range paths {
+		listed += len(name) + 1
+	}
 	indexInfo, err := os.Stat(index)
 	if errors.Is(err, fs.ErrNotExist) {
 		return paths, nil
@@ -227,7 +236,6 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Ro
 		return nil, fmt.Errorf("gitengine: list staging index for session %s: %w", run, err)
 	}
 	reader := bufio.NewReader(stdout)
-	listed := len(listing)
 	var parseErr error
 	for {
 		entry, readErr := readIndexEntry(reader)
@@ -239,6 +247,9 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Ro
 		}
 		if parseErr = checkStagedPath(entry.path); parseErr != nil {
 			break
+		}
+		if plan.inside(entry.path) {
+			continue
 		}
 		info, statErr := root.Lstat(filepath.FromSlash(entry.path))
 		if statErr != nil || !info.Mode().IsRegular() {
@@ -270,6 +281,23 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Ro
 		return nil, fmt.Errorf("gitengine: list staging index for session %s: %w: %s", run, waitErr, strings.TrimSpace(stderr.String()))
 	}
 	return paths, nil
+}
+
+// listedFiles is the files among a walk's records, which also lists a
+// folder as "name/", refused past limit bytes as git's listing was.
+func listedFiles(records []string, limit int, limitErr error) ([]string, error) {
+	var files []string
+	size := 0
+	for _, record := range records {
+		if strings.HasSuffix(record, "/") {
+			continue
+		}
+		if size += len(record) + 1; size > limit {
+			return nil, fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, limit)
+		}
+		files = append(files, record)
+	}
+	return files, nil
 }
 
 // fileStat is a file's size, modification and change times in nanoseconds,

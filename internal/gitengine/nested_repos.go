@@ -50,8 +50,8 @@ func (t checkoutTree) repoAt(dir string) (gitDir string, repo bool) {
 	if err != nil {
 		return "", false
 	}
+	defer func() { _ = folder.Close() }()
 	info, err := folder.Lstat(".git")
-	_ = folder.Close()
 	if err != nil {
 		return "", false
 	}
@@ -60,9 +60,8 @@ func (t checkoutTree) repoAt(dir string) (gitDir string, repo bool) {
 	case info.Mode()&os.ModeSymlink != 0:
 		return "", true
 	case info.Mode().IsRegular():
-		link, ok := readWorktreeRecord(t.root, gitDir)
-		target, isLink := strings.CutPrefix(link, "gitdir: ")
-		if !ok || !isLink {
+		target, ok := readGitfile(folder)
+		if !ok {
 			return "", false
 		}
 		var inside bool
@@ -141,52 +140,6 @@ func readRootFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, err
 }
 
-// leaveOutGitlinks returns git add's args with every gitlink path of the
-// index left out by pathspec, whatever is on disk there, since git add
-// would look inside a folder at such a path, and the index records that
-// stand in for what git add would have staged there, for recordGitlinks.
-// Gitlinks inside skip, the linked worktrees already left out, are passed
-// over. It refuses an index holding a gitlink at a path that is not in
-// canonical form, or at stage 0 and a higher stage at once.
-func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, argv, env, skip, args []string) ([]string, []string, error) {
-	tree, err := e.openCheckoutTree(workTree)
-	if errors.Is(err, fs.ErrNotExist) {
-		return args, nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
-	}
-	defer func() { _ = tree.root.Close() }()
-	gitlinks, err := e.indexGitlinks(ctx, argv, env)
-	if err != nil {
-		return nil, nil, err
-	}
-	var dirs, records []string
-	for _, gitlink := range gitlinks {
-		if !canonicalPath(gitlink.path) {
-			return nil, nil, fmt.Errorf("gitengine: the index holds a gitlink at %q, which is not a canonical path", gitlink.path)
-		}
-		if gitlink.staged && gitlink.conflicted {
-			return nil, nil, fmt.Errorf("gitengine: the index holds %q at stage 0 and in conflict", gitlink.path)
-		}
-		if under(gitlink.path, skip) {
-			continue
-		}
-		dirs = append(dirs, gitlink.path)
-		if gitlink.flagged {
-			continue
-		}
-		record, recordErr := e.gitlinkRecord(ctx, tree, argv, env, gitlink)
-		if recordErr != nil {
-			return nil, nil, recordErr
-		}
-		if record != "" {
-			records = append(records, record)
-		}
-	}
-	return excludePathspecs(args, dirs), records, nil
-}
-
 // gitlinkRecord is the index record standing in for what git add would
 // stage at gitlink's path, read through the root without following a
 // link, or empty to keep the index's: in a folder, the commit its
@@ -201,14 +154,14 @@ func (e *Engine) gitlinkRecord(ctx context.Context, tree checkoutTree, argv, env
 		return "", fmt.Errorf("gitengine: open the folder of gitlink path %q: %w", gitlink.path, err)
 	}
 	if parent == nil {
-		return removalRecord(gitlink), nil
+		return removalRecord(gitlink.path, len(gitlink.id)), nil
 	}
 	defer func() { _ = parent.Close() }()
 	name := path.Base(gitlink.path)
 	info, err := parent.Lstat(name)
 	switch {
 	case gone(err):
-		return removalRecord(gitlink), nil
+		return removalRecord(gitlink.path, len(gitlink.id)), nil
 	case err != nil:
 		return "", fmt.Errorf("gitengine: inspect gitlink path %q: %w", gitlink.path, err)
 	case info.IsDir():
@@ -282,10 +235,10 @@ func gone(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// removalRecord removes gitlink's path from the index, as git add -A does
-// for a path that is gone.
-func removalRecord(gitlink indexGitlink) string {
-	return "0 " + strings.Repeat("0", len(gitlink.id)) + "\t" + gitlink.path + "\x00"
+// removalRecord removes name from an index whose object ids are idLen
+// long, as git add -A does for a path that is gone.
+func removalRecord(name string, idLen int) string {
+	return "0 " + strings.Repeat("0", idLen) + "\t" + name + "\x00"
 }
 
 // hashBlob writes the content of input as a blob of the object database
@@ -319,15 +272,6 @@ func canonicalPath(name string) bool {
 		}
 	}
 	return true
-}
-
-// recordGitlinks writes records into the index git add staged.
-func (e *Engine) recordGitlinks(ctx context.Context, argv, env []string, records []string) error {
-	if len(records) == 0 {
-		return nil
-	}
-	_, _, err := e.runGitWith(ctx, argv, env, []byte(strings.Join(records, "")), 0, "update-index", "-z", "--index-info")
-	return err
 }
 
 // excludePathspecs appends a pathspec to args leaving out each of dirs.

@@ -2214,6 +2214,27 @@ is listed. A folder that cannot be read fails the listing. In a
 sparse checkout, a `.gitignore` missing from the disk is read from the
 index, as git does.
 
+The stats' untracked files and the capture size check take their paths
+from the same walk. Staging (`git add -A`, behind snapshots, evidence,
+patches and commits) never lets git read a nested repository's `.git`
+either: before it runs, the walk finds each folder that may be a
+repository of its own, tracked or not, which with the linked worktrees
+and the index's gitlinks git leaves out by pathspec. Only the outermost
+are kept. `git add` refuses a pathspec naming an ignored path, so for an
+ignored one the index's paths there are taken out before it runs, and it
+neither reads nor walks into the folder.
+
+Staging then records each such folder itself, in place of the tracked
+paths inside it: a gitlink to the commit its `.git` names when that
+commit can be read inside the checkout, nothing when it cannot, so a
+tracked file replaced by such a folder is a deletion. A path marked
+assume-unchanged or skip-worktree keeps what the index holds, and a
+folder holding one gains no gitlink. After `git add`, any other gitlink
+it wrote is undone, so a `.git` made while it runs puts no commit id in
+the staged index; git may still read that `.git`, and wait on it until
+the operation's deadline. The capture size check counts no file inside
+such a folder.
+
 A `run.diff` stat set lists every changed path, each with a `status` of
 `added`, `deleted` or `modified`, but reads at most 128 MiB of
 untracked content to count lines. Past that the event carries

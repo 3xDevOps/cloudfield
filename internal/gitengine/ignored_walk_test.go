@@ -81,7 +81,7 @@ func gitRecords(t *testing.T, e *Engine, run domain.RunID, checkout, dir string,
 	if dir != "." {
 		args = append(args, dir+"/")
 	}
-	out, _, err := e.gitCheckoutBounded(t.Context(), run, checkout, -1, args...)
+	out, err := e.gitCheckoutOutput(t.Context(), run, checkout, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
