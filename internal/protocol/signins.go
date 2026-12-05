@@ -46,7 +46,8 @@ type MemberSignInImport struct {
 
 // MemberSignInsImportResult is every sign-in of the file. Plan is the
 // digest of what the preview would do. SlackError is why the Slack notice
-// of the import failed, which did not hold it back.
+// of the import failed and PanelError why the assistant panel's did, neither of
+// which held it back.
 type MemberSignInsImportResult struct {
 	SHA256     string               `json:"sha256"`
 	Plan       string               `json:"plan"`
@@ -54,6 +55,7 @@ type MemberSignInsImportResult struct {
 	Format     int                  `json:"format"`
 	SignIns    []MemberSignInImport `json:"sign_ins"`
 	SlackError string               `json:"slack_error,omitempty"`
+	PanelError string               `json:"panel_error,omitempty"`
 	// SignInAgain names the agents of the file whose sign-ins are left out
 	// to be signed in again here.
 	SignInAgain []string `json:"sign_in_again,omitempty"`
@@ -94,7 +96,8 @@ type MemberSignIn struct {
 // what it holds: SignIns, the sign-ins LeftOut and why, and what it never
 // includes. Inventory is a digest of the sign-ins listed, with the names
 // of the fields each carries. SlackError is why the Slack notice of the
-// export failed, which did not hold the file back.
+// export failed and PanelError why the assistant panel's did, neither of which
+// held the file back.
 type MemberSignInsExportResult struct {
 	Inventory     string             `json:"inventory"`
 	Content       []byte             `json:"content_base64,omitempty"`
@@ -104,4 +107,5 @@ type MemberSignInsExportResult struct {
 	LeftOut       []portable.LeftOut `json:"left_out"`
 	NeverIncluded []string           `json:"never_included"`
 	SlackError    string             `json:"slack_error,omitempty"`
+	PanelError    string             `json:"panel_error,omitempty"`
 }

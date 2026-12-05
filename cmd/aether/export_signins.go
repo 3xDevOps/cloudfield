@@ -114,6 +114,9 @@ func exportWithSignIns(c *protocol.Client, w, tty io.Writer, path string, p prot
 	if res.SlackError != "" {
 		_, _ = fmt.Fprintln(w, "slack notice failed: "+visible(res.SlackError))
 	}
+	if res.PanelError != "" {
+		_, _ = fmt.Fprintln(w, "assistant panel notice failed: "+visible(res.PanelError))
+	}
 	return nil
 }
 

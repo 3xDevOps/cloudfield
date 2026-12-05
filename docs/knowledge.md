@@ -9,8 +9,9 @@ notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowle
 out of `cfd help`, `cloudfield-internal --help`, the skill text, the
 MCP tool list and every capability list, and the dashboard shows the
 [Knowledge page](#the-knowledge-page) only for a workspace with the
-knowledge switch on. No session is given a rule yet:
-the brief a session starts with is still team memory's. Until the release
+knowledge switch on. A session is given its rules only where the
+workspace's knowledge switch is on; everywhere else the brief a session
+starts with is still team memory's. Until the release
 that delivers rules is switched on, use them only to try the store on a
 private instance.
 
@@ -23,7 +24,10 @@ workspace admin turns it on with `workspace.settings` and
 control does yet. Send it only to a server that has the switch: a server
 from before it ignores `knowledge` and, given no other setting in the
 call, resets message-others to everyone. A member's own calls over SSH
-are not gated by it.
+are not gated by it. With the switch on, a session's launch gives it the
+[context pack](#the-context-pack) in place of the team memory brief;
+every later open, and every launch with the switch off, gives the brief
+as before.
 
 ## Items
 
@@ -201,9 +205,9 @@ the session, and no session can call it.
 
 ## The context pack
 
-The **context pack** is the text that will replace the team memory brief
-in a session's instructions. Nothing hands it to a session yet;
-`knowledge.context` shows what it would hold, to a member who may view the
+The **context pack** is the text that replaces the team memory brief in
+a session's instructions where the workspace's knowledge switch is on.
+`knowledge.context` shows what it would hold now, to a member who may view the
 session, refused while the session's owner or that member does not reach
 every workspace it mounts. A member's own rules, pins and decisions appear
 only when that member reads their own session. It has two blocks:
@@ -236,3 +240,97 @@ only when that member reads their own session. It has two blocks:
 Text from items, notes and tasks cannot open or close either block: every
 pack tag in it is broken, and control characters are removed, keeping line
 breaks and tabs in a rule's text.
+
+### How a session gets it
+
+A session in a workspace whose switch is on gets the pack when it
+launches, and only then. A launch reads the switch once, so a change
+while it starts applies to the next launch. The server resolves the pack
+and puts it after the role card and the co-author rule, where the brief
+would be, on the agent's route in
+[Agents](harnesses.md#agent-instructions-and-the-team-memory-brief): the
+system prompt or developer instructions argument, the instructions file
+written as the session is provisioned, the task argument, Enhanced
+`systemPrompt.append`, or an Enhanced first message. The route carries
+the pack within 8 KiB for its authority block and 2 KiB for its
+reference block. Codex's `-c developer_instructions=...` carries it as a
+quoted string, so there the whole pack also stays within 12 KiB once
+quoted. What does not fit is listed under `Not shown (over budget)` by
+id, with `cloudfield-internal knowledge show <id>` for its text. The
+pack opens with
+`<cloudfield-context session="<run>" version="<n>" hash="...">`, where
+the version counts the session's packs with different authority blocks.
+An Enhanced agent that takes instructions in its first message gets the
+task and the pack as two text blocks of that message, the second opening
+with a blank line, so its transcript shows them apart.
+
+A launch whose agent has no route, such as a Gemini, Cursor, Antigravity
+or custom launch with no task, or whose command has no `{task}`, gets
+what it gets with the switch off, and no pack is recorded.
+
+Every later open (a server restart, a wake, a switch between Standard
+and Enhanced, a move to another account) gives the agent what it gets
+with the switch off: the team memory brief, built from the knowledge
+store's pins. An open records no pack. A restart or move before an
+Enhanced launch's first conversation was recorded still owes the launch,
+so it gives the launch's pack. So does an Enhanced session handed to
+another member before its first conversation: that conversation gets the
+new owner's pack.
+
+A launch holds the session's ownership from reading its owner until the
+agent has its first delivery, so the pack is always that of the member
+who owned the session when the agent got it. Only the launch waits for
+that hold, at most 2 minutes, before it takes any other lock; a claimed
+spare's launch takes it without waiting. A Standard launch holds it
+through its container's create and start; an Enhanced launch holds it
+on through its open, which its connect timeout of 1 minute bounds, once
+more when a claimed spare's agent has to be started again. No timer
+bounds the create and start, with the switch on or off: a stuck start
+holds the hold until the runtime's call returns or the server stops.
+Before its own create, a launch that holds the hold also waits, with no
+time limit, for the member's other session starts to finish: each holds
+the member's cache lock until its container has started and its record
+is written. So a session launched right after another one by the same
+member cannot be handed off until that earlier start and its own have
+both finished. A launch that fails lets go of the hold before it
+removes its container. A handoff while the launch holds it is refused,
+and nothing changes:
+`the session is still giving its first context; hand it off again in a moment`.
+
+Everything else only tries the hold. An open other than the launch's
+(a relaunch, a restart, an account move) that finds it held opens the
+session once it is let go, with the owner the session has then. An
+Enhanced agent with no task that takes instructions in its first message
+gets the pack with that message: the new owner's when the session was
+handed off before it, and the brief after a wake of a VM kept in memory
+or a resume after a pause. A message sent while the hold is taken is not
+sent, with
+`agent prompt was not sent: a handoff of this session is in progress; send it again`;
+a mail wake, or a wake that has to open the session again, is tried
+again by the coordination service and arrives once, carrying the new
+owner's pack.
+
+Copilot and opencode read their instructions file, which holds the pack,
+while they run. A server restart, a wake of a VM kept in memory or
+restored from its save, and the relaunch of a frozen session keep that
+agent running, so each rewrites the file with what the switch off
+writes and records no pack. A wake or relaunch that cannot rewrite the
+file fails. A restart that cannot leaves the agent running on the
+launch's pack and adds the timeline note
+`instructions file not rewritten: <error>`.
+
+The server records the pack a launch gives, the bytes on its route, with
+the route and each item version and session it names and why. It
+records the pack before the agent gets it, and builds the pack again
+when a note or rule in it was purged in between. A pack that cannot be
+built refuses the launch with the error, such as
+`build the context pack: <error>`. After a server restart before an
+Enhanced launch's first conversation was recorded, the session fails
+with that error in the notice `Enhanced agent failed` and is never sent
+its task. An Enhanced launch whose agent refuses its first prompt fails
+with the same notice and `send the task to the agent: <error>`, also
+when the refusal comes after the prompt was taken as sent. An agent that
+exits during its first prompt refused nothing: the exit is handled as
+with the switch off. A usage limit
+or a refused sign-in fails nothing: the session moves to another account
+or its agent restarts, as with the switch off.

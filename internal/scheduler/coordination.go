@@ -188,22 +188,52 @@ func newCoordinationLaunch(enabled bool, run *domain.Run, profile harness.Profil
 }
 
 func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI())
-	if err != nil {
-		return nil, nil, nil, err
+	// A launch gives the pack on its own route, under the knowledge switch
+	// it read as it built its command; an Enhanced agent's first
+	// conversation carries that pack. A move is an open, which gives what
+	// it gives with the switch off, and so is a launch whose agent has no
+	// route.
+	s.mu.Lock()
+	packed := entry.packed && entry.accountSwap == nil
+	s.mu.Unlock()
+	var channel string
+	switch {
+	case packed && run.ACP:
+		channel = acpChannel(profile)
+	case packed:
+		slot := false
+		if run.Task != "" && !profile.CarriesInstructions() {
+			if slot, err = s.taskSlot(ctx, run); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		channel = standardChannel(profile, slot)
+		packed = channel != ""
 	}
-	launch, err := newCoordinationLaunch(c.enabled, run, profile, native, instructions)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	reporter := launch.reporter
-	launchArgs, launchEnv = launch.args, launch.env
-	dir, err := c.svc.Provision(ctx, run.ID, launch.files)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("provision coordination directory: %w", err)
+	cli := s.createdCLI()
+	var instructions, dir string
+	var launch coordinationLaunch
+	publish := func(p *contextPack) error {
+		var perr error
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, packed, p); perr != nil {
+			return perr
+		}
+		if launch, perr = newCoordinationLaunch(c.enabled, run, profile, native, instructions); perr != nil {
+			return perr
+		}
+		if dir != "" {
+			if perr = c.svc.WriteFiles(run.ID, launch.files); perr != nil {
+				return fmt.Errorf("write the session's instructions: %w", perr)
+			}
+			return nil
+		}
+		if dir, perr = c.svc.Provision(ctx, run.ID, launch.files); perr != nil {
+			return fmt.Errorf("provision coordination directory: %w", perr)
+		}
+		return nil
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && dir != "" {
 			s.mu.Lock()
 			entry.bridgeDigest, entry.bridgePath, entry.coordDir = "", "", ""
 			entry.reporter = harness.ReporterNone
@@ -213,6 +243,20 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 			}
 		}
 	}()
+	var pack *contextPack
+	if packed {
+		pack, err = s.resolvePack(ctx, run, channel, publish)
+	} else {
+		err = publish(nil)
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s.mu.Lock()
+	entry.packed, entry.launchPack = packed, pack
+	s.mu.Unlock()
+	reporter := launch.reporter
+	launchArgs, launchEnv = launch.args, launch.env
 	mounts = []runtime.Mount{
 		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
 		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},

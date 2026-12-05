@@ -996,7 +996,17 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	operationID := fmt.Sprintf("handoff-%s-%d-%d", run.ID, time.Now().UTC().UnixNano(), s.handoffSeq.Add(1))
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	// The order is authorizationMu, then the run's control, then a single
+	// try of its ownership. A launch holds that from reading the owner
+	// until its first delivery of the context pack, waits for it before
+	// any other lock, and takes neither of these while it holds it: the
+	// handoff never lands between the two, and never waits.
 	transfer := func() error {
+		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
+		if !held {
+			return errFirstDelivery
+		}
+		defer release()
 		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
 			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
 			ActorID: member, FromMemberID: from, ToMemberID: to,
@@ -1007,13 +1017,13 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	if s.cfg.Control != nil {
 		displaced, transferErr := s.cfg.Control.AdmitRevoke(p.RunID, control.RevocationRevoked, transfer)
 		if transferErr != nil {
-			return nil, rpcError(transferErr)
+			return nil, handoffError(transferErr)
 		}
 		if displaced != nil {
 			s.cancelControlAttach(p.RunID, displaced.SessionID, displaced.Generation, errAttachControlRevoked)
 		}
 	} else if err := transfer(); err != nil {
-		return nil, rpcError(err)
+		return nil, handoffError(err)
 	}
 	// The ownership commit is the handoff's durable linearization point.
 	// Every post-transfer side effect is an outbox phase and may safely be
@@ -1022,11 +1032,18 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	return struct{}{}, nil
 }
 
-type handoffOperationRecorder interface {
-	RecordHandoffOperation(context.Context, domain.RunID, domain.MemberID, string, time.Time) error
-}
-
 const handoffReplayInterval = 5 * time.Second
+
+// errFirstDelivery refuses a handoff while a launch gives the session's
+// agent its first context; nothing has changed.
+var errFirstDelivery = errors.New("the session is still giving its first context; hand it off again in a moment")
+
+func handoffError(err error) *protocol.Error {
+	if errors.Is(err, errFirstDelivery) {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: errFirstDelivery.Error()}
+	}
+	return rpcError(err)
+}
 
 func (s *Server) recordHandoffContext(ctx context.Context, operationID string, run *domain.Run, actor, from, to domain.MemberID, outbox store.HandoffOutboxStore) {
 	if run == nil {
@@ -1127,13 +1144,9 @@ func (s *Server) processHandoffOutbox(ctx context.Context, h *store.HandoffOutbo
 		h.TimelineState = store.HandoffTimelinePublished
 	}
 	if h.CoauthorState == store.HandoffCoauthorPending {
-		if recorder, ok := s.cfg.Runs.(handoffOperationRecorder); ok {
-			if err := recorder.RecordHandoffOperation(ctx, h.RunID, h.FromMemberID, h.ID, h.CreatedAt); err != nil {
-				slog.Warn("sshd: apply handoff co-author", "operation", h.ID, "error", err)
-				return
-			}
-		} else {
-			s.cfg.Runs.RecordHandoff(ctx, h.RunID, h.FromMemberID)
+		if err := s.cfg.Runs.RecordHandoffOperation(ctx, h.RunID, h.FromMemberID, h.ID, h.CreatedAt); err != nil {
+			slog.Warn("sshd: apply handoff co-author", "operation", h.ID, "error", err)
+			return
 		}
 		if err := outbox.MarkHandoffCoauthor(ctx, h.ID); err != nil {
 			slog.Warn("sshd: mark handoff co-author", "operation", h.ID, "error", err)

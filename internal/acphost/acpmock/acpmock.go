@@ -184,6 +184,9 @@ type Fixture struct {
 	RefuseSessionsNext *atomic.Int32 `json:"-"`
 	// SessionNewDelay is how long the agent takes to answer session/new.
 	SessionNewDelay time.Duration `json:"-"`
+	// FailPromptsAfter, when set, makes the agent fail every prompt with
+	// an internal error that long after it arrives.
+	FailPromptsAfter time.Duration `json:"-"`
 	// Timing, when set, gets a timing line at every session/new, as
 	// Claude Code's adapter writes them to its stderr.
 	Timing io.Writer `json:"-"`
@@ -529,6 +532,14 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	defer cancelTurn()
 	if a.fix.RefusePrompts || (a.fix.RefuseNext != nil && a.fix.RefuseNext.Add(-1) >= 0) {
 		return nil, acp.NewAuthRequired(nil)
+	}
+	if a.fix.FailPromptsAfter > 0 {
+		select {
+		case <-time.After(a.fix.FailPromptsAfter):
+			return nil, acp.NewInternalError(map[string]any{"details": "the model is overloaded"})
+		case <-cancelled:
+			return map[string]any{"stopReason": "cancelled"}, nil
+		}
 	}
 	if strings.HasPrefix(text, PromptDemoAsk) {
 		return a.demo(ctx, cancelled, true, true), nil

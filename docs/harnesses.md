@@ -202,7 +202,7 @@ The login and executable live in your home, so every container you launch sees
 them. If you skip the login, the agent's own login prompt appears in the session's
 terminal. Attach with `cfd attach <session>` and finish it there.
 
-Installing `codex`, `pi`, `copilot` or `gemini` needs `npm`. If `npm` is not on
+Installing `codex`, `pi`, `opencode`, `copilot` or `gemini` needs `npm`. If `npm` is not on
 the environment's `PATH`, the install fails with, for example,
 `npm is not in this environment's PATH, and codex installs through npm`. The
 dashboard's **Set up** and `cfd agent add` without a terminal run the
@@ -1082,6 +1082,11 @@ text reaches the agent depends on the agent:
 System-prompt delivery survives compaction. Instructions after the task do not.
 A launch with no instructions has no brief either. In that case the agent has
 to run `cloudfield-internal skill` and `cloudfield-internal memory brief` itself.
+
+In a workspace whose knowledge switch is on, the
+[context pack](knowledge.md#the-context-pack) takes the brief's place at
+launch on the same routes. Later opens carry the brief as before
+([how a session gets it](knowledge.md#how-a-session-gets-it)).
 
 ### Custom and unlisted agents
 

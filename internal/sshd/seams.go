@@ -54,12 +54,6 @@ type RunLauncherWithOptions interface {
 	LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error)
 }
 
-// LaunchValidator is implemented by schedulers that can resolve a launch
-// without starting it.
-type LaunchValidator interface {
-	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
-}
-
 var errLaunchOptionsUnsupported = errors.New("sshd: launch options (a cached base, a model or an effort) are not supported")
 
 func launchWithOptions(ctx context.Context, runs RunController, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
@@ -74,6 +68,10 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 
 // RunController is the SSH server's view of the scheduler (*scheduler.Scheduler).
 type RunController interface {
+	// TryHoldOwnership holds run's ownership while a handoff transfers it,
+	// and returns the release; it reports false at once while a launch
+	// gives the session's agent its first context.
+	TryHoldOwnership(run domain.RunID) (func(), bool)
 	// Machine measures the machine as admission and the guards do, and VMs
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus
@@ -83,6 +81,9 @@ type RunController interface {
 	// starts from it once the server has room.
 	CaptureLaunchBase(ctx context.Context, workspace domain.WorkspaceID, cached string) (domain.LaunchBase, error)
 	Launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error)
+	// ValidateLaunch resolves member's launch of harness on account with
+	// model and effort as Launch does, without starting it.
+	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
 	// CheckSharedLaunch reports whether member's launch of harness on
 	// account would be refused over the harness or the account owner's
 	// login, and why, resolving it as Launch does.
@@ -216,10 +217,11 @@ type RunController interface {
 	// Review records actor's complete or later on the run's outcome
 	// (protocol.RunReview*).
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
-	// RecordHandoff credits the outgoing owner of a run as a steerer and
-	// refreshes the co-author list its container reads. Called after the
+	// RecordHandoffOperation credits the outgoing owner of a run as a
+	// steerer and refreshes the co-author list its container reads, once
+	// per handoff operation however often it is retried. Called after the
 	// run row already names the new owner.
-	RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID)
+	RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error
 	// PublishRefusals says which branches of an ended session Cloudfield
 	// has not published.
 	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal

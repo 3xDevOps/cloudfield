@@ -335,6 +335,10 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	if err != nil {
 		return err
 	}
+	if err = s.restoreInstructionsFile(ctx, entry); err != nil {
+		_ = att.Close()
+		return err
+	}
 	if err = s.entryDriver(entry).Resume(ctx, entry, att); err != nil {
 		_ = att.Close()
 		return fmt.Errorf("restore the agent's conversation (if this keeps failing, launch a new session on this session's branch, which is kept with its checkout): %w", err)
@@ -521,7 +525,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		how.unproven = !s.resumes(run.Harness)
 		return saver.SetCommand(ctx, cid, wrapTUICommand(nil))
 	}
-	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, "", run.Model, run.Effort)
+	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
 		return err
 	}

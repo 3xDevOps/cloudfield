@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // coAuthorsPath is where the run's co-author list appears inside its
@@ -50,11 +51,13 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 }
 
 // briefedInstructions are the run instructions followed by the team memory
-// brief of the run's workspace and owner. Only a launch that carries
-// instructions carries the brief.
-func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, repos []domain.RunRepo, workspace domain.WorkspaceID, owner domain.MemberID) (string, error) {
-	listed := make([]string, len(repos))
-	for i, repo := range repos {
+// brief of the run's workspace and owner or, where packed, the reading
+// of the workspace's knowledge switch taken for this launch or open, by
+// pack, the context pack it gives. Only a launch that carries
+// instructions carries the brief or the pack.
+func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, run *domain.Run, packed bool, pack *contextPack) (string, error) {
+	listed := make([]string, len(run.Extras))
+	for i, repo := range run.Extras {
 		listed[i] = repo.Name + " at " + repo.Path
 	}
 	g.Repos = strings.Join(listed, ", ")
@@ -62,7 +65,13 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 	if text == "" || s.cfg.Memory == nil {
 		return text, nil
 	}
-	brief, err := s.cfg.Memory.Brief(ctx, workspace, owner, owner, domain.RunID(g.RunID))
+	if packed {
+		if pack == nil {
+			return text, nil
+		}
+		return text + "\n\n" + pack.text, nil
+	}
+	brief, err := s.cfg.Memory.Brief(ctx, run.WorkspaceID, run.MemberID, run.MemberID, domain.RunID(g.RunID))
 	if err != nil {
 		return "", fmt.Errorf("build the team memory brief: %w", err)
 	}
@@ -98,14 +107,15 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 }
 
 // launchInstructions are the instructions a non-ACP launch of run carries in
-// its system prompt, or none for a profile that has no place for them. A
-// member's own developer_instructions, which the launch's setting would
-// replace, come first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string) (string, error) {
+// its system prompt, or none for a profile that has no place for them,
+// with the brief or, where packed, pack. A member's own
+// developer_instructions, which the launch's setting would replace, come
+// first.
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run.Extras, run.WorkspaceID, run.MemberID)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run, packed, pack)
 	if err != nil {
 		return "", err
 	}
@@ -259,24 +269,14 @@ func (s *Scheduler) RecordSteer(ctx context.Context, run domain.RunID, actor dom
 	}
 }
 
-// RecordHandoff credits the outgoing owner of a run and rewrites what the
-// container reads. Ownership is what separates the author from the
-// co-authors, so a transfer swaps two lines at once: the member who just
-// gave the run away joins the steerers, and the one who took it stops
-// being credited as their own co-author.
-func (s *Scheduler) RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID) {
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		slog.Warn("scheduler: resolve run after handoff", "run", run, "error", err)
-		return
-	}
-	s.addSteerer(ctx, r, from)
-	s.refreshCoAuthors(ctx, r.ID)
-}
-
 // RecordHandoffOperation applies the co-author phase of one durable handoff.
-// Both the steerer row and its deterministic timeline entry are idempotent,
-// so a retry after either write boundary converges without duplicate credit.
+// Ownership is what separates the author from the co-authors, so a transfer
+// swaps two lines at once: the member who just gave the run away joins the
+// steerers, and the one who took it stops being credited as their own
+// co-author. A member who already steered the run, such as one it is
+// handed back to, gets no second timeline entry. The entry is published
+// before the row is added, under an ID fixed by the operation, so a retry
+// after either write publishes it once.
 func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -288,16 +288,33 @@ func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	if from != "" && from != r.MemberID {
-		if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
-			return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+	credit := from != "" && from != r.MemberID
+	if credit {
+		// A member removed since the handoff has no row to credit, and
+		// would otherwise fail every retry of this phase.
+		_, err := s.cfg.Store.GetMember(ctx, from)
+		if errors.Is(err, store.ErrNotFound) {
+			credit = false
+		} else if err != nil {
+			return fmt.Errorf("scheduler: resolve outgoing handoff owner: %w", err)
 		}
-		if _, err := s.cfg.Bus.Publish(ctx, events.Event{
-			ID: "handoff:" + operationID + ":coauthor", Time: at,
-			WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
-			Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
-		}); err != nil {
-			return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+	}
+	if credit {
+		steerers, err := s.cfg.Store.ListRunSteerers(ctx, run)
+		if err != nil {
+			return fmt.Errorf("scheduler: read session steerers after handoff: %w", err)
+		}
+		if !slices.ContainsFunc(steerers, func(m *domain.Member) bool { return m.ID == from }) {
+			if _, err := s.cfg.Bus.Publish(ctx, events.Event{
+				ID: "handoff:" + operationID + ":coauthor", Time: at,
+				WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
+				Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
+			}); err != nil {
+				return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+			}
+			if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
+				return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+			}
 		}
 	}
 	if err := s.refreshCoAuthorsErr(ctx, run); err != nil {

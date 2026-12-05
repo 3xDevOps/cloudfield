@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -341,10 +342,41 @@ func TestHandoffOwnerOrAdminOnly(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 	defer sub.Close() //nolint:errcheck
+	// The transfer happens under the session's ownership, which a launch
+	// holds while it gives its context pack's first delivery.
+	owners := make(chan domain.MemberID, 2)
+	owner := func() {
+		got, gerr := e.store.GetRun(ctx, own.ID)
+		if gerr != nil {
+			t.Error(gerr)
+			return
+		}
+		owners <- got.MemberID
+	}
+	e.runs.mu.Lock()
+	e.runs.onHold = func(run domain.RunID) (func(), bool) {
+		if run != own.ID {
+			return func() {}, true
+		}
+		owner()
+		return owner, true
+	}
+	e.runs.mu.Unlock()
 	if herr := cc.Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
 		RunID: string(own.ID), ToMemberID: string(om.ID),
 	}, nil); herr != nil {
 		t.Fatalf("owner handoff: %v", herr)
+	}
+	e.runs.mu.Lock()
+	e.runs.onHold = nil
+	e.runs.mu.Unlock()
+	close(owners)
+	var seen []domain.MemberID
+	for o := range owners {
+		seen = append(seen, o)
+	}
+	if !slices.Equal(seen, []domain.MemberID{cm.ID, om.ID}) {
+		t.Errorf("owners as the hold began and ended = %v; want the transfer inside it", seen)
 	}
 	select {
 	case ev := <-sub.Events():

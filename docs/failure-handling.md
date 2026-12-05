@@ -2504,6 +2504,9 @@ the rest content the workspace repository does not have, over the limit of
 67108864 bytes`. A capture or snapshot that holds an object its tree, or a
 snapshot's HEAD, does not reach, and the session's store does not hold, is
 refused with `the session's VM sent <n> objects that <id> does not reach`.
+So is a copy of a VM's commits into the session's store, for a publish of
+its HEAD or for a commit of its changes, that holds an object the HEAD, or
+the commit's staged tree and HEAD, do not reach.
 A session VM that booted before the server was
 updated, as one that slept through the update, runs an older guest that cannot
 ask. For a report, the server has it stage the checkout as for a commit,

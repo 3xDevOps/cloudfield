@@ -1,0 +1,372 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// A session's pack is given once, at its launch: every retry of that
+// launch, and a launch given its pack again for a new owner, records under
+// this attempt.
+const launchAttempt = "launch"
+
+// The channels a delivery names.
+const (
+	channelSystemPrompt = "system prompt"
+	channelDeveloper    = "developer instructions"
+	channelFile         = "instructions file"
+	channelFirstMessage = "first message"
+)
+
+// instructionChannel is the route a profile that carries instructions
+// gives them.
+func instructionChannel(profile harness.Profile) string {
+	switch {
+	case profile.InstructionsConfig != "":
+		return channelDeveloper
+	case len(profile.InstructionArgs) > 0:
+		return channelSystemPrompt
+	}
+	return channelFile
+}
+
+// standardChannel is the route a Standard command of profile gives the
+// pack: its instructions route, or its task when it has one and a place
+// for it; "" for none, where the launch gives what it gives with the
+// switch off.
+func standardChannel(profile harness.Profile, task bool) string {
+	switch {
+	case profile.CarriesInstructions():
+		return instructionChannel(profile)
+	case task:
+		return channelFirstMessage
+	}
+	return ""
+}
+
+// acpChannel is the route an Enhanced agent of profile gets the pack on.
+func acpChannel(profile harness.Profile) string {
+	if profile.ACPSystemPrompt {
+		return channelSystemPrompt
+	}
+	return channelFirstMessage
+}
+
+// taskSlot reports whether run's Standard command has a place for its
+// task: a custom command may have none.
+func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error) {
+	_, argvs, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return false, err
+	}
+	argv := argvs[run.Mode]
+	if run.Harness == "fake" && len(argv) == 0 {
+		argv = strings.Fields(envname.Getenv(fakeAgentEnv))
+	}
+	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, harness.TaskPlaceholder) }), nil
+}
+
+// contextPack is what a launch carries in the brief's slot: the pack
+// recorded as delivery, with text the bytes its route gives, and owner
+// the member it was resolved for.
+type contextPack struct {
+	channel  string
+	text     string
+	owner    domain.MemberID
+	delivery *store.KnowledgeDelivery
+}
+
+// packsIn reports whether sessions in ws carry the context pack in place
+// of the team memory brief: its knowledge switch selects the pack, and
+// the server has the knowledge service and the coordination that carries
+// the run instructions.
+func (s *Scheduler) packsIn(ws *domain.Workspace) bool {
+	c := s.coordinationSeam()
+	return ws.Knowledge && s.cfg.Memory != nil && c != nil && c.svc != nil
+}
+
+// carriesPack is packsIn for workspace as it is now.
+func (s *Scheduler) carriesPack(ctx context.Context, workspace domain.WorkspaceID) (bool, error) {
+	if c := s.coordinationSeam(); s.cfg.Memory == nil || c == nil || c.svc == nil {
+		return false, nil
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
+	if err != nil {
+		return false, fmt.Errorf("read the session's workspace: %w", err)
+	}
+	return s.packsIn(ws), nil
+}
+
+// holdForLaunch holds run's ownership for a launch, which reads the run's
+// owner and gives the first delivery of the pack resolved for that owner
+// under it, so a handoff never lands between the two. Only a launch waits
+// for the hold, before it takes any other lock, and it takes no
+// authorization or control lock while it holds it; a lock it takes then,
+// such as the member's cache lock, is never held by one waiting for the
+// hold. It waits at most launchOwnershipWait.
+func (s *Scheduler) holdForLaunch(ctx context.Context, run domain.RunID) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, launchOwnershipWait)
+	defer cancel()
+	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error { return mu.LockContext(ctx) })
+}
+
+// launchOwnershipWait bounds a launch's wait for the hold, which a
+// handoff's transfer, or an open or first message that tried it, holds
+// for a bounded time. It bounds nothing the launch does once it holds it.
+var launchOwnershipWait = 2 * time.Minute
+
+// keepLaunchHold keeps release, a launch's hold of run, for whoever gives
+// the launch's first delivery to take.
+func (s *Scheduler) keepLaunchHold(run domain.RunID, release func()) {
+	if release == nil {
+		return
+	}
+	s.ownersMu.Lock()
+	defer s.ownersMu.Unlock()
+	if s.launchHolds == nil {
+		s.launchHolds = make(map[domain.RunID]func())
+	}
+	s.launchHolds[run] = release
+}
+
+// takeLaunchHold takes the release keepLaunchHold kept for run, nil when
+// none is kept.
+func (s *Scheduler) takeLaunchHold(run domain.RunID) func() {
+	s.ownersMu.Lock()
+	defer s.ownersMu.Unlock()
+	release := s.launchHolds[run]
+	delete(s.launchHolds, run)
+	return release
+}
+
+// dropLaunchHold lets go of the hold kept for run, if one is.
+func (s *Scheduler) dropLaunchHold(run domain.RunID) {
+	if release := s.takeLaunchHold(run); release != nil {
+		release()
+	}
+}
+
+// TryHoldOwnership holds run's ownership, for a handoff's transfer of the
+// run, and reports false at once while a launch's first delivery, or
+// anyone else, holds it.
+func (s *Scheduler) TryHoldOwnership(run domain.RunID) (func(), bool) {
+	release, err := s.tryHoldOwnership(run)
+	return release, err == nil
+}
+
+// errHandoffInProgress refuses what would otherwise wait for run's
+// ownership: everything but a launch only tries the hold.
+var errHandoffInProgress = errors.New("a handoff of this session is in progress; send it again")
+
+// tryHoldOwnership is holdForLaunch that fails at once, with
+// errHandoffInProgress, while someone else holds it.
+func (s *Scheduler) tryHoldOwnership(run domain.RunID) (func(), error) {
+	return s.holdOwnership(run, func(mu *ctxlock.Mutex) error {
+		if !mu.TryLock() {
+			return errHandoffInProgress
+		}
+		return nil
+	})
+}
+
+// afterOwnership runs f in its own goroutine once run's ownership is next
+// let go, at once when nobody holds it.
+func (s *Scheduler) afterOwnership(run domain.RunID, f func()) {
+	s.ownersMu.Lock()
+	l := s.owners[run]
+	if l != nil {
+		l.freed = append(l.freed, f)
+	}
+	s.ownersMu.Unlock()
+	if l == nil {
+		go f()
+	}
+}
+
+func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) error) (func(), error) {
+	s.ownersMu.Lock()
+	if s.owners == nil {
+		s.owners = make(map[domain.RunID]*ownerLock)
+	}
+	l := s.owners[run]
+	if l == nil {
+		l = new(ownerLock)
+		s.owners[run] = l
+	}
+	l.refs++
+	s.ownersMu.Unlock()
+	drop := func() {
+		s.ownersMu.Lock()
+		defer s.ownersMu.Unlock()
+		if l.refs--; l.refs == 0 {
+			delete(s.owners, run)
+		}
+	}
+	if err := lock(&l.mu); err != nil {
+		drop()
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		l.mu.Unlock()
+		s.ownersMu.Lock()
+		freed := l.freed
+		l.freed = nil
+		s.ownersMu.Unlock()
+		drop()
+		for _, f := range freed {
+			go f()
+		}
+	}), nil
+}
+
+// ownerLock lives only while someone holds or waits on it. freed runs
+// once it is next let go.
+type ownerLock struct {
+	mu    ctxlock.Mutex
+	refs  int
+	freed []func()
+}
+
+// ownedRun is run with its owner as the store has it now, read under the
+// session's ownership.
+func (s *Scheduler) ownedRun(ctx context.Context, run *domain.Run) (*domain.Run, error) {
+	stored, err := s.cfg.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the session's owner: %w", err)
+	}
+	owned := *run
+	owned.MemberID = stored.MemberID
+	return &owned, nil
+}
+
+// maxPackResolves bounds how often one launch resolves its pack again
+// when the store finds it older than a purge.
+const maxPackResolves = 3
+
+// resolvePack resolves run's context pack, records it as its launch gives
+// it on channel, has publish, when set, put it where the route reads it,
+// and records that write: the store's fence comes after the bytes are in
+// place and before any agent reads them. A pack the store refuses at that
+// fence, because a purge came between, is resolved again. A pack that
+// cannot be built refuses the launch with the error. A failed write, or a
+// failure to record it, is returned with the pack it was for.
+func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, channel string, publish func(*contextPack) error) (*contextPack, error) {
+	for try := 1; ; try++ {
+		pack, gen, err := s.recordPack(ctx, run, channel)
+		if err == nil {
+			var writeErr error
+			if publish != nil {
+				writeErr = publish(pack)
+			}
+			err = s.cfg.Store.RecordKnowledgeWrite(ctx, pack.delivery.ID, writeErr)
+			switch {
+			case err == nil && writeErr == nil:
+				return pack, nil
+			case err == nil:
+				return pack, writeErr
+			case !errors.Is(err, store.ErrConflict):
+				return pack, errors.Join(writeErr, fmt.Errorf("record the context pack's write: %w", err))
+			}
+			gen = 0
+		}
+		if errors.Is(err, store.ErrConflict) && try < maxPackResolves {
+			continue
+		}
+		if gen > 0 {
+			if ferr := s.cfg.Store.FailKnowledgeResolve(ctx, run.ID, gen, err); ferr != nil {
+				err = errors.Join(err, ferr)
+			}
+		}
+		return nil, fmt.Errorf("build the context pack: %w", err)
+	}
+}
+
+// recordPack is one resolve of run's pack under a new resolve mark, which
+// it returns, 0 when none was given.
+func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel string) (*contextPack, int64, error) {
+	gen, err := s.cfg.Store.MarkKnowledgeResolve(ctx, run.ID, string(store.KnowledgeLaunch))
+	if err != nil {
+		return nil, 0, err
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run.ID)
+	if err != nil {
+		return nil, gen, err
+	}
+	var seq int
+	// Developer instructions reach the agent as a quoted string (codex's
+	// -c developer_instructions=...), so that route is measured quoted.
+	quoted := channel == channelDeveloper
+	pack, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
+		seq = store.NextKnowledgeSeq(latest, hash)
+		return seq
+	})
+	if err != nil {
+		return nil, gen, err
+	}
+	p := &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: seq, Hash: pack.Hash, Event: store.KnowledgeLaunch, Channel: channel,
+		Attempt: launchAttempt, Body: pack.Text}
+	if latest != nil {
+		p.After = latest.ID
+	}
+	for _, l := range pack.Lines {
+		line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why}
+		if l.Session {
+			line.ItemID, line.RunID = "", domain.RunID(l.ID)
+		}
+		p.Lines = append(p.Lines, line)
+	}
+	d, err := s.cfg.Store.RecordKnowledgePack(ctx, p)
+	if err != nil {
+		return nil, gen, err
+	}
+	return &contextPack{channel: channel, text: pack.Text, owner: run.MemberID, delivery: d}, gen, nil
+}
+
+// restoreInstructionsFile gives the open of a Standard agent whose process
+// survives what the switch off gives it: where its launch gave the pack in
+// its instructions file, the file gets what provision writes without the
+// pack. It records no delivery.
+func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervised) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.Channel != channelFile {
+		return nil
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session: %w", err)
+	}
+	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	native := harness.NativeLaunch{IdleWake: entry.idleWake}
+	s.mu.Unlock()
+	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), false, nil)
+	if err != nil {
+		return err
+	}
+	if err = c.svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
+		return fmt.Errorf("write the session's instructions: %w", err)
+	}
+	return nil
+}
