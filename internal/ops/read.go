@@ -430,6 +430,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	out := map[string]any{"run": row, "launch": receipt, "branch": r.Branch,
 		"paused": r.Paused, "pending_inputs": len(r.PendingInputs), "finished_at": r.FinishedAt, "review": r.Review, "untrusted": untrusted}
 	summary := fmt.Sprintf("Session %s is %s on %s.", r.ID, r.Status, accountName(receipt))
+	if r.AsleepSince != nil {
+		out["asleep_since"] = *r.AsleepSince
+		summary += " It is asleep since " + *r.AsleepSince + "."
+		if r.WakingSince != nil {
+			out["waking_since"] = *r.WakingSince
+			summary += " Cloudfield has been waking it since " + *r.WakingSince + "."
+		}
+	}
 	if len(r.WaitConditions) > 0 {
 		waits := make([]protocol.WaitCondition, len(r.WaitConditions))
 		var texts []waitText

@@ -404,6 +404,7 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 			}
 			return
 		}
+		accepted := time.Now()
 		select {
 		case slots <- struct{}{}:
 		default:
@@ -418,7 +419,7 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 				<-slots
 				s.wg.Done()
 			}()
-			s.serve(conn, run)
+			s.serve(conn, run, accepted)
 		}()
 	}
 }
@@ -426,7 +427,8 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 // serve runs the NDJSON JSON-RPC loop on one connection: requests in,
 // responses out, in order. The connection is the run's identity - it
 // arrived on that run's socket - so nothing on the wire names a sender.
-func (s *Service) serve(conn net.Conn, run domain.RunID) {
+// accepted is when the connection was accepted.
+func (s *Service) serve(conn net.Conn, run domain.RunID, accepted time.Time) {
 	defer func() { _ = conn.Close() }()
 	done := make(chan struct{})
 	defer close(done)
@@ -490,7 +492,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 				continue
 			}
 			if req.Method == protocol.MethodRunSudo {
-				s.serveSudo(connCtx, conn, r, capped, run, req, resp)
+				s.serveSudo(connCtx, conn, r, capped, run, accepted, req, resp)
 				return
 			}
 			resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)

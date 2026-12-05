@@ -33,6 +33,13 @@ func LoginSignInSession(member domain.MemberID, login domain.LoginID) SessionKey
 	return SessionKey("login-signin:" + string(member) + ":" + string(login))
 }
 
+// signInTab reports whether k is a member terminal tab named as the
+// dashboard and the CLI name the tab a default login's sign-in runs in.
+func (k SessionKey) signInTab() bool {
+	rest, ok := strings.CutPrefix(string(k), "terminal:")
+	return ok && strings.HasPrefix(rest[strings.LastIndex(rest, ":")+1:], "login-")
+}
+
 // Run returns the run ID when k identifies an agent run session.
 func (k SessionKey) Run() (domain.RunID, bool) {
 	if strings.HasPrefix(string(k), "terminal:") || strings.HasPrefix(string(k), "run-shell:") || strings.HasPrefix(string(k), "assistant-login:") ||

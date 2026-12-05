@@ -524,7 +524,7 @@ read them fails the request. `delivered_at` is when the message was written
 to the session's inbox, or when the report that registered the condition
 returned it, not when the agent was told: a sleeping session whose
 wake fails stays asleep with the message unread. `run.get` then carries
-`asleep_since`, the failure as `wake_error` and, from the first failed wake
+`asleep_since`, `waking` and `waking_since` while a wake runs, the failure as `wake_error` and, from the first failed wake
 until one succeeds, `wake_error_since` (absent when the failures began
 before the server last started; a failure the earlier server could not
 write to disk is dated from the new server's first failure). The server tries the wake again

@@ -161,86 +161,34 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 			}
 		}
 	}
-	// The parent's login is checked again here: its owner may have turned
-	// it off for shares, or it may have stopped signing in, since the
-	// subsession was queued.
-	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
-	if err != nil {
-		refuse(err.Error())
-		return
-	}
-	payer := sync.OnceValues(func() (string, error) {
-		return s.cfg.Runs.LoginPayer(ctx, c.WorkspaceID, c.OwnerID, c.Harness, c.Mode)
-	})
-	// A subsession names no login, so one billed per use, or whose kind
-	// cannot be read, serves it only when no login with readable usage left
-	// can, unless something else signs the agent in: that pays on every
-	// account.
-	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness)
-	if err != nil {
-		refuse(err.Error())
-		return
-	}
-	if unknown {
-		paidBy, payerErr := payer()
-		if payerErr != nil {
-			refuse(payerErr.Error())
-			return
+	unlock := func() {}
+	defer func() { unlock() }()
+	account, opts, err := s.launchOf(ctx, p, c, func() (*domain.Run, error) {
+		s.cfg.AuthorizationMu.Lock()
+		unlock = sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
+		// A handoff takes this lock, so the parent read here is the one the
+		// launch runs under.
+		parent, getErr := s.cfg.Store.GetRun(ctx, c.ParentRunID)
+		if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
+			return nil, errors.New("the parent session ended or changed owner before this subsession started")
 		}
-		unknown = paidBy == ""
-	}
-	measured, err := fallback.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
-	if err != nil {
-		refuse(err.Error())
-		return
-	}
-	s.cfg.AuthorizationMu.Lock()
-	unlock := sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
-	defer unlock()
-	// A handoff takes this lock, so the parent read here is the one the
-	// launch runs under.
-	parent, getErr := s.cfg.Store.GetRun(ctx, c.ParentRunID)
-	if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
-		unlock()
-		refuse("the parent session ended or changed owner before this subsession started")
-		return
-	}
-	workspaces := p.workspaces()
-	requested, err := s.cfg.Authorize(ctx, s.cfg.Store, c.OwnerID, string(c.AccountID), workspaces)
+		return parent, nil
+	})
 	if err != nil {
 		unlock()
 		refuse(err.Error())
 		return
-	}
-	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
-		if p.settings.Off.Covers(c.Harness, account.Member) {
-			return false, nil
-		}
-		if account.Login.Added() {
-			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
-				return false, payerErr
-			}
-		}
-		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode, parent.Permission)
-	})
-	account := chosen.Member
-	if excluded != nil {
-		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
 	}
 	created := false
 	var startedAt time.Time
-	_, err = s.cfg.Runs.LaunchWithOptions(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, domain.LaunchOptions{
-		Model: c.Model, Permission: parent.Permission, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback, ReservedRunID: c.RunID,
-		Retry:      c.Error != "",
-		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:], Admitted: unlock,
-		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
-		Created: func(domain.RunID) {
-			created, startedAt = true, s.cfg.Now()
-			if stateErr := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildLaunching); stateErr != nil {
-				slog.Warn("subsessions: mark subsession started", "child", c.RunID, "error", stateErr)
-			}
-		},
-	})
+	opts.ReservedRunID, opts.Retry, opts.Admitted = c.RunID, c.Error != "", unlock
+	opts.Created = func(domain.RunID) {
+		created, startedAt = true, s.cfg.Now()
+		if stateErr := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildLaunching); stateErr != nil {
+			slog.Warn("subsessions: mark subsession started", "child", c.RunID, "error", stateErr)
+		}
+	}
+	_, err = s.cfg.Runs.LaunchWithOptions(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, opts)
 	if err != nil && !created && s.cfg.Runs.SpareMissed(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
 		// The removal of the spare it missed is waited for with the lock
 		// released: every launch on the server takes that lock.
@@ -619,4 +567,70 @@ func truncateSummary(summary string) string {
 		return strings.ToValidUTF8(summary[:maxNoticeSummary], "") + "…"
 	}
 	return summary
+}
+
+// launchOf chooses the launch c is started with: the account it runs on and
+// the options of the launch but for those that tie it to its reservation.
+// start reserves a spare session with what it returns and attempt launches
+// with it, so the two cannot name different launches while nothing
+// changes between them. lead gives the parent the launch runs under, after
+// the usage of c's account was read.
+func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
+	// The parent's login is checked again here: its owner may have turned
+	// it off for shares, or it may have stopped signing in, since the
+	// subsession was queued.
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	payer := sync.OnceValues(func() (string, error) {
+		return s.cfg.Runs.LoginPayer(ctx, c.WorkspaceID, c.OwnerID, c.Harness, c.Mode)
+	})
+	// A subsession names no login, so one billed per use, or whose kind
+	// cannot be read, serves it only when no login with readable usage left
+	// can, unless something else signs the agent in: that pays on every
+	// account.
+	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	if unknown {
+		paidBy, payerErr := payer()
+		if payerErr != nil {
+			return "", domain.LaunchOptions{}, payerErr
+		}
+		unknown = paidBy == ""
+	}
+	measured, err := fallback.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	parent, err := lead()
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	workspaces := p.workspaces()
+	requested, err := s.cfg.Authorize(ctx, s.cfg.Store, c.OwnerID, string(c.AccountID), workspaces)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
+		if p.settings.Off.Covers(c.Harness, account.Member) {
+			return false, nil
+		}
+		if account.Login.Added() {
+			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
+				return false, payerErr
+			}
+		}
+		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode, parent.Permission)
+	})
+	if excluded != nil {
+		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
+	}
+	return chosen.Member, domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
+		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:],
+		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}, nil
 }

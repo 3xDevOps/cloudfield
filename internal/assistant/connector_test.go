@@ -143,7 +143,7 @@ func TestGrantGateRefusesARevokedConnectorsTurn(t *testing.T) {
 		t.Fatalf("read in a revoked connector's turn = %v", perr)
 	}
 	watch := json.RawMessage(`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-2"]}`)
-	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{})
+	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{}, nil)
 	if _, perr := gate.Call(t.Context(), protocol.MethodWatchCreate, watch); perr != nil {
 		t.Fatalf("approved relaying watch in a revoked connector's turn = %v, want it run as approved", perr)
 	}

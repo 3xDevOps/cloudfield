@@ -285,7 +285,9 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil {
 				return fmt.Errorf("scheduler: commit uncaptured checkout: %w", commitErr)
 			}
-			if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, run); publishErr != nil {
+			// Not the ordinary publish: the session has ended, and a member may
+			// have pushed to its branch since.
+			if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {
 				return fmt.Errorf("scheduler: publish uncaptured checkout: %w", publishErr)
 			}
 			slog.Warn("scheduler: remove checkout without evidence", "run", run, "error", refusal)
@@ -323,7 +325,7 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil && !onlyCheckoutNotFound(commitErr) {
 			return fmt.Errorf("scheduler: commit extra repositories: %w", commitErr)
 		}
-		if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, run); publishErr != nil && !onlyCheckoutNotFound(publishErr) {
+		if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {
 			return fmt.Errorf("scheduler: publish extra repositories: %w", publishErr)
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)

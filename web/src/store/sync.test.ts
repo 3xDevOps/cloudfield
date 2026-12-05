@@ -1712,6 +1712,15 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
     expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
   })
+  it('reads the workspace again on a questions note, as a CLI change publishes only that', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, questions: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => [{ ...workspace, questions: false }]) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: questions set to off' } }), client)
+    expect(store.getState().workspaces[workspace.id].questions).toBe(false)
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

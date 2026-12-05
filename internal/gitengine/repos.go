@@ -121,19 +121,57 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 	return commit, err
 }
 
-// PublishRunBranch handles a missing main checkout as CommitAll does.
+// PublishRunBranch publishes the extra repositories even when the main
+// one's publish is refused at its workspace's bound; any other failure of
+// the main one stops it, as before the bound. It handles a missing main
+// checkout as CommitAll does.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := e.publishRunBranch(ctx, run)
-	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
 		return "", err
 	}
-	if extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
+	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.publishRunBranch(ctx, key)
 		return keyErr
-	}); extraErr != nil {
+	})
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+		return "", errors.Join(err, extraErr)
+	}
+	if extraErr != nil {
 		return commit, extraErr
 	}
 	return commit, err
+}
+
+// PublishKept publishes what the kept checkouts of run, and of its extra
+// repositories, hold that their branches lack, as checkout cleanup does: a
+// branch moves only from the tip checked, never over one a member moved
+// elsewhere or deleted. It fails, saying why, while a checkout holds
+// commits it cannot publish, and does nothing for a checkout that is gone.
+// A VM's publish has no bound and cleanup does not keep its checkout, so a
+// VM's HEAD is published as before the bound.
+func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
+	one := func(key domain.RunID) error {
+		if e.IsVMCheckout(key) {
+			if _, err := e.publishRunBranch(ctx, key); err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+				return err
+			}
+			return nil
+		}
+		return e.PublishKeptBranch(ctx, key)
+	}
+	return errors.Join(one(run), e.eachExtra(run, false, one))
+}
+
+// PublishKeptBranch publishes the kept checkout of run alone, not of its
+// extra repositories, as checkout cleanup does. A VM's checkout, which
+// cleanup does not keep, it leaves as it is.
+func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error {
+	checkout, err := e.checkoutPath(run)
+	if err != nil {
+		return err
+	}
+	return e.keepUnpublished(ctx, run, checkout)
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {

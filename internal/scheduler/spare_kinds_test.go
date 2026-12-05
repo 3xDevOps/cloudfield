@@ -2,11 +2,11 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,41 +15,82 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const movedBaseCommit = "fedcba9876543210fedcba9876543210fedcba98"
 
-// The workspace's base moves on while a spare waits: the claim brings the
+// The workspace's base moves on while a spare waits: the claim switches the
 // spare's checkout to the launch's base before the task reaches the agent,
 // and the session records that base.
-func TestAClaimBringsTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
+func TestAClaimSwitchesTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	e, _ := newSpareEnv(t)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	e.base.mu.Lock()
 	e.base.result.Commit = movedBaseCommit
 	e.base.mu.Unlock()
-	var merged atomic.Bool
-	rt.mu.Lock()
-	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-		if slices.Contains(argv, "merge") && slices.Contains(argv, "--ff-only") && argv[len(argv)-1] == movedBaseCommit {
-			merged.Store(true)
-		}
-		return 0, "", nil
-	}
-	rt.mu.Unlock()
 	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
 	if run.ID != spare || run.BaseCommit != movedBaseCommit {
 		t.Fatalf("the launch made %s at %s, want the spare %s at the moved base", run.ID, run.BaseCommit, spare)
 	}
 	e.git.mu.Lock()
-	advanced := slices.Clone(e.git.advanced)
+	switched := slices.Clone(e.git.switched)
 	e.git.mu.Unlock()
-	if !slices.Equal(advanced, []string{string(spare) + " to " + movedBaseCommit}) || !merged.Load() {
-		t.Fatalf("advanced %v, checkout fast-forwarded = %v; want the spare brought to the moved base", advanced, merged.Load())
+	if !slices.Equal(switched, []string{string(spare) + " to " + movedBaseCommit + " on " + run.BaseBranch}) {
+		t.Fatalf("switched %v, want the spare moved to the launch's base", switched)
+	}
+}
+
+// A workspace's setup script runs in the checkout when a session starts. A
+// spare's ran at the spare's base, so a launch from another commit starts
+// cold, where it runs at the launch's.
+func TestALaunchFromAnotherCommitLeavesASpareWhoseSetupRan(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	e.git.mu.Lock()
+	switched := slices.Clone(e.git.switched)
+	e.git.mu.Unlock()
+	if run.ID == spare || len(switched) != 0 {
+		t.Fatalf("the launch made %s (the spare was %s) and switched %v, want a cold start and no switch", run.ID, spare, switched)
+	}
+}
+
+// A cold launch's agent opens its conversation in the checkout at the
+// launch's base, and what it reads of the repository then, such as
+// AGENTS.md, is that commit's. A spare's agent has opened none while it
+// waits, and the claim that switched the checkout opens the one it has
+// there, after the switch.
+func TestAClaimThatSwitchedTheCheckoutOpensTheAgentsConversationThere(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	agent := e.agentOf(t, rt.all(), spare)
+	before, atSwitch := agent.conversations(), -1
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	e.git.mu.Lock()
+	e.git.onSwitch = func() { atSwitch = agent.conversations() }
+	e.git.mu.Unlock()
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s", run.ID, spare)
+	}
+	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	if after := agent.conversations(); before != 0 || atSwitch != 0 || after != 1 {
+		t.Fatalf("the spare's agent had opened %d conversation(s) while it waited, %d when the claim switched its checkout and %d in all; want none, none and one", before, atSwitch, after)
 	}
 }
 
@@ -90,21 +131,43 @@ func TestAClaimSendsTheInstructionsAnAgentWithoutASystemPromptIsOwed(t *testing.
 		t.Fatalf("the launch made %v, %v; want the spare %s", run, err, spare)
 	}
 	e.opened(t, spare)
-	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}))
+	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI}))
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
 		t.Fatalf("prompts %+v, want the task with the instructions", prompts)
 	}
+}
+
+// child is the reservation of a subsession of parent under the session ID
+// id, from the lead's commit base.
+func (e *testEnv) child(parent *domain.Run, key string, id domain.RunID, base string) *domain.ChildReservation {
+	return &domain.ChildReservation{
+		RunID: id, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP,
+		Purpose: "review", Task: "review", BaseCommit: base, BaseBranch: parent.Branch, IdempotencyKey: key, RequestHash: key,
+	}
+}
+
+// reserveFor asks for a spare for c, a subsession of parent, with the launch
+// its dispatch starts it with on the login c names.
+func (e *testEnv) reserveFor(t *testing.T, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
+	t.Helper()
+	opts := domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, RequestedAccount: c.AccountID, AccountLogin: loginOf(c.AccountLogin),
+		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}
+	for _, extra := range parent.Extras {
+		opts.ExtraWorkspaces = append(opts.ExtraWorkspaces, extra.WorkspaceID)
+	}
+	return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+		return c.AccountID, opts, nil
+	})
 }
 
 // subsession reserves a subsession of parent under the session ID id, a
 // new one when that is empty, and launches it from the lead's commit base.
 func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id domain.RunID, base string) (*domain.Run, error) {
 	t.Helper()
-	reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
-		RunID: id, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP,
-		Purpose: "review", Task: "review", BaseCommit: base, BaseBranch: parent.Branch, IdempotencyKey: key, RequestHash: key,
-	})
+	reserved, _, err := e.db.ReserveChild(t.Context(), e.child(parent, key, id, base))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,25 +175,16 @@ func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id do
 		domain.LaunchOptions{ReservedRunID: reserved.RunID, FromCommit: base, FromBranch: parent.Branch})
 }
 
-// waitSpares waits until the member has a ready spare for every kind of
-// launch they made. One that still starts holds their cache lock, and a
+// waitSpares waits until the member has their ready spares for every kind
+// of launch they made. One that still starts holds their cache lock, and a
 // launch that finds the lock held leaves the spare it was reserved under.
 func (e *testEnv) waitSpares(t *testing.T) {
 	t.Helper()
-	waitFor(t, "a spare for every kind of launch the member made", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		for _, slot := range e.sched.members[e.member.ID].slots {
-			if slot.spare == nil || !slot.spare.ready {
-				return false
-			}
-		}
-		return true
-	})
+	e.waitSpare(t)
 }
 
 // leadWithSpare launches a lead and its first subsession, and returns the
-// lead with the spare then made for its next one, not yet reserved.
+// lead with the spare its next one is reserved under, not yet reserved.
 func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.RunID) {
 	t.Helper()
 	parent = e.launchClaude(t, "lead", domain.LaunchOptions{})
@@ -141,23 +195,34 @@ func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.R
 	}
 	e.opened(t, first.ID)
 	e.waitSpares(t)
+	return parent, e.subsessionSpares(t)[0]
+}
+
+// subsessionSpares waits for the member's spares and returns those of their
+// next subsessions, the one taken first in front.
+func (e *testEnv) subsessionSpares(t *testing.T) []domain.RunID {
+	t.Helper()
+	e.waitSpare(t)
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
+	var runs []domain.RunID
 	for target, slot := range e.sched.members[e.member.ID].slots {
-		if target.parent == parent.ID {
-			spare = slot.spare.run
+		if target.subsession {
+			for _, sp := range slot.spares {
+				runs = append(runs, sp.run)
+			}
 		}
 	}
-	if spare == "" {
-		t.Fatal("no spare for the lead's next subsession")
+	if len(runs) == 0 {
+		t.Fatal("the member has no spare for a subsession")
 	}
-	return parent, spare
+	return runs
 }
 
 // reserve reserves the lead's spare for its next subsession.
 func (e *testEnv) reserve(t *testing.T, parent *domain.Run, spare domain.RunID) {
 	t.Helper()
-	if got := e.sched.ReserveSpare(e.member.ID, parent.ID, "claude", e.member.ID); got != spare {
+	if got := e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the lead's next subsession, want its spare %s", got, spare)
 	}
 }
@@ -192,7 +257,7 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	e.opened(t, spare)
 	// The conversation the claim opens is the subsession's: its
 	// instructions name the lead.
-	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
+	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI})
 	meta, _ := agent.sessionNew(t)
 	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.conversations() != 1 {
 		t.Fatalf("the claimed spare's agent opened its conversation with %v, want once with instructions that name the lead %s", meta, parent.ID)
@@ -275,7 +340,7 @@ func TestAReservedSpareIsDroppedAndTheLeadGetsAnother(t *testing.T) {
 	}
 	e.opened(t, third.ID)
 	waitFor(t, "another spare for the lead's subsessions", func() bool {
-		return e.sched.ReserveSpare(e.member.ID, parent.ID, "claude", e.member.ID) != ""
+		return e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)) != ""
 	})
 }
 
@@ -359,5 +424,55 @@ func TestASubsessionThatFindsTheCachesBusyClaimsItsSpareOnceTheyAreFree(t *testi
 	}
 	if second.ID != spare || e.cid(t, spare) != vm {
 		t.Fatalf("the subsession is %s in VM %s, want its spare %s in VM %s", second.ID, e.cid(t, spare), spare, vm)
+	}
+}
+
+// The permission tier decides whether a checkout holds its own object files
+// (createCheckouts), and is part of a spare's kind: a spare is made with its
+// tier's checkout, and only a launch of that tier claims it.
+func TestASpareHasItsTiersCheckoutAndOnlyThatTierClaimsIt(t *testing.T) {
+	saved := serverUnprivileged
+	serverUnprivileged = false
+	t.Cleanup(func() { serverUnprivileged = saved })
+	// An Isolated session is behind the egress proxy.
+	e, _ := newSpareEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	copied := func(run domain.RunID) bool {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		return e.git.copied[run]
+	}
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	own := e.waitSpare(t)
+	if !copied(own) {
+		t.Fatalf("the default tier's spare %s shares its object files with the workspace's repository", own)
+	}
+	first := e.launchClaude(t, "say pong isolated", isolated)
+	if first.ID == own || copied(first.ID) {
+		t.Fatalf("the Isolated launch is %s with its own object files %v, want a session other than the default tier's spare %s that shares them", first.ID, copied(first.ID), own)
+	}
+	e.opened(t, first.ID)
+	var shared domain.RunID
+	waitFor(t, "a spare of each tier", func() bool {
+		if e.spare() == "" {
+			return false
+		}
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for target, slot := range e.sched.members[e.member.ID].slots {
+			if target.permission == domain.PermissionIsolated && len(slot.spares) > 0 {
+				shared = slot.spares[0].run
+			}
+		}
+		return shared != ""
+	})
+	if copied(shared) {
+		t.Fatalf("the Isolated tier's spare %s holds its own object files", shared)
+	}
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != own {
+		t.Fatalf("the default tier's launch is %s, want its spare %s", run.ID, own)
+	}
+	if run := e.launchClaude(t, "say pong isolated again", isolated); run.ID != shared {
+		t.Fatalf("the Isolated launch is %s, want its spare %s", run.ID, shared)
 	}
 }

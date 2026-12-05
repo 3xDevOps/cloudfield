@@ -44,6 +44,14 @@ service Git {
   // the checkout's owner. The first message names what to do, every
   // message carries pack data.
   rpc Install(stream InstallChunk) returns (InstallReply);
+  // Switch moves a checkout nothing has written to from the commit it is at
+  // to another base, a commit Install brought: HEAD, the branch, the index
+  // and the files go to checkout.base and origin/<base_branch> names it. The
+  // checkout's identity, snapshot store and diff watch then start again
+  // from that base, as on a first boot there. It refuses a checkout that is
+  // not at from on its branch, or that holds a changed, untracked or
+  // ignored file.
+  rpc Switch(SwitchRequest) returns (SwitchReply);
   // Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
   // the checkout, as the server's engine answers them for a checkout on its
   // own disk. A file travels in chunks, so neither end holds it in one
@@ -218,6 +226,13 @@ message InstallChunk {
 }
 
 message InstallReply {}
+
+message SwitchRequest {
+  Checkout checkout = 1;
+  string from = 2;
+}
+
+message SwitchReply {}
 
 message TreeRequest {
   string key = 1;

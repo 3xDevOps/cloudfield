@@ -1124,7 +1124,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. |
+| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. A live session asleep in a VM whose last wake failed while its saved memory was kept carries `boot_error` too, also as `detail`: `the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: <the restore's error>`, or, for a wake that failed otherwise, `the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: <the wake's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cloudfield close` and the connector's close tools show the
@@ -1136,7 +1136,9 @@ dashboard and `cloudfield close` (`--force` or a `y` answer) send it only
 for a close made while that warning shows, never after a check that failed;
 the connector's close tools never send it, and the Assistant's calls are
 refused with it. When it equals the session's stored boot error at the
-close, the close gives the capture up without booting the VM and succeeds;
+close, the close gives the capture up without booting the VM and succeeds,
+or, for a sleeping session, discards its saved memory and closes it
+([failure-handling.md](failure-handling.md#close-a-sleeping-session-whose-vm-cannot-wake));
 the VM and its disk stay until a later try captures the work or the session
 is deleted
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
@@ -1149,6 +1151,9 @@ it fails with `Cloudfield is
 booting the VM to commit its work, and gives up by <time>` while the boot
 goes on on the server
 ([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+A close of a sleeping session that waits for its wake answers by the same
+20 seconds with `Cloudfield has been waking the VM since <time> to end it,
+and gives up by <time>` while the wake goes on.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an

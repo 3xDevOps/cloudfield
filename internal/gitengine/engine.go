@@ -85,6 +85,10 @@ type Config struct {
 	// view of that checkout alone (internal/gitview). New fails when git
 	// cannot start in one.
 	GitView bool
+	// TellRun, when set, writes body to a session's inbox, which its page
+	// shows and its agent is woken for; a repeat of key adds nothing. It
+	// tells a session its commit or branch publish was refused.
+	TellRun func(ctx context.Context, run domain.RunID, body, key string) error
 }
 
 // ViewError is New's error when git cannot start in a view.
@@ -150,6 +154,8 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// publishLocks run one publish at a time per session. mu guards the map.
+	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
 	// captureIDs keeps, under mu, the blob ids of files of at least
@@ -160,8 +166,10 @@ type Engine struct {
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
-	// repository, which links or copies each object file it lists, holds it
-	// shared; the evidence gc, which deletes object files, holds it alone.
+	// repository, which links or copies each object file it lists, and a
+	// session's publish, whose objects no ref reaches until it moves the
+	// branch (publishPack), hold it shared; the evidence gc, which deletes
+	// object files, holds it alone.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
 	// mu, and nothing holding it waits for those: the gc only tries it under
 	// the engine locks (pruneEvidence). mu guards the map.
@@ -202,6 +210,13 @@ type Engine struct {
 	// prepareNext is the newest base commit of each workspace whose
 	// checkout disks are being prepared. mu guards it.
 	prepareNext map[domain.WorkspaceID]string
+	// refused is the last publish of each checkout refused at its
+	// workspace's bound. mu guards it.
+	refused map[domain.RunID]packRefusal
+	// publishIdle is how long a publish's pack may stop arriving, and
+	// publishIndexing how long it may be indexed once it has arrived.
+	publishIdle     time.Duration
+	publishIndexing time.Duration
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -276,6 +291,7 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
@@ -288,6 +304,9 @@ func New(cfg Config) (*Engine, error) {
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
+		refused:            make(map[domain.RunID]packRefusal),
+		publishIdle:        publishIdleTimeout,
+		publishIndexing:    publishIndexingTimeout,
 	}, nil
 }
 
@@ -396,7 +415,7 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 // fast-forward refs/heads/aether/run-* or refs/heads/cloudfield/run-* but
 // never rewrite one. Deletions are
 // refused wholesale by receive.denyDeletes (transport.go). Update hooks only
-// fire under receive-pack, so PublishRunBranch's direct fetch into the bare
+// fire under receive-pack, so PublishRunBranch's direct ref update in the bare
 // repo rewrites run branches unimpeded.
 const updateHook = `#!/bin/sh
 # Installed by Cloudfield; do not edit - rewritten when the workspace is touched.

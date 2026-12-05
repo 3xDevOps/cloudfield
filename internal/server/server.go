@@ -32,7 +32,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
@@ -53,6 +52,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // Defaults for the server configuration.
@@ -371,10 +371,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
-				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
-			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -412,6 +409,21 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if recordErr := s.sched.RecordCommit(context.Background(), run, commit, at); recordErr != nil {
 				slog.Warn("server: record run commit failed", "run", run, "error", recordErr)
 			}
+		},
+		TellRun: func(ctx context.Context, run domain.RunID, body, key string) error {
+			if s.sched == nil {
+				return errors.New("server: the scheduler is not running")
+			}
+			c, coordErr := s.sched.RequireCoordination()
+			if coordErr != nil {
+				return coordErr
+			}
+			inbox, ok := c.(watch.RunNotifier)
+			if !ok {
+				return errors.New("server: this server has no session inboxes")
+			}
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			return notifyErr
 		},
 	}); err != nil {
 		if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
@@ -617,6 +629,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
+		QuestionScopes:  sshd.QuestionAnswerScopes,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

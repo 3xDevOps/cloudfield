@@ -80,23 +80,20 @@ func TestStartCancelledDuringRecoveryIsACleanStop(t *testing.T) {
 
 var queryCancels sync.Map
 
-var registerCancelQuery = sync.OnceValue(func() error {
-	return sqlite.RegisterScalarFunction("cancel_query", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+func init() {
+	sqlite.MustRegisterScalarFunction("cancel_query", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		if cancel, ok := queryCancels.Load(args[0]); ok {
 			cancel.(context.CancelFunc)()
 		}
 		return int64(1), nil
 	})
-})
+}
 
 // sqliteInterrupt returns the error the driver gives an open Rows once a
 // cancelled query on the same connection interrupted it, as when a shutdown
 // lands while recovery iterates rows.
 func sqliteInterrupt(t *testing.T) error {
 	t.Helper()
-	if err := registerCancelQuery(); err != nil {
-		t.Fatalf("register cancel_query: %v", err)
-	}
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
