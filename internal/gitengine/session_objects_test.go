@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -426,5 +428,26 @@ func TestASessionsOwnWorkMovesWhereItWasGiven(t *testing.T) {
 	patch, err := e.recordedPatch(ctx, "run-own", "", 1<<20)
 	if err != nil || !strings.Contains(patch.Text, "made-up own work") {
 		t.Fatalf("the history's patch: %v\n%s", err, patch.Text)
+	}
+}
+
+// TestARemovalThatStoppedAfterTheDetachFinishes removes a checkout whose
+// history a removal that stopped halfway already detached: the removal
+// succeeds and the checkout is gone.
+func TestARemovalThatStoppedAfterTheDetachFinishes(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-again", "run-again")
+	ctx := t.Context()
+	putFile(t, filepath.Join(checkout, "new.txt"), "made-up new\n")
+	if _, err := e.writeWatchSnapshot(ctx, "run-again", checkout, "", func(string) error { return nil }); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err := e.detachSnapshotStore(ctx, "run-again", checkout); err != nil {
+		t.Fatalf("detach: %v", err)
+	}
+	if err := e.RemoveRunCheckout(ctx, "run-again"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(checkout); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the checkout is still there: %v", err)
 	}
 }

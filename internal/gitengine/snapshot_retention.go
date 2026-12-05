@@ -34,7 +34,7 @@ func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checko
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return err
 	}
-	if _, err := e.scratchObjects(store, checkout, run); err != nil {
+	if _, err := e.scratchObjects(store, checkout, run); err != nil && !errors.Is(err, errHistoryShared) {
 		return err
 	}
 	meta, err := e.readRunMeta(run)

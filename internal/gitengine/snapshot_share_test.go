@@ -135,9 +135,10 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A checkout read that raced the removal leaves the store as it is.
-	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
-		t.Fatal(err)
+	// A checkout read that raced the removal is refused and leaves the
+	// store as it is.
+	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); !errors.Is(err, errHistoryShared) {
+		t.Fatalf("a checkout read of the shared store: %v", err)
 	}
 	if got, borrowErr := e.borrowedRepo(store); borrowErr != nil || got != repo {
 		t.Fatalf("the store borrows from %q, %v, not the workspace repository", got, borrowErr)

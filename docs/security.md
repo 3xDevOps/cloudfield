@@ -311,7 +311,8 @@ When a checkout is removed, its history borrows the workspace
 repository's objects for the fork point only if its own pack, indexed by
 content, holds every object its snapshots reach that the workspace
 repository does not list from the fork-point tree; otherwise it keeps all
-of its own and borrows nothing. A view that cannot be set up refuses the command with the step that failed,
+of its own and borrows nothing. From then on a read of the checkout
+through that history, as when its removal failed halfway, is refused. A view that cannot be set up refuses the command with the step that failed,
 for example `git view: bind <path>: <error>`; it is never run again without
 one. The server starts git in a view of its checkouts folder at startup, before it
 opens or migrates the database, and does not start when that fails, so an update that cannot set it up rolls

@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -348,10 +349,9 @@ func TestADetachedStoreKeepsNoCopy(t *testing.T) {
 	if copies := indexCopies(t, store); len(copies) != 0 {
 		t.Fatalf("index copies after detaching = %v, want none", copies)
 	}
-	// In a view, a read of the checkout over a store that borrows the
-	// workspace repository is refused.
-	_, _, err := e.diffStats(t.Context(), "run-detached", checkout, base)
-	if refused := err != nil && strings.Contains(err.Error(), "which are not the session's"); err != nil && !refused || refused != (e.view != nil) {
+	// A read of the checkout over a store that borrows the workspace
+	// repository is refused.
+	if _, _, err := e.diffStats(t.Context(), "run-detached", checkout, base); !errors.Is(err, errHistoryShared) {
 		t.Fatalf("a diff of the detached store: %v", err)
 	}
 	if copies := indexCopies(t, store); len(copies) != 0 {
