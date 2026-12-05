@@ -2446,11 +2446,12 @@ message that arrives meanwhile shares it. The call waits for it until 20
 seconds after the call started; past that it fails with `scheduler:
 session <id> is asleep: Cloudfield has been waking the VM since <time> to
 end it, and gives up by <time>`, and the wake goes on. The wake gives up 3
-minutes after it starts, plus a second for each 20 MiB of saved memory it
-loads. A save of a session falling asleep, or the memory guard's save of a
-running VM, comes first: while the wake waits for one, the answer names no
-time to give up by, and the 3 minutes start after it. The memory guard's
-save of a VM already asleep in memory counts toward the 3 minutes. Meanwhile `run.get` carries `waking: true` and `waking_since`, and
+minutes after it sets its deadline, plus a second for each 20 MiB of saved
+memory it loads. While it still waits for the save of a session falling
+asleep, or the memory guard's save of a running VM, the answer names no
+time to give up by; the deadline is set after that save. Other waits, such
+as a save that frees memory for the wake or the guard's save of a VM
+already asleep in memory, can fall before or after the deadline is set. Meanwhile `run.get` carries `waking: true` and `waking_since`, and
 the connector's `aether_get_session` says `Cloudfield has been waking it
 since <time>`. A wake that works lets the next close or kill go on, and
 the work is committed in the restored VM.
@@ -2497,7 +2498,8 @@ A close that arrives while the server saves the session, for its sleep or
 for the memory guard, wakes it once the save is done; the 20-second answer
 counts that wait as part of the wake. A close acknowledging the boot error
 does not wake the session; when a save or another operation still holds it
-20 seconds after the call started, it fails with `scheduler: session <id>
+20 seconds after the call started, it fails with the waking answer above if
+a wake that a message started is under way, and otherwise with `scheduler: session <id>
 is asleep: wait for another operation on session <id> to finish: context
 deadline exceeded`, and a later close goes on. A wake that ran past the time it
 gives up while it puts the VM back to sleep is answered with `it gave up
