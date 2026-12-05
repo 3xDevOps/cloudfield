@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -110,6 +111,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = s.intendDelegateAnswer(ctx, member, q, &answer); perr != nil {
+		return nil, perr
+	}
 	var answered *store.Question
 	act := func() error {
 		answered, err = svc.AnswerQuestion(ctx, answer)
@@ -117,7 +121,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
-		return nil, perr
+		return nil, s.failDelegateAnswer(ctx, answer, perr)
 	}
 	// Delivered after admitRecipient released its locks: run.inject takes
 	// the run's control admission itself.
@@ -128,6 +132,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 				svc.QuestionSettled(ctx, answered)
 				return nil, perr
 			}
+			perr = s.failDelegateAnswer(ctx, answer, perr)
 			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
 			case err != nil:
 				svc.QuestionSettled(ctx, answered)
@@ -142,6 +147,54 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		svc.QuestionSettled(ctx, answered)
 	}
 	return protocol.QuestionAnswerResult{State: answered.State}, nil
+}
+
+// intendDelegateAnswer refuses the Assistant a question for a person, and
+// records its answer to any other in delegate_actions as intended before it
+// runs, refusing a second one for the question, and marks a with it. An
+// answer a grant passed names the grant in a.Through; one a person approved
+// on a card stays theirs.
+func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberID, q *store.Question, a *store.QuestionAnswer) *protocol.Error {
+	const method = protocol.MethodQuestionAnswer
+	if !fromAssistant(ctx) {
+		return nil
+	}
+	if q.InPerson {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: question %s is for a person in the Cloudfield app or CLI, so the Assistant cannot answer it, even on a card", method, q.ID)}
+	}
+	st, ok := s.cfg.Store.(store.DelegateActionStore)
+	if !ok {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
+	}
+	d := store.DelegateAction{Member: member, NeedKey: "question:" + q.ID, Call: method, At: time.Now()}
+	if p, passed := grants.PassOf(ctx); passed {
+		d.GrantID, d.GrantVersion = p.GrantID, p.GrantVersion
+		a.Through = fmt.Sprintf("Assistant under grant %s v%d", p.GrantID, p.GrantVersion)
+	}
+	held, err := st.IntendDelegateAction(ctx, d)
+	if errors.Is(err, store.ErrDelegateActed) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: your Assistant's answer to question %s is already %s since %s; it answers a question once",
+			method, q.ID, held.State, held.At.UTC().Format("2006-01-02 15:04:05 UTC"))}
+	}
+	if err != nil {
+		return rpcError(err)
+	}
+	a.Delegate = &d
+	return nil
+}
+
+// failDelegateAnswer marks the Assistant's intended answer a failed: perr
+// says it did not land. A failure to record that is added to perr.
+func (s *Server) failDelegateAnswer(ctx context.Context, a store.QuestionAnswer, perr *protocol.Error) *protocol.Error {
+	if a.Delegate == nil {
+		return perr
+	}
+	if err := s.cfg.Store.(store.DelegateActionStore).FailDelegateAction(context.WithoutCancel(ctx), a.Delegate.Member, a.Delegate.NeedKey, time.Now()); err != nil {
+		perr.Message += "; recording your Assistant's answer as failed also failed: " + err.Error()
+	}
+	return perr
 }
 
 // deliverNeedsInputAnswer posts text as the run's next prompt the way

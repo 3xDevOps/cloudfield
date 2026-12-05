@@ -107,6 +107,7 @@ var tiers = map[string]string{
 	protocol.MethodWatchCreate:          tierReversible,
 	protocol.MethodWatchUpdate:          tierReversible,
 	protocol.MethodWatchDelete:          tierConfirmed,
+	protocol.MethodQuestionAnswer:       tierConfirmed,
 }
 
 // Reversible reports whether the assistant may call method without a card
@@ -128,6 +129,9 @@ type Server struct {
 	Follow func(ctx context.Context, runID string)
 	// View is the member's latest view context.
 	View func() protocol.AssistantViewContextResult
+	// Delegates reports whether the member uses grants (store.DelegateEngaged);
+	// question.answer is refused to anyone else. Nil refuses it.
+	Delegates func(ctx context.Context) (bool, error)
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -236,6 +240,12 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: fmt.Sprintf(
 			"method not found: %s; allowed methods: %s", req.Method, strings.Join(allowedMethods(), ", "))}
 	}
+	if req.Method == protocol.MethodQuestionAnswer {
+		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
+			return nil, rpcErr
+		}
+	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -250,6 +260,25 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
 	return result, rpcErr
+}
+
+// answersQuestions refuses question.answer to a member who does not use
+// grants: until the liaison's release switches it on, the Assistant answers
+// a session's question only for one who does.
+func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
+	const method = protocol.MethodQuestionAnswer
+	if s.Delegates == nil {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": this tool socket cannot read your grants, so the Assistant answers no question"}
+	}
+	engaged, err := s.Delegates(ctx)
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read whether you use grants: " + err.Error()}
+	}
+	if !engaged {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant answers a session's question only for a member who uses grants; " +
+			"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"}
+	}
+	return nil
 }
 
 // relayed is the sessions a watch.create or watch.update leaves the watch
@@ -416,6 +445,8 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 		return nil
 	case protocol.MethodRunInputRespond:
 		return s.summarizeRespond(ctx, req, c)
+	case protocol.MethodQuestionAnswer:
+		return s.summarizeAnswer(ctx, req, c)
 	case protocol.MethodRunRoomPost:
 		p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
 		if err != nil || p.RunID == "" {
@@ -483,6 +514,42 @@ func (s *Server) summarizeRespond(ctx context.Context, req protocol.Request, c *
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: session %s has no pending request %s", req.Method, p.RunID, p.RequestID)}
+}
+
+// summarizeAnswer names the session, its question and the answer, from the
+// question as the Needs you list shows it, open or past its default.
+func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params)
+	if err != nil || p.QuestionID == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": question_id is required"}
+	}
+	var res protocol.AttentionListResult
+	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
+		return rpcErr
+	}
+	for _, it := range append(res.Items, res.Defaulted...) {
+		q := it.Question
+		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
+			continue
+		}
+		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
+		if rpcErr != nil {
+			return rpcErr
+		}
+		answer := fmt.Sprintf("answering %q", truncate(p.Text))
+		if p.OptionID != "" {
+			option := p.OptionID
+			for _, o := range q.Options {
+				if o.ID == p.OptionID {
+					option = cmp.Or(o.Label, o.ID)
+				}
+			}
+			answer = fmt.Sprintf("choosing %q", truncate(option))
+		}
+		c.Summary = fmt.Sprintf("Answer session %s's question %s (%q)%s: %q, %s", it.RunID, q.ID, runLabel(run), ownedBy(c), truncate(q.Text), answer)
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: question %s is not open in Needs you", req.Method, p.QuestionID)}
 }
 
 func (s *Server) attention(ctx context.Context, workspaceID string) ([]protocol.AttentionItem, *protocol.Error) {
