@@ -283,20 +283,11 @@ func TestCreateRunCheckoutLeavesTheOriginOutOfItsError(t *testing.T) {
 		t.Fatalf("InitWorkspaceRepo: %v", err)
 	}
 	seedBareMain(t, e, "ws1")
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper := filepath.Join(t.TempDir(), "git-wrapper")
-	script := "#!/bin/sh\ncase \"$*\" in *'remote set-url'*) for last; do :; done; echo \"fatal: could not set 'remote.origin.url' to '$last'\" >&2; exit 128;; esac\n" +
-		"exec " + shellQuoteMirror(realGit) + " \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git-wrapper"),
+		"case \"$*\" in *'remote set-url'*) for last; do :; done; echo \"fatal: could not set 'remote.origin.url' to '$last'\" >&2; exit 128;; esac")
 
 	const origin = "https://ada:not-a-real-value@git.example.test/acme/app.git"
-	_, _, err = e.CreateRunCheckout(ctx, "ws1", "run-origin", "main", "push me", origin)
+	_, _, err := e.CreateRunCheckout(ctx, "ws1", "run-origin", "main", "push me", origin)
 	if err == nil {
 		t.Fatal("CreateRunCheckout succeeded with a failing remote set-url")
 	}

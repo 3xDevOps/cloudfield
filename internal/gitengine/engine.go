@@ -603,7 +603,10 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 	if dir != "" {
 		argv = append([]string{"-C", dir}, argv...)
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, argv...)
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -258,35 +258,43 @@ for each other member who messaged or typed into the session.
 > so otherwise root in a session or environment can plant a setuid binary through
 > a writable mount and have it survive on the host.
 
-The server runs the git that stages or reads a session checkout (the
-snapshot watch, change counts, live patch and file diff) in a confined view
-of that one checkout: its own mount, PID and IPC namespaces with no
-network, where git is the only process it sees and the mount namespace's
-root holds only the checkout read-only but for its `.git/objects`, the checkout's
-history store and the command's scratch folders read-write, the workspace
-repository's objects read-only once that history borrows them as its
-checkout is removed, git with its loader and libraries, `/dev/null` and
-`/dev/urandom`. On Linux 5.14 or newer the checkout's `.git/objects` is
-read-write and follows no link, so git refreshes the time of an object the
-checkout holds; on an older kernel it stays read-only and git writes a copy
-of that object into the history store instead, which counts against the
-snapshot size limit. That git runs with `no_new_privs` and no capability but
-`CAP_DAC_READ_SEARCH` and `CAP_FOWNER`, gets `EPERM` from
-`open_by_handle_at`, `name_to_handle_at`, `ptrace`, `process_vm_readv`,
-`process_vm_writev`, `pidfd_open`, `pidfd_getfd`, `pidfd_send_signal`,
-`keyctl`, `add_key` and `request_key`, and reads no system or user git
-configuration. A view that cannot be set up refuses the command with the
-step that failed, for example `git view: bind <path>: <error>`; it is
-never run again without one. The server starts git in a view of its
-checkouts folder at startup and does not start
-when that fails, so an update that cannot set it up rolls back. Each view
-copies the host's mounts as it starts, so on a host with more than 3,000
-mounts every start logs `serve: this host has <n> mounts`. A server that
-does not run as root, or runs in a container whose profile forbids mounts,
-cannot set up a view and needs
-`cloudfield-server config set git-view false`. With it off, every start logs
-`staging git is not confined` and `cloudfield-server status` says so. A
-session VM's git service runs its git the same way inside the VM.
+The server runs every git whose repository, git folder or work tree is a
+session checkout, its history store or a scratch folder made from them (the
+snapshot watch, change counts, live patch, file diff, evidence capture, the
+session-end commit and the publish of its branch) in a confined view of
+that one checkout: its own mount, PID and IPC namespaces with no network,
+where git is the only process it sees and the mount namespace's root holds
+only the checkout read-only but for its `.git/objects` (read-write to the
+git that creates the checkout, before the session starts), the checkout's
+history store and the command's scratch folders read-write, the object
+folders they borrow read-only (the checkout's own, and the workspace
+repository's for evidence, for the session-end commit and for a history
+whose checkout is removed), git with its loader and libraries, `/dev/null`
+and `/dev/urandom`. On Linux 5.14 or newer the checkout's `.git/objects` is
+read-write and follows no link where the view borrows it, so git refreshes
+the time of an object the checkout holds; on an older kernel it stays
+read-only and git writes a copy of that object into the history store
+instead, which counts against the snapshot size limit. That git runs with
+`no_new_privs` and no capability but `CAP_DAC_READ_SEARCH` and
+`CAP_FOWNER`, gets `EPERM` from `open_by_handle_at`, `name_to_handle_at`,
+`ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
+`pidfd_getfd`, `pidfd_send_signal`, `keyctl`, `add_key` and `request_key`,
+and reads no system or user git configuration. Objects leave a view only as
+a pack that git outside it indexes. The session-end commit object is
+written outside a view, from the tree and parents git wrote in one, because
+`ssh-keygen` signs it; the pack, branch and index it adds to the checkout's
+`.git` are written by the server through handles that follow no link. A
+view that cannot be set up refuses the command with the step that failed,
+for example `git view: bind <path>: <error>`; it is never run again without
+one. The server starts git in a view of its checkouts folder at startup and
+does not start when that fails, so an update that cannot set it up rolls
+back. Each view copies the host's mounts as it starts, so on a host with
+more than 3,000 mounts every start logs `serve: this host has <n> mounts`. A
+server that does not run as root, or runs in a container whose profile
+forbids mounts, cannot set up a view and needs
+`cloudfield-server config set git-view false`. With it off, every start
+logs `staging git is not confined` and `cloudfield-server status` says so.
+A session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers
 

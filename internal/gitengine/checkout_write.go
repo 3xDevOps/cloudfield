@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -12,7 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,14 +215,13 @@ func (e *Engine) scratchBeside(run domain.RunID, kind string) (string, error) {
 	return dir, nil
 }
 
-// fetchCheckoutCommits brings into dst, a server-owned repository, the
-// commits ids name and what they reach that dst lacks, through upload-pack in
-// reader, a scratch repository that reads the checkout's objects. It returns
-// each id peeled to its commit; an id the checkout does not hold as a commit
-// or a tag of one is refused.
-func (e *Engine) fetchCheckoutCommits(ctx context.Context, reader, dst string, ids []string) ([]string, error) {
+// fetchCheckoutCommits brings into dst, a server-owned repository borrowing
+// repo's objects (none when repo is empty), the commits ids name and what
+// they reach that repo's refs do not, from reader, a scratch repository that
+// reads the checkout's objects. It returns each id peeled to its commit; an
+// id the checkout does not hold as a commit or a tag of one is refused.
+func (e *Engine) fetchCheckoutCommits(ctx context.Context, reader, dst, repo string, ids []string) ([]string, error) {
 	commits := make([]string, len(ids))
-	var refspecs strings.Builder
 	for i, id := range ids {
 		commit, err := e.git(ctx, reader, "rev-parse", "--verify", "--quiet", id+"^{commit}")
 		var exitErr *exec.ExitError
@@ -231,27 +231,81 @@ func (e *Engine) fetchCheckoutCommits(ctx context.Context, reader, dst string, i
 		if err != nil {
 			return nil, err
 		}
-		ref := "refs/source/" + strconv.Itoa(i)
-		if _, err = e.git(ctx, reader, "update-ref", ref, commit); err != nil {
-			return nil, err
-		}
-		refspecs.WriteString(ref + ":" + ref + "\n")
 		commits[i] = commit
 	}
-	return commits, e.fetchFromReader(ctx, reader, dst, refspecs.String())
+	var haves []string
+	if repo != "" {
+		var err error
+		if haves, err = e.sharedTips(ctx, repo, reader); err != nil {
+			return nil, err
+		}
+	}
+	return commits, e.fetchFromReader(ctx, reader, dst, commits, haves)
 }
 
-// fetchFromReader fetches the refspecs or object ids in lines, one per line,
-// from reader into dst as one pack, so no object file dst already reaches is
-// touched. upload-pack takes no configuration from the fetch, so the one
-// that lets an object be asked for by id is on its command line.
-func (e *Engine) fetchFromReader(ctx context.Context, reader, dst, lines string) error {
-	uploadPack := "'" + strings.ReplaceAll(e.cfg.GitPath, "'", `'\''`) + "' -c uploadpack.allowAnySHA1InWant=true upload-pack"
-	if _, err := e.gitInput(ctx, dst, e.gitEnv("fetch.unpackLimit=1"), []byte(lines),
-		"fetch", "--quiet", "--no-tags", "--stdin", "--upload-pack="+uploadPack, reader); err != nil {
+// fetchFromReader brings into dst what wants reach in reader and haves do
+// not.
+func (e *Engine) fetchFromReader(ctx context.Context, reader, dst string, wants, haves []string) error {
+	if err := e.sendObjects(ctx, reader, dst, wants, haves); err != nil {
 		return fmt.Errorf("gitengine: read the checkout's objects: %w", err)
 	}
 	return nil
+}
+
+// sharedTips lists the objects repo's refs name that from also holds: what
+// a fetch from from into a repository borrowing repo would say it has.
+func (e *Engine) sharedTips(ctx context.Context, repo, from string) ([]string, error) {
+	tips, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)")
+	if err != nil || tips == "" {
+		return nil, err
+	}
+	held, err := e.gitInput(ctx, from, e.gitEnv(), []byte(tips+"\n"), "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	var shared []string
+	for line := range strings.SplitSeq(held, "\n") {
+		if validObjectID(line) && !slices.Contains(shared, line) {
+			shared = append(shared, line)
+		}
+	}
+	return shared, nil
+}
+
+// sendObjects indexes in to, as one pack, what wants reach in from and haves
+// do not, so no object file to already reaches is touched. Each side runs
+// in its own repository's view: to receives bytes, never a path of from.
+func (e *Engine) sendObjects(ctx context.Context, from, to string, wants, haves []string) error {
+	index, err := e.repoCommand(ctx, to, "-C", to, "-c", "safe.directory=*", "index-pack", "--stdin")
+	if err != nil {
+		return err
+	}
+	reader, writer := io.Pipe()
+	packed := make(chan error, 1)
+	go func() {
+		packErr := e.packObjects(ctx, from, wants, haves, writer)
+		_ = writer.CloseWithError(packErr)
+		packed <- packErr
+	}()
+	// A pack of nothing, as when to already reaches every want, leaves no
+	// empty pack file behind.
+	var header [12]byte
+	if _, err = io.ReadFull(reader, header[:]); err != nil || binary.BigEndian.Uint32(header[8:]) == 0 {
+		_, _ = io.Copy(io.Discard, reader)
+		if packErr := <-packed; packErr != nil {
+			return packErr
+		}
+		return err
+	}
+	index.Env = e.gitEnv()
+	index.Stdin = io.MultiReader(bytes.NewReader(header[:]), reader)
+	out, err := index.CombinedOutput()
+	_ = reader.Close()
+	packErr := <-packed
+	if err != nil {
+		return fmt.Errorf("gitengine: index objects from %s: %w: %s", from, err, strings.TrimSpace(string(out)))
+	}
+	return packErr
 }
 
 // installPack writes into the checkout's objects a pack of what wants reach
@@ -294,7 +348,10 @@ func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo st
 	if _, err = in.Seek(0, io.SeekStart); err != nil {
 		return release, fmt.Errorf("gitengine: read new objects: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", dir, "-c", "safe.directory=*", "index-pack", "--stdin")
+	cmd, err := e.repoCommand(ctx, dir, "-C", dir, "-c", "safe.directory=*", "index-pack", "--stdin")
+	if err != nil {
+		return release, err
+	}
 	cmd.Env = e.gitEnv()
 	cmd.Stdin = in
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
