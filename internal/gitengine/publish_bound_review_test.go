@@ -208,8 +208,8 @@ func TestCleanupPublishesOnlyFromTheTipItChecked(t *testing.T) {
 	}
 }
 
-// Once the whole pack has arrived, a publish waits for index-pack however
-// long it takes: only a pack that stops arriving ends it.
+// Once the whole pack has arrived, a publish waits for index-pack up to its
+// indexing bound, whatever the bound on a pack that stops arriving.
 func TestAPublishWaitsForIndexingAfterThePackArrived(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "git")

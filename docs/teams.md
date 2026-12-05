@@ -425,7 +425,10 @@ bound is raised publishes the branch.
 
 A publish's pack carries only objects the workspace repository lacks, so
 moving a file the branch already holds costs only the move. A publish whose
-pack stops arriving for 2 minutes fails and is tried again. When the
+pack stops arriving for 2 minutes fails and is tried again. Once the whole
+pack has arrived, indexing it has 10 minutes; past that the publish fails
+too, and an ended session's cleanup keeps its checkout and tries again on a
+later pass. Neither limit has a setting. When the
 workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
 repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
