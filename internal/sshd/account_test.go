@@ -282,8 +282,8 @@ func TestAccountRevokeFencesAdmittedProvisioningRun(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach provisioning")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before provisioning: %+v", perr)
 	}
 	active, err := e.store.ListActiveRuns(ctx)
 	if err != nil {
@@ -408,8 +408,8 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch guard did not resolve its target")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before the guard resolved its target: %+v", perr)
 	}
 
 	revoked := make(chan *protocol.Error, 1)
@@ -469,8 +469,8 @@ func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch did not reach scheduler admission")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before scheduler admission: %+v", perr)
 	}
 
 	settingsParams, err := json.Marshal(protocol.WorkspaceSettingsParams{
