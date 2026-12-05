@@ -531,13 +531,28 @@ Withdrawing, rejecting or superseding a rule keeps every version of its
 text. A rule stays when the session that proposed it is deleted, and is
 deleted only with its workspace.
 
+In a workspace whose knowledge switch is on, the server keeps every
+[context pack](knowledge.md#the-context-pack) a session's launch gives it
+(`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
+the pack's full text as the agent's route carries it, which quotes rules
+in full and pinned notes, proposals, decision notes and recent sessions
+by title; each item version and session it names and why; and the
+route. It also keeps, per session, the last error of a pack
+that could not be built (`knowledge_resolves`). A pack is a record and is
+never given again. Deleting a session deletes its packs and the packs of
+other sessions that name it; removing or purging a note or rule version
+deletes every pack holding it, keeping the list of what the pack named.
+The rest goes with the session or its workspace.
+
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
 extra repository in a workspace the member does not reach is left out, and
 the notes of a deleted session reach only super admins
-([team memory](memory.md)). No command or page reads the knowledge copies
-yet. The store answers for a copy only to a reader who reaches every
+([team memory](memory.md)). The team memory brief reads its pinned notes
+and note counts from the knowledge copies, with the same session-reach
+rule as before, and so does the context pack in a workspace whose
+knowledge switch is on. The store answers for a copy only to a reader who reaches every
 workspace the note's session reached when it was written, so the copy of
 a deleted session's pinned note stays readable to those members; the copy of a
 note whose session was already gone when the copy was made reaches only
@@ -987,6 +1002,14 @@ hours: "Your sign-ins were exported", the time, whether the call came
 through a `cloudfield` client or the server's dashboard, and what to do if
 it was not you: revoke the API keys and GitHub token at their providers and
 sign out of the agents, since signing in again does not end a copied key.
+When you have an assistant conversation, the dashboard's assistant panel
+shows the same text as a toast that stays until closed, with an
+**Open Agents** button where each login has Remove
+(`assistant.notice` with no `run_id`; an import is told the same way).
+It is tried only when you have an assistant conversation, and never holds
+the file back: when it cannot be published, `cfd export --logins` and
+`cfd import --logins` print `assistant panel notice failed: <error>`, and the
+dashboard shows it where it shows a Slack failure.
 The client's release is named only when it is a release tag such as
 `v1.2.3`, not a local build's, since the client itself reports it.
 When the server cannot look up your devices in its own store, no file is

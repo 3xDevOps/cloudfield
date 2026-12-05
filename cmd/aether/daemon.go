@@ -34,7 +34,7 @@ func init() {
 
 func daemonCmd(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: cloudfield daemon <run|install> [flags]")
+		return errors.New(named("usage: cloudfield daemon <run|install> [flags]"))
 	}
 	switch args[0] {
 	case "run":
@@ -108,7 +108,7 @@ func daemonRun(args []string) error {
 	if cfg.ServerID != "" {
 		server = "server " + cfg.ServerID
 	}
-	fmt.Fprintf(os.Stderr, "cloudfield daemon: syncing %s with %s (remote %q)\n", cfg.RepoPath, server, cfg.Remote)
+	fmt.Fprintf(os.Stderr, named("cloudfield daemon: syncing %s with %s (remote %q)\n"), cfg.RepoPath, server, cfg.Remote)
 	err = d.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil
@@ -163,11 +163,11 @@ func daemonRemote(cfg *syncd.Config, log io.Writer) {
 	switch {
 	case err != nil:
 		cfg.Remote = cmp.Or(cfg.Remote, "aether")
-		_, _ = fmt.Fprintf(log, "cloudfield daemon: %v; using remote %s\n", err, cfg.Remote)
+		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %v; using remote %s\n"), err, cfg.Remote)
 	case cfg.Remote == "":
 		cfg.Remote = cmp.Or(remote.Name, "aether")
 	case remote.Name != "" && remote.Name != cfg.Remote && !localops.RemoteExists(cfg.RepoPath, cfg.Remote):
-		_, _ = fmt.Fprintf(log, "cloudfield daemon: %s has no remote %s; using %s\n", cfg.RepoPath, cfg.Remote, remote.Name)
+		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %s has no remote %s; using %s\n"), cfg.RepoPath, cfg.Remote, remote.Name)
 		cfg.Remote = remote.Name
 	}
 }

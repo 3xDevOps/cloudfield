@@ -16,6 +16,7 @@ import { useLeaveWarning } from '@/lib/use-leave-warning'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
 import { counted, escapeInvisible, quoted, Sha256Row, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
+import { useCommandName } from '@/store/hooks'
 
 /** signinfile.MinPassphrase, counted in code points as the server counts runes. */
 export const minPassphrase = 15
@@ -361,6 +362,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         )}
         {done && importedLines(done).map((line) => <p key={line} className="text-ui text-text">{line}</p>)}
         {done?.slack_error && <Callout tone="failed" role="alert">Slack notice failed: {done.slack_error}</Callout>}
+        {done?.panel_error && <Callout tone="failed" role="alert">Assistant panel notice failed: {done.panel_error}</Callout>}
         {busy === 'preview' && <Skeleton className="h-10" />}
         {error && (
           <Callout
@@ -397,6 +399,7 @@ type Last = { entry: AuditEntry | null } | { error: string } | { unavailable: tr
 /** "Last sign-ins export" and "import": the newest security entry of each method in the member's own audit history. */
 export function LastSignIns({ client, refresh }: { client: Api; refresh: number }) {
   const self = useStore((s) => s.info?.member.id)
+  const cli = useCommandName()
   const [last, setLast] = useState<{ export: Last; import: Last } | null>(null)
   const [again, setAgain] = useState(0)
   useEffect(() => {
@@ -418,7 +421,7 @@ export function LastSignIns({ client, refresh }: { client: Api; refresh: number 
   if (!last) return null
   const line = (label: string, l: Last) => {
     if ('error' in l) return `${label}: could not be read: ${l.error}`
-    if ('unavailable' in l) return `${label}: unavailable; this server cannot list it yet (cloudfield audit shows your history)`
+    if ('unavailable' in l) return `${label}: unavailable; this server cannot list it yet (${cli} audit shows your history)`
     if (!l.entry) return `${label}: none`
     return `${label}: ${new Date(l.entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${caller(l.entry)}`
   }

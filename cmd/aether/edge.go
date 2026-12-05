@@ -28,7 +28,7 @@ const edgeUsage = "usage: cloudfield edge connect"
 
 func runEdge(args []string) error {
 	if len(args) != 1 || args[0] != "connect" {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	var code, edgeURL, edgeHost, account string
 	err := withControl(func(c *protocol.Client) error {

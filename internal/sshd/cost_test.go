@@ -19,18 +19,39 @@ import (
 // run controller's admission path.
 func costEnv(t *testing.T) *testEnv {
 	t.Helper()
-	return newTestEnv(t, func(c *Config) {
-		svc, err := cost.New(cost.Config{Store: c.Store, Bus: c.Bus})
-		if err != nil {
-			t.Fatalf("cost.New: %v", err)
-		}
-		if err := svc.Start(context.Background()); err != nil {
-			t.Fatalf("cost.Start: %v", err)
-		}
-		t.Cleanup(func() { _ = svc.Close() })
-		c.Services.Costs = svc
-		c.Runs = GuardRuns(c.Runs, svc, c.Store)
-	})
+	return newTestEnv(t, func(c *Config) { guardWithCosts(t, c) })
+}
+
+func guardWithCosts(t *testing.T, c *Config) {
+	t.Helper()
+	svc, err := cost.New(cost.Config{Store: c.Store, Bus: c.Bus})
+	if err != nil {
+		t.Fatalf("cost.New: %v", err)
+	}
+	if err := svc.Start(context.Background()); err != nil {
+		t.Fatalf("cost.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	c.Services.Costs = svc
+	c.Runs = GuardRuns(c.Runs, svc, c.Store)
+}
+
+// The handoff's co-author phase reaches the scheduler's idempotent
+// recorder through the budget wrapper the server always installs.
+func TestHandoffThroughTheBudgetGateRecordsTheOperation(t *testing.T) {
+	t.Parallel()
+	e := costEnv(t)
+	_, grace := addMember(t, e, "Grace", domain.RoleCollaborator, false)
+
+	if err := controlClient(t, e).Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
+		RunID: string(e.run.ID), ToMemberID: string(grace.ID),
+	}, nil); err != nil {
+		t.Fatalf("run.handoff: %v", err)
+	}
+	want := fmt.Sprintf("handoff-operation:%s:%s", e.run.ID, e.member.ID)
+	if calls := e.runs.Calls(); len(calls) != 1 || calls[0] != want {
+		t.Fatalf("handoff asked the scheduler for %v, want only %q", calls, want)
+	}
 }
 
 // A workspace hits its cap: the new run is refused with a clear error, the

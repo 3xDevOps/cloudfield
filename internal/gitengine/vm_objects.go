@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,7 +154,10 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // the server's disk 128 MiB free; a pack over limit itself fails with
 // errPackTooLarge. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
-// only ever holds whole histories, whatever the VM sends. What the store
+// only ever holds whole histories, whatever the VM sends, and a pack with
+// an object wants do not reach and the store lacks is refused whole. No
+// object count is set here: index-pack, under guestReceiveEnv's
+// GIT_ALLOC_LIMIT, refuses a pack with more objects than its table fits. What the store
 // may then read from the workspace repository, a wanted tree or commit it
 // has and a have commit it has, is pinned first, as receiveVMCounted pins
 // it.
@@ -165,7 +169,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, 0, nil, nil, nil)
+	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
 }
 
 // receiveVMCounted receives a counted snapshot or evidence tree of run into
@@ -439,11 +443,10 @@ func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[strin
 }
 
 // receiveVMObjects receives from the VM the objects wants reach and the
-// haves store holds do not, into a quarantine. With check nil every received
-// object joins the store. Otherwise the pack may hold no more objects than
-// content allows (readSentPack), check runs on the quarantine's env and the
-// pack's objects, and the pack joins the store only when wants reach each
-// of its objects the store lacks.
+// haves store holds do not, into a quarantine. The pack may hold no more
+// objects than content allows (readSentPack), check, unless nil, runs on
+// the quarantine's env and the pack's objects, and the pack joins the store
+// only when wants reach each of its objects the store lacks.
 func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
 	var missing []string
 	for _, id := range wants {
@@ -558,15 +561,14 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 			return fmt.Errorf("gitengine: session %s sent a pack without %s", run, id)
 		}
 	}
-	if check == nil {
-		return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
-	}
 	sent, err := e.readSentPack(ctx, store, filepath.Join(quarantine, "pack"), content, limitErr)
 	if err != nil {
 		return fmt.Errorf("gitengine: objects of session %s: %w", run, err)
 	}
-	if err = check(env, sent); err != nil {
-		return err
+	if check != nil {
+		if err = check(env, sent); err != nil {
+			return err
+		}
 	}
 	if err = e.checkSentReached(ctx, store, env, sent, missing, present); err != nil {
 		return fmt.Errorf("gitengine: refuse objects of session %s: %w", run, err)

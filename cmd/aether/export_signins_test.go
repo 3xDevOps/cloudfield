@@ -27,6 +27,7 @@ type signInsServer struct {
 	listed   []string
 	refuse   *protocol.Error
 	slackErr string
+	panelErr string
 	readable []byte
 	sealed   []byte
 }
@@ -61,7 +62,7 @@ func (s *signInsServer) replies() map[string]*fakeReply {
 			out := preview
 			sealedSum := sha256.Sum256(s.sealed)
 			out.Content, out.Size, out.SHA256 = s.sealed, len(s.sealed), hex.EncodeToString(sealedSum[:])
-			out.SlackError = s.slackErr
+			out.SlackError, out.PanelError = s.slackErr, s.panelErr
 			return out
 		}},
 	}
@@ -152,11 +153,11 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 	}
 
 	typed(t, pass, pass)
-	srv.refuse, srv.slackErr = nil, "slack: chat.postMessage: made-up error"
+	srv.refuse, srv.slackErr, srv.panelErr = nil, "slack: chat.postMessage: made-up error", "publish the assistant panel notice: made-up error"
 	slackDir := t.TempDir()
 	out.Reset()
 	if err = exportWithSignIns(fakeControlMethods(t, srv.replies()), &out, &bytes.Buffer{}, filepath.Join(slackDir, "export.json"), protocol.MemberExportParams{}); err != nil ||
-		!strings.HasSuffix(out.String(), "  "+filepath.Base(sealed)+"\nslack notice failed: slack: chat.postMessage: made-up error\n") {
+		!strings.HasSuffix(out.String(), "  "+filepath.Base(sealed)+"\nslack notice failed: slack: chat.postMessage: made-up error\nassistant panel notice failed: publish the assistant panel notice: made-up error\n") {
 		t.Fatalf("export while Slack fails = %v:\n%s", err, out.String())
 	}
 	if _, err = os.Stat(filepath.Join(slackDir, filepath.Base(sealed))); err != nil {

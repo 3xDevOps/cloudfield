@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -27,7 +28,7 @@ func runServers(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield servers [--edge <url>]")
+		return errors.New(named("usage: cloudfield servers [--edge <url>]"))
 	}
 	client, err := edgeClient(*edgeURL)
 	if err != nil {
@@ -53,8 +54,8 @@ func runServers(args []string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Println("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>")
-	fmt.Println("link from this list, which the edge supplies: cloudfield link --from-edge <id>")
+	fmt.Println(named("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>"))
+	fmt.Println(named("link from this list, which the edge supplies: cloudfield link --from-edge <id>"))
 	return nil
 }
 

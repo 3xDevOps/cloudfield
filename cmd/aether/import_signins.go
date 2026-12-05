@@ -81,7 +81,7 @@ func importSignIns(c *protocol.Client, content []byte, dryRun, yes bool, in io.R
 	if !yes {
 		_, _ = fmt.Fprintf(out, "Import %s? [y/N]: ", counted(adds, "sign-in"))
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("cloudfield import: nothing was imported")
+			return errors.New(named("cloudfield import: nothing was imported"))
 		}
 	}
 	p.DryRun, p.Plan = false, preview.Plan
@@ -123,6 +123,9 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 	b.WriteString(signInAgainLine(res.SignInAgain))
 	if res.SlackError != "" {
 		b.WriteString("slack notice failed: " + visible(res.SlackError) + "\n")
+	}
+	if res.PanelError != "" {
+		b.WriteString("assistant panel notice failed: " + visible(res.PanelError) + "\n")
 	}
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return err

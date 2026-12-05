@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,7 +55,7 @@ func parseMessage(args []string, stdin io.Reader) (func(*protocol.Client, io.Wri
 		return nil, err
 	}
 	if fs.NArg() == 0 || fs.NArg() == 1 && len(attach) == 0 {
-		return nil, fmt.Errorf("usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-")
+		return nil, errors.New(named("usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-"))
 	}
 	for _, word := range fs.Args()[1:] {
 		name, _, _ := strings.Cut(strings.TrimLeft(word, "-"), "=")

@@ -21,12 +21,13 @@ const (
 	MethodKnowledgeContext    = "knowledge.context"
 )
 
-// The byte budgets of a context pack's blocks, and the most recorded
-// decisions its reference block names (section 5 of the knowledge layer
-// plan).
+// The byte budgets of a context pack's blocks and of the whole pack on a
+// quoted argv route, and the most recorded decisions its reference block
+// names (sections 5 and 7.1.3 of the knowledge layer plan).
 const (
 	KnowledgeAuthorityBytes    = 8 << 10
 	KnowledgeReferenceBytes    = 2 << 10
+	KnowledgeArgvBytes         = 12 << 10
 	KnowledgeReferenceMaxItems = 10
 )
 
@@ -89,11 +90,18 @@ func KnowledgeVersionFromStore(v *store.KnowledgeVersion) KnowledgeVersion {
 
 func KnowledgeItemFromStore(i *store.KnowledgeItem) KnowledgeItem {
 	v := i.Current
+	// A go superseding a directive is sent back with this expiry, so it
+	// keeps every digit the store holds.
+	var expires *string
+	if i.ExpiresAt != nil {
+		at := i.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		expires = &at
+	}
 	return KnowledgeItem{
 		ID: i.ID, Type: string(i.Type), Directive: i.Directive, WorkspaceID: string(i.WorkspaceID), Scope: string(i.ScopeKind),
 		ScopeRef: i.ScopeRef, State: string(i.State), StateBy: string(i.StateBy), StateReason: i.StateReason, Trust: string(i.Trust),
 		Version: i.Version, SupersededBy: i.SupersededBy, OwnerID: string(i.OwnerID), PinnedBy: string(i.PinnedBy),
-		PinnedAt: rfc3339Ptr(i.PinnedAt), ExpiresAt: rfc3339Ptr(i.ExpiresAt), NoteKind: string(i.NoteKind),
+		PinnedAt: rfc3339Ptr(i.PinnedAt), ExpiresAt: expires, NoteKind: string(i.NoteKind),
 		Title: v.Title, Body: v.Body, Files: append([]string(nil), v.Files...), Source: string(v.Source), AuthorID: string(v.AuthorID),
 		RunID: string(v.RunID), Harness: v.Harness, ApprovedBy: string(v.ApprovedBy), ApprovedAt: rfc3339Ptr(v.ApprovedAt),
 		CreatedAt: rfc3339(i.CreatedAt), UpdatedAt: rfc3339(i.UpdatedAt),
@@ -221,12 +229,14 @@ type KnowledgeContextResult struct {
 	Lines    []KnowledgeContextLine `json:"lines"`
 }
 
-// KnowledgeContextLine is why the pack names ID, an item or a session, in
-// Block, authority or reference, and how: Shown is full, indexed (over
-// budget, named by id), title, or omitted (left out to fit the budget).
+// KnowledgeContextLine is why the pack names ID, an item version or, with
+// Session, a session, in Block, authority or reference, and how: Shown is
+// full, indexed (over budget, named by id), title, or omitted (left out to
+// fit the budget).
 type KnowledgeContextLine struct {
 	ID      string `json:"id"`
 	Version int    `json:"version,omitempty"`
+	Session bool   `json:"session,omitempty"`
 	Block   string `json:"block"`
 	Shown   string `json:"shown"`
 	Why     string `json:"why"`

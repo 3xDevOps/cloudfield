@@ -20,7 +20,7 @@ import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview, useGatewayBinding } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 /** portable.MaxBytes: the server refuses a larger file whole. */
 const maxFileBytes = 4 << 20
@@ -36,7 +36,7 @@ export const stickyFooter = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-s
 
 type SavedFile = { name: string; size: number; sha256: string }
 /** signIns.requested: its download was asked for; a sign-ins file made and never saved is still in the audit history. */
-type Saved = { readable?: SavedFile; signIns?: SavedFile & { slackError?: string; requested: boolean } }
+type Saved = { readable?: SavedFile; signIns?: SavedFile & { slackError?: string; panelError?: string; requested: boolean } }
 
 /** A file's SHA-256 as code, with a button that copies it. */
 export function Sha256Row({ sum, label }: { sum: string; label: string }) {
@@ -146,6 +146,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
             </div>
           )}
           {saved?.signIns?.slackError && <Callout tone="failed" role="alert">Slack notice failed: {saved.signIns.slackError}</Callout>}
+          {saved?.signIns?.panelError && <Callout tone="failed" role="alert">Assistant panel notice failed: {saved.signIns.panelError}</Callout>}
           {(signInsOut || signInsIn) && <LastSignIns client={client} refresh={audited} />}
         </SettingRow>
       </SettingsSection>
@@ -213,6 +214,7 @@ function refusesRecipe(err: unknown): boolean {
 
 export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved }: { client: Api; signIns: boolean; onClose: () => void; onSaved: (saved: Saved) => void }) {
   const [only, setOnly] = useState<PortableSection[]>(sectionRows.map((r) => r.section))
+  const cli = useCommandName()
   const [answer, setAnswer] = useState<{ asked: MemberExportParams; result?: MemberExportResult; error?: unknown } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -225,7 +227,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   // The sign-ins file the server made, kept until the dialog closes so its own button can save it again.
   // The server is making the sign-ins file, which it audits and announces; closing now would drop it.
   const [sealing, setSealing] = useState(false)
-  const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string }; requested: boolean } | null>(null)
+  const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string; panelError?: string }; requested: boolean } | null>(null)
   const open = useRef(true)
   const bound = useGatewayBinding(client)
   // Leaving drops the dialog, and with it a sign-ins file being made or not yet saved.
@@ -321,7 +323,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
       if (sum !== result.sha256) throw new Error(`${started}the sign-ins file arrived damaged: its SHA-256 is ${sum}, the server sent ${result.sha256}; it was not saved, and its export is in your audit history`)
-      setSealed({ bytes, file: { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }) }, requested: false })
+      setSealed({ bytes, file: { name: signInsName, size: bytes.length, sha256: sum, ...(result.slack_error && { slackError: result.slack_error }), ...(result.panel_error && { panelError: result.panel_error }) }, requested: false })
     } catch (err) {
       if (open.current) setError(errorSentence(err))
     } finally {
@@ -356,7 +358,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const help = (section: PortableSection, text: string): ReactNode => {
     if (section !== 'recipe' || !plan || !only.includes(section) || plan.recipe) return text
     if (recipeLeftOut) return `Left out: ${escapeInvisible(recipeLeftOut.reason)}`
-    return <>No {recipePath} yet; <Code>cloudfield env draft</Code> writes one.</>
+    return <>No {recipePath} yet; <Code>{cli} env draft</Code> writes one.</>
   }
   const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
@@ -507,6 +509,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const { options, named } = useWorkspaceOptions()
+  const cli = useCommandName()
   const [content, setContent] = useState<string | null>(null)
   const [fileNames, setFileNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
@@ -691,12 +694,12 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {title === 'Environment recipe' && list.some((it) => it.outcome === 'add') && (
                 <p className="text-ui-sm text-muted">
                   {done
-                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>cloudfield terminal</Code> and save with <Code>cloudfield env save</Code>.</>
+                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>{cli} terminal</Code> and save with <Code>{cli} env save</Code>.</>
                     : 'Read it in the export file first.'}
                 </p>
               )}
               {title === 'Environment recipe' && list.some((it) => it.reason?.startsWith('a different file is already there')) && (
-                <p className="text-ui-sm text-muted">The dashboard does not replace a recipe. <Code>cloudfield import</Code> with <Code>--overwrite</Code> on this file does, after its own preview.</p>
+                <p className="text-ui-sm text-muted">The dashboard does not replace a recipe. <Code>{cli} import</Code> with <Code>--overwrite</Code> on this file does, after its own preview.</p>
               )}
               <InsetList aria-label={title}>
                 {list.slice(0, limit).map((it) => (

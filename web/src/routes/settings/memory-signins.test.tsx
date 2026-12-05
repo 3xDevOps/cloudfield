@@ -89,7 +89,7 @@ async function openExport(client: ReturnType<typeof fakeApi>) {
 describe('sign-ins export', () => {
   it('lists the sign-ins only once ticked, makes a passphrase shown until the dialog closes, and saves the sealed file from its own button', async () => {
     const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
-    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : sealedResult({ slack_error: 'channel_not_found' })))
+    const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : sealedResult({ slack_error: 'channel_not_found', panel_error: 'publish the assistant panel notice: bus closed' })))
     const dialog = await openExport(fakeApi({ memberExport, memberSignInsExport }))
     const box = within(dialog).getByRole('checkbox', { name: /Sign-ins/ })
     expect(box.getAttribute('aria-checked')).toBe('false')
@@ -136,7 +136,7 @@ describe('sign-ins export', () => {
     expect(status.textContent).toContain(readableSum)
     expect(status.textContent).toMatch(/Download started for cloudfield-logins-\d{4}-\d{2}-\d{2}\.age/)
     expect(status.textContent).toContain(sealedSum)
-    expect(screen.getByRole('alert').textContent).toBe('Slack notice failed: channel_not_found')
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual(['Slack notice failed: channel_not_found', 'Assistant panel notice failed: publish the assistant panel notice: bus closed'])
     expect(document.body.textContent).not.toContain(made)
     expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + window.location.href).not.toContain(made)
 
@@ -330,7 +330,7 @@ async function pick(client: ReturnType<typeof fakeApi>, file = new File([sealed]
 describe('sign-ins import', () => {
   it('asks the passphrase, shows the server’s preview as it returns it, then imports with the plan and sums up', async () => {
     const pass = 'made-up-passphrase-of-this-test'
-    const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? importPreview() : importPreview({ slack_error: 'channel_not_found' })))
+    const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? importPreview() : importPreview({ slack_error: 'channel_not_found', panel_error: 'publish the assistant panel notice: bus closed' })))
     const memberImport = vi.fn()
     const dialog = await pick(fakeApi({ memberSignInsImport, memberImport }))
     await userEvent.type(within(dialog).getByLabelText('Passphrase'), pass)
@@ -352,7 +352,7 @@ describe('sign-ins import', () => {
     expect(memberSignInsImport).toHaveBeenLastCalledWith({ content_base64: b64(sealed), passphrase: pass, plan: 'plan-1' })
     await within(dialog).findByText('Added as logins: imported (claude).')
     expect(dialog.textContent).toContain('Moved here: claude imported. The vendor replaces these at each refresh, so each works on one server at a time: stop using them on the old server.')
-    expect(within(dialog).getByRole('alert').textContent).toBe('Slack notice failed: channel_not_found')
+    expect(within(dialog).getAllByRole('alert').map((a) => a.textContent)).toEqual(['Slack notice failed: channel_not_found', 'Assistant panel notice failed: publish the assistant panel notice: bus closed'])
     expect(memberImport).not.toHaveBeenCalled()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()

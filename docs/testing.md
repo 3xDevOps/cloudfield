@@ -441,6 +441,72 @@ rel=$(mktemp -d) &&
     INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
+### Client upgrade from before cfd
+
+`TestIntegrationClientUpgradeToCfd` (`cmd/aether/upgradetest/cfd_upgrade_integration_test.go`,
+Linux) takes an installed client from before `cfd` to this build and back,
+in scratch directories, with `/usr/bin:/bin` and its own `bin` as `PATH`.
+It needs Go for the build, no Docker, and skips unless
+`AETHER_CLIENT_UPGRADE_FROM` names a Linux client binary from after the
+start-time link, before `cfd`: `v0.11.0-nightly.7` to `v0.11.0-nightly.38`,
+or one built from a commit in that range. No CI job sets it: the
+`make test-integration` job that runs every package but the server's and
+the harness's, as root, compiles it and sees it skip. It is a package of
+its own so that job does not run the CLI's unit tests as root.
+
+1. The old client, copied to `bin/aether` and run once, makes `cloudfield`
+   and no `cfd`.
+2. This build replaces `aether` by rename, as the updater does. One command
+   later `cfd` and `cloudfield` are relative links to `aether`, all three are
+   one file, and each prints this build's version.
+3. In a read-only directory, with stderr on a pseudo-terminal, the old
+   client prints its one `warning:` for `cloudfield`. After this build
+   replaces it, this build makes no `cfd` and prints one `warning:` with the
+   `ln -s` command for `cfd`; a second run prints none. Skipped as root.
+4. `update --version "$AETHER_CLIENT_UPGRADE_BACK_TO"`, run as `bin/aether`,
+   downloads that signed release from GitHub and puts it back; all three
+   names are still one file and print its version. Skipped when
+   `AETHER_CLIENT_UPGRADE_BACK_TO` is unset or names no published signed
+   release.
+
+The nightly prune deletes the GitHub release of a nightly that was never
+promoted, once `stable.json`'s build reaches the nightly's
+(`scripts/nightly-prune.sh`); its git tag stays. While
+`v0.11.0-nightly.7` is published, download it into a new private
+directory, check it and run all four steps:
+
+```sh
+asset=aether-linux-$(go env GOHOSTARCH) &&
+  rel=$(mktemp -d) &&
+  gh release download v0.11.0-nightly.7 -R 3xDevOps/cloudfield -D "$rel" \
+    -p "$asset" -p checksums.txt &&
+  (cd "$rel" && grep " $asset\$" checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel/$asset" &&
+  AETHER_CLIENT_UPGRADE_FROM="$rel/$asset" \
+    AETHER_CLIENT_UPGRADE_BACK_TO=v0.11.0-nightly.7 go test -tags integration \
+    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
+```
+
+Once no release from before `cfd` is published, build the old client from
+`v0.11.0-nightly.7`'s commit, `cb8369dc8a2be2e08db3baa130d44943901214d3`
+(`13483aba005d84a6ac9b49e5813664998429c2e5`, the last commit before `cfd`
+was added in #2125, works too), and run steps 1 to 3:
+
+```sh
+old=$(mktemp -d) &&
+  git worktree add --detach "$old/src" cb8369dc8a2be2e08db3baa130d44943901214d3 &&
+  (cd "$old/src" && CGO_ENABLED=0 go build -o "$old/aether" ./cmd/aether) &&
+  AETHER_CLIENT_UPGRADE_FROM="$old/aether" go test -tags integration \
+    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
+test_rc=$?
+git worktree remove "$old/src"
+[ "$test_rc" -eq 0 ]
+```
+
+The nightly's own `update` to a build with `cfd` cannot use a fake release,
+because it trusts only the release keys and the GitHub address built into
+it. Run it by hand once the first nightly with `cfd` is out.
+
 ## The systemd harness
 
 `TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,

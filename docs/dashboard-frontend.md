@@ -26,6 +26,16 @@ surfaces on the capabilities descriptor while keeping shared Files,
 configuration, runs and terminal surfaces available through either transport.
 This guide describes the dashboard's routes, store and components.
 
+A command the reader runs on their own machine names the client by
+`useCommandName` (`src/store/hooks.ts`): the name in the local gateway's
+`update.check` `update_command` (`cfd`, `cloudfield` or `aether`, whichever
+that gateway proved runs its binary; `aether` is its fallback), else
+`cloudfield`. A page the server serves, the Android app's page, and a command
+the reader hands to an admin or runs on another computer, say `cloudfield`;
+hints that take an `aether://` link say `aether`. The manual update command
+is the gateway's whole `update_command`, `aether update` when it reports
+none.
+
 ## Runtime boundary and commands
 
 `src/app/page.tsx` is a minimal Next App Router page. It loads
@@ -1155,10 +1165,15 @@ member named by `member_id`. `applyAssistantNotice` (`store/assistant-notice.ts`
 a toast with an **Open session** action (warning style for `needs_*`, plain for
 `finished`) and adds one to `assistantNotices`. The Assistant button counts
 those updates beside the waiting requests, named "Assistant, 1 request
-waiting, 2 updates", and opening the panel clears them. The stream does not
+waiting, 2 updates", and opening the panel clears them. A notice with
+neither `run_id` nor `watch_id`, such as the one of a sign-ins export or
+import, is written to no conversation, so it does not count toward the badge,
+even replayed. Its toast has an **Open Agents** action instead of **Open
+session**, a close button, and stays until closed. A watch's notice with no
+`run_id` counts and has no action. The stream does not
 mark replayed events, so a notice older than 30 seconds on the server's clock (the offset read from `server.info`) counts toward the
-badge but raises no toast. The desktop app shows the same notice as an OS
-notification that opens the session on click (`desktop/notify.js`), and skips a `needs_attention` one
+badge but raises no toast. The desktop app shows a notice with a session as an OS
+notification that opens the session on click (`desktop/notify.js`), shows none for a notice with no `run_id`, and skips a `needs_attention` one
 when a needs-you notification for the same session fired within five
 seconds. A phone gets the web push the server sends for the same notice.
 
@@ -9611,7 +9626,7 @@ that runs a newer release than a client refuses that client
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
   followed by what makes it take effect: *Then restart `cloudfield gui` and
-  reload this page.*, or in the desktop shell *Then quit and reopen the
+  reload this page.* (with the `useCommandName` name in place of `cloudfield`), or in the desktop shell *Then quit and reopen the
   desktop app.*, because the running gateway keeps the binary it started
   with. A client that cannot update itself gets neither button nor
   command, only the line and release link the client row shows; a
@@ -9621,7 +9636,7 @@ that runs a newer release than a client refuses that client
   - under the desktop shell, the gateway relaunches and the page comes
     back on the new version;
   - in a browser tab, the gate says *Cloudfield X is installed.*, says to
-    restart `cloudfield gui`, and offers **Reload**.
+    restart `cloudfield gui` (by the same name), and offers **Reload**.
 
   A later `update.check` that reached the server (`server_version` set, no
   `server_error`) and reports `client_update_required: false` ends the

@@ -90,12 +90,15 @@ func (s *Server) memberSignInsImport(ctx context.Context, member domain.MemberID
 	if p.Plan != out.Plan {
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: method + ": what this server would do changed since the preview, so nothing was imported; run the import again to see the new preview"}
 	}
-	slackErr, err := s.tellSignInsImported(ctx, member)
+	slackErr, panelErr, err := s.tellSignInsImported(ctx, member)
 	if err != nil {
 		return nil, rpcError(fmt.Errorf("%s: nothing was imported, since telling you of it failed: %w", method, err))
 	}
 	if slackErr != nil {
 		out.SlackError = slackErr.Error()
+	}
+	if panelErr != nil {
+		out.PanelError = panelErr.Error()
 	}
 	if err = s.auditSignIns(ctx, member, method, out.SHA256); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: nothing was imported, since its audit entry could not be written: %w", method, err))
@@ -244,12 +247,8 @@ func (s *Server) addSignIns(ctx context.Context, member domain.MemberID, ins []s
 
 // tellSignInsImported tells member, as tellSignInsExported does, that
 // sign-ins were imported into their login places, when and how.
-func (s *Server) tellSignInsImported(ctx context.Context, member domain.MemberID) (slackErr, err error) {
-	svc := s.cfg.Services.Push
-	if svc == nil {
-		return nil, nil
-	}
-	return svc.Inform(ctx, member, "sign-ins", push.Notice{
+func (s *Server) tellSignInsImported(ctx context.Context, member domain.MemberID) (slackErr, panelErr, err error) {
+	return s.tellSignIns(ctx, member, push.Notice{
 		Title: "Your sign-ins were imported",
 		Body: fmt.Sprintf("At %s from %s. Not you? Sign your agents in again, remove logins you did not add, reconnect Linear and GitHub, and revoke that device.",
 			time.Now().UTC().Format("2006-01-02 15:04 UTC"), s.callerText(ctx)),

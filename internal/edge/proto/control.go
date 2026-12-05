@@ -215,6 +215,20 @@ type AccountDeletionApplied struct {
 // The receiver forgets the enrollment and the control channel closes.
 type Unenroll struct{}
 
+// Close reasons, or their beginnings, of a server's control connection
+// that tell the server's leave whether the edge removed the server. With
+// status 1000 every reason but CloseReplaced and CloseForgetFailed is an
+// applied leave; with status 1008, CloseUnenrolled is a server the edge
+// had already removed, and every other reason a server the edge kept;
+// CloseLeaveRefused begins the edge's refusal of a leave on a connection
+// whose messages are not signed.
+const (
+	CloseUnenrolled   = "server is no longer enrolled at this edge"
+	CloseReplaced     = "replaced by a newer connection of this server"
+	CloseForgetFailed = "relay: forget server "
+	CloseLeaveRefused = "leave refused: "
+)
+
 // Drain (edge to server) announces a clean edge stop. The server
 // reconnects after its backoff or, when longer, RetryAfterMS plus a random
 // part of JitterMS, in milliseconds. Both fields were added within protocol version 1: a server that does not

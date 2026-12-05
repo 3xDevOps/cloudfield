@@ -348,7 +348,10 @@ func (p *fakePTY) setErr(err error) {
 }
 
 type fakeRuns struct {
-	mu              sync.Mutex
+	mu sync.Mutex
+	// onHold, when set, runs as TryHoldOwnership tries a run, and the
+	// function it returns as the hold is released.
+	onHold          func(domain.RunID) (func(), bool)
 	stalls          map[domain.RunID]domain.Stall
 	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
 	held            []domain.RunID
@@ -709,6 +712,16 @@ func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.Member
 	return f.record(fmt.Sprintf("kill:%s:%s", run, actor))
 }
 
+func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
+	f.mu.Lock()
+	onHold := f.onHold
+	f.mu.Unlock()
+	if onHold == nil {
+		return func() {}, true
+	}
+	return onHold(run)
+}
+
 func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -910,8 +923,13 @@ func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference st
 	return readImage(ctx, run, reference)
 }
 
-func (f *fakeRuns) RecordHandoff(_ context.Context, run domain.RunID, from domain.MemberID) {
-	_ = f.record(fmt.Sprintf("handoff:%s:%s", run, from))
+func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, _ string, _ time.Time) error {
+	_ = f.record(fmt.Sprintf("handoff-operation:%s:%s", run, from))
+	return nil
+}
+
+func (*fakeRuns) ValidateLaunch(context.Context, domain.MemberID, domain.MemberID, string, domain.LaunchMode, string, string) error {
+	return nil
 }
 
 func (f *fakeRuns) RefreshMemberCoAuthors(_ context.Context, member domain.MemberID) {

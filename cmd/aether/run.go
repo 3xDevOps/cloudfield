@@ -90,7 +90,7 @@ func runRun(args []string) error {
 		promptsGiven = promptsGiven || f.Name == "permission-prompts"
 	})
 	if loginGiven && *login == "" {
-		return errors.New("--login needs a name: cloudfield agent logins lists yours")
+		return errors.New(named("--login needs a name: cloudfield agent logins lists yours"))
 	}
 	rest := fs.Args()
 	if task == "" && len(rest) > 0 {
@@ -104,7 +104,7 @@ func runRun(args []string) error {
 		if parsed := len(args) - fs.NArg(); parsed > 0 && args[parsed-1] == "--" {
 			stop = "--"
 		}
-		return fmt.Errorf("%s comes after %q, where cloudfield session reads no more flags, so it would be ignored; give it before %q", rest[i], stop, stop)
+		return fmt.Errorf(named("%s comes after %q, where cloudfield session reads no more flags, so it would be ignored; give it before %q"), rest[i], stop, stop)
 	}
 	if task == "" && fs.NArg() == 1 {
 		task = fs.Arg(0)
@@ -133,7 +133,7 @@ func runRun(args []string) error {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return fmt.Errorf("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]")
+		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
 	task, err = stdinText(task, "task", os.Stdin)
@@ -156,13 +156,13 @@ func runRun(args []string) error {
 			return err
 		}
 		if len(repos) > 0 && !slices.Contains(info.Features, protocol.FeatureMultiRepo) {
-			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *permission != "" && !slices.Contains(info.Features, protocol.FeaturePermission) {
-			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with cloudfield server update", info.ServerVersion)
+			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *login != "" {
 			if err := requireLogins(info, "--login"); err != nil {
@@ -251,7 +251,7 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 	waiting, said, started := "", "", ""
 	starting := func() error {
 		// Its session exists: an interrupt leaves it, as it leaves any launch.
-		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s has started: cloudfield kill %s stops it", started, started)}
+		return &errWaitEnded{code: 130, text: fmt.Sprintf(named("interrupted; session %s has started: cloudfield kill %s stops it"), started, started)}
 	}
 	// left is how a command that stops watching says where the launch is.
 	left := func(why string, code int) error {
@@ -395,16 +395,16 @@ func launchError(err error, params protocol.RunLaunchParams, fromStdin bool) err
 	case errors.As(err, &ended):
 		return &exitStatusError{code: ended.code, err: err}
 	case errors.Is(err, errInterrupted) && params.Wait:
-		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting, or waits for room when the server has none: cloudfield sessions lists it once it has started, and cloudfield kill <session-id> stops it then.\nto get its session id, to cancel it with Ctrl-C while it waits for room, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
+		return &exitStatusError{code: 130, err: fmt.Errorf(named("%w; a launch the server had already accepted keeps starting, or waits for room when the server has none: cloudfield sessions lists it once it has started, and cloudfield kill <session-id> stops it then.\nto get its session id, to cancel it with Ctrl-C while it waits for room, or to launch it once if the server had not accepted it, run:\n  %s"), errInterrupted, launchCommand(params, fromStdin))}
 	case errors.Is(err, errInterrupted):
-		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting: cloudfield sessions lists it, and cloudfield kill <session-id> stops it once it is listed.\nto get its session id, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
+		return &exitStatusError{code: 130, err: fmt.Errorf(named("%w; a launch the server had already accepted keeps starting: cloudfield sessions lists it, and cloudfield kill <session-id> stops it once it is listed.\nto get its session id, or to launch it once if the server had not accepted it, run:\n  %s"), errInterrupted, launchCommand(params, fromStdin))}
 	case errors.As(err, &rpcErr):
 		return cachedBaseLaunchError(err, params, fromStdin)
 	}
 	if params.Wait {
-		return fmt.Errorf("%w\nthe launch may still be starting, or waiting for room on the server; cloudfield sessions lists it once it has started. To follow it without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
+		return fmt.Errorf(named("%w\nthe launch may still be starting, or waiting for room on the server; cloudfield sessions lists it once it has started. To follow it without launching twice, run:\n  %s"), err, launchCommand(params, fromStdin))
 	}
-	return fmt.Errorf("%w\nthe launch may still be starting; cloudfield sessions lists it. To retry without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
+	return fmt.Errorf(named("%w\nthe launch may still be starting; cloudfield sessions lists it. To retry without launching twice, run:\n  %s"), err, launchCommand(params, fromStdin))
 }
 
 // The server fingerprints every launch param but the key, so

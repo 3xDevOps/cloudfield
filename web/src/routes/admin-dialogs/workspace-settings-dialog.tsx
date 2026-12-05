@@ -26,7 +26,7 @@ import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
 import type { ChildLimits } from '@/lib/types'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 /** The permissive default's form value; see the Styleguide in docs/dashboard-frontend.md. */
@@ -56,6 +56,7 @@ export function WorkspaceSettingsDialog({
   const [error, setError] = useState<string | null>(null)
   const returnFocus = useReturnFocus()
   const limitsOffered = useCapability().hasMethod('workspace.child_limits')
+  const cli = useCommandName()
   const [savedLimits, setSavedLimits] = useState<ChildLimits | null>(null)
   const [limits, setLimits] = useState<Record<keyof ChildLimits, string> | null>(null)
   const [limitsError, setLimitsError] = useState<string | null>(null)
@@ -152,7 +153,7 @@ export function WorkspaceSettingsDialog({
               </p>
               <p id="workspace-questions-help" className="text-ui-sm text-muted">
                 Questions is {questions ? 'on' : 'off'}. Turn it {questions ? 'off' : 'on'} here or with{' '}
-                <code className="whitespace-nowrap font-code">cloudfield workspace settings --questions {questions ? 'off' : 'on'}</code>.
+                <code className="whitespace-nowrap font-code">{cli} workspace settings --questions {questions ? 'off' : 'on'}</code>.
               </p>
             </div>
           )}

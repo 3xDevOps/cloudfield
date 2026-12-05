@@ -59,6 +59,8 @@ type proxy struct {
 	// tamper, when set, sees each control message before it is passed on
 	// and returns the message to pass on instead, or false to drop it.
 	tamper func(logEntry) (edgeproto.Message, bool)
+	// plainToEdge has the edge receive every server message plain.
+	plainToEdge bool
 	// route, when set, rewrites the path of every other request.
 	route func(path string) string
 	// infoDelay holds back every answer to edgeproto.PathEdgeInfo: a
@@ -279,7 +281,9 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 		} else {
 			err = p.writeToEdge(ctx, l, typ, data, raw, changed)
 		}
-		if err != nil {
+		// A pump that returned on a closed dst would let serveControl's
+		// CloseNow cut off the close frame the other pump is passing on.
+		if err != nil && !errors.Is(err, net.ErrClosed) {
 			return
 		}
 	}
@@ -326,7 +330,9 @@ func (p *proxy) verifyFromServer(l *controlLink, data []byte) ([]byte, error) {
 func (p *proxy) writeToEdge(ctx context.Context, l *controlLink, typ websocket.MessageType, frame, raw []byte, changed bool) error {
 	l.toServer.Lock()
 	defer l.toServer.Unlock()
-	signs := l.serverSigns && l.asked
+	p.mu.Lock()
+	signs := l.serverSigns && l.asked && !p.plainToEdge
+	p.mu.Unlock()
 	switch {
 	case signs && l.serverKey != nil:
 		env, err := edgeproto.SignServerFrame(l.serverKey, l.origin, l.edgeNonce,
@@ -448,6 +454,18 @@ func (p *proxy) setTamper(t *testing.T, f func(logEntry) (edgeproto.Message, boo
 	t.Cleanup(func() {
 		p.mu.Lock()
 		p.tamper = nil
+		p.mu.Unlock()
+	})
+}
+
+// setPlainToEdge sets plainToEdge until the test ends.
+func (p *proxy) setPlainToEdge(t *testing.T, plain bool) {
+	p.mu.Lock()
+	p.plainToEdge = plain
+	p.mu.Unlock()
+	t.Cleanup(func() {
+		p.mu.Lock()
+		p.plainToEdge = false
 		p.mu.Unlock()
 	})
 }

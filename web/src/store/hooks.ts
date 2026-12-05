@@ -8,6 +8,7 @@ import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
 import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
+import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
 import { useStore } from '@/store'
@@ -152,7 +153,14 @@ const workspaceAccessFeature = 'workspace-access'
 export function useCapability(): Capability {
   const caps = useStore((s) => s.capabilities)
   const linearConnected = useStore((s) => s.linear?.connected === true)
-  return useMemo(() => ({ ...capability(caps), linearConnected }), [caps, linearConnected])
+  // A painted snapshot may be out of date about the switch; only live state offers the page.
+  const knowledgeOn = useStore((s) => s.hydrated && s.staleSince === null && Object.values(s.workspaces).some((w) => w.knowledge === true))
+  return useMemo(() => ({ ...capability(caps), linearConnected, knowledgeOn }), [caps, linearConnected, knowledgeOn])
+}
+
+/** The client command for text a person runs on this machine; see commandName. */
+export function useCommandName(): ReturnType<typeof commandName> {
+  return useStore((s) => commandName(s.update))
 }
 
 /** Null before hydration. An admin affordance needs this as well as the

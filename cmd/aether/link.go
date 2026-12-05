@@ -91,13 +91,13 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	switch {
 	case (*claim != "") != (*fromEdge != "") && addr == "" && fs.NArg() == 0:
 		if *fromEdge != "" && !edgeproto.ValidServerID(*fromEdge) {
-			return linkOptions{}, fmt.Errorf("link --from-edge: %q is not a server id; cloudfield servers lists them", *fromEdge)
+			return linkOptions{}, fmt.Errorf(named("link --from-edge: %q is not a server id; cloudfield servers lists them"), *fromEdge)
 		}
 		addr = *fromEdge
 	case err != nil:
-		return linkOptions{}, fmt.Errorf("%w\n%s", err, linkUsage)
+		return linkOptions{}, fmt.Errorf("%w\n%s", err, named(linkUsage))
 	case addr == "" || *claim != "" || *fromEdge != "":
-		return linkOptions{}, errors.New(linkUsage)
+		return linkOptions{}, errors.New(named(linkUsage))
 	}
 	var join string
 	_, _, _, _, joinErr := edgeproto.ParseJoinLink(addr)
@@ -105,7 +105,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	switch {
 	case joinErr == nil:
 		if *invite != "" || *keyFlag != "" || *edge != "" {
-			return linkOptions{}, errors.New("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from cloudfield login")
+			return linkOptions{}, errors.New(named("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
 		}
 		join, addr = addr, ""
 	case strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
@@ -131,7 +131,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 		*claim, *edge = code, linkEdge
 	}
 	if (*claim != "" || *fromEdge != "") && (*invite != "" || *keyFlag != "") {
-		return linkOptions{}, fmt.Errorf("link: --invite and --key do not apply to an edge link, which authenticates with the device key from cloudfield login")
+		return linkOptions{}, errors.New(named("link: --invite and --key do not apply to an edge link, which authenticates with the device key from cloudfield login"))
 	}
 	repoPath, err := absolutePath(*repo)
 	if err != nil {
@@ -179,7 +179,7 @@ func runLink(args []string) error {
 	}
 	if linkOpts.ServerID == "" && linkOpts.Claim == "" && linkOpts.Join == "" {
 		if opts.direct != "" || opts.edge != "" {
-			return fmt.Errorf("link: --edge and --addr apply to edge links, and %s is not a server id; cloudfield servers lists them", opts.addr)
+			return fmt.Errorf(named("link: --edge and --addr apply to edge links, and %s is not a server id; cloudfield servers lists them"), opts.addr)
 		}
 		linkOpts = cli.LinkOptions{Addr: opts.addr, Key: opts.key, Invite: opts.invite, Name: opts.name}
 	}
@@ -192,7 +192,7 @@ func runLink(args []string) error {
 		claimed := errors.As(err, &edgeRefused) && edgeproto.Refusal(edgeRefused.Message) == edgeproto.RefusalClaimed ||
 			errors.As(err, &refused) && refused.Kind == edgeproto.RefusedClaimed
 		if _, serverID, parseErr := edgeproto.ParseClaimCode(opts.claim); claimed && parseErr == nil {
-			return fmt.Errorf("%w; link it with: cloudfield link %s", err, serverID)
+			return fmt.Errorf(named("%w; link it with: cloudfield link %s"), err, serverID)
 		}
 		return err
 	}
@@ -232,7 +232,7 @@ func runLink(args []string) error {
 	}
 	if perr := cli.UpgradeRequired(result.Info); perr != nil {
 		if opts.repo != "" {
-			fmt.Println("git remote not set; re-run cloudfield link --repo after cloudfield update")
+			fmt.Println(named("git remote not set; re-run cloudfield link --repo after cloudfield update"))
 		}
 		return perr
 	}
@@ -375,7 +375,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	}
 	i := slices.IndexFunc(servers, func(s edgeproto.ServerInfo) bool { return s.ID == serverID })
 	if i < 0 {
-		return fmt.Errorf("link --from-edge: %s lists no server %s for your account; cloudfield servers lists them", client.Host(), serverID)
+		return fmt.Errorf(named("link --from-edge: %s lists no server %s for your account; cloudfield servers lists them"), client.Host(), serverID)
 	}
 	fingerprint, err := cli.HostKeyFingerprint(ctx, client.URL(), serverID)
 	if err != nil {
@@ -390,7 +390,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 		return nil
 	}
 	if !interactive {
-		return fmt.Errorf("link --from-edge: no terminal to confirm on; pass --yes once you compared the id, or link by the id the server's admin gave you: cloudfield link %s", serverID)
+		return fmt.Errorf(named("link --from-edge: no terminal to confirm on; pass --yes once you compared the id, or link by the id the server's admin gave you: cloudfield link %s"), serverID)
 	}
 	_, _ = fmt.Fprint(out, "link and pin this server? [y/N]: ")
 	line, err := bufio.NewReader(in).ReadString('\n')

@@ -138,7 +138,7 @@ func edgeCmd(args []string) error {
 	case "move":
 		return edgeMove(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), target, configPath, o.config)
 	case "leave":
-		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), configPath)
+		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), configPath, leaveWait)
 	default:
 		return fmt.Errorf("unknown edge command %q (want status, claim-code, trust, move, or leave)", sub)
 	}
@@ -622,7 +622,13 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 	return nil
 }
 
-func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, configPath string) error {
+// leaveWait bounds edge leave's wait for the edge's answer; the edge
+// takes up to 10 seconds to apply a leave.
+const leaveWait = 15 * time.Second
+
+// edgeLeave tells the edge at edgeURL that this server leaves and waits
+// up to wait for its answer.
+func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, configPath string, wait time.Duration) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
@@ -632,10 +638,24 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 	if err != nil {
 		return err
 	}
-	if err := agent.Leave(context.Background()); err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", err)
+	answer, err := agent.Leave(context.Background(), wait)
+	switch {
+	case errors.Is(err, edgeagent.ErrLeaveUnsigned):
+		err = fmt.Errorf("%w\nedge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). "+
+			"To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove %s`", err, edgeproto.ServerID(hostKey.PublicKey()))
+	case errors.Is(err, edgeagent.ErrLeaveRefused):
+		err = fmt.Errorf("%w\nedge-url is unchanged", err)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set%s edge-url \"\"", err, configFlag(configPath))
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
+	switch answer {
+	case edgeagent.LeaveUnanswered:
+		_, _ = fmt.Fprintf(w, "the edge did not answer within %s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n", wait)
+	case edgeagent.LeaveNotListed:
+		_, _ = fmt.Fprintln(w, "the edge no longer lists this server")
+	}
 	return configSet(w, configPath, "edge-url", "")
 }
 

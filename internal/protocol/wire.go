@@ -242,6 +242,9 @@ type Workspace struct {
 	// Always sent: a client tells a server without the setting by its
 	// absence.
 	Questions bool `json:"questions"`
+	// Knowledge is the knowledge switch (docs/knowledge.md), sent only when
+	// on until Release 1 of the knowledge layer is switched on.
+	Knowledge bool `json:"knowledge,omitempty"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -392,6 +395,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		Origin:        w.Origin,
 		OwnerMemberID: string(w.OwnerID),
 		Questions:     w.Questions,
+		Knowledge:     w.Knowledge,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }

@@ -50,7 +50,7 @@ func runTimeline(args []string) error {
 	positional = append(positional, fs.Args()...)
 	switch {
 	case len(positional) > 1, len(positional) == 1 && *run != "":
-		return errors.New("usage: cloudfield timeline [<session-id>] [flags]; name the session once, as an argument or with --run")
+		return errors.New(named("usage: cloudfield timeline [<session-id>] [flags]; name the session once, as an argument or with --run"))
 	case len(positional) == 1:
 		*run = positional[0]
 	}

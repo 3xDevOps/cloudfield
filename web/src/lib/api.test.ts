@@ -93,6 +93,18 @@ describe('a failure without a JSON body', () => {
   })
 })
 
+describe('a knowledge refusal', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the wire message as the server words it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { code: -32004, message: 'store: not found' } }, { status: 404 })))
+    await expect(api.knowledgeRules('wsp_1', 'active')).rejects.toThrow(/^store: not found$/)
+    await expect(api.serverInfo()).rejects.toThrow(/^server\.info: store: not found$/)
+  })
+})
+
 describe('environment terminal methods', () => {
   beforeEach(() => {
     window.sessionStorage.setItem('aether.token', 'tok_terminal')
