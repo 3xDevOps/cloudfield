@@ -862,24 +862,35 @@ last memory in two steps: a brake that freezes them at once, and a memory
 guard that then frees memory by saving them to disk.
 
 While less than three tenths of the host's memory, or 5 GiB if that is
-more, are available, the guard
-saves one VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) each
-check, the longest asleep first, as it stands: nobody waits on it, and its
-memory is back before the host is short. It takes only a VM asleep for an
-hour or more. Most wakes come within the hour, and a host that runs below
-the line all day would otherwise save every VM as it fell asleep; a
-younger one is saved only as the rest of this section describes. On a host of 20 GiB or more that
-line is three times the floor: above the one spare sessions are made at,
-and two floors above the brake's, so a host whose memory fills with
-sleeping sessions keeps its spares and freezes nothing. On a smaller host
+more, are available, the guard unloads the VMs asleep in memory
+([Sessions in VMs](#sessions-in-vms)) for an hour or more, the longest
+asleep first. Each check starts as many unloads at once as hold the memory
+that is missing, less what the unloads under way will free. An unload is
+the save `--vm-unload-after` makes: the VM runs again for the length of the
+save, so the guest syncs and drops its page cache first, and its wake from
+disk claims no more memory than after that timer. Nobody waits on it. It
+takes only a VM asleep for an hour or more. Most wakes come within the
+hour, and a host that runs below the line all day would otherwise save
+every VM as it fell asleep; a younger one is saved only as the rest of this
+section describes. On a host of 20 GiB or more that line is three times the
+floor: above the one spare sessions are made at, and two floors above the
+brake's, so a host whose memory fills with sleeping sessions keeps its
+spares. It can still freeze working sessions where a time limit would not
+have: the guard checks every 5 seconds and an unload takes tens of seconds,
+so sessions that take two floors of memory faster than that reach the
+brake while sleeping VMs still hold memory a time limit would have put on
+disk. Three session VMs filling theirs at once took 1.5 GiB/s of a 29 GiB
+host, whose two floors are 5.8 GiB. The brake then freezes them and the
+guard saves VMs, the sleeping ones first, as below. On a smaller host
 the floor is 2 GiB, more than a tenth of its memory, and three tenths can
 be less than the line spare sessions are made at, twice the floor plus
 1 GiB. The guard's line is never below that one: it is 5 GiB on a host of
 under 16.7 GiB, which so keeps a VM asleep in memory for about an hour
-whenever less than 5 GiB are available. The guard saves such VMs above the
-line too while a session it saved waits to wake on its own, as below, and
-its memory does not fit above twice the floor: they hold the room it waits
-for. The session's timeline has no note for either save, the
+whenever less than 5 GiB are available. While a session the guard saved
+waits to wake on its own, as below, and its memory does not fit above twice
+the floor, the guard saves such VMs as they stand instead, without running
+them again and one after the other, and above the line too, there one each
+check: they hold the room it waits for. The session's timeline has no note for an unload or such a save, the
 `save` counters below do not count it, and its next use wakes it from disk. A VM asleep in memory that the guard has
 yet to wake on its own is left.
 
@@ -1026,7 +1037,7 @@ twice the floor is free and `full avg10` is below 60%. Then a session it
 saved while its agent worked, or while its guest still used the CPU, wakes
 on its own, one at a time, the first saved first among those whose memory
 fits above twice the floor. While the memory of one does not fit, the guard
-saves the VMs asleep in memory for an hour or more, one each check, as
+saves the VMs asleep in memory for an hour or more as they stand, as
 above. That wake passes the same check as any wake, so
 the guard never wakes one into memory another is still loading. A message
 queued behind the turn of an Enhanced session saved while it worked is kept:
@@ -2099,17 +2110,18 @@ more sessions sleep, sooner. A sleep has two steps:
    applies to this wake, because the VM never gave its memory back.
 2. **Asleep on disk.** The server saves the VM's memory to disk and ends
    its processes on the host, which frees the memory. A wake restores it.
-   By default it takes this step only when the host needs the memory: while
+   By default it takes this step only when the host needs the memory. While
    less than three tenths of the host's memory, or 5 GiB if that is more,
-   are available it saves the VMs asleep an hour or more, and when a launch or wake does not fit, or
-   the host is short of memory, any of them, the longest asleep first and
-   as it stands, without running it again
+   are available it unloads the VMs asleep an hour or more, the longest
+   asleep first: it runs each again for the length of a save, so the guest
+   syncs and drops its page cache first and the saved memory is smaller.
+   When a launch or wake does not fit, or the host is short of memory, it
+   saves any of them, the longest asleep first and as it stands, without
+   running it again
    ([Recover from memory pressure](#recover-from-memory-pressure)).
-   `--vm-unload-after <duration>` also takes it for every VM asleep that
-   long: the server runs the VM again for the length of a save, so the
-   guest syncs and drops its page cache first and the saved memory is
-   smaller. `--vm-unload-after 0` skips the first step: every sleep saves to
-   disk.
+   `--vm-unload-after <duration>` also unloads every VM asleep that long,
+   whatever memory is available. `--vm-unload-after 0` skips the first
+   step: every sleep saves to disk.
 
 The default has no time limit because memory, not time, is what a VM
 asleep in memory costs. One 252 GiB host was measured for it on 2026-12-04

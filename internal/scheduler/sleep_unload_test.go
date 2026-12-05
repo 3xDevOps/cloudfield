@@ -13,9 +13,10 @@ import (
 
 // With the default --vm-unload-after a session asleep in memory stays there
 // whatever the time. Once less than three tenths of the host's memory are
-// available the memory guard saves one asleep for asleepHold as it stands,
-// with neither a note nor a count, and takes neither the spare nor the idle
-// session that is awake.
+// available the memory guard unloads one asleep for asleepHold as the timer
+// does, run again first so its save syncs and trims the guest, with neither
+// a note nor a count, and takes neither the spare nor the idle session that
+// is awake.
 func TestASessionAsleepInMemoryIsSavedOnlyOnceTheHostNeedsTheRoom(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, DefaultVMUnloadAfter })
@@ -38,18 +39,23 @@ func TestASessionAsleepInMemoryIsSavedOnlyOnceTheHostNeedsTheRoom(t *testing.T) 
 	e.sched.runs[run].asleepSince = time.Now().UTC().Add(-asleepHold)
 	e.sched.mu.Unlock()
 	e.guard(t)
-	if got, want := rt.did(), []string{"freeze " + string(session), "save " + string(session)}; !slices.Equal(got, want) {
-		t.Fatalf("with under three tenths of the host's memory available the guard did %q to a session asleep for an hour, want %q", got, want)
+	waitFor(t, "the session asleep for an hour unloaded", func() bool {
+		state := e.sched.Sleep(run)
+		return state.Saved && !state.InMemory
+	})
+	did := rt.did()
+	if want := []string{"save " + string(session)}; !slices.Equal(did, want) || rt.savedFrom(session) != "running" {
+		t.Fatalf("with under three tenths of the host's memory available the guard did %q to a session asleep for an hour and saved it %s, want %q of it running again", did, rt.savedFrom(session), want)
 	}
-	if state := e.sched.Sleep(run); !state.Saved || state.InMemory || e.spare() != spareRun || rt.Halted(t.Context(), spare) == false || rt.isSaved(awake) {
-		t.Fatalf("the session reads %+v, the spare is %q and the awake VM saved %v; want the session on disk and the others untouched", state, e.spare(), rt.isSaved(awake))
+	if e.spare() != spareRun || rt.Halted(t.Context(), spare) == false || rt.isSaved(awake) {
+		t.Fatalf("the spare is %q and the awake VM saved %v; want both untouched", e.spare(), rt.isSaved(awake))
 	}
 	if at := e.sched.Held(run).MemorySavedAt; !at.IsZero() {
 		t.Fatalf("a save that kept room free reads as one for want of memory at %v", at)
 	}
 	// The save gave 2 GiB back: room again, so nothing else goes.
 	e.guard(t)
-	if got := rt.did(); len(got) != 2 {
+	if got := rt.did(); !slices.Equal(got, did) {
 		t.Fatalf("with three tenths of the host's memory available again the guard did %q", got)
 	}
 	e.prompt(t, e.sched, run, "after the save")
@@ -91,8 +97,45 @@ func TestASmallHostSavesASessionAsleepInMemoryBelowTheLineSparesAreMadeAt(t *tes
 	}
 	hr.setAvailable(line - 1)
 	e.guard(t)
-	if state := e.sched.Sleep(run); !hr.isSaved(cid) || !state.Saved || state.InMemory {
-		t.Fatalf("with %d of an 8 GiB host's memory available, three tenths of it and more, the session asleep for an hour reads %+v; want it on disk", line-1, state)
+	waitFor(t, "the session asleep for an hour unloaded", func() bool {
+		state := e.sched.Sleep(run)
+		return hr.isSaved(cid) && state.Saved && !state.InMemory
+	})
+	// A wake claims what the saved state holds, so the unload is the
+	// timer's, which trims the guest first.
+	if from := hr.savedFrom(cid); from != "running" {
+		t.Fatalf("the unload saved the VM %s; want it run again first, so its save syncs and trims the guest", from)
+	}
+}
+
+// One check unloads as many sessions asleep for asleepHold as the host is
+// short of the line by, the longest asleep first, and no more.
+func TestOneCheckUnloadsTheSessionsAsleepInMemoryTheHostIsShortOfTheLineBy(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, DefaultVMUnloadAfter)
+	var cids []runtime.ID
+	for i := range 3 {
+		cid := e.launchVM(t, hr.memoryRuntime, "say pong", 2<<30)
+		run := e.runOf(t, cid)
+		e.sleepRun(t, run)
+		e.sched.mu.Lock()
+		e.sched.runs[run].asleepSince = time.Now().UTC().Add(time.Duration(i-3) * asleepHold)
+		e.sched.mu.Unlock()
+		cids = append(cids, cid)
+	}
+	hr.setAvailable(3*testFloor - 3<<30)
+	e.guard(t)
+	waitFor(t, "the two sessions asleep longest unloaded by one check", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return hr.isSaved(cids[0]) && hr.isSaved(cids[1]) && e.sched.vmUnloading == 0
+	})
+	if hr.isSaved(cids[2]) || !hr.Halted(t.Context(), cids[2]) || hr.unhalts.Load() != 2 {
+		t.Fatalf("with 3 GiB missing and 2 GiB a session, the third is saved %v after %d unloads; want it left halted in memory", hr.isSaved(cids[2]), hr.unhalts.Load())
+	}
+	e.guard(t)
+	if hr.unhalts.Load() != 2 {
+		t.Fatal("with three tenths of the host's memory available again the guard unloaded another session")
 	}
 }
 

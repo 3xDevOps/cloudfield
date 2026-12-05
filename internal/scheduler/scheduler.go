@@ -317,8 +317,11 @@ type Scheduler struct {
 	vmBrakeTargets  []runtime.ID
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
-	vmCPU          vmCPURings
-	vmFreezes      vmFreezes
+	// vmUnloading is, under mu, the memory of the VMs asleep in memory
+	// the guard is unloading.
+	vmUnloading uint64
+	vmCPU       vmCPURings
+	vmFreezes   vmFreezes
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised

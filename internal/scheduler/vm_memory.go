@@ -69,9 +69,10 @@ func (s *Scheduler) watchVMMemory(ctx context.Context) {
 // measures it, and stops once twice the floor is free and the stall has
 // eased. Until then it saves one VM a check while less than twice the floor
 // is free, and one more each time a stall lasts again. Before any of that,
-// while less than three tenths of the host's memory are free, or a VM it
-// saved while it worked does not fit, it saves one VM asleep in memory for
-// asleepHold a check, the longest asleep first.
+// while less than three tenths of the host's memory are free, it unloads
+// the VMs asleep in memory for asleepHold, the longest asleep first, until
+// those being unloaded hold what is missing, and while a VM it saved while
+// it worked does not fit it saves one of them a check as it stands.
 // After it, it wakes the VMs it saved while they worked, one at a time, each once its memory
 // fits above twice the floor. The wake runs on its own, outside vmMemoryMu:
 // its admission may save idle VMs, and a wake that hangs must not keep the
@@ -124,9 +125,14 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 	// floors above the brake's. A smaller one's is the line spares are made
 	// at: below it sleeping VMs would take the spares' memory, then the
 	// floor's. A session the guard has yet to wake is waited on, so room
-	// is made for it above the line too.
-	if available < max(total/10*3, 2*floor+spareMemoryBytes) || s.savedWaits(available-2*floor) {
-		s.unloadAsleep(ctx)
+	// is made for it at once, and above the line too, one save a check.
+	line := max(total/10*3, 2*floor+spareMemoryBytes)
+	waits := s.savedWaits(available - min(available, 2*floor))
+	switch {
+	case available < line:
+		s.unloadAsleep(ctx, line-available, waits)
+	case waits:
+		s.unloadAsleep(ctx, 1, true)
 	}
 	if !calm {
 		return 0, false
@@ -370,22 +376,51 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 	return false
 }
 
-// unloadAsleep saves the VM asleep in memory longest, as it stands, to keep
-// room free before the host is short of memory, or to make room for a VM
-// the guard has yet to wake. One asleep for less than
-// asleepHold is left, as is one the guard has yet to wake: it holds the
-// memory of a session that was working.
-func (s *Scheduler) unloadAsleep(ctx context.Context) {
+// unloadAsleep frees need bytes of the host's memory, less what the unloads
+// under way will free, from the VMs asleep in memory for asleepHold, the
+// longest asleep first. It unloads each as --vm-unload-after does, on its
+// own and all at once: the guest syncs and drops its page cache first, so
+// its wake claims no more memory than after that timer. With asItStands,
+// and for a VM a server before this one left running, it saves each as it
+// stands and waits for it: a session the guard has yet to wake waits on
+// that room. One asleep for less than asleepHold is left, as is one the
+// guard has yet to wake: it holds the memory of a session that was working.
+func (s *Scheduler) unloadAsleep(ctx context.Context, need uint64, asItStands bool) {
+	s.mu.Lock()
+	freeing := s.vmUnloading
+	s.mu.Unlock()
 	for _, c := range s.memoryCandidates(ctx) {
+		if freeing >= need {
+			return
+		}
 		s.mu.Lock()
-		wakes := c.e.memorySaved > 0
+		wakes, held := c.e.memorySaved > 0, c.e.asleepRunning
 		s.mu.Unlock()
 		if !c.asleep || wakes || time.Since(c.since) < asleepHold || !s.saveFits(c) {
 			continue
 		}
+		if held && !asItStands {
+			s.mu.Lock()
+			s.vmUnloading += c.memory
+			s.mu.Unlock()
+			s.goSleep(c.e, func(ctx context.Context, e *supervised) error {
+				defer func() {
+					s.mu.Lock()
+					s.vmUnloading -= c.memory
+					s.mu.Unlock()
+				}()
+				return s.unloadIdle(ctx, e)
+			})
+			freeing += c.memory
+			continue
+		}
 		c.room = true
-		if saved, held := s.heldSave(c, false); saved || held {
+		saved, waited := s.heldSave(c, false)
+		if waited {
 			return
+		}
+		if saved {
+			freeing += c.memory
 		}
 	}
 }
