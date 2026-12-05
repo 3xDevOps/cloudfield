@@ -243,7 +243,7 @@ func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
 	if got := updateCommandFor(self); got != "aether update" {
 		t.Fatalf("no cloudfield link: %q", got)
 	}
-	if err := selfupdate.Link(dir); err != nil {
+	if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
 	if got := updateCommandFor(self); got != "cloudfield update" {
@@ -256,6 +256,12 @@ func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
 	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
 	if got := updateCommandFor(self); got != "aether update" {
 		t.Fatalf("another cloudfield earlier on PATH: %q", got)
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateCommandFor(self); got != "cfd update" {
+		t.Fatalf("with the cfd link: %q", got)
 	}
 }
 
@@ -276,7 +282,7 @@ func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	if got := updateCommandFor(self); got != "sudo cloudfield update" {
+	if got := updateCommandFor(self); got != "sudo cfd update" {
 		t.Fatalf("read-only dir: %q", got)
 	}
 }

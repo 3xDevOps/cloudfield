@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,8 +127,8 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	if got.Dst != dst {
 		t.Fatalf("request dst = %s, want %s", got.Dst, dst)
 	}
-	if want := filepath.Join(filepath.Dir(dst), "cloudfield"); got.Link != want {
-		t.Fatalf("request link = %q, want %s", got.Link, want)
+	if want := []string{filepath.Join(filepath.Dir(dst), "cloudfield"), filepath.Join(filepath.Dir(dst), "cfd")}; !slices.Equal(got.Links, want) {
+		t.Fatalf("request links = %q, want %q", got.Links, want)
 	}
 	if !strings.Contains(got.Src, filepath.Join("aether", "update")) {
 		t.Fatalf("request src = %s, want it under the private staging directory", got.Src)

@@ -159,3 +159,24 @@ func TestALinkThatCannotBeMadeNeverFailsTheUpdate(t *testing.T) {
 		t.Fatalf("swap record = %+v, %v; want the update applied", rec, err)
 	}
 }
+
+// The server's manual commands are read on other machines, so they keep
+// cloudfield where the host's CLI also answers to cfd.
+func TestCLIUpdateNameKeepsCloudfieldBesideCfd(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"aether", "aether-server"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := selfupdate.CommandName(filepath.Join(dir, "aether")); got != "cfd" {
+		t.Fatalf("CommandName = %q, want cfd proven on this host", got)
+	}
+	if got := cliUpdateNameFor(filepath.Join(dir, "aether-server")); got != "cloudfield" {
+		t.Fatalf("cliUpdateNameFor = %q, want cloudfield", got)
+	}
+}
