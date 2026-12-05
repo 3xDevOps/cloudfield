@@ -248,7 +248,10 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, route *pack
 		return nil, gen, err
 	}
 	var seq int
-	inline, file, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, func(hash string) int {
+	// Developer instructions reach the agent as a quoted string (codex's
+	// -c developer_instructions=...), so that route is measured quoted.
+	quoted := route.channel == channelDeveloper
+	inline, file, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
 		seq = store.NextKnowledgeSeq(latest, hash)
 		return seq
 	})

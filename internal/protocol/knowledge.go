@@ -22,12 +22,13 @@ const (
 )
 
 // The byte budgets of a context pack's blocks, the whole pack's in
-// context.md, and the most recorded decisions its reference block names
+// context.md and on an argv route, and the most recorded decisions its reference block names
 // (sections 5 and 7.1.3 of the knowledge layer plan).
 const (
 	KnowledgeAuthorityBytes    = 8 << 10
 	KnowledgeReferenceBytes    = 2 << 10
 	KnowledgeFileBytes         = 32 << 10
+	KnowledgeArgvBytes         = 12 << 10
 	KnowledgeReferenceMaxItems = 10
 )
 

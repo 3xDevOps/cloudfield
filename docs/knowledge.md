@@ -209,7 +209,10 @@ after the role card and the co-author rule where the brief would be, on
 the agent's route in
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief), and
 writes it to `/run/aether/context.md`. The route carries the pack within
-8 KiB for its authority block and 2 KiB for its reference block;
+8 KiB for its authority block and 2 KiB for its reference block. Codex's
+`-c developer_instructions=...` carries it as a quoted string, so there
+the whole pack also stays within 12 KiB once quoted, and its authority
+block lists under `Not shown (over budget)` what does not fit.
 `context.md` holds the same items within 32 KiB, so an item the route
 lists under `Not shown (over budget)` is usually in full there. Both
 open with `<cloudfield-context session="<run>" version="<n>" hash="...">`,
@@ -241,7 +244,12 @@ names and why, and whether `context.md` was written. It records the
 write before the agent gets the pack, and builds the pack again when a
 note or rule in it was purged in between. A pack that cannot be built
 refuses the launch with the error, such as
-`build the context pack: <error>`. A reopen whose pack cannot be built
+`build the context pack: <error>`. After a server restart before an
+Enhanced launch's first conversation was recorded, the session fails
+with that error in the notice `Enhanced agent failed` and is never sent
+its task. An Enhanced launch whose agent refuses its first prompt fails
+with the same notice and `send the task to the agent: <error>`. A reopen
+whose pack cannot be built
 gets no pack, never an earlier one, and in its place the line
 ``Cloudfield could not build your context: <error>. Run `cloudfield-internal context` before you act.``,
 which also replaces `context.md`;

@@ -988,6 +988,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
 		receipt, err := sess.Prompt(ctx, prompt, false, nil)
+		if err != nil && packed {
+			// No agent holds the launch's pack, so the launch fails as one
+			// whose pack never reached its route does.
+			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
+				slog.Warn("scheduler: stop the refused ACP server", "run", runID, "error", stopErr)
+			}
+			return fmt.Errorf("send the task to the agent: %w", err)
+		}
 		if err != nil {
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
 		}

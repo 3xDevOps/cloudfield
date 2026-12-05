@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -52,8 +53,11 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 // KnowledgeContext does, and renders that one selection twice at the
 // version version gives for its hash: route, the form a session's route
 // carries, under the inline budgets, and file, the form context.md holds,
-// under the file budget (section 7.1.3 of the knowledge layer plan).
-func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, version func(hash string) int) (route, file protocol.KnowledgeContextResult, err error) {
+// under the file budget (section 7.1.3 of the knowledge layer plan). A
+// quoted route, which reaches the agent as a JSON string, keeps the whole
+// pack within protocol.KnowledgeArgvBytes once quoted: its authority
+// block gives up items until it does.
+func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (route, file protocol.KnowledgeContextResult, err error) {
 	r, err := s.resolveContext(ctx, reader, p)
 	if err != nil {
 		return route, file, err
@@ -63,7 +67,20 @@ func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p p
 	if r.ref.Text != "" {
 		room -= len(r.ref.Text) + 1
 	}
-	return r.render(seq, protocol.KnowledgeAuthorityBytes), r.render(seq, room), nil
+	budget := protocol.KnowledgeAuthorityBytes
+	route = r.render(seq, budget)
+	for over := quotedLen(route.Text) - protocol.KnowledgeArgvBytes; quoted && over > 0 && budget > 0; over = quotedLen(route.Text) - protocol.KnowledgeArgvBytes {
+		budget = max(budget-over, 0)
+		route = r.render(seq, budget)
+	}
+	return route, r.render(seq, room), nil
+}
+
+// quotedLen is the length of text as the JSON string a quoted route
+// carries (harness.Profile.InstructionLaunchArgs), without its quotes.
+func quotedLen(text string) int {
+	b, _ := json.Marshal(text)
+	return len(b) - 2
 }
 
 // resolvedContext is what a session's pack shows, before it is rendered

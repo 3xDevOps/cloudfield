@@ -30,12 +30,12 @@ type hookedMemory struct {
 	once     *atomic.Bool
 }
 
-func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, version func(string) int) (route, file protocol.KnowledgeContextResult, err error) {
+func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(string) int) (route, file protocol.KnowledgeContextResult, err error) {
 	h.calls.Add(1)
 	if h.fail.Load() {
 		return route, file, errors.New("knowledge.context: database is locked")
 	}
-	route, file, err = h.Service.KnowledgePack(ctx, reader, p, version)
+	route, file, err = h.Service.KnowledgePack(ctx, reader, p, quoted, version)
 	if err == nil && h.rendered != nil && h.once.CompareAndSwap(false, true) {
 		h.rendered()
 	}

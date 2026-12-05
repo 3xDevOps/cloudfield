@@ -185,7 +185,7 @@ func (failingMemory) Brief(context.Context, domain.WorkspaceID, domain.MemberID,
 	return "", errors.New("memory.brief: database is locked")
 }
 
-func (failingMemory) KnowledgePack(context.Context, domain.MemberID, protocol.KnowledgeContextParams, func(string) int) (route, file protocol.KnowledgeContextResult, err error) {
+func (failingMemory) KnowledgePack(context.Context, domain.MemberID, protocol.KnowledgeContextParams, bool, func(string) int) (route, file protocol.KnowledgeContextResult, err error) {
 	return route, file, errors.New("knowledge.context: database is locked")
 }
 

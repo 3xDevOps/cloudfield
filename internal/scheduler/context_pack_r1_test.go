@@ -2,14 +2,19 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -373,5 +378,139 @@ func TestKnowledgePackOnACommandWithoutATask(t *testing.T) {
 	}
 	if argv := e.rt.byName(string(run.ID)).spec.Command; strings.Contains(strings.Join(argv, " "), "<cloudfield-context") {
 		t.Fatalf("argv %q carries the pack", argv)
+	}
+}
+
+// With the switch on, an Enhanced launch whose agent refuses its first
+// prompt fails: no agent holds the launch's pack. The failure names the
+// refusal and carries none of the pack.
+func TestKnowledgeRefusedFirstPromptFailsTheLaunch(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seed := seedKnowledge(t, e.testEnv, h.Service, true)
+	e.rt.fixture.RefuseNext = new(atomic.Int32)
+	e.rt.fixture.RefuseNext.Store(1)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	items := waitItems(t, e.sched, run.ID, "the failed launch", noticeTitled("Enhanced agent failed"))
+	for _, it := range items {
+		if it.Kind != acphost.KindNotice || it.Notice.Title != "Enhanced agent failed" {
+			continue
+		}
+		if d := it.Notice.Description; !strings.Contains(d, "send the task to the agent:") ||
+			strings.Contains(d, "<cloudfield-context") || strings.Contains(d, "make fmt-check") || strings.Contains(d, seed.pinTitle) {
+			t.Fatalf("failure %q, want the refusal without the pack", d)
+		}
+	}
+}
+
+// A restart before an Enhanced launch's first conversation was recorded
+// owes the launch's pack: one that cannot be built fails the run, records
+// the failed resolve, and never sends the task.
+func TestKnowledgeRestartBeforeTheFirstSessionFailsWithoutAPack(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	e.rt.fixture.RefuseSessionsNext = new(atomic.Int32)
+	e.rt.fixture.RefuseSessionsNext.Store(1)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	waitItems(t, e.sched, run.ID, "the refused first conversation", noticeTitled("Enhanced agent failed"))
+	if got, _ := e.db.GetRun(t.Context(), run.ID); got.HarnessSessionID != "" {
+		t.Fatalf("session %q recorded, want none", got.HarnessSessionID)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.fail.Store(true)
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	s2.UseCoordination(e.coord, t.TempDir())
+	startScheduler(t, s2)
+	waitItems(t, s2, run.ID, "the failed pack", noticed("Enhanced agent failed", "build the context pack: knowledge.context: database is locked"))
+	pending, err := e.db.PendingKnowledgeDeliveries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(pending, func(p *store.KnowledgePending) bool {
+		return p.RunID == run.ID && p.Resolve != nil && strings.Contains(p.Resolve.Error, "database is locked")
+	}) {
+		t.Fatalf("pending %+v, want the failed resolve recorded", pending)
+	}
+	for _, x := range e.rt.all() {
+		if n := len(x.wire.prompts(t)); n != 0 {
+			t.Fatalf("an agent got %d prompts, want the task never sent", n)
+		}
+	}
+}
+
+// Codex takes its instructions as a quoted string, so its route keeps the
+// pack within 12 KiB once quoted; Claude's, passed as is, keeps it whole.
+func TestKnowledgeCodexRouteMeasuredQuoted(t *testing.T) {
+	for _, agent := range []string{"codex", "claude"} {
+		t.Run(agent, func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newTestEnv(t, func(cfg *Config) {
+				withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+				withHookedMemory(t, h)(cfg)
+			})
+			withCoordination(t, e)
+			seedKnowledge(t, e, h.Service, true)
+			for i := range 3 {
+				if _, err := h.KnowledgeWrite(t.Context(), e.member.ID, protocol.KnowledgeWriteParams{WorkspaceID: string(e.ws.ID), Type: "rule",
+					Text: fmt.Sprintf("Escaped rule %d\n%s", i, strings.Repeat("A&&&B. ", 280)), Scope: "member", ScopeRef: string(e.member.ID)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", agent, domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := latestDelivery(t, e, run.ID)
+			quoted, _ := json.Marshal(d.InlineBody)
+			indexed := strings.Contains(d.InlineBody, "## Not shown (over budget)")
+			if agent == "codex" && (len(quoted)-2 > protocol.KnowledgeArgvBytes || !indexed) {
+				t.Fatalf("codex route is %d bytes quoted, indexed %v; want it within %d with rules indexed", len(quoted)-2, indexed, protocol.KnowledgeArgvBytes)
+			}
+			if agent == "claude" && indexed {
+				t.Fatalf("claude route indexed rules at %d bytes raw", len(d.InlineBody))
+			}
+		})
+	}
+}
+
+// A Standard agent a restart leaves running whose pack cannot be built
+// reads the failure line in context.md, never its earlier pack.
+func TestKnowledgeFailedRecoveryRefreshReplacesTheFile(t *testing.T) {
+	h := &hookedMemory{}
+	e := newTestEnv(t, func(cfg *Config) {
+		withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+		withHookedMemory(t, h)(cfg)
+	})
+	fc, bin := withCoordination(t, e)
+	seedKnowledge(t, e, h.Service, true)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := fc.fileBody(run.ID, coord.ContextName); !strings.Contains(body, "<cloudfield-context") {
+		t.Fatalf("context.md after the launch %q, want the pack", body)
+	}
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.fail.Store(true)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	s2.UseCoordination(fc, bin)
+	startScheduler(t, s2)
+	waitFor(t, "context.md replaced with the failure line", func() bool {
+		return strings.Contains(fc.fileBody(run.ID, coord.ContextName), packFailure)
+	})
+	if body := fc.fileBody(run.ID, coord.ContextName); strings.Contains(body, "<cloudfield-context") {
+		t.Fatalf("context.md %q still holds a pack", body)
 	}
 }

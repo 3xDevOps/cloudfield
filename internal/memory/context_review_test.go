@@ -406,7 +406,7 @@ func TestPackFormsShareOneSelectionUnderTheirOwnBudgets(t *testing.T) {
 	r := f.run(f.dana, "claude", "task")
 	f.diff(r, "", "migrations/001_init.sql")
 	var hashed string
-	route, file, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, func(hash string) int {
+	route, file, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, false, func(hash string) int {
 		hashed = hash
 		return 7
 	})
@@ -432,5 +432,40 @@ func TestPackFormsShareOneSelectionUnderTheirOwnBudgets(t *testing.T) {
 		if l, _ := packLine(file, id); l.Shown != "full" {
 			t.Errorf("file form line of rule %s = %+v; want it in full", id, l)
 		}
+	}
+}
+
+// A quoted route is measured as the JSON string it reaches the agent as:
+// three path rules fit the route under 12 KiB raw, but their escapes take
+// the quoted form past it, so that form indexes rules until it fits.
+func TestQuotedRouteFitsOnceQuoted(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	var ids []string
+	for i := range 3 {
+		ids = append(ids, f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "migrations/**",
+			Text: fmt.Sprintf("Migration rule %d\n%s", i, strings.Repeat("A&&&B. ", 280))}).ID)
+	}
+	r := f.run(f.dana, "codex", "task")
+	f.diff(r, "", "migrations/001_init.sql")
+	pack := func(quoted bool) protocol.KnowledgeContextResult {
+		route, _, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, quoted, func(string) int { return 1 })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return route
+	}
+	raw := pack(false)
+	if raw.Overflow || len(raw.Text) > protocol.KnowledgeArgvBytes || quotedLen(raw.Text) <= protocol.KnowledgeArgvBytes {
+		t.Fatalf("unquoted route = %d bytes, %d quoted, overflow %v; want it whole under %d raw and over it quoted",
+			len(raw.Text), quotedLen(raw.Text), raw.Overflow, protocol.KnowledgeArgvBytes)
+	}
+	quoted := pack(true)
+	if !quoted.Overflow || quotedLen(quoted.Text) > protocol.KnowledgeArgvBytes || quoted.Hash != raw.Hash {
+		t.Fatalf("quoted route = %d bytes quoted, overflow %v, hash %s; want it within %d, over budget, hash %s",
+			quotedLen(quoted.Text), quoted.Overflow, quoted.Hash, protocol.KnowledgeArgvBytes, raw.Hash)
+	}
+	if l, _ := packLine(quoted, ids[2]); l.Shown != "indexed" {
+		t.Errorf("quoted route line of the last rule = %+v; want it indexed", l)
 	}
 }

@@ -45,7 +45,7 @@ type EvidencePurger interface {
 // its hash.
 type TeamMemory interface {
 	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
-	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, version func(hash string) int) (route, file protocol.KnowledgeContextResult, err error)
+	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (route, file protocol.KnowledgeContextResult, err error)
 }
 
 type GitEngine interface {
