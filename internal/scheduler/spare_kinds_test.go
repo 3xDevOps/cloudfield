@@ -477,6 +477,9 @@ func TestALaunchClaimsTheSpareWhenTheCachesTurnBusyDuringItsClaim(t *testing.T) 
 	if !tried.Load() {
 		t.Fatal("the launch never read its spare")
 	}
+	if took.Load() {
+		t.Fatal("another holder took the cache lock while the launch compared its spare")
+	}
 	if claimed.ID != spare {
 		t.Fatalf("the launch made %s, want the spare %s (the cache lock was taken during its claim: %v)", claimed.ID, spare, took.Load())
 	}
