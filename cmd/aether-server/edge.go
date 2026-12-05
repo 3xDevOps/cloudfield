@@ -533,7 +533,7 @@ func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolic
 	defer held.Close()
 	moved, err := agent.Move(context.Background(), target, held, serverCommands(configPath))
 	if err != nil {
-		return err
+		return edgeagent.CleanError(err)
 	}
 	return applyMove(w, dataDir, edgeURL, configPath, config, held, moved)
 }
@@ -630,7 +630,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 		return err
 	}
 	if err := agent.Leave(context.Background()); err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", err)
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", edgeagent.CleanError(err))
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
 	return configSet(w, configPath, "edge-url", "")

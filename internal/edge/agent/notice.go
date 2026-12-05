@@ -54,3 +54,18 @@ func retiringClause(n edgeproto.Notice) string {
 // refused dial's text already has them, in text an edge, or whatever
 // answered in its place, sent.
 func Clean(text string) string { return printableText(text, math.MaxInt) }
+
+// CleanError is err with its text through Clean; errors.Is and errors.As
+// still see err.
+func CleanError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return cleanError{err}
+}
+
+type cleanError struct{ err error }
+
+func (e cleanError) Error() string { return Clean(e.err.Error()) }
+
+func (e cleanError) Unwrap() error { return e.err }

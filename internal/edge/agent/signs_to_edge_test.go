@@ -205,13 +205,19 @@ func TestSigningDoesNotWaitForSlowSetup(t *testing.T) {
 		t.Fatalf("first message = %#v, want ping", m)
 	}
 	committed.Store(true)
-	for {
-		m := nextMessage(t, ec)
-		if m == (edgeproto.Signing{}) {
-			break
-		}
-		if m != (edgeproto.Ping{}) {
-			t.Fatalf("message %#v before signing, while the setup waits", m)
+	deadline := time.After(waitFor)
+	for signing := false; !signing; {
+		select {
+		case m, ok := <-ec.msgs:
+			if !ok {
+				t.Fatal("control connection closed")
+			}
+			signing = m == (edgeproto.Signing{})
+			if !signing && m != (edgeproto.Ping{}) {
+				t.Fatalf("message %#v before signing, while the setup waits", m)
+			}
+		case <-deadline:
+			t.Fatal("no signing from the server")
 		}
 	}
 	held = false
@@ -237,6 +243,29 @@ func TestRefusalBeforeTheReadyNamesTheReason(t *testing.T) {
 	if want := "the edge closed the control connection (status 1008): " + edge.refusal; err == nil || err.Error() != want || !errors.Is(err, errNoReady) {
 		t.Fatalf("refused signature: %v; want %q, an enrollment without a ready", err, want)
 	}
+}
+
+// The edge's close reason is printed without its control characters,
+// before the ready and after it.
+func TestEdgeCloseReasonIsPrintable(t *testing.T) {
+	const reason = "line one\nline two\x1b[31m"
+	want := "the edge closed the control connection (status 1008): line one?line two?[31m"
+
+	edge := newFakeEdge(t)
+	edge.refusal = reason
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	if _, _, _, err := a.enroll(t.Context(), a.origin, nil); err == nil || err.Error() != want {
+		t.Fatalf("refusal before the ready: %v; want %q", err, want)
+	}
+
+	edge = newFakeEdge(t)
+	a = newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	a.minBackoff, a.maxBackoff = time.Minute, time.Minute
+	stop, _ := run(t, a)
+	defer stop()
+	ec := edge.nextControl(t)
+	_ = ec.c.Close(websocket.StatusPolicyViolation, reason)
+	waitStatus(t, a.state, func(st Status) bool { return st.Error == want })
 }
 
 func newDSAHostKey(t *testing.T) ssh.Signer {

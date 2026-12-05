@@ -41,7 +41,7 @@ import (
 // way: a server's signed message must verify as its next one, for the
 // challenge, hello and ready the server saw, an unsigned one after it
 // fails the test, and the proxy signs what it
-// passes or injects to the edge again with the server's host key, given
+// passes or adds to the edge again with the server's host key, given
 // to addServerKey, for those the edge saw.
 type proxy struct {
 	keyFile string
@@ -286,7 +286,7 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 }
 
 // addServerKey lets the proxy sign as the server holding key, for the
-// messages it passes or injects to the edge.
+// messages it passes or adds to the edge.
 func (p *proxy) addServerKey(key ssh.Signer) {
 	p.mu.Lock()
 	p.serverKeys[edgeproto.ServerID(key.PublicKey())] = key

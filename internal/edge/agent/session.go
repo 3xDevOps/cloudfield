@@ -272,7 +272,7 @@ func readData(ctx context.Context, c *websocket.Conn, timeout time.Duration) ([]
 type edgeClosed struct{ websocket.CloseError }
 
 func (e edgeClosed) Error() string {
-	return fmt.Sprintf("the edge closed the control connection (status %d): %s", int(e.Code), e.Reason)
+	return fmt.Sprintf("the edge closed the control connection (status %d): %s", int(e.Code), printableText(e.Reason, 123))
 }
 
 func (e edgeClosed) Unwrap() error { return e.CloseError }

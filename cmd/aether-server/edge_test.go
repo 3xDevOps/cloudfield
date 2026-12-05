@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -792,5 +793,39 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("aether-server %s = %v, stdout %q, stderr %q; want %q", args, err, out, stderr.String(), want)
 		}
+	}
+}
+
+// edge leave and edge move print the edge's close reason without its
+// control characters.
+func TestEdgeLeaveAndMovePrintTheCloseReasonCleaned(t *testing.T) {
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = c.Close(websocket.StatusPolicyViolation, "line one\nline two\x1b[31m")
+	}))
+	defer edge.Close()
+	const printed = "the edge closed the control connection (status 1008): line one?line two?[31m"
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	values := map[string]string{"data-dir": dir, "edge-url": edge.URL}
+	if err := serversetup.WriteConfig(path, values); err != nil {
+		t.Fatal(err)
+	}
+	err := edgeLeave(io.Discard, dir, edge.URL, edgeproto.PolicyAccount, path)
+	if err == nil || !strings.Contains(err.Error(), printed+"\nto stop using the edge") || strings.Contains(err.Error(), "\x1b") {
+		t.Errorf("leave: %q; want %q on its own line", err, printed)
+	}
+
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	if err = edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	err = edgeMove(io.Discard, dir, edge.URL, edgeproto.PolicyAccount, "https://edge-new.example.test", path, values)
+	if err == nil || !strings.HasSuffix(err.Error(), printed) || strings.ContainsAny(err.Error(), "\n\x1b") {
+		t.Errorf("move: %q; want it to end %q", err, printed)
 	}
 }

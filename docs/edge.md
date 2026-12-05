@@ -127,7 +127,7 @@ join links. To move it, at a quiet time:
    seconds. Relayed connections already open stay open; a new one in that
    gap can fail with `server is not connected to the edge`. A status run in
    those seconds can say `disconnected since <time>: the edge closed the
-   control connection (status 1008): replaced by a newer connection of this
+   control connection (status 1000): replaced by a newer connection of this
    server`. For a claimed server the edge records
    as signing ([Checking the connection](#checking-the-connection)), each
    enrollment instead closes at the `ready`, before the edge counts it: the
