@@ -2493,9 +2493,14 @@ repository lacks. The server counts again what arrives, in a quarantine
 directory it deletes on a refusal, so a refused capture or snapshot leaves
 nothing on the server's disk. A session VM that booted before the server was
 updated, as one that slept through the update, runs an older guest that cannot
-ask. It works as before the update: it counts every file of the checkout,
-and only a report, live patch or Files diff past a limit is refused, with
-the old text followed by `this session's VM runs a guest older than the
+ask. For a report, the server has it stage the checkout as for a commit,
+which the guest does not count, and send every object the server's last
+snapshot and the fork point do not reach; the server then counts, in the
+quarantine, only what the workspace repository lacks, so a report is
+refused only past the limit of new content, with the text above. A live
+patch or Files diff works as before the update: the guest counts every file
+of the checkout, and one past a limit is refused with the old text followed
+by `this session's VM runs a guest older than the
 Cloudfield server, which counts every file of the checkout, not only the
 content the workspace repository lacks. The work is not lost: close the
 session and relaunch it, so its VM boots the current guest`. A guest newer
