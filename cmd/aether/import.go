@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/portable"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -59,7 +60,7 @@ func runImport(args []string) error {
 		files, args = append(files, fs.Arg(0)), fs.Args()[1:]
 	}
 	if len(files) != 1 {
-		return errors.New("usage: " + importUsage)
+		return errors.New(named("usage: " + importUsage))
 	}
 	if *logins {
 		if *only != "" || len(workspaces) > 0 || len(leaveOut) > 0 || *agentFiles || *agentMemory || *overwrite {
@@ -142,11 +143,11 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	}
 	if !yes {
 		if !interactive {
-			return errors.New("--yes is required without a terminal, since cloudfield import adds these items as yours: run the same command again with --yes; nothing was imported")
+			return errors.New(named("--yes is required without a terminal, since cloudfield import adds these items as yours: run the same command again with --yes; nothing was imported"))
 		}
 		_, _ = fmt.Fprintf(out, "Import %s? [y/N]: ", counted(adds, "item"))
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("cloudfield import: nothing was imported")
+			return errors.New(named("cloudfield import: nothing was imported"))
 		}
 	}
 	p.DryRun, p.Plan = false, preview.Plan
@@ -228,14 +229,14 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 			case recipe && preview:
 				status, text = written, text+"; not run"
 			case recipe:
-				status, text = written, "~/"+protocol.EnvRecipePath+"; read it, then run it in cloudfield terminal and cloudfield env save"
+				status, text = written, "~/"+protocol.EnvRecipePath+"; read it, then run it in "+cli.SelfCommand()+" terminal and "+cli.SelfCommand()+" env save"
 			case it.Path != "":
 				files, memory = true, memory || it.Memory
 				status = written
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+where, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
-				status, text = status+" to "+where, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
+				status, text = status+" to "+where, text+"; pin it again: "+cli.SelfCommand()+" memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
 			case note:
 				status += " to " + where
 			case !it.Enabled:

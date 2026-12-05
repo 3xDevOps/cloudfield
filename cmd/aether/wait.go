@@ -57,7 +57,7 @@ func parseWaitArgs(args []string) ([]string, time.Duration, bool, error) {
 	var runIDs []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			return nil, 0, false, fmt.Errorf("%w\nusage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]", err)
+			return nil, 0, false, fmt.Errorf(named("%w\nusage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]"), err)
 		}
 		if fs.NArg() == 0 {
 			break
@@ -68,7 +68,7 @@ func parseWaitArgs(args []string) ([]string, time.Duration, bool, error) {
 		args = fs.Args()[1:]
 	}
 	if len(runIDs) == 0 || slices.Contains(runIDs, "") {
-		return nil, 0, false, fmt.Errorf("usage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]")
+		return nil, 0, false, errors.New(named("usage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]"))
 	}
 	return runIDs, *timeout, *asJSON, nil
 }
@@ -300,7 +300,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 	}
 	switch code {
 	case waitWaiting, waitBroken:
-		_, err := fmt.Fprintf(w, "  cloudfield message %s \"<reply>\"\n", r.ID)
+		_, err := fmt.Fprintf(w, named("  cloudfield message %s \"<reply>\"\n"), r.ID)
 		return err
 	case waitNeedsYou:
 		for _, it := range items {
@@ -308,7 +308,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 				return printNeeds(w, r.ID, items, r.NeedsYouSince != nil)
 			}
 		}
-		_, err := fmt.Fprintf(w, "  it waits on another member; cloudfield sessions %s shows its state\n", r.ID)
+		_, err := fmt.Fprintf(w, named("  it waits on another member; cloudfield sessions %s shows its state\n"), r.ID)
 		return err
 	}
 	return nil

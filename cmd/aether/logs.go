@@ -41,10 +41,10 @@ func runLogs(args []string) error {
 	follow := fs.Bool("follow", false, "keep printing an Enhanced session's conversation as it is written, until the session ends")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield logs <session-id> [--limit N] [--follow]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield logs <session-id> [--limit N] [--follow]"), err)
 	}
 	if runID == "" || *limit < 1 {
-		return fmt.Errorf("usage: cloudfield logs <session-id> [--limit N] [--follow]")
+		return errors.New(named("usage: cloudfield logs <session-id> [--limit N] [--follow]"))
 	}
 	cfg, err := cli.Load()
 	if err != nil {
@@ -76,7 +76,7 @@ func printLogs(c *protocol.Client, w io.Writer, runID string, limit int, open ac
 	case r.ACP:
 		return printACPLogs(c, w, r.ID, limit, open)
 	case open != nil:
-		return fmt.Errorf("session %s is a Standard session, which has no conversation to follow; cloudfield attach %s --read-only watches its terminal live", r.ID, r.ID)
+		return fmt.Errorf(named("session %s is a Standard session, which has no conversation to follow; cloudfield attach %s --read-only watches its terminal live"), r.ID, r.ID)
 	}
 	return printTerminalLogs(c, w, r.ID, limit)
 }

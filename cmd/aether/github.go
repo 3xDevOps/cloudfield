@@ -39,7 +39,7 @@ func init() {
 
 func runGitHub(args []string) error {
 	if len(args) != 1 || args[0] != "connect" {
-		return errors.New(githubUsage)
+		return errors.New(named(githubUsage))
 	}
 	return withControl(func(c *protocol.Client) error { return githubConnect(c, os.Stdout) })
 }
@@ -75,7 +75,7 @@ func githubDeviceConnect(c *protocol.Client, out io.Writer) error {
 	if err := c.Call(protocol.MethodGitHubOAuthStart, struct{}{}, &r); err != nil {
 		var perr *protocol.Error
 		if errors.As(err, &perr) && perr.Code == protocol.CodeDenied {
-			return fmt.Errorf("%w\nrun this in cloudfield terminal, then cloudfield github connect again:\n  %s", err, githubLoginCommand)
+			return fmt.Errorf(named("%w\nrun this in cloudfield terminal, then cloudfield github connect again:\n  %s"), err, githubLoginCommand)
 		}
 		return err
 	}
@@ -99,11 +99,11 @@ func githubDeviceConnect(c *protocol.Client, out io.Writer) error {
 			}
 		case "connected":
 			if r.Connection == nil {
-				return fmt.Errorf("github: logged in to github.com as %s, but the server returned no connection; run cloudfield github connect again", r.Login)
+				return fmt.Errorf(named("github: logged in to github.com as %s, but the server returned no connection; run cloudfield github connect again"), r.Login)
 			}
 			return printGitHubConnection(out, *r.Connection)
 		case "expired":
-			return fmt.Errorf("%s\nrun cloudfield github connect for a new code", r.Error)
+			return fmt.Errorf(named("%s\nrun cloudfield github connect for a new code"), r.Error)
 		default:
 			if r.Error == "" {
 				return fmt.Errorf("github: authorization ended %s", r.State)

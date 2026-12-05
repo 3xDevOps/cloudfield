@@ -1,5 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { ConnectionError } from '@/components/connection-error'
+import { useStore } from '@/store'
+import { updateStatus } from '@/test/fixtures'
 
 describe('ConnectionError', () => {
   it('explains that the Aether server is offline and offers retry', () => {
@@ -45,6 +47,14 @@ describe('ConnectionError', () => {
     ).toBeDefined()
     expect(screen.getByText(/Restart the desktop app/)).toBeDefined()
     expect(screen.getByText('cloudfield gui')).toBeDefined()
+  })
+
+  it('names the command the gateway proved runs on this machine', () => {
+    useStore.setState({ update: updateStatus({ update_command: 'cfd update' }) })
+    render(<ConnectionError kind="gateway" dead={false} error={null} onRetry={vi.fn()} />)
+
+    expect(screen.getByText('cfd gui')).toBeDefined()
+    useStore.setState({ update: null })
   })
 
   it('frames a 403 as the gateway refusing this device and keeps the reason', () => {

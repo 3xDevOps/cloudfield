@@ -81,7 +81,7 @@ func importSignIns(c *protocol.Client, content []byte, dryRun, yes bool, in io.R
 	if !yes {
 		_, _ = fmt.Fprintf(out, "Import %s? [y/N]: ", counted(adds, "sign-in"))
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("cloudfield import: nothing was imported")
+			return errors.New(named("cloudfield import: nothing was imported"))
 		}
 	}
 	p.DryRun, p.Plan = false, preview.Plan

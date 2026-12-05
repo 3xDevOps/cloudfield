@@ -121,7 +121,7 @@ func TestExportSaysWhenThereIsNoRecipe(t *testing.T) {
 		leftOut []portable.LeftOut
 		want    string
 	}{
-		{nil, "environment recipe   none: no ~/.aether/environment.sh; cloudfield env draft writes one\n"},
+		{nil, named("environment recipe   none: no ~/.aether/environment.sh; cloudfield env draft writes one\n")},
 		{[]portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "binary file"}}, "left out             ~/.aether/environment.sh: binary file\n"},
 	} {
 		fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberExport: {result: protocol.MemberExportResult{Sections: []string{portable.SectionRecipe}, LeftOut: c.leftOut}}})
