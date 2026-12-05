@@ -8591,8 +8591,9 @@ Categories:
   verbatim and the restart command a config change needs, re-read every 30
   seconds while the category is open because the server keeps retrying;
   **Staging git**, only when `server.info` carries `staging_git_unconfined`
-  (`git-view` is off), with the server's start line and the command that
-  turns the view back on; and
+  (`git-view` is off), with what a view needs, the server's start line in the
+  warning colour, and the commands that turn the view back on and restart
+  the server; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
   board's Finished menu for the active workspace. It prevents reopening those

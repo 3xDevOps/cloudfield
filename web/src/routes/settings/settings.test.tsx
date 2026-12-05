@@ -213,6 +213,7 @@ describe('settings view', () => {
     expect(within(server).getByText('Staging git')).toBeDefined()
     expect(within(server).getByText('staging git is not confined: git-view is false')).toBeDefined()
     expect(within(server).getByText('sudo cloudfield-server config set git-view true')).toBeDefined()
+    expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
   })
 
   it('re-reads whether the tailnet dashboard serves, since the server keeps retrying it', async () => {
