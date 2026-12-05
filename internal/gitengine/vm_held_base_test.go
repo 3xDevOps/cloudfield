@@ -385,6 +385,32 @@ func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
 	}
 }
 
+// A publish advertises the branch a client moved as a have, so the guest
+// leaves out what it reaches.
+func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
+	r := newBaseReceive(t)
+	branch := "refs/heads/" + r.meta.Branch
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "pushed by a client\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
+	r.write(t, "z.txt", "the session's own\n")
+	r.commit(t, "add z.txt")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	ctx := context.Background()
+	if err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the published head %s after the prune: %v: %s", head, err, out)
+	}
+}
+
 // A session whose HEAD is still its fork point wants and has the same
 // commit; the fork point is pinned every time, whatever order the lookup
 // takes.
