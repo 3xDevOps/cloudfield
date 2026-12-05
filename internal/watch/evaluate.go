@@ -39,6 +39,10 @@ type reading struct {
 	nextCheck time.Time
 	// held is whether the run's needs were held when they were read.
 	held bool
+	// run is the run target as it was read, and inputs its open requests
+	// by the key of their notice.
+	run    *domain.Run
+	inputs map[string]*domain.RunInputRequest
 }
 
 // evaluate reads watch id's target as it stands and commits what it
@@ -133,6 +137,9 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 			return err
 		}
 	} else {
+		if err := s.recordEvents(ctx, w, r, notes); err != nil {
+			return err
+		}
 		recorded, err := s.store.CommitWatchEvaluation(ctx, w, notes)
 		if err != nil {
 			return err
@@ -270,7 +277,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		}
 		run = again
 	}
-	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held}
+	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held, run: run, inputs: map[string]*domain.RunInputRequest{}}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
@@ -279,6 +286,9 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 				r.observed.Need = n.body
 			}
 			r.notices = append(r.notices, Notice{Condition: protocol.WatchNeedsYou, Key: n.key, Title: r.title, Body: n.body, Link: link})
+			if n.input != nil {
+				r.inputs[n.key] = n.input
+			}
 		}
 	}
 	fired := w.Fired[protocol.WatchFinished]
@@ -332,7 +342,10 @@ func runSummary(run *domain.Run) string {
 	return strings.ToUpper(string(run.Status[:1])) + strings.ReplaceAll(string(run.Status[1:]), "-", " ")
 }
 
-type need struct{ key, body string }
+type need struct {
+	key, body string
+	input     *domain.RunInputRequest
+}
 
 var questionKinds = []string{"question", "form", "extension_ui"}
 
@@ -349,13 +362,13 @@ func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
 	var out []need
 	for i := range inputs {
 		if inputs[i].Kind == "permission" {
-			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested")})
+			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested"), input: &inputs[i]})
 		}
 	}
 	if run.Mode != domain.LaunchHeadless {
 		for i := range inputs {
 			if slices.Contains(questionKinds, inputs[i].Kind) {
-				out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Question")})
+				out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Question"), input: &inputs[i]})
 			}
 		}
 	}

@@ -24,6 +24,7 @@ type quietRuns struct{}
 func (quietRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }
 func (quietRuns) Paused(domain.RunID) bool                                 { return false }
 func (quietRuns) ACPPending(domain.RunID) []acphost.Request                { return nil }
+func (quietRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall    { return "" }
 
 // pullRequest is a pull request source whose one pull request's checks are
 // running until done.
