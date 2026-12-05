@@ -866,8 +866,8 @@ describe('sign-in dialog: switching the default login', () => {
   })
 
   for (const [kind, words] of [
-    ['console', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code uses that profile.'],
-    ['api_key', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code uses that key.'],
+    ['console', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code uses that profile unless ANTHROPIC_PROFILE names another.'],
+    ['api_key', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code uses that key when CI is not set.'],
   ] as const) {
     it(`says what Cloudfield found, then what Claude Code uses, when a subscription sign-in reads back as ${kind}`, async () => {
       const client = show({ agentList: vi.fn(async () => [claude]) })
