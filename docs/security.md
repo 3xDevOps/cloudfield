@@ -382,6 +382,10 @@ is the agent's: read it before you allow it.
   <id> is closing, so its sudo request cannot be answered` (`closed` or
   `being stopped` in place of `closing`), and the command does not run. A
   Relaunch that thaws the same agent within the 10 minutes shows it again.
+  A close that stops the sandbox (a VM, or an Enhanced session's container)
+  ends the processes that asked, so its Relaunch withdraws the request: the
+  shim, if still connected, prints `sudo: the session was relaunched, so
+  this command's request was withdrawn`.
 - The shim accepts `sudo [-u user] [-E] [-H] [-n] [--] command [args...]`.
   `-E` and `-H` change nothing. `-n` fails instead of asking, with `sudo: a
   person must allow this command; -n cannot wait for one`. Any other flag

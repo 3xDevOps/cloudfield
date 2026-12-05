@@ -310,6 +310,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.agentReport = agentstatus.Report{}
 	if asleep {
 		entry.pendingInputs = nil
+		dropSudoLocked(entry, "the session was relaunched, so this command's request was withdrawn")
 	}
 	entry.inputPublishPending = false
 	entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}

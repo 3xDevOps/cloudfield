@@ -39,6 +39,8 @@ type sudoRequest struct {
 type sudoDecision struct {
 	allow bool
 	by    string
+	// withdrawn refuses the command with this message instead.
+	withdrawn string
 }
 
 func sudoRefused(message string) error {
@@ -135,6 +137,9 @@ func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, p protocol
 			return sudoRefused("nobody allowed this command within 10 minutes")
 		}
 	}
+	if d.withdrawn != "" {
+		return sudoRefused(d.withdrawn)
+	}
 	if !d.allow {
 		return sudoRefused(d.by + " denied this command")
 	}
@@ -157,6 +162,16 @@ func (s *Scheduler) withdrawSudo(ctx context.Context, entry *supervised, req *su
 		slog.Warn("scheduler: publish a withdrawn sudo request", "run", entry.runID, "error", err)
 	}
 	return sudoDecision{}, false
+}
+
+// dropSudoLocked withdraws every sudo request of entry, whose sandbox
+// stopped and starts with new processes: a connection that outlived the
+// stop no longer stands for whoever asked. The caller holds s.mu.
+func dropSudoLocked(entry *supervised, why string) {
+	for _, req := range entry.sudo {
+		req.decision <- sudoDecision{withdrawn: why}
+	}
+	entry.sudo = nil
 }
 
 // DecideSudo answers run's sudo request for member; the first decision wins.

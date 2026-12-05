@@ -278,6 +278,55 @@ func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 	}
 }
 
+// acpSudoRuntime is an Enhanced runtime that counts the sudo commands it
+// runs.
+type acpSudoRuntime struct {
+	*acpRuntime
+	ran atomic.Int32
+}
+
+func (r *acpSudoRuntime) SettingUp(runtime.ID) bool { return false }
+
+func (r *acpSudoRuntime) ExecAttached(context.Context, runtime.ID, runtime.AttachedExec) (int, error) {
+	r.ran.Add(1)
+	return 0, nil
+}
+
+// A closed session whose sandbox stopped starts a new agent at its
+// Relaunch, so a request from before the stop is gone even when its
+// connection outlived the stop.
+func TestASudoRequestFromBeforeASleepIsGoneAfterTheRelaunch(t *testing.T) {
+	t.Parallel()
+	var rt *acpSudoRuntime
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = rt
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"})
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.sleepRun(t, run.ID)
+	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	got := <-done
+	if !errors.Is(err, ErrSudoNotPending) || got.err == nil || rt.ran.Load() != 0 {
+		t.Fatalf("after the relaunch: decision = %v, Sudo = %+v, %d commands ran; want no request and nothing run", err, got, rt.ran.Load())
+	}
+	if msg := refusal(t, got.err); msg != "the session was relaunched, so this command's request was withdrawn" {
+		t.Fatalf("refusal = %q", msg)
+	}
+	if inputs := e.sched.PendingInputs(run.ID); len(inputs) != 0 {
+		t.Fatalf("pending = %+v, want none", inputs)
+	}
+}
+
 // A decision sent while the close pauses the agent would take the request
 // the Relaunch shows.
 func TestASudoDecisionDuringTheCloseIsRefused(t *testing.T) {
