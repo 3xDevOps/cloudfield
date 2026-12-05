@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -73,6 +74,10 @@ type diffWatch struct {
 	watchedDirs  map[string]struct{}
 	metadataDirs map[string]struct{}
 	refDir       string // watched parent of the current symbolic HEAD's loose ref
+	// gitDirs are .git, .git/refs and .git/refs/heads. gitPolling is set
+	// while one of them is missing or cannot be watched.
+	gitDirs    []string
+	gitPolling bool
 
 	gitIgnoredDirs map[string]struct{}
 	visibleFiles   map[string]struct{}
@@ -189,6 +194,8 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			published = ""
 		}
 	}
+	gitDir := filepath.Join(checkout, ".git")
+	gitDirs := []string{gitDir, filepath.Join(gitDir, "refs"), filepath.Join(gitDir, "refs", "heads")}
 	watchCtx, cancel := context.WithCancel(context.Background())
 	w := &diffWatch{
 		e:            e,
@@ -200,6 +207,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		baseBranch:   meta.BaseBranch,
 		watchedDirs:  make(map[string]struct{}),
 		metadataDirs: make(map[string]struct{}),
+		gitDirs:      gitDirs,
 		done:         make(chan struct{}),
 		finished:     make(chan struct{}),
 		now:          make(chan chan struct{}),
@@ -300,16 +308,8 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 			"run", string(w.run), "error", ignoreErr)
 	}
 	err = w.addRecursive(w.checkout)
-	for _, dir := range []string{
-		filepath.Join(w.checkout, ".git"),
-		filepath.Join(w.checkout, ".git", "info"),
-	} {
-		if err != nil {
-			break
-		}
-		if err = w.addWatch(dir, true); err != nil {
-			err = fmt.Errorf("gitengine: watch %s: %w", dir, err)
-		}
+	if err == nil {
+		w.watchGit()
 	}
 	if err != nil {
 		_ = watcher.Close()
@@ -592,7 +592,7 @@ func (w *diffWatch) watchRef(ref string) {
 	if dir == gitDir {
 		dir = ""
 	}
-	if w.refDir != "" && w.refDir != dir {
+	if w.refDir != "" && w.refDir != dir && !slices.Contains(w.gitDirs, w.refDir) {
 		delete(w.metadataDirs, w.refDir)
 		if _, watched := w.watchedDirs[w.refDir]; watched {
 			w.removeWatch(w.refDir)
@@ -608,6 +608,57 @@ func (w *diffWatch) removeWatch(path string) {
 			"run", string(w.run), "dir", path, "error", err)
 	}
 	delete(w.watchedDirs, path)
+}
+
+// watchGit watches .git/info and each folder of gitDirs down to the first
+// missing one, whose creation the folder above it reports. It never makes a
+// folder under .git. While .git, .git/refs or .git/refs/heads is missing the
+// watch polls; a watch the kernel refuses makes it poll for good, as
+// anywhere in the checkout.
+func (w *diffWatch) watchGit() {
+	missing := false
+	for i, dir := range w.gitDirs {
+		err := w.addWatch(dir, true)
+		if err == nil {
+			continue
+		}
+		if !absent(err) {
+			w.refuseGit(dir, err)
+		} else if i < 3 {
+			if !w.gitPolling {
+				slog.Warn("gitengine: diff watch cannot watch a git folder; polling for its changes",
+					"run", string(w.run), "dir", dir, "error", err)
+			}
+			missing = true
+		}
+		break
+	}
+	info := filepath.Join(w.checkout, ".git", "info")
+	if err := w.addWatch(info, true); err != nil && !absent(err) {
+		w.refuseGit(info, err)
+	}
+	w.gitPolling = missing
+}
+
+// refuseGit makes the watch poll for good after the kernel refused to
+// watch dir.
+func (w *diffWatch) refuseGit(dir string, err error) {
+	if !w.polling {
+		slog.Warn("gitengine: diff watch cannot watch a git folder; polling for its changes",
+			"run", string(w.run), "dir", dir, "error", err)
+	}
+	w.polling = true
+}
+
+// absent reports whether a watch failed because its folder is missing or is
+// not a folder.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// polls reports whether the watch checks the checkout on a timer.
+func (w *diffWatch) polls() bool {
+	return w.polling || w.gitPolling
 }
 
 // reachableDirs returns the directories that should be watched for the
@@ -655,6 +706,9 @@ func (w *diffWatch) reconcileWatches() error {
 		if _, watched := w.watchedDirs[path]; watched {
 			continue
 		}
+		if _, metadata := w.metadataDirs[path]; metadata {
+			continue
+		}
 		if err := w.addWatch(path, false); err != nil {
 			if path == w.checkout {
 				return fmt.Errorf("gitengine: watch %s: %w", path, err)
@@ -666,6 +720,7 @@ func (w *diffWatch) reconcileWatches() error {
 			}
 		}
 	}
+	w.watchGit()
 	return nil
 }
 
@@ -747,6 +802,9 @@ func (w *diffWatch) loop() {
 				}
 			}
 			if w.underGit(ev.Name) {
+				if ev.Op.Has(fsnotify.Create) || ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename) {
+					w.watchGit()
+				}
 				w.headDirty = true
 				if ev.Name == filepath.Join(w.checkout, ".git", "HEAD") {
 					w.dirty, w.lastEvent = true, now
@@ -817,7 +875,10 @@ func (w *diffWatch) loop() {
 			w.arm(timer, now)
 		case <-timer.C:
 			now := time.Now()
-			if w.polling && !now.Before(w.lastSnap.Add(w.e.cfg.MaxInterval)) {
+			if w.polls() && !now.Before(w.lastSnap.Add(w.e.cfg.MaxInterval)) {
+				if w.gitPolling {
+					w.watchGit()
+				}
 				w.dirty = true
 			}
 			if w.ignoreRefreshPending && !w.ignoreRefreshAt.After(now) {
@@ -880,7 +941,7 @@ func (w *diffWatch) loop() {
 			// A polling watch marks no change between polls, and the timer
 			// counts a pending ignore refresh as one: a file written in a new
 			// folder before its watch was added has no event of its own.
-			if (w.dirty || w.polling || w.ignoreRefreshPending) && w.earlyAllowed(time.Now()) {
+			if (w.dirty || w.polls() || w.ignoreRefreshPending) && w.earlyAllowed(time.Now()) {
 				w.dirty = false
 				w.snapshot()
 				w.lastSnap = time.Now()
@@ -928,7 +989,7 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 	if w.ignoreRefreshPending && (deadline.IsZero() || w.ignoreRefreshAt.Before(deadline)) {
 		deadline = w.ignoreRefreshAt
 	}
-	if poll := w.lastSnap.Add(w.e.cfg.MaxInterval); w.polling && (deadline.IsZero() || poll.Before(deadline)) {
+	if poll := w.lastSnap.Add(w.e.cfg.MaxInterval); w.polls() && (deadline.IsZero() || poll.Before(deadline)) {
 		deadline = poll
 	}
 	if !timer.Stop() {
@@ -950,7 +1011,7 @@ func (w *diffWatch) snapshot() {
 	if w.e.cfg.Relay != nil {
 		// Polling sees no HEAD event, so in a VM HEAD is reported here,
 		// before a snapshot that may fail or wait on the server.
-		if w.polling {
+		if w.polls() {
 			ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 			w.checkHead(ctx)
 			cancel()
@@ -999,7 +1060,7 @@ func (w *diffWatch) snapshot() {
 		}
 	}
 	publish := func(payload events.RunDiffPayload) error {
-		if w.polling {
+		if w.polls() {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
 		if w.notCurrent != nil || !w.noted {
