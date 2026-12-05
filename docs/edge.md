@@ -359,8 +359,72 @@ already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield lin
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
-first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
-shows `ownership report refused: <reason>`.
+first`.
+
+The server admits the claimant, records its owner and spends the claim code only
+once the edge answers that it stored the claim. Before it reports the claim, it
+checks, writing nothing, that it would admit the claimant: a claimant it refuses,
+such as a GitHub account another member already uses, is refused before the edge
+hears of the claim, and the code keeps the attempt spent. `cloudfield link
+--claim` waits up to 10 seconds for the edge's answer. Meanwhile another claim is
+refused with `a claim of this server waits for the edge to confirm it; retry in a
+minute` without spending an attempt, and `edge claim-code` and `edge trust` wait
+for the answer. If the edge refuses the claim, the claim fails with `the edge did
+not record the claim: <reason>`.
+
+The edge answers on the control connection that carried the claim. When no
+answer comes, because that connection ended (an `edge move` probe, a dropped
+connection, an edge restart, or a database fault at the edge, which closes it
+with `ownership report refused: internal error`) or 10 seconds passed, the
+server admits nobody, records no owner, keeps the code with the attempt spent,
+and closes the connection if it is open. The same happens when the server
+cannot write the owner the edge confirmed, except that the claimant was admitted
+and the code is gone. The claim fails with the cause, then `No owner is
+recorded on the server; it reconnects and tells the edge it is unowned. Run the
+same command again; if the edge answers that the server is already claimed or
+not connected, it has not reconnected yet: wait a few seconds.` The server's
+next connection tells an edge that stored the claim that the server has no
+owner, so for the few seconds until then, the same command fails with `...
+refused: server is not connected to the edge (HTTP 503)` or `... refused:
+server is already claimed (HTTP 409)`. When the
+code has no attempts left, has expired or is gone, the last sentence is instead
+``Claim with a new code from `sudo cloudfield-server edge claim-code --admin
+<member id>` (without --admin while the server has no members).`` When the
+server or the edge stops during the claim, the claim connection ends with it,
+and `cloudfield link --claim` prints the connection error, such as `ssh
+handshake with <server id>.edge.aether.invalid: ssh: handshake failed: failed to
+get reader: received close frame: status = StatusPolicyViolation and reason =
+"server is not connected to the edge"`, or one ending in `EOF`, or in `i/o
+timeout` after its own 20 seconds, then `The claim was not confirmed. If the
+edge restarted before storing it, run the same command again.`
+
+A code issued with `--admin` is gone once the server ran the admission for it,
+even one that failed partway, such as a device approval that failed after the
+account was bound to the member: a new `--admin` code finishes it. Through an
+edge from before claim confirmation, which does not offer it in its `ready`, the
+server admits the claimant and records the owner as soon as it has sent the
+report, as before, and such an `--admin` code stays usable.
+
+`edge leave`, and the owner removing the server at the edge while the server is
+connected, destroy the claim code; a claim waiting for the edge then fails with
+that removal as its cause, and running it again fails with `claim code is
+wrong`. A removal at the edge while the server is offline, or a removal whose
+message the server never received, leaves the code usable until it expires, 30
+minutes after it was issued: the server cannot tell it from an edge that never
+stored the claim. Only the server's administrator ends it sooner, with `sudo
+cloudfield-server edge claim-code`, which replaces it, or `sudo cloudfield-server
+edge leave`.
+
+A claim waiting for the edge holds the server's state lock. The server's owner
+check at its next connection does not wait for it: the server dials that
+connection only after the one the claim waited on ended, which ends the claim,
+and an enrollment reads an edge key already pinned without the lock, so `edge
+leave` sends its removal at once. A claim that was already admitting the
+claimant when its connection ended delays that dial until it finishes, at most
+10 seconds. A pin changed while a claim waits, by an `edge trust` from before
+this lock, records no owner: the claim fails with `the pinned edge key changed
+from <fingerprint>, the key of the edge that recorded the claim, while the claim
+waited`, then the line to run the same command again.
 
 ### Checking the connection
 

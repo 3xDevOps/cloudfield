@@ -82,14 +82,16 @@ func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto
 // kind claim. The client presents the claim code as its SSH user name, in
 // the form edgeproto.ClaimUser gives, and authenticates with the grant's
 // device key. attempt spends one attempt of the server's claim code on
-// code; when code is the claim code it runs claim with the admin member
-// the code names, empty for none, and on claim's success destroys the
-// code. Its refusals are the edgeproto claim refusals. On success the
+// code; when code is the claim code it may run check, which refuses
+// without writing anything a claimant admit would refuse, and runs admit,
+// which admits the claimant, each with the admin member the code names,
+// empty for none, and on admit's success destroys the code. Its refusals
+// are the edgeproto claim refusals. On success the
 // grant's account is an admin's identity and the device key is approved,
 // under either access policy, because the code came from this machine's
 // console or from server.edge.claimcode, which answers only an approved
 // admin. The connection then continues as that member's.
-func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error) {
+func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, check, admit func(admin string) error) error) {
 	if grant.Kind != edgeproto.KindClaim {
 		slog.Warn("sshd: relayed claim refused: grant is not for a claim", "kind", grant.Kind)
 		_ = nc.Close()
@@ -173,7 +175,7 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 // own signature: a grant naming any other account is refused before an
 // attempt is spent, so an edge cannot make the claim for an account of its
 // choosing.
-func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string) error) error) *ssh.ServerConfig {
+func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string) error, func(string) error) error) *ssh.ServerConfig {
 	keyOK := grantKeyCallback(grant)
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -197,8 +199,13 @@ func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt
 			defer cancel()
 			var perms *ssh.Permissions
 			err := attempt(code, func(admin string) error {
+				return s.checkClaim(authCtx, grant, key, domain.MemberID(admin))
+			}, func(admin string) error {
+				// The claim may have waited for the edge most of authCtx's time.
+				admitCtx, cancel := context.WithTimeout(ctx, authTimeout)
+				defer cancel()
 				var cerr error
-				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin))
+				perms, cerr = s.claimServer(admitCtx, grant, key, domain.MemberID(admin))
 				return cerr
 			})
 			if err != nil {
@@ -702,34 +709,70 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	return devicePermissions(m.ID, dev), nil
 }
 
+// checkClaim refuses, with claimServer's refusals, a claim claimServer
+// would refuse now, and writes nothing: a claim the edge has not yet
+// confirmed admits nobody.
+func (s *Server) checkClaim(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID) error {
+	ids, err := s.identityStore()
+	if err != nil {
+		return err
+	}
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
+	member, err := s.claimTarget(ctx, ids, grant.Account, admin)
+	if err != nil {
+		return err
+	}
+	_, err = claimableDevice(ctx, ids, member, grant.Account, edgeproto.DeviceKeyLine(key))
+	return err
+}
+
+// claimTarget is the member claimServer would admit account as, empty for
+// the member a claim of a server without members creates, or its
+// refusal.
+func (s *Server) claimTarget(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, admin domain.MemberID) (domain.MemberID, error) {
+	if admin != "" {
+		m, _, err := s.recoveryAdmin(ctx, ids, admin, account)
+		if err != nil {
+			return "", err
+		}
+		return m.ID, nil
+	}
+	m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
+	switch {
+	case err == nil && !m.Role.Admin():
+		return "", edgeproto.RefusalClaimed
+	case err == nil:
+		return m.ID, nil
+	case !errors.Is(err, store.ErrNotFound):
+		return "", fmt.Errorf("sshd: claim: %w", err)
+	}
+	members, err := s.cfg.Store.ListMembers(ctx)
+	if err != nil {
+		return "", fmt.Errorf("sshd: claim: %w", err)
+	}
+	if len(members) == 0 {
+		return "", nil
+	}
+	_, linked, err := s.linkedAdmin(ctx, ids, account)
+	switch {
+	case err != nil:
+		return "", err
+	case linked == nil:
+		return "", edgeproto.RefusalClaimed
+	}
+	return linked.ID, nil
+}
+
 // recoverAdmin binds account to admin, the existing admin member a claim
 // code from `aether-server edge claim-code --admin` names: the machine's
 // administrator restores an admin who can no longer reach the server. It
 // creates no member and changes no role. An account bound to another
 // member is refused.
 func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, error) {
-	m, err := s.cfg.Store.GetMember(ctx, admin)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, refusal(fmt.Errorf("sshd: claim for member %s: %w", admin, err),
-			&edgeproto.Refused{Kind: edgeproto.RefusedClaimMemberGone, MemberID: string(admin)})
-	}
-	if err != nil {
-		return nil, fmt.Errorf("sshd: claim: %w", err)
-	}
-	if !m.Role.Admin() {
-		return nil, refusal(fmt.Errorf("sshd: claim for member %s, who is %s", admin, m.Role),
-			&edgeproto.Refused{Kind: edgeproto.RefusedClaimMemberNotAdmin, MemberID: string(admin), Role: string(m.Role)})
-	}
-	bound, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
-	switch {
-	case err == nil && bound.ID == m.ID:
-		return m, nil
-	case err == nil:
-		return nil, refusal(fmt.Errorf("sshd: claim for member %s by an account of member %s", admin, bound.ID),
-			&edgeproto.Refused{Kind: edgeproto.RefusedClaimAccountTaken, Account: accountName(account),
-				MemberID: string(admin), BoundMember: string(bound.ID)})
-	case !errors.Is(err, store.ErrNotFound):
-		return nil, fmt.Errorf("sshd: claim: %w", err)
+	m, bound, err := s.recoveryAdmin(ctx, ids, admin, account)
+	if err != nil || bound {
+		return m, err
 	}
 	identity := identityOf(account)
 	identity.Member = m.ID
@@ -739,6 +782,36 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 	slog.Warn("sshd: console recovery bound an edge account to an admin", "member", m.ID,
 		"provider", account.Provider, "subject", account.Subject, "login", account.Login, "email", account.Email)
 	return m, nil
+}
+
+// recoveryAdmin returns admin, which must be an admin member, for
+// recoverAdmin, and whether account is bound to it already. An account
+// bound to another member is refused.
+func (s *Server) recoveryAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, bool, error) {
+	m, err := s.cfg.Store.GetMember(ctx, admin)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, refusal(fmt.Errorf("sshd: claim for member %s: %w", admin, err),
+			&edgeproto.Refused{Kind: edgeproto.RefusedClaimMemberGone, MemberID: string(admin)})
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("sshd: claim: %w", err)
+	}
+	if !m.Role.Admin() {
+		return nil, false, refusal(fmt.Errorf("sshd: claim for member %s, who is %s", admin, m.Role),
+			&edgeproto.Refused{Kind: edgeproto.RefusedClaimMemberNotAdmin, MemberID: string(admin), Role: string(m.Role)})
+	}
+	bound, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
+	switch {
+	case err == nil && bound.ID == m.ID:
+		return m, true, nil
+	case err == nil:
+		return nil, false, refusal(fmt.Errorf("sshd: claim for member %s by an account of member %s", admin, bound.ID),
+			&edgeproto.Refused{Kind: edgeproto.RefusedClaimAccountTaken, Account: accountName(account),
+				MemberID: string(admin), BoundMember: string(bound.ID)})
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, false, fmt.Errorf("sshd: claim: %w", err)
+	}
+	return m, false, nil
 }
 
 func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, account edgeproto.Account) (*domain.Member, error) {
@@ -751,9 +824,28 @@ func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, accou
 	if !errors.Is(err, store.ErrConflict) {
 		return owner, err
 	}
-	invs, err := matchingInvitations(ctx, ids, account)
+	inv, _, err := s.linkedAdmin(ctx, ids, account)
 	if err != nil {
 		return nil, err
+	}
+	if inv == nil {
+		return nil, edgeproto.RefusalClaimed
+	}
+	m, err = ids.AcceptInvitation(ctx, inv.ID, identityOf(account), owner, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("sshd: claim: %w", err)
+	}
+	s.accessChanged()
+	return m, nil
+}
+
+// linkedAdmin returns the first open link from member.identity.link that
+// account matches and whose member is an admin, and that member; nil when
+// there is none.
+func (s *Server) linkedAdmin(ctx context.Context, ids store.IdentityStore, account edgeproto.Account) (*domain.Invitation, *domain.Member, error) {
+	invs, err := matchingInvitations(ctx, ids, account)
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, inv := range invs {
 		if inv.Member == "" {
@@ -761,27 +853,24 @@ func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, accou
 		}
 		linked, err := s.cfg.Store.GetMember(ctx, inv.Member)
 		if err != nil {
-			return nil, fmt.Errorf("sshd: claim: linked member: %w", err)
+			return nil, nil, fmt.Errorf("sshd: claim: linked member: %w", err)
 		}
-		if !linked.Role.Admin() {
-			continue
+		if linked.Role.Admin() {
+			return inv, linked, nil
 		}
-		m, err = ids.AcceptInvitation(ctx, inv.ID, identityOf(account), owner, time.Now())
-		if err != nil {
-			return nil, fmt.Errorf("sshd: claim: %w", err)
-		}
-		s.accessChanged()
-		return m, nil
 	}
-	return nil, edgeproto.RefusalClaimed
+	return nil, nil, nil
 }
 
 // claimDevice approves the claiming device key for member through
 // account's identity, registering it when new. A key registered through
 // another identity, or revoked, is refused.
 func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, member domain.MemberID, account edgeproto.Account, keyLine, label string) (*domain.Device, error) {
-	dev, err := ids.GetDeviceByCredential(ctx, keyLine)
-	if errors.Is(err, store.ErrNotFound) {
+	dev, err := claimableDevice(ctx, ids, member, account, keyLine)
+	if err != nil {
+		return nil, err
+	}
+	if dev == nil {
 		dev = &domain.Device{Member: member, Provider: account.Provider, Subject: account.Subject,
 			Email: account.Email, Login: account.Login, Name: account.Name,
 			Credential: keyLine, Label: label, Status: domain.DeviceApproved}
@@ -790,17 +879,7 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 		}
 		return dev, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("sshd: claim: %w", err)
-	}
-	if dev.Member != member || dev.Provider != account.Provider || dev.Subject != account.Subject {
-		return nil, errKeyOfAnotherAccount
-	}
-	switch dev.Status {
-	case domain.DeviceRevoked:
-		return nil, refusal(errors.New("sshd: claim: device revoked"),
-			&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
-	case domain.DeviceRegistered, domain.DevicePending:
+	if dev.Status == domain.DeviceRegistered || dev.Status == domain.DevicePending {
 		if err := ids.ApproveDevice(ctx, dev.ID, ""); err != nil {
 			return nil, fmt.Errorf("sshd: claim: approve device: %w", err)
 		}
@@ -810,6 +889,27 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 		}
 		s.publishDevice(ctx, "", approved.ID, approved.Status)
 		return approved, nil
+	}
+	return dev, nil
+}
+
+// claimableDevice returns the device registered with keyLine, nil when
+// there is none, and refuses one registered through another identity
+// than account's of member, or revoked.
+func claimableDevice(ctx context.Context, ids store.IdentityStore, member domain.MemberID, account edgeproto.Account, keyLine string) (*domain.Device, error) {
+	dev, err := ids.GetDeviceByCredential(ctx, keyLine)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sshd: claim: %w", err)
+	}
+	if dev.Member != member || dev.Provider != account.Provider || dev.Subject != account.Subject {
+		return nil, errKeyOfAnotherAccount
+	}
+	if dev.Status == domain.DeviceRevoked {
+		return nil, refusal(errors.New("sshd: claim: device revoked"),
+			&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
 	}
 	return dev, nil
 }

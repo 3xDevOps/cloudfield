@@ -44,10 +44,17 @@ func (d drained) wait(limit time.Duration) time.Duration {
 	return wait
 }
 
+// controlConn is what a session writes to: its websocket, or the script
+// a test runs a claim's interleavings against.
+type controlConn interface {
+	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
+	CloseNow() error
+}
+
 // session is one enrolled control connection, at protocol version
 // protocol.
 type session struct {
-	c        *websocket.Conn
+	c        controlConn
 	frames   *frames
 	edgeKey  ed25519.PublicKey
 	protocol int
@@ -59,6 +66,8 @@ type session struct {
 	announced []string
 	// since is when the session enrolled.
 	since time.Time
+	// confirmsClaims is set when Ready offered to confirm claims.
+	confirmsClaims bool
 	// beats holds the latest answered ping recordBeats has not written, and
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
@@ -72,6 +81,14 @@ type session struct {
 	// transfers holds, by report id, each transfer waiting for the edge's
 	// answer.
 	transfers map[string]chan edgeproto.OwnerTransferResult
+	// claims holds, by claim connection id, each claim waiting for the
+	// edge's answer on this session; claimsRunning counts the claims
+	// that waited here and have not finished. ended is closed, and
+	// endCause set, when the session ends.
+	claims        map[string]chan edgeproto.ClaimResult
+	claimsRunning sync.WaitGroup
+	ended         chan struct{}
+	endCause      error
 	// regional is the latest measurement of the edge and its regional
 	// relays, nil before the first. excluded are the relays the server
 	// could not attach a connection at since chooseRegional began its
@@ -81,12 +98,17 @@ type session struct {
 }
 
 func (s *session) send(m edgeproto.Message) error {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	return s.sendCtx(ctx, m)
+}
+
+// sendCtx is send bounded by ctx.
+func (s *session) sendCtx(ctx context.Context, m edgeproto.Message) error {
 	data, err := edgeproto.EncodeControl(m)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-	defer cancel()
 	if err := s.c.Write(ctx, websocket.MessageText, data); err != nil {
 		return fmt.Errorf("edgeagent: send: %w", err)
 	}
@@ -450,8 +472,9 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 			origins = append(origins, o)
 		}
 	}
-	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, beats: make(chan time.Time, 1),
-		measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{}}
+	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start,
+		confirmsClaims: ready.ConfirmsClaims, beats: make(chan time.Time, 1), measured: make(chan struct{}, 1),
+		transfers: map[string]chan edgeproto.OwnerTransferResult{}, claims: map[string]chan edgeproto.ClaimResult{}, ended: make(chan struct{})}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
 	}
@@ -471,7 +494,6 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	// here, or the edge would record this older one last. The status says
 	// connected only once transfers and claims can use the session.
 	a.setLive(s)
-	defer a.setLive(nil)
 	heartbeat := time.Now()
 	a.state.writeStatus(a.connected(s, heartbeat))
 	slog.Info("edge: connected", "edge", a.origin, "server_id", a.serverID, "state", ready.State)
@@ -486,6 +508,10 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		close(recorded)
 	}()
 	err = a.serve(ctx, sctx, s)
+	// A claim waiting on s finishes before the next connection reconciles
+	// the owner.
+	a.setLive(nil)
+	s.end(err)
 	// The disconnected status the caller writes must land after the last
 	// heartbeat.
 	stop()
@@ -763,6 +789,8 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			a.mu.Unlock()
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
+		case edgeproto.ClaimResult:
+			s.claimAnswered(m)
 		case edgeproto.AccountDeleted:
 			// Unanswered, the edge sends the deletion again at the next
 			// enrollment.
@@ -773,17 +801,26 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 				return err
 			}
 		case edgeproto.Unenroll:
-			a.closeRelayed()
-			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner()); err != nil {
-				return err
-			}
-			return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
+			return a.unenrolled(s)
 		case edgeproto.Drain:
 			return drained{m}
 		default:
 			return fmt.Errorf("edge sent %T on an enrolled connection", m)
 		}
 	}
+}
+
+// unenrolled applies the edge's Unenroll on s: the owner removed this
+// server there. The claims waiting on s stop first; then the owner and
+// the claim code are forgotten, so the code claims nothing more.
+func (a *Agent) unenrolled(s *session) error {
+	removed := errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
+	s.end(removed)
+	a.closeRelayed()
+	if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim()); err != nil {
+		return err
+	}
+	return removed
 }
 
 // Leave tells the edge the operator removed this server, then forgets the
@@ -801,7 +838,7 @@ func (a *Agent) Leave(ctx context.Context) error {
 		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
+	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim())
 }
 
 // maxDialMessage bounds the refusal text a DialError keeps.

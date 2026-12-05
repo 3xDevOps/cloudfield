@@ -400,7 +400,8 @@ func TestLeaveRefusesAConnectionWithoutKeyProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+	// Issuance refuses a server with an owner: a code left beside one.
+	if err := state.write(claimFile, ClaimCode{Hash: "h", ExpiresAt: time.Now().Add(time.Hour), AttemptsLeft: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), noProofRefusal) {

@@ -703,18 +703,22 @@ const testClaimCode = "wqc4lsjvzdzrwq3k5dabdtajwj-abcdefghijklmnop"
 
 // fakeClaimCode stands in for the edge agent's claim code state: five
 // attempts, the code destroyed once it claimed, and the admin member the
-// code names, if any.
+// code names, if any. It checks the claimant, then admits them, as the
+// agent does once an edge that confirms claims recorded the claim;
+// unconfirmed, when set, is why that edge did not, and nobody is
+// admitted.
 type fakeClaimCode struct {
-	mu       sync.Mutex
-	left     int
-	used     bool
-	admin    string
-	attempts []string
+	mu          sync.Mutex
+	left        int
+	used        bool
+	admin       string
+	attempts    []string
+	unconfirmed error
 }
 
 func newFakeClaimCode() *fakeClaimCode { return &fakeClaimCode{left: edgeproto.ClaimCodeAttempts} }
 
-func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) error {
+func (f *fakeClaimCode) attempt(code string, check, admit func(admin string) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attempts = append(f.attempts, code)
@@ -726,7 +730,13 @@ func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) err
 		return edgeproto.RefusalClaimWrong
 	}
 	f.left--
-	if err := claim(f.admin); err != nil {
+	if err := check(f.admin); err != nil {
+		return err
+	}
+	if f.unconfirmed != nil {
+		return f.unconfirmed
+	}
+	if err := admit(f.admin); err != nil {
 		return err
 	}
 	f.used = true
@@ -814,6 +824,43 @@ func TestClaimOfAClaimedServerIsRefused(t *testing.T) {
 	}
 	if _, err := identities(t, e).GetMemberByIdentity(context.Background(), mallory.Provider, mallory.Subject); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("refused claim bound the account: %v", err)
+	}
+}
+
+// A claim the edge did not confirm leaves nothing behind: no member is
+// created, no account bound to the admin an --admin code names, and no
+// device registered. Once the edge confirms, the same claim admits.
+func TestUnconfirmedClaimAdmitsNobody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, recovery := range []bool{false, true} {
+		e := newFreshTestEnv(t, nil)
+		ids := identities(t, e)
+		codes := newFakeClaimCode()
+		if recovery {
+			e = newTestEnv(t, nil)
+			ids = identities(t, e)
+			codes.admin = string(e.member.ID)
+		}
+		codes.unconfirmed = errors.New("the edge did not answer the claim within 10s")
+		laptop := newSigner(t)
+		_, banner, err := e.dialClaim(t, codes, claimGrantFor(octo, laptop), laptop, claimUser(t, testClaimCode, octo))
+		if err == nil || !strings.Contains(banner, "the edge did not answer the claim within 10s") {
+			t.Fatalf("recovery %v: unconfirmed claim = %v, banner %q", recovery, err, banner)
+		}
+		if m, gerr := ids.GetMemberByIdentity(ctx, octo.Provider, octo.Subject); !errors.Is(gerr, store.ErrNotFound) {
+			t.Fatalf("recovery %v: unconfirmed claim bound the account to %+v, %v", recovery, m, gerr)
+		}
+		if devs, lerr := ids.ListDevices(ctx, ""); lerr != nil || len(devs) != 0 {
+			t.Fatalf("recovery %v: unconfirmed claim registered devices %+v, %v", recovery, devs, lerr)
+		}
+		if members, lerr := e.store.ListMembers(ctx); lerr != nil || recovery != (len(members) == 1) {
+			t.Fatalf("recovery %v: members after an unconfirmed claim: %+v, %v", recovery, members, lerr)
+		}
+		codes.unconfirmed = nil
+		if _, banner, err = e.dialClaim(t, codes, claimGrantFor(octo, laptop), laptop, claimUser(t, testClaimCode, octo)); err != nil {
+			t.Fatalf("recovery %v: confirmed claim: %v (banner %q)", recovery, err, banner)
+		}
 	}
 }
 

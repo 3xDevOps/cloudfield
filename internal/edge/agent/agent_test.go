@@ -40,6 +40,8 @@ type fakeEdge struct {
 	hellos   chan edgeproto.Hello
 	// relayOrigins and regionalRelays are Ready's.
 	relayOrigins, regionalRelays []string
+	// confirms is Ready's ConfirmsClaims.
+	confirms bool
 	// infoDelay is how long the edge takes to answer its info, so a server
 	// measuring it chooses a regional relay that answers faster.
 	infoDelay time.Duration
@@ -190,7 +192,8 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	notices := e.notices
 	e.mu.Unlock()
-	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays}
+	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays,
+		ConfirmsClaims: e.confirms}
 	if e.readyKey != nil {
 		ready.EdgeKey = e.readyKey
 	}
@@ -406,7 +409,7 @@ type fakeSSH struct {
 // the client would present.
 type fakeClaim struct {
 	grant   edgeproto.Grant
-	attempt func(code string, claim func(admin string) error) error
+	attempt func(code string, check, admit func(admin string) error) error
 	done    chan struct{}
 }
 
@@ -424,7 +427,7 @@ func (f *fakeSSH) ServeEdgeConn(_ context.Context, nc net.Conn, g edgeproto.Gran
 	_, _ = io.Copy(nc, nc)
 }
 
-func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string) error) error) {
+func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string) error, func(string) error) error) {
 	c := fakeClaim{grant: g, attempt: attempt, done: make(chan struct{})}
 	f.claims <- c
 	<-c.done
@@ -955,7 +958,8 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	state := OpenState(dir)
 	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+	// Issuance refuses a server with an owner: a code left beside one.
+	if err := state.write(claimFile, ClaimCode{Hash: "h", ExpiresAt: time.Now().Add(time.Hour), AttemptsLeft: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Leave(context.Background()); err != nil {

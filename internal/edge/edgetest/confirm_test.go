@@ -91,7 +91,7 @@ func (h *harness) claimAsync(c *client, code string) <-chan error {
 // while its code can claim again; clientAdvice the client's error after a
 // claim connection that ended without an answer.
 const (
-	serverAdvice = "Run the same command again; if the edge answers server is already claimed, it has not reconnected yet: wait a few seconds."
+	serverAdvice = "Run the same command again; if the edge answers that the server is already claimed or not connected, it has not reconnected yet: wait a few seconds."
 	clientAdvice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
 )
 

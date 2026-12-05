@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
@@ -34,9 +35,11 @@ type SSH interface {
 	ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto.Grant)
 	// ServeEdgeClaim serves one relayed connection whose claim grant the
 	// agent verified. attempt checks the claim code the client presents
-	// inside SSH and, when it matches, runs claim with the admin member
-	// the code names, empty for none.
-	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error)
+	// inside SSH and, when it matches, may run check, which refuses
+	// without writing anything a claimant admit would refuse, and runs
+	// admit, which admits the claimant, each with the admin member the
+	// code names, empty for none.
+	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, check, admit func(admin string) error) error)
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error
@@ -97,6 +100,10 @@ type Agent struct {
 	directoryRefresh          time.Duration
 	homeInterval              time.Duration
 	carriedGrace              time.Duration
+	claimWait                 time.Duration
+
+	// claimWaiting is set while a claim waits for the edge to confirm it.
+	claimWaiting atomic.Bool
 
 	// slots holds one entry per relayed SSH or claim connection, and
 	// httpSlots one per http connection.
@@ -169,6 +176,7 @@ func New(cfg Config) (*Agent, error) {
 		directoryRefresh: directoryRefresh,
 		homeInterval:     edgeproto.RegionalMeasureInterval,
 		carriedGrace:     edgeproto.CarriedGrace,
+		claimWait:        handshakeTimeout,
 		slots:            make(chan struct{}, edgeproto.MaxSSHConnsPerServer),
 		httpSlots:        make(chan struct{}, edgeproto.MaxHTTPConnsPerServer),
 		conns:            make(map[*relayConn]struct{}),

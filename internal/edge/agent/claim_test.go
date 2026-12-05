@@ -179,11 +179,12 @@ func TestClaimOverTheEdge(t *testing.T) {
 	if c.grant.ConnID != connID || c.grant.Kind != edgeproto.KindClaim {
 		t.Fatalf("sshd got claim grant %+v", c.grant)
 	}
-	if err := c.attempt(wrongCode(code), func(string) error { t.Fatal("a wrong code ran the claim"); return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) {
+	ran := func(string) error { t.Fatal("a wrong code ran the claim"); return nil }
+	if err := c.attempt(wrongCode(code), ran, ran); !errors.Is(err, edgeproto.RefusalClaimWrong) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	claimed := false
-	if err := c.attempt(code, func(string) error { claimed = true; return nil }); err != nil || !claimed {
+	if err := c.attempt(code, claimOK, func(string) error { claimed = true; return nil }); err != nil || !claimed {
 		t.Fatalf("right code: %v, claimed %v", err, claimed)
 	}
 	got := expect[edgeproto.Claimed](t, ec)
@@ -209,7 +210,7 @@ func TestClaimIsReportedOnTheLiveControlConnection(t *testing.T) {
 	_ = ec.c.CloseNow()
 	next := edge.nextControl(t)
 	expect[edgeproto.Directory](t, next)
-	if err := c.attempt(code, claimOK); err != nil {
+	if err := c.attempt(code, claimOK, claimOK); err != nil {
 		t.Fatalf("claim after the control connection was replaced: %v", err)
 	}
 	if got := expect[edgeproto.Claimed](t, next); got.ConnID != connID || got.Owner != edgeproto.AccountPrincipal(testOwner) {
@@ -229,7 +230,7 @@ func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := issueFor(t, a)
-	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK)
+	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK, claimOK)
 	if err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("claim while not connected = %v", err)
 	}

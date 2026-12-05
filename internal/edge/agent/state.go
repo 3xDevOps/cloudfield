@@ -287,6 +287,18 @@ func (s *State) forgetNotices(keys ...ed25519.PublicKey) error {
 // which takes no lock, wrote meanwhile is neither overwritten nor taken
 // for this one; another key is refused as a changed edge key.
 func (s *State) pinFirst(key ed25519.PublicKey) (pin, bool, error) {
+	// A key already pinned needs no lock, so an enrollment, such as that of
+	// `edge leave`, does not wait behind a claim that holds it.
+	if cur, err := openPin(s.path(pinFile)); err != nil || cur.Key != nil {
+		if err == nil && !cur.Key.Equal(key) {
+			cur.close()
+			err = pinMismatch(cur.Key, key)
+		}
+		if err != nil {
+			return pin{}, false, err
+		}
+		return cur, false, nil
+	}
 	unlock, err := s.lock()
 	if err != nil {
 		return pin{}, false, err
@@ -604,7 +616,8 @@ func (s *State) ClaimCode() (ClaimCode, bool, error) {
 // IssueClaimCode replaces any claim code with a fresh one for serverID,
 // valid from now for ClaimCodeTTL and ClaimCodeAttempts attempts. admin,
 // when not empty, names the existing admin member the claim binds the
-// claiming account to.
+// claiming account to. A server with an owner is refused: a claim that
+// held the state lock may have recorded one since the caller looked.
 func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, time.Time, error) {
 	code, err := edgeproto.NewClaimCode(serverID)
 	if err != nil {
@@ -615,6 +628,12 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 		return "", time.Time{}, err
 	}
 	defer unlock()
+	if o, err := s.Owner(); err != nil || o != nil {
+		if err == nil {
+			err = fmt.Errorf("this server is already claimed by %s account %s", o.Provider, o.Subject)
+		}
+		return "", time.Time{}, err
+	}
 	c := ClaimCode{Hash: edgeproto.HashToken(code), ExpiresAt: now.Add(edgeproto.ClaimCodeTTL), AttemptsLeft: edgeproto.ClaimCodeAttempts,
 		Admin: admin}
 	if err := s.write(claimFile, c); err != nil {
@@ -626,11 +645,24 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 // RemoveClaimCode destroys the claim code.
 func (s *State) RemoveClaimCode() error { return s.remove(claimFile) }
 
+// forgetClaim forgets the owner and destroys the claim code under the
+// state lock, so a claim running meanwhile records its owner before or
+// not at all.
+func (s *State) forgetClaim() error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return errors.Join(s.ClearOwner(), s.RemoveClaimCode())
+}
+
 // attemptClaim spends one attempt of the claim code on presented. On a
 // match it calls claim with the admin member the code names, and on
 // claim's success destroys the code and records owner. A code is destroyed when it matches, and made unusable
-// when it expires or runs out of attempts. The refusals are the
-// edgeproto claim refusals.
+// when it expires or runs out of attempts. A code that names an admin
+// member is also destroyed when claim fails with admissionRan. The
+// refusals are the edgeproto claim refusals.
 func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string) error) error {
 	unlock, err := s.lock()
 	if err != nil {
@@ -676,6 +708,9 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 		return refusal
 	}
 	if err := claim(c.Admin); err != nil {
+		if c.Admin != "" && errors.As(err, new(admissionRan)) {
+			return errors.Join(err, s.remove(claimFile))
+		}
 		if werr := s.write(claimFile, c); werr != nil {
 			return errors.Join(err, werr)
 		}
