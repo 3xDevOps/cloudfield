@@ -39,20 +39,18 @@ var (
 	_ sshdGitTransport   = (*Engine)(nil)
 )
 
-// newConfiguredEngine is New with the view on when AETHER_TEST_GIT_VIEW is 1,
-// as TestKVMGitEngineInAView runs this package. There a GitPath, a test's
-// script, is set after New, as a view starts only a program.
+// newConfiguredEngine is New with a view when AETHER_TEST_GIT_VIEW is 1,
+// as TestKVMGitEngineInAView runs this package. The view starts git, not
+// a GitPath that is a test's script, as a view starts only a program.
 func newConfiguredEngine(cfg Config) (*Engine, error) {
-	if os.Getenv("AETHER_TEST_GIT_VIEW") != "1" {
-		return New(cfg)
+	if os.Getenv("AETHER_TEST_GIT_VIEW") == "1" {
+		view, err := NewView("git", cfg.CheckoutsDir)
+		if err != nil {
+			return nil, err
+		}
+		cfg.View = view
 	}
-	git := cfg.GitPath
-	cfg.GitView, cfg.GitPath = true, ""
-	e, err := New(cfg)
-	if err == nil && git != "" {
-		e.cfg.GitPath = git
-	}
-	return e, err
+	return New(cfg)
 }
 
 func newUnitEngine(t *testing.T) *Engine {

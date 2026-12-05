@@ -398,6 +398,57 @@ func TestBackgroundRefusalWhileAMoveHoldsTheRunSaysHowToSignIn(t *testing.T) {
 	}
 }
 
+// A continuation whose send fails once a move has published the replacement
+// ends neither the replacement nor its container.
+func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
+	t.Parallel()
+	e, rt := newBackgroundEnv(t, enhancedAgent, true)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", enhancedAgent, domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.launchMode = domain.LaunchHeadless
+	swap := &accountSwap{From: e.member.ID, To: e.member.ID, Continuation: acpmock.PromptWait}
+	entry.accountSwap = swap
+	e.sched.mu.Unlock()
+	sess := e.sched.acp.session(run.ID)
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		e.sched.acp.sendContinuation(entry, swap)
+	}()
+	waitFor(t, "the continuation's turn", func() bool { return sess.State().TurnInFlight })
+	// The move takes the agent off the run and publishes the replacement
+	// before the old agent's stop fails the send. The stop closes the
+	// agent's output first, so it never answers the prompt, as a closed
+	// session's agent may. The old agent is not marked stopping, so the
+	// failed send is seen ending it: a send that succeeded ends none.
+	e.sched.acp.mu.Lock()
+	stopped := e.sched.acp.runs[run.ID]
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	if _, err = rt.all()[0].Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	<-sent
+	waitFor(t, "the run's op lock free", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID] == nil
+	})
+	e.sched.acp.mu.Lock()
+	ended, failed := next.ended, stopped.ended
+	e.sched.acp.mu.Unlock()
+	if sent := e.rt.sent(); ended || !failed || len(sent) != 0 {
+		t.Fatalf("the replacement was ended %v, the agent the send failed on %v, and the container got %v; want only the failed agent ended", ended, failed, sent)
+	}
+}
+
 func TestBackgroundRunOverACPFailsWhenItsSettingIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
