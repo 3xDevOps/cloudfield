@@ -425,7 +425,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if stored, getErr := s.cfg.Store.GetRun(ctx, run.ID); getErr == nil {
 			parent = stored.ParentRunID
 		}
-		if kind, spareable := spareTargetOf(run, opts, profile, parent); spareable {
+		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable {
 			target = &kind
 		}
 	}
@@ -744,7 +744,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
-	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.parent != "" {
+	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.subsession {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
 	limits, err := s.runLimits(ctx, run.Limits)

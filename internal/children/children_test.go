@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -32,11 +33,15 @@ type fakeRuns struct {
 	// spare is the session ID of the spare session that waits for a
 	// subsession, and dropped those removed. A launch misses the spare
 	// while missed is set, which AwaitSpare clears after awaitGone.
-	spare     domain.RunID
-	dropped   []domain.RunID
-	missed    bool
-	awaitGone func()
-	db        *store.DB
+	spare   domain.RunID
+	dropped []domain.RunID
+	// reserved are the launches a spare was asked for, and startLogin the
+	// login a subsession that inherits none starts on.
+	reserved   []reservedLaunch
+	startLogin domain.LoginID
+	missed     bool
+	awaitGone  func()
+	db         *store.DB
 	// inflight counts launches still running: repairStarted can mark a
 	// child started once its row exists, before its launch has finished.
 	inflight atomic.Int32
@@ -164,7 +169,19 @@ func (f *fakeRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Ac
 	return f.perUse, nil
 }
 
-func (f *fakeRuns) ReserveSpare(domain.MemberID, domain.RunID, string, domain.MemberID) domain.RunID {
+type reservedLaunch struct {
+	account domain.MemberID
+	opts    domain.LaunchOptions
+}
+
+func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domain.MemberID, _, _ string, _ domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID {
+	account, opts, err := launch()
+	if err != nil {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reserved = append(f.reserved, reservedLaunch{account, opts})
 	return f.spare
 }
 
@@ -197,7 +214,7 @@ func (f *fakeRuns) ChildLogin(_ context.Context, _ domain.WorkspaceID, _, _ doma
 	if inherited.Added() {
 		return inherited, nil
 	}
-	return "", nil
+	return f.startLogin, nil
 }
 
 func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID, string, bool) (protocol.AgentModelsResult, error) {
@@ -472,6 +489,47 @@ func TestStartReservesTheSubsessionUnderItsSparesID(t *testing.T) {
 	h.runs.spare = "run-spare"
 	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID != "run-spare" || len(h.runs.drops()) != 0 {
 		t.Fatalf("started %s and dropped %v, want the subsession under the spare's ID", got.RunID, h.runs.drops())
+	}
+}
+
+// start asks for a spare with the launch its dispatch then makes: the same
+// account, login and options, also for a subsession that inherits no login
+// and starts on its account's first, an added one no spare stands in for.
+func TestStartReservesASpareWithTheLaunchItsDispatchMakes(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.startLogin = "lgn-work000000"
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", Model: "gpt-5-codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.reserved) != 1 || len(h.runs.launched) != 1 {
+		t.Fatalf("asked for a spare %d times and launched %d times, want once each", len(h.runs.reserved), len(h.runs.launched))
+	}
+	launched := h.runs.launched[0]
+	launched.ReservedRunID, launched.Admitted, launched.Created = "", nil, nil
+	if got := h.runs.reserved[0]; got.account != h.runs.accounts[0] || got.opts.AccountLogin != h.runs.startLogin || !reflect.DeepEqual(got.opts, launched) {
+		t.Fatalf("asked for a spare for a launch on %s with %+v, and launched on %s with %+v", got.account, got.opts, h.runs.accounts[0], launched)
+	}
+}
+
+// A subsession that waits for one of its lead's to finish is reserved under
+// no spare: it would keep that spare from the member's other leads until
+// then.
+func TestASubsessionThatWillQueueIsReservedUnderNoSpare(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	one := 1
+	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
+		t.Fatal(err)
+	}
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.spare = "run-spare"
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-2"}); got.RunID == "run-spare" {
+		t.Fatal("a subsession that waits for its lead's limit was reserved under the spare")
 	}
 }
 

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -135,15 +137,37 @@ func TestAClaimSendsTheInstructionsAnAgentWithoutASystemPromptIsOwed(t *testing.
 	}
 }
 
+// child is the reservation of a subsession of parent under the session ID
+// id, from the lead's commit base.
+func (e *testEnv) child(parent *domain.Run, key string, id domain.RunID, base string) *domain.ChildReservation {
+	return &domain.ChildReservation{
+		RunID: id, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP,
+		Purpose: "review", Task: "review", BaseCommit: base, BaseBranch: parent.Branch, IdempotencyKey: key, RequestHash: key,
+	}
+}
+
+// reserveFor asks for a spare for c, a subsession of parent, with the launch
+// its dispatch starts it with on the login c names.
+func (e *testEnv) reserveFor(t *testing.T, parent *domain.Run, c *domain.ChildReservation) domain.RunID {
+	t.Helper()
+	opts := domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, RequestedAccount: c.AccountID, AccountLogin: loginOf(c.AccountLogin),
+		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}
+	for _, extra := range parent.Extras {
+		opts.ExtraWorkspaces = append(opts.ExtraWorkspaces, extra.WorkspaceID)
+	}
+	return e.sched.ReserveSpare(t.Context(), c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+		return c.AccountID, opts, nil
+	})
+}
+
 // subsession reserves a subsession of parent under the session ID id, a
 // new one when that is empty, and launches it from the lead's commit base.
 func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id domain.RunID, base string) (*domain.Run, error) {
 	t.Helper()
-	reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
-		RunID: id, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP,
-		Purpose: "review", Task: "review", BaseCommit: base, BaseBranch: parent.Branch, IdempotencyKey: key, RequestHash: key,
-	})
+	reserved, _, err := e.db.ReserveChild(t.Context(), e.child(parent, key, id, base))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,25 +175,16 @@ func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id do
 		domain.LaunchOptions{ReservedRunID: reserved.RunID, FromCommit: base, FromBranch: parent.Branch})
 }
 
-// waitSpares waits until the member has a ready spare for every kind of
-// launch they made. One that still starts holds their cache lock, and a
+// waitSpares waits until the member has their ready spares for every kind
+// of launch they made. One that still starts holds their cache lock, and a
 // launch that finds the lock held leaves the spare it was reserved under.
 func (e *testEnv) waitSpares(t *testing.T) {
 	t.Helper()
-	waitFor(t, "a spare for every kind of launch the member made", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		for _, slot := range e.sched.members[e.member.ID].slots {
-			if slot.spare == nil || !slot.spare.ready {
-				return false
-			}
-		}
-		return true
-	})
+	e.waitSpare(t)
 }
 
 // leadWithSpare launches a lead and its first subsession, and returns the
-// lead with the spare then made for its next one, not yet reserved.
+// lead with the spare its next one is reserved under, not yet reserved.
 func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.RunID) {
 	t.Helper()
 	parent = e.launchClaude(t, "lead", domain.LaunchOptions{})
@@ -180,23 +195,34 @@ func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.R
 	}
 	e.opened(t, first.ID)
 	e.waitSpares(t)
+	return parent, e.subsessionSpares(t)[0]
+}
+
+// subsessionSpares waits for the member's spares and returns those of their
+// next subsessions, the one taken first in front.
+func (e *testEnv) subsessionSpares(t *testing.T) []domain.RunID {
+	t.Helper()
+	e.waitSpare(t)
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
+	var runs []domain.RunID
 	for target, slot := range e.sched.members[e.member.ID].slots {
-		if target.parent == parent.ID {
-			spare = slot.spare.run
+		if target.subsession {
+			for _, sp := range slot.spares {
+				runs = append(runs, sp.run)
+			}
 		}
 	}
-	if spare == "" {
-		t.Fatal("no spare for the lead's next subsession")
+	if len(runs) == 0 {
+		t.Fatal("the member has no spare for a subsession")
 	}
-	return parent, spare
+	return runs
 }
 
 // reserve reserves the lead's spare for its next subsession.
 func (e *testEnv) reserve(t *testing.T, parent *domain.Run, spare domain.RunID) {
 	t.Helper()
-	if got := e.sched.ReserveSpare(e.member.ID, parent.ID, "claude", e.member.ID); got != spare {
+	if got := e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the lead's next subsession, want its spare %s", got, spare)
 	}
 }
@@ -314,7 +340,7 @@ func TestAReservedSpareIsDroppedAndTheLeadGetsAnother(t *testing.T) {
 	}
 	e.opened(t, third.ID)
 	waitFor(t, "another spare for the lead's subsessions", func() bool {
-		return e.sched.ReserveSpare(e.member.ID, parent.ID, "claude", e.member.ID) != ""
+		return e.reserveFor(t, parent, e.child(parent, "", "", testBaseCommit)) != ""
 	})
 }
 
@@ -398,5 +424,55 @@ func TestASubsessionThatFindsTheCachesBusyClaimsItsSpareOnceTheyAreFree(t *testi
 	}
 	if second.ID != spare || e.cid(t, spare) != vm {
 		t.Fatalf("the subsession is %s in VM %s, want its spare %s in VM %s", second.ID, e.cid(t, spare), spare, vm)
+	}
+}
+
+// The permission tier decides whether a checkout holds its own object files
+// (createCheckouts), and is part of a spare's kind: a spare is made with its
+// tier's checkout, and only a launch of that tier claims it.
+func TestASpareHasItsTiersCheckoutAndOnlyThatTierClaimsIt(t *testing.T) {
+	saved := serverUnprivileged
+	serverUnprivileged = false
+	t.Cleanup(func() { serverUnprivileged = saved })
+	// An Isolated session is behind the egress proxy.
+	e, _ := newSpareEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	copied := func(run domain.RunID) bool {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		return e.git.copied[run]
+	}
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	own := e.waitSpare(t)
+	if !copied(own) {
+		t.Fatalf("the default tier's spare %s shares its object files with the workspace's repository", own)
+	}
+	first := e.launchClaude(t, "say pong isolated", isolated)
+	if first.ID == own || copied(first.ID) {
+		t.Fatalf("the Isolated launch is %s with its own object files %v, want a session other than the default tier's spare %s that shares them", first.ID, copied(first.ID), own)
+	}
+	e.opened(t, first.ID)
+	var shared domain.RunID
+	waitFor(t, "a spare of each tier", func() bool {
+		if e.spare() == "" {
+			return false
+		}
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for target, slot := range e.sched.members[e.member.ID].slots {
+			if target.permission == domain.PermissionIsolated && len(slot.spares) > 0 {
+				shared = slot.spares[0].run
+			}
+		}
+		return shared != ""
+	})
+	if copied(shared) {
+		t.Fatalf("the Isolated tier's spare %s holds its own object files", shared)
+	}
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != own {
+		t.Fatalf("the default tier's launch is %s, want its spare %s", run.ID, own)
+	}
+	if run := e.launchClaude(t, "say pong isolated again", isolated); run.ID != shared {
+		t.Fatalf("the Isolated launch is %s, want its spare %s", run.ID, shared)
 	}
 }

@@ -19,8 +19,8 @@ import (
 )
 
 // heard returns every request the server wrote to the agent, as its method
-// and parameters, with each of ids read as "RUN".
-func (w *acpWire) heard(t *testing.T, ids ...domain.RunID) []string {
+// and parameters, with the session IDs names replaces read as their names.
+func (w *acpWire) heard(t *testing.T, names *strings.Replacer) []string {
 	t.Helper()
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -33,25 +33,18 @@ func (w *acpWire) heard(t *testing.T, ids ...domain.RunID) []string {
 		if json.Unmarshal(line, &request) != nil || request.Method == "" {
 			continue
 		}
-		heard := request.Method + " " + string(request.Params)
-		for _, id := range ids {
-			heard = strings.ReplaceAll(heard, string(id), "RUN")
-		}
-		requests = append(requests, heard)
+		requests = append(requests, names.Replace(request.Method+" "+string(request.Params)))
 	}
 	return requests
 }
 
-// sandboxEnv returns the environment of run's sandbox, with each of ids
-// read as "RUN".
-func (e *testEnv) sandboxEnv(t *testing.T, run domain.RunID, ids ...domain.RunID) map[string]string {
+// sandboxEnv returns the environment of run's sandbox, with the session IDs
+// names replaces read as their names.
+func (e *testEnv) sandboxEnv(t *testing.T, run domain.RunID, names *strings.Replacer) map[string]string {
 	t.Helper()
 	env := maps.Clone(e.container(t, run).spec.Env)
 	for name, value := range env {
-		for _, id := range ids {
-			value = strings.ReplaceAll(value, string(id), "RUN")
-		}
-		env[name] = value
+		env[name] = names.Replace(value)
 	}
 	return env
 }
@@ -69,7 +62,7 @@ func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
 	e.opened(t, cold.ID)
 	spare := e.waitSpare(t)
 	agent := e.agentOf(t, rt.all(), spare)
-	waiting := agent.heard(t)
+	waiting := agent.heard(t, strings.NewReplacer())
 	if len(waiting) != 1 || !strings.HasPrefix(waiting[0], acp.AgentMethodInitialize+" ") {
 		t.Fatalf("the waiting spare's agent heard %q, want initialize alone", waiting)
 	}
@@ -82,14 +75,15 @@ func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
 	for _, run := range []domain.RunID{cold.ID, spare} {
 		waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
 	}
-	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, cold.ID), agent.heard(t, spare)
+	coldIs, spareIs := strings.NewReplacer(string(cold.ID), "RUN"), strings.NewReplacer(string(spare), "RUN")
+	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, coldIs), agent.heard(t, spareIs)
 	if !slices.Equal(got, want) {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if opened := agent.conversations(); opened != 1 {
 		t.Fatalf("the claimed spare's agent was told of %d conversations, want one", opened)
 	}
-	if want, got := e.sandboxEnv(t, cold.ID, cold.ID), e.sandboxEnv(t, spare, spare); !maps.Equal(got, want) {
+	if want, got := e.sandboxEnv(t, cold.ID, coldIs), e.sandboxEnv(t, spare, spareIs); !maps.Equal(got, want) {
 		t.Fatalf("the claimed spare's sandbox has the environment\n%v\nand the cold launch's\n%v", got, want)
 	}
 	row, err := e.db.GetRun(t.Context(), spare)
