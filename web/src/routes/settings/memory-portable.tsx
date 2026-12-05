@@ -17,7 +17,7 @@ import { errorSentence, formatBytes } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberImportResult, MemberSignInsExportResult, PortableSection, Workspace } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
-import { holdRoute } from '@/lib/url-state'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -225,8 +225,8 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const [sealing, setSealing] = useState(false)
   const [sealed, setSealed] = useState<{ bytes: Uint8Array<ArrayBuffer>; file: SavedFile & { slackError?: string }; requested: boolean } | null>(null)
   const open = useRef(true)
-  // Leaving the page drops the dialog, and with it a sign-ins file being made or not yet saved.
-  useEffect(() => (sealing || sealed ? holdRoute() : undefined), [sealing, sealed])
+  // Leaving drops the dialog, and with it a sign-ins file being made or not yet saved.
+  useLeaveWarning(sealing || sealed !== null)
   const name = `cloudfield-export-${today()}.json`
   const signInsName = `cloudfield-logins-${today()}.age`
 

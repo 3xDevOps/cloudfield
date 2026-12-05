@@ -1024,7 +1024,12 @@ the copy the dialog keeps until it closes. Each file's SHA-256 is checked
 first. With no readable section ticked, or nothing in them, **Make the
 sign-ins file** makes the sign-ins file alone. While the server makes the
 file, and once it is made, only **Done** closes the dialog: not Escape,
-the close button, a click outside it, or the browser's Back. When the sign-ins file fails after the
+the close button or a click outside it, and the browser asks before the
+page is closed or reloaded. Moving elsewhere in the dashboard meanwhile,
+Back included, closes the dialog and drops a file not yet saved; the
+export still happened, so your devices are notified and the **Last
+sign-ins export** line shows it, and you export again for a new file.
+When the sign-ins file fails after the
 readable one, the dialog says so in the server's words and **Make the
 sign-ins file** asks for that file alone; when your sign-ins changed
 since the list, it lists them again first, and **List again** retries a
@@ -1037,8 +1042,11 @@ says no file was returned. A file that arrives with the wrong SHA-256 is
 not saved. **Import…** takes
 the `.age` file too: it asks for the passphrase, shows the server's
 preview row by row, and adds only on **Import**. **Cancel** stops a
-preview; an import, once confirmed, stays until it answers, Back
-included. When no answer arrives, the outcome is reported as unknown, to
+preview; an import, once confirmed, stays until it answers, and the
+browser asks before the page is closed or reloaded. Moving elsewhere in
+the dashboard meanwhile closes the dialog without its result; the
+import goes on, your devices are notified, and the **Last sign-ins
+import** line shows it. When no answer arrives, the outcome is reported as unknown, to
 check under **Settings → Agents** before importing again; a refusal,
 such as busy import slots, can be retried or previewed again. On a page that
 is not a secure context, plain HTTP other than localhost, the dashboard

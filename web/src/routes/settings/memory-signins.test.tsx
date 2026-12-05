@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api, ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
-import { bindRouteToUrl } from '@/lib/url-state'
 import type { AuditEntry, MemberExportResult, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
 import { PortableSection } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
@@ -64,11 +63,11 @@ function gateway(answers: Record<string, (params: Record<string, unknown>) => An
 
 const refusedWith = (code: number, message: string): Answer => ({ status: code === -32004 ? 503 : 500, body: { error: { code, message } } })
 
-/** The settings page in the address bar, then Back, resolved once the browser's popstate ran. */
-async function backFromSettings() {
-  const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
-  act(() => window.history.back())
-  await popped
+/** Whether leaving the page now would ask first. */
+function leaveAsks(): boolean {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
 }
 
 beforeEach(() => {
@@ -180,9 +179,7 @@ describe('sign-ins export', () => {
     expect(memberSignInsExport).toHaveBeenLastCalledWith({ passphrase: pass, inventory: 'inventory-2' })
   })
 
-  it('cannot be closed, even by Back, while the sign-ins file is being made or is unsaved', async () => {
-    onTestFinished(bindRouteToUrl(useStore))
-    act(() => useStore.getState().navigate('settings', { section: 'memory' }))
+  it('cannot be closed, and warns before the page is left, while the sign-ins file is being made or is unsaved', async () => {
     const seal = Promise.withResolvers<MemberSignInsExportResult>()
     const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? exportPlan() : exportPlan({ content_base64: b64(readable), sha256: readableSum })))
     const memberSignInsExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? signInsList() : seal.promise))
@@ -194,19 +191,16 @@ describe('sign-ins export', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.getByRole('dialog', { name: 'Export' })).toBe(dialog)
-    await backFromSettings()
-    expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'memory' } })
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('settings')
+    expect(leaveAsks()).toBe(true)
     seal.resolve(sealedResult())
     expect(await within(dialog).findByRole('button', { name: 'Save the sign-ins file' })).toBeDefined()
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
     expect(screen.getByRole('dialog', { name: 'Export' })).toBe(dialog)
-    await backFromSettings()
-    expect(useStore.getState().route.name).toBe('settings')
+    expect(leaveAsks()).toBe(true)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
-    await backFromSettings()
-    await waitFor(() => expect(useStore.getState().route.name).not.toBe('settings'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(leaveAsks()).toBe(false)
   })
 
   it('lists again after a failed list, and lets Sign-ins be unticked once the readable file is saved', async () => {
@@ -370,9 +364,7 @@ describe('sign-ins import', () => {
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(false))
   })
 
-  it('stops a preview on Cancel, keeps a write open until it answers, even on Back, and says a lost reply leaves the outcome unknown', async () => {
-    onTestFinished(bindRouteToUrl(useStore))
-    act(() => useStore.getState().navigate('settings', { section: 'memory' }))
+  it('stops a preview on Cancel, keeps a write open and warns before leaving until it answers, and says a lost reply leaves the outcome unknown', async () => {
     const pending = Promise.withResolvers<MemberSignInsImportResult>()
     let signal: AbortSignal | undefined
     const memberSignInsImport = vi.fn((_: unknown, s?: AbortSignal) => {
@@ -396,12 +388,12 @@ describe('sign-ins import', () => {
     expect(within(again).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
     fireEvent.keyDown(again, { key: 'Escape' })
     expect(screen.getByRole('dialog', { name: 'Import sign-ins' })).toBe(again)
-    await backFromSettings()
-    expect(useStore.getState().route.name).toBe('settings')
+    expect(leaveAsks()).toBe(true)
     write.reject(new ApiError(503, 'member.signins.import: server unreachable: connection reset', -32004))
     const alert = await within(again).findByRole('alert')
     expect(alert.textContent).toContain('server unreachable: connection reset. No answer arrived, so whether the import went ahead is unknown')
     expect(alert.textContent).not.toContain('nothing was imported')
+    expect(leaveAsks()).toBe(false)
     expect(within(again).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(true)
   })
 
@@ -493,6 +485,7 @@ describe('through the real API client', () => {
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^server unreachable: ssh: connection reset by peer; the download of cloudfield-export-[\d-]+\.json started; no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be$/)
+    expect(leaveAsks()).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the sign-ins file' }))
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toMatch(/^the download of cloudfield-export-[\d-]+\.json started; the sign-ins file arrived damaged: its SHA-256 is [0-9a-f]{64}, the server sent f{64}; it was not saved, and its export is in your audit history$/))
     expect(vi.mocked(saveFile)).toHaveBeenCalledOnce()

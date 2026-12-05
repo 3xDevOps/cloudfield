@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type Api, codeUnavailable, readFileBase64 } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { makePassphrase } from '@/lib/passphrase'
-import { holdRoute } from '@/lib/url-state'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
 import { counted, escapeInvisible, quoted, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
@@ -210,7 +210,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     }
   }, [])
 
-  useEffect(() => (busy === 'write' ? holdRoute() : undefined), [busy])
+  useLeaveWarning(busy === 'write')
 
   useEffect(() => {
     if (file.size > maxSignInsBytes) {
