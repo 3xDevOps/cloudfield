@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -49,7 +50,7 @@ func init() {
 
 func runWorkspace(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield workspace <init|add|import|delete|list|access|grant|revoke|owner|settings|origin|env|mirror>")
+		return errors.New(named("usage: cloudfield workspace <init|add|import|delete|list|access|grant|revoke|owner|settings|origin|env|mirror>"))
 	}
 	switch args[0] {
 	case "init":
@@ -85,7 +86,7 @@ func runWorkspace(args []string) error {
 
 func workspaceList(args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("usage: cloudfield workspace list")
+		return errors.New(named("usage: cloudfield workspace list"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var list protocol.WorkspaceListResult
@@ -127,10 +128,10 @@ func workspaceInit(args []string) error {
 	base := fs.String("base", "", "branch new session worktrees are cut from (default main)")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield workspace init <name> [--base <branch>]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace init <name> [--base <branch>]"), err)
 	}
 	if name == "" {
-		return fmt.Errorf("usage: cloudfield workspace init <name> [--base <branch>]")
+		return errors.New(named("usage: cloudfield workspace init <name> [--base <branch>]"))
 	}
 	return createWorkspace(workspaceCreateOptions{name: name, base: *base})
 }
@@ -140,10 +141,10 @@ func workspaceAdd(args []string) error {
 	base := fs.String("base", "", "branch new session worktrees are cut from (default main)")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield workspace add <name> [--base <branch>]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace add <name> [--base <branch>]"), err)
 	}
 	if name == "" {
-		return fmt.Errorf("usage: cloudfield workspace add <name> [--base <branch>]")
+		return errors.New(named("usage: cloudfield workspace add <name> [--base <branch>]"))
 	}
 	return createWorkspace(workspaceCreateOptions{name: name, base: *base})
 }
@@ -185,10 +186,10 @@ func workspaceDelete(args []string) error {
 	yes := fs.Bool("yes", false, "confirm permanent deletion of the workspace and all its data")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield workspace delete <name-or-id> --yes", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace delete <name-or-id> --yes"), err)
 	}
 	if name == "" {
-		return fmt.Errorf("usage: cloudfield workspace delete <name-or-id> --yes")
+		return errors.New(named("usage: cloudfield workspace delete <name-or-id> --yes"))
 	}
 	if !*yes {
 		return fmt.Errorf("--yes is required because workspace deletion permanently removes its sessions, repository and data")

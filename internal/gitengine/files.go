@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -854,8 +853,10 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 }
 
 func (e *Engine) gitInput(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
@@ -944,8 +945,10 @@ func (e *Engine) isCheckout(path string) bool {
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && (info.IsDir() || info.Mode().IsRegular())
 }
 func (e *Engine) gitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = e.gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -957,8 +960,10 @@ func (e *Engine) gitBytes(ctx context.Context, dir string, args ...string) ([]by
 }
 
 func (e *Engine) gitBounded(ctx context.Context, dir string, limit int, args ...string) ([]byte, bool, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return nil, false, err
+	}
 	cmd.Env = e.gitEnv()
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer

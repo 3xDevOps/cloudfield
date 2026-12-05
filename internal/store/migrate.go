@@ -3341,6 +3341,45 @@ CREATE TABLE run_publish_refusals (
 	PRIMARY KEY (run_id, repo_key)
 );
 `,
+	// v145: each member's queue of events, one per need
+	// (store/member_event.go). payload holds the typed fields the policy
+	// step routed on, never agent text; objective_id waits for objectives.
+	`
+CREATE TABLE member_events (
+	id           TEXT PRIMARY KEY,
+	member_id    TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key     TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	priority     INTEGER NOT NULL,
+	run_id       TEXT NOT NULL DEFAULT '',
+	objective_id TEXT NOT NULL DEFAULT '',
+	payload      TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('open', 'handled', 'digest', 'inbox', 'woken', 'dropped', 'over_budget')),
+	attempts     INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	handled_at   INTEGER,
+	UNIQUE (member_id, need_key)
+);
+`,
+	// v146: each member's wake batches (store/wake_batch.go), and the
+	// watches a grant keeps from expiring (store/watch_hold.go).
+	`
+CREATE TABLE wake_batches (
+	id        TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	state     TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+	blocking  INTEGER NOT NULL CHECK (blocking IN (0, 1)),
+	deadline  INTEGER,
+	opened_at INTEGER NOT NULL,
+	closes_at INTEGER NOT NULL,
+	closed_at INTEGER
+);
+CREATE UNIQUE INDEX idx_wake_batches_open ON wake_batches(member_id) WHERE state = 'open';
+ALTER TABLE member_events ADD COLUMN batch_id TEXT REFERENCES wake_batches(id) ON DELETE SET NULL;
+CREATE INDEX idx_member_events_batch ON member_events(batch_id) WHERE batch_id IS NOT NULL;
+ALTER TABLE watches ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
+CREATE INDEX idx_watches_held ON watches(created_at) WHERE held = 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -722,8 +722,10 @@ func (e *Engine) gitBareBounded(ctx context.Context, repo string, limit int, arg
 }
 
 func (e *Engine) gitBareBoundedEnv(ctx context.Context, repo string, env []string, limit int, args ...string) (string, bool, error) {
-	argv := append([]string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, repo, append([]string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false"}, args...)...)
+	if err != nil {
+		return "", false, err
+	}
 	cmd.Env = env
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer

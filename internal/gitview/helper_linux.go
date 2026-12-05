@@ -16,13 +16,15 @@ import (
 
 // Main is the git-view subcommand:
 //
-//	git-view --root R --parent-ns NS [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS...
+//	git-view --root R --parent-ns NS [--ro|--ro-nosymfollow|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS...
 //
 // It must be the first process of a PID namespace of its own, and NS the
 // mount namespace of the process that started it, as
 // /proc/thread-self/ns/mnt names it. In a mount namespace of its own, it
 // mounts an empty tmpfs on R, binds each SOURCE at TARGET beneath it,
 // makes R its root and starts GIT. --exe binds git's own files.
+// --ro-nosymfollow is --ro following no link inside it, which needs Linux
+// 5.14.
 // --rw-nofollow binds a folder inside an --ro one read-write, following no
 // link; see bindNoFollow. Any failure prints the step that failed and
 // exits non-zero.
@@ -38,6 +40,7 @@ type mount struct {
 	target, source string
 	flags          uintptr
 	noFollow       bool
+	noSymfollow    bool
 }
 
 const (
@@ -126,7 +129,7 @@ func execve(argv, env []string) error {
 }
 
 func parse(args []string) (root, parent string, mounts, noFollow []mount, argv []string, err error) {
-	flags := map[string]uintptr{"--ro": readOnly, "--rw": readWrite, "--exe": program, "--rw-nofollow": readWrite}
+	flags := map[string]uintptr{"--ro": readOnly, "--ro-nosymfollow": readOnly, "--rw": readWrite, "--exe": program, "--rw-nofollow": readWrite}
 	for len(args) > 0 && args[0] != "--" {
 		switch f := args[0]; {
 		case f == "--root" && len(args) > 1:
@@ -134,7 +137,7 @@ func parse(args []string) (root, parent string, mounts, noFollow []mount, argv [
 		case f == "--parent-ns" && len(args) > 1:
 			parent, args = args[1], args[2:]
 		case flags[f] != 0 && len(args) > 2:
-			m := mount{target: args[1], source: args[2], flags: flags[f], noFollow: f == "--rw-nofollow"}
+			m := mount{target: args[1], source: args[2], flags: flags[f], noFollow: f == "--rw-nofollow", noSymfollow: f == "--ro-nosymfollow"}
 			if m.noFollow {
 				noFollow = append(noFollow, m)
 			} else {
@@ -146,7 +149,7 @@ func parse(args []string) (root, parent string, mounts, noFollow []mount, argv [
 		}
 	}
 	if len(args) < 2 || !absolute(root) {
-		return "", "", nil, nil, nil, step("parse", root, errors.New("usage: git-view --root R --parent-ns NS [--ro|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS"))
+		return "", "", nil, nil, nil, step("parse", root, errors.New("usage: git-view --root R --parent-ns NS [--ro|--ro-nosymfollow|--rw|--exe|--rw-nofollow TARGET SOURCE]... -- GIT ARGS"))
 	}
 	if !strings.HasPrefix(parent, "mnt:[") || !strings.HasSuffix(parent, "]") {
 		return "", "", nil, nil, nil, step("parse", "--parent-ns", fmt.Errorf("%q is not a mount namespace", parent))
@@ -206,7 +209,8 @@ func newNamespace(parent string) error {
 }
 
 // bind mounts m.source, opened without following a link in any component,
-// at m.target beneath root, then applies m.flags to that mount alone.
+// at m.target beneath root, then applies m.flags to that mount alone, and
+// for m.noSymfollow MOUNT_ATTR_NOSYMFOLLOW.
 func bind(root string, m mount) error {
 	fd, err := unix.Openat2(unix.AT_FDCWD, m.source, &unix.OpenHow{
 		Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
@@ -234,11 +238,33 @@ func bind(root string, m mount) error {
 	if err != nil {
 		return step("create", m.target, err)
 	}
+	if m.noSymfollow {
+		return bindNoSymfollow(fd, dst, m)
+	}
 	if err = unix.Mount(fmt.Sprintf("/proc/self/fd/%d", fd), dst, "", unix.MS_BIND, ""); err != nil {
 		return step("bind", m.target, err)
 	}
 	if err = unix.Mount("", dst, "", unix.MS_BIND|unix.MS_REMOUNT|m.flags, ""); err != nil {
 		return step("remount", m.target, err)
+	}
+	return nil
+}
+
+// bindNoSymfollow mounts a copy of the mount fd opens at dst, read-only,
+// nosuid, nodev, noexec and following no link. A kernel that cannot
+// (before Linux 5.14) fails it.
+func bindNoSymfollow(fd int, dst string, m mount) error {
+	tree, err := unix.OpenTree(fd, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return step("bind", m.target, err)
+	}
+	defer func() { _ = unix.Close(tree) }()
+	attr := &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY | unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NOSYMFOLLOW}
+	if err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr); err != nil {
+		return step("set attributes", m.target, err)
+	}
+	if err = unix.MoveMount(tree, "", unix.AT_FDCWD, dst, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+		return step("bind", m.target, err)
 	}
 	return nil
 }
@@ -322,8 +348,7 @@ func refuseCalls() error {
 // whose content the session writes, read-write, nosuid, nodev, noexec and
 // following no link. Both ends are opened without following a link, the
 // target beneath root, and the mount goes onto the opened target, never by
-// a path. Where either end is a link or missing, or the kernel cannot mount
-// without following links (before Linux 5.14), the folder stays as the
+// a path. Where either end is a link or missing, the folder stays as the
 // --ro bind shows it.
 func bindNoFollow(root string, m mount) error {
 	how := &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS}
@@ -350,9 +375,6 @@ func bindNoFollow(root string, m mount) error {
 	}
 	defer func() { _ = unix.Close(dst) }()
 	tree, err := unix.OpenTree(src, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
-	if errors.Is(err, unix.ENOSYS) {
-		return nil
-	}
 	if err != nil {
 		return step("bind", m.target, err)
 	}
@@ -361,11 +383,7 @@ func bindNoFollow(root string, m mount) error {
 		Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NOSYMFOLLOW,
 		Attr_clr: unix.MOUNT_ATTR_RDONLY,
 	}
-	err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr)
-	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
-		return nil
-	}
-	if err != nil {
+	if err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr); err != nil {
 		return step("set attributes", m.target, err)
 	}
 	if err = unix.MoveMount(tree, "", dst, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {

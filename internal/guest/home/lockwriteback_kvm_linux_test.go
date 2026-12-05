@@ -113,9 +113,7 @@ func startLockProgram(t *testing.T, kind, path string) *lockProgram {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	startChild(t, cmd)
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	p := &lockProgram{t: t, in: in, answers: make(chan string, 1)}
 	go func() {
@@ -176,9 +174,9 @@ func TestKVMSlowWriteBackBeforeAnUnlock(t *testing.T) {
 				t.Fatal(err)
 			}
 			other := filepath.Join(filepath.Dir(a), "other.txt")
+			p := startLockProgram(t, kind, a)
 			fb := openRW(t, b)
 			takeInB := func() error { return takeExclusive(fb, kind) }
-			p := startLockProgram(t, kind, a)
 			send, answer, run := p.send, p.answer, p.run
 
 			run("LOCK_EX", "ok")
@@ -273,8 +271,8 @@ func TestKVMWriteBacksAreCapped(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(filepath.Dir(host), "other.txt"), []byte("other"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			fb := openRW(t, filepath.Join(filepath.Dir(b), "c.txt"))
 			p1, p2 := startLockProgram(t, kind, a), startLockProgram(t, kind, filepath.Join(filepath.Dir(a), "c.txt"))
+			fb := openRW(t, filepath.Join(filepath.Dir(b), "c.txt"))
 			for _, p := range []*lockProgram{p1, p2} {
 				p.run("LOCK_EX", "ok")
 				p.run("store AAAAA", "ok")

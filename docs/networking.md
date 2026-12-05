@@ -58,7 +58,7 @@ or invite code.
 
    ```sh
    sudo tailscale up
-   cloudfield link my-server
+   cfd link my-server
    ```
 
    A bare host name uses port `:2222`. The first link saves the host key in
@@ -79,17 +79,17 @@ part before the `@` becomes the display name.
   then, a first super admin SSH key is taken only over the tailnet or from the
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
-- Everyone after that joins as a pending collaborator. `cloudfield link` prints
+- Everyone after that joins as a pending collaborator. `cfd link` prints
   `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
   member approve <member-id>`, and every other command fails with `membership
   pending admin approval; ask an admin to run: cloudfield member approve
-  <member-id>` until one does. Roles change with `cloudfield member role`
+  <member-id>` until one does. Roles change with `cfd member role`
   ([teams.md](teams.md)).
 - `--tailnet-auto-join` skips approval, for teams whose tailnet already is the
   team boundary.
 - Removing someone from the tailnet, or denying them the server in your
   Tailscale ACLs, locks them out of this path. Their other sign-ins stay until
-  `cloudfield member remove <member-id>`. [Single sign-on](teams.md#single-sign-on)
+  `cfd member remove <member-id>`. [Single sign-on](teams.md#single-sign-on)
   covers signing the tailnet in through your identity provider.
 
 ### What an attacker can and cannot do
@@ -141,10 +141,10 @@ no tailscaled or you answer no to its tailnet question. You can also
 [run your own](edge.md#running-your-own-edge).
 
 ```sh
-cloudfield login                        # sign in with GitHub; --json prints the address and code as JSON
-cloudfield link --claim '<claim link>'  # the owner, with the claim link or code cloudfield-server setup printed
-cloudfield link '<invite link>'         # anyone an admin invited, with the link the admin sent
-cloudfield status                       # what this computer is linked to, and the next step
+cfd login                        # sign in with GitHub; --json prints the address and code as JSON
+cfd link --claim '<claim link>'  # the owner, with the claim link or code cloudfield-server setup printed
+cfd link '<invite link>'         # anyone an admin invited, with the link the admin sent
+cfd status                       # what this computer is linked to, and the next step
 ```
 
 On Windows, run the two `link` lines with `aether`: `cloudfield.cmd` splits a
@@ -182,7 +182,7 @@ With no tailnet and no edge, SSH keys and invite codes identify people.
 ### The first admin
 
 ```sh
-cloudfield link 192.168.1.50:2222
+cfd link 192.168.1.50:2222
 ```
 
 The first key to link a fresh server becomes the super admin. Without an edge or
@@ -195,7 +195,7 @@ The CLI offers `~/.ssh/id_ed25519` and any key in your ssh-agent, and creates
 `~/.ssh/id_ed25519` if it finds none. For another key:
 
 ```sh
-cloudfield link 192.168.1.50:2222 --key ~/.ssh/aether_ed25519
+cfd link 192.168.1.50:2222 --key ~/.ssh/aether_ed25519
 ```
 
 When the server has an edge, the first super admin's key must come from a loopback
@@ -204,14 +204,14 @@ port could otherwise take super admin before the owner claims the server.
 
 ```sh
 ssh -L 2222:127.0.0.1:2222 <user>@<server-host>   # keep it open
-cloudfield link 127.0.0.1:2222                        # in another terminal
+cfd link 127.0.0.1:2222                        # in another terminal
 ```
 
 From any other address the handshake fails and the server's message names the
 claim instead: `sudo cloudfield-server edge claim-code` on the server, then
-`cloudfield login` and `cloudfield link --claim <code>` on your machine
+`cfd login` and `cfd link --claim <code>` on your machine
 ([edge.md](edge.md#server-id-and-claiming)). Once you are admin, your key works
-from any address: `cloudfield link <server-host>:2222`.
+from any address: `cfd link <server-host>:2222`.
 
 `link` saves the path in the client's `config.json` (`~/.config/aether/` on
 Linux, `~/Library/Application Support/aether/` on macOS). `git push aether`
@@ -226,7 +226,7 @@ An unknown key is refused with `no Cloudfield member for this key`. An admin
 creates a one-time code (`--ttl` is in seconds, default 24 hours):
 
 ```sh
-cloudfield invite --ttl 3600
+cfd invite --ttl 3600
 ```
 
 ```
@@ -238,7 +238,7 @@ The teammate redeems it once, which registers their key as a collaborator and
 burns the code:
 
 ```sh
-cloudfield link <server-host> --invite <invite-code> --name "Example"
+cfd link <server-host> --invite <invite-code> --name "Example"
 ```
 
 ```
@@ -256,14 +256,14 @@ keys as secrets.
 
 There are two dashboards, and they are independent.
 
-| | `cloudfield gui` | Server-hosted |
+| | `cfd gui` | Server-hosted |
 | --- | --- | --- |
 | Runs on | Your own machine, on `127.0.0.1` | The server |
 | Reaches the server | Over the same SSH link as the CLI | Directly, over HTTPS |
 | Works with | Every path above | Tailscale only |
 | Good for | Computers: has the directory picker and other local actions ([local-gateway.md](local-gateway.md)) | Phones and borrowed laptops: open a URL, already signed in |
 
-`cloudfield gui` changes nothing about the server's network shape. The
+`cfd gui` changes nothing about the server's network shape. The
 server-hosted dashboard is the server's only HTTP port, and it listens on the
 host's tailnet addresses only. It needs tailscaled running before the server,
 MagicDNS and HTTPS certificates enabled for the tailnet (Tailscale admin
@@ -312,7 +312,7 @@ On iOS, Web Push works only for the installed app, and has these limits:
   is on, and clears at 0. The push carries no count, so a closed app keeps
   the badge it last had until you open it.
 
-Install the server URL, not a `cloudfield gui` one. A `cloudfield gui` URL carries a
+Install the server URL, not a `cfd gui` one. A `cfd gui` URL carries a
 per-process token that the home-screen icon drops, so the app opens
 unauthenticated. There is no offline mode: away from the tailnet the app shows
 the same connection error as the browser.
@@ -369,7 +369,7 @@ them.
 
 It needs:
 
-- The server-hosted dashboard. `cloudfield gui` does not offer the switch. The
+- The server-hosted dashboard. `cfd gui` does not offer the switch. The
   [desktop app](install.md#desktop-app) shows its own notification while open.
 - A browser with Web Push: Chrome, Edge and Firefox on a computer or Android,
   Safari on a Mac. On an iPhone or iPad it works only in the dashboard added to
@@ -395,7 +395,7 @@ The app's WebView has no Web Push, so the app subscribes itself through
 as [ntfy](https://ntfy.sh) from Google Play or F-Droid, holds one connection
 to its push server for every app that uses it. The switch is the same
 **Settings → Notify this device when a session needs me**, in either
-connection mode, `cloudfield gui`'s Edge gateway included.
+connection mode, `cfd gui`'s Edge gateway included.
 
 Turning it on asks Android for permission to notify, then asks the
 distributor for an address and Web Push keys, picking the default

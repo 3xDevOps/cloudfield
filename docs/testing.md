@@ -476,12 +476,16 @@ and asserts what the release does there today:
 | `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `dca20fcfa` (schema v141, before this step), each put back by hand, refuse the database |
 | `tree-links-old-names` | on layout H with `aether-server`, `aether` and `aether-server.service` removed, the server built from the tree, started as `cloudfield-server`, links each old name to its Cloudfield file and logs the `sudo systemctl daemon-reload` systemd needs before it loads both unit names as one; after it, `systemctl restart aether-server` runs `/usr/local/bin/cloudfield-server` |
 | `guard-refusal-makes-no-old-names` | layout H with the same three names removed and `/var/lib/cloudfield` set aside: the start of the server built from the tree as `cloudfield-server` refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three old names still absent |
+| `guard-a-plain-host-new-data-dir` | on the release's plain host with `data-dir /var/lib/cloudfield`, the server built from the tree refuses to start (exit status 1, the refusal says `/var/lib/cloudfield` does not exist, names `aether.db` and the key in `/var/lib/aether` and the `docs/install.md` section), makes no `/var/lib/cloudfield` and leaves `/var/lib/aether` as it was; after `config set data-dir /var/lib/aether` puts back the directory it last ran on, it serves the pinned client on the same key |
+| `guard-a-after-rmdir` | on the release's plain host with `/var/lib/aether` moved to `/var/lib/cloudfield` and no link, as a by-hand move leaves it after its `rmdir` line, the server built from the tree refuses to start (exit status 1, the refusal names what `/var/lib/cloudfield` holds), leaves the `/var/lib/aether` systemd makes empty and `/var/lib/cloudfield` as it was; `docs/install.md`'s block "Undo a by-hand move of a plain directory", run less `sudo` with `sh` without `-e` into the restart loop, brings back the pinned client on the same key |
+| `guard-e-key-set-aside` | on layout H with the data set aside at `/var/lib/cloudfield.before-restore`, then at `/var/lib/cloudfield/.before-restore`, and the restored tree without `ssh/`, then with both set-aside directories holding a key and `ssh/` restored without its key: the server built from the tree refuses to start (exit status 1), lists the set-aside directories and makes no host key; in the first two, `docs/install.md`'s block "Copy a set-aside host key back", run the same way with the directory just set aside as its first path, brings the key back and the server serves the pinned client on the same key |
+| `guard-key-under-other-name` | on the release's plain host, its `aether.db` backed up alone and restored into `/var/lib/cloudfield` while `/var/lib/aether` keeps the key and loses the database: the server built from the tree refuses (the refusal says a start on `/var/lib/cloudfield` would make a new host key), and refuses again with `data-dir /var/lib/cloudfield`, making no key there; with `data-dir` set back and the backup restored into it, it serves the backup on the same key |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases that need `migrate-names`, the restore steps, more of the start
 guards or a machine are added by the rows that implement them.
 
-The last seven cases run an `aether-server` built from the checkout in
+The last eleven cases run an `aether-server` built from the checkout in
 place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
 `downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
 build of `dca20fcfa`, whose newest migration is v141.
@@ -1154,9 +1158,9 @@ near each, and check:
 | A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
 | The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](edge.md#regional-relays) |
 | A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
-| The relay carries a fetch faster than the edge | In a repository linked with `cloudfield link`, `time git fetch aether` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
-| An idle connection stays open | Through each relay, leave `cloudfield terminal` open and untouched for 10 minutes, then type in it |
-| A revocation ends a connection at once | `cloudfield logout` on the client while a connection through the relay is open |
+| The relay carries a fetch faster than the edge | In a repository linked with `cfd link`, `time git fetch aether` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
+| An idle connection stays open | Through each relay, leave `cfd terminal` open and untouched for 10 minutes, then type in it |
+| A revocation ends a connection at once | `cfd logout` on the client while a connection through the relay is open |
 | A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
 | The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
 | The updater updates and rolls back a relay | With [the updater](edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo aether-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo aether-edge-update --rollback` does the same for the release before |
@@ -1303,7 +1307,7 @@ and kept sheets slow each later style read in the file.
 ## The dashboard end-to-end suite
 
 `web/e2e/` drives Chromium against the dashboard embedded in `dist/aether`,
-through a real `cloudfield gui` gateway and a real `aether-server` over SSH.
+through a real `cfd gui` gateway and a real `aether-server` over SSH.
 Playwright is the runner.
 
 ```sh
@@ -1348,7 +1352,7 @@ Each test gets its own stack:
   it from reading this project's published releases and channel pointers,
   so `server.update_status` reports no release and a channel not chosen
   yet; a spec that needs other update state answers that method itself.
-- One `cloudfield gui` per member, each with its own `HOME` and
+- One `cfd gui` per member, each with its own `HOME` and
   `AETHER_CONFIG_DIR`, so nothing touches your own keys or links.
 - Real git repositories on disk.
 
@@ -1927,7 +1931,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
-| `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
+| `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
 | `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 

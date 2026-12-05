@@ -93,6 +93,13 @@ const baseRun domain.RunID = "ses1"
 
 func newBaseReceive(t *testing.T) *baseReceive {
 	t.Helper()
+	return newBaseReceiveServing(t, func(checkout string) guestpb.GitServer { return packingGuest{checkout: checkout} })
+}
+
+// newBaseReceiveServing is newBaseReceive with the VM's git service the one
+// serve returns for the checkout.
+func newBaseReceiveServing(t *testing.T, serve func(checkout string) guestpb.GitServer) *baseReceive {
+	t.Helper()
 	dir := t.TempDir()
 	r := &baseReceive{repo: filepath.Join(dir, "repos", "ws.git"), checkout: filepath.Join(dir, "guest")}
 	gitOutput(t, dir, "init", "-q", "--bare", r.repo)
@@ -107,13 +114,20 @@ func newBaseReceive(t *testing.T) *baseReceive {
 	r.write(t, "notes.txt", "a change\n")
 	r.commit(t, "notes")
 
-	socket := filepath.Join(t.TempDir(), "vsock.sock")
+	// A unix socket path must fit in 108 bytes; the test's own TempDir
+	// carries its name and, under make test-kvm, a longer parent.
+	sockDir, err := os.MkdirTemp("", "vs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	socket := filepath.Join(sockDir, "vsock.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer()
-	guestpb.RegisterGitServer(srv, packingGuest{checkout: r.checkout})
+	guestpb.RegisterGitServer(srv, serve(r.checkout))
 	go func() { _ = srv.Serve(vsockListener{listener}) }()
 	t.Cleanup(srv.Stop)
 	client, err := guest.DialGit(socket)
@@ -263,7 +277,7 @@ func TestThePruneKeepsWhatAReceiveBeforeBasePinsBorrowed(t *testing.T) {
 	// and nothing pinned the fork point.
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, 0, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
@@ -328,7 +342,7 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	}
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, 0, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)

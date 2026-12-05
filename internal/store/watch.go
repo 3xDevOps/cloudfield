@@ -46,6 +46,10 @@ type Watch struct {
 	// OwnerRunID is set on a run's wait condition, which RunWait describes
 	// and only the run-wait methods change.
 	OwnerRunID domain.RunID
+	// Held is set while a grant of its owner keeps its expiry moving
+	// forward. HoldWatch sets it; ReleaseWatch and the watch ending clear
+	// it.
+	Held bool
 }
 
 // WatchFilter narrows ListWatches; zero fields match everything. A run's
@@ -183,7 +187,7 @@ type WatchStore interface {
 const watchColumns = `id, member_id, COALESCE(workspace_id, ''), target_kind, COALESCE(run_id, ''), repo,
 	pr_number, target_title, conditions, label, source, state, error, failures, observed, fired,
 	COALESCE(idempotency_key, ''), created_at, updated_at, expires_at, last_check_at, next_check_at, ended_at, version,
-	COALESCE(owner_run_id, ''), relay_to`
+	COALESCE(owner_run_id, ''), relay_to, held`
 
 func scanWatch(row interface{ Scan(...any) error }) (*Watch, error) {
 	var (
@@ -195,7 +199,7 @@ func scanWatch(row interface{ Scan(...any) error }) (*Watch, error) {
 	)
 	if err := row.Scan(&w.ID, &w.MemberID, &w.WorkspaceID, &w.TargetKind, &w.RunID, &w.Repo,
 		&w.Number, &w.TargetTitle, &conditions, &w.Label, &w.Source, &w.State, &w.Error, &w.Failures,
-		&observed, &fire, &w.IdempotencyKey, &created, &updated, &expires, &last, &next, &ended, &w.Version, &w.OwnerRunID, &relay); err != nil {
+		&observed, &fire, &w.IdempotencyKey, &created, &updated, &expires, &last, &next, &ended, &w.Version, &w.OwnerRunID, &relay, &w.Held); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(conditions), &w.Conditions); err != nil {
@@ -357,8 +361,9 @@ func (d *DB) updateWatch(ctx context.Context, db execer, w *Watch) error {
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
-	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`, version = version + 1 WHERE id = ? AND version = ?`,
-		append(args, w.ID, w.Version)...)
+	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`, held = CASE WHEN ? IN ('done', 'expired') THEN 0 ELSE held END,
+		version = version + 1 WHERE id = ? AND version = ?`,
+		append(args, w.State, w.ID, w.Version)...)
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
@@ -553,7 +558,7 @@ func (d *DB) ExpireWatches(ctx context.Context, now time.Time) ([]*Watch, error)
 		return nil, fmt.Errorf("store: expire watches: drop paused pushes: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx,
-		`UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, version = version + 1
+		`UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, held = 0, version = version + 1
 		 WHERE state IN ('active', 'paused', 'error') AND expires_at <= ?1 AND owner_run_id IS NULL
 		 RETURNING `+watchColumns, at)
 	if err != nil {

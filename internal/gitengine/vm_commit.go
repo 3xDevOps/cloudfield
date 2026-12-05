@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -175,10 +174,18 @@ func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []s
 		args = append(args, "-p", parent)
 	}
 	args = append(args, "-F", "-")
-	commit, err := e.gitInput(ctx, store, env, []byte(cleaned+"\n"), args...)
-	if err != nil {
-		return "", "", fmt.Errorf("gitengine: build the session commit: %w", err)
+	// commit-tree reads only the tree and the parents, objects the server's
+	// own git wrote into store and what it borrows, and signs with
+	// ssh-keygen and a key file no view holds, so it runs without one.
+	cmd := e.gitCommand(ctx, nil, append([]string{"-C", store, "-c", "safe.directory=*"}, args...)...)
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(cleaned + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err = cmd.Run(); err != nil {
+		return "", "", fmt.Errorf("gitengine: build the session commit: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
+	commit := strings.TrimSpace(stdout.String())
 	if !validObjectID(commit) {
 		return "", "", fmt.Errorf("gitengine: commit-tree returned %q", commit)
 	}
@@ -194,7 +201,10 @@ func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []st
 	for _, id := range haves {
 		input.WriteString("^" + id + "\n")
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	cmd, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	if err != nil {
+		return err
+	}
 	cmd.Env = e.gitEnv()
 	cmd.Stdin = strings.NewReader(input.String())
 	cmd.Stdout = w
@@ -272,11 +282,14 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	}
 	haves := []string{meta.Base, e.lastSnapshotTree(run)}
 	var tree string
-	check := func(env []string, held heldContent) error {
+	check := func(env []string, sent *sentPack, held heldContent) error {
 		if kind := e.objectTypeIn(ctx, store, env, tree); kind != "tree" {
 			return fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
 		}
-		return e.checkTreeBounds(ctx, store, env, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		if boundErr := e.checkTreeBounds(ctx, store, env, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); boundErr != nil {
+			return boundErr
+		}
+		return e.checkSentBounds(ctx, store, env, held, sent, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	}
 	tree, _, err = g.StageEvidence(ctx, string(run), e.vmHeld(meta))
 	if errors.Is(err, guest.ErrGuestOutdated) {
@@ -290,8 +303,8 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if err = e.pinBorrowed(ctx, held.repo, run, meta, []string{tree}, haves); err != nil {
 			return "", err
 		}
-		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, nil, ErrEvidenceStorageLimit, func(env []string) error {
-			return check(env, held)
+		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, MaxEvidenceInputBytes, nil, ErrEvidenceStorageLimit, func(env []string, sent *sentPack) error {
+			return check(env, sent, held)
 		})
 		var over *packOverBound
 		if errors.As(err, &over) {
@@ -302,5 +315,5 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return tree, e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, ErrEvidenceStorageLimit, check)
+	return tree, e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, MaxEvidenceInputBytes, ErrEvidenceStorageLimit, check)
 }

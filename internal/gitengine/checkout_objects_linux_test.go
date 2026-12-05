@@ -119,18 +119,9 @@ func linkReadCaseOut(t *testing.T, e *Engine, checkout string, c readCase, head 
 // pattern; the test fails if none does.
 func gitBefore(t *testing.T, e *Engine, pattern, action string) {
 	t.Helper()
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	mark := filepath.Join(t.TempDir(), "done")
-	wrapper := filepath.Join(t.TempDir(), "git")
-	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in %s)\n  if [ ! -e %s ]; then\n    : > %s\n    %s || exit 99\n  fi;;\nesac\nexec %s \"$@\"\n",
-		pattern, q(mark), q(mark), action, q(gitBin))
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), fmt.Sprintf("case \"$*\" in %s)\n  if [ ! -e %s ]; then\n    : > %s\n    %s || exit 99\n  fi;;\nesac",
+		pattern, q(mark), q(mark), action))
 	t.Cleanup(func() {
 		if _, err := os.Stat(mark); err != nil {
 			t.Errorf("git never ran with arguments matching %s", pattern)

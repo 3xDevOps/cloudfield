@@ -496,11 +496,11 @@ kind, delivery (Sent, Delivered, Acknowledged), and a search over the loaded
 bodies. Sender, Recipient and Thread narrow it; **Show all** reads older
 pages. The ordinary Activity feed shows each send as a row without the body.
 
-From a terminal, `cloudfield messages` prints the workspace's mail, and
-`cloudfield messages <session-id>` the mail that session sent or received:
+From a terminal, `cfd messages` prints the workspace's mail, and
+`cfd messages <session-id>` the mail that session sent or received:
 
 ```text
-$ cloudfield messages run-child
+$ cfd messages run-child
 2026-11-26 04:25:51  run-child -> run-parent  question  acknowledged  thread msg-wkvws2www3
   which branch do I target?
 2026-11-26 04:25:51  run-parent -> run-child  reply  delivered  thread msg-wkvws2www3
@@ -516,7 +516,7 @@ replaced by spaces. `--thread <id>` keeps one question and its replies, or
 one report, `--limit` takes up to 100, and `--workspace <name>` picks the
 workspace when there are several. When older mail remains, the last line, on
 stderr, is `older messages: add --before <cursor>`. `--json` prints the
-rows described below. A person's `cloudfield message` reaches the agent as a
+rows described below. A person's `cfd message` reaches the agent as a
 prompt, not as mail, and is not listed.
 
 The command reads `coord.messages.list` on the control channel.
@@ -555,8 +555,8 @@ The dashboard's Activity feed shows `coord.message` as a row with an icon for
 the kind, then sender → recipient and, once the message is loaded, its
 delivery word, such as `run-child → run-parent · Delivered`. An
 acknowledgement shows as `run-child → run-parent · Acknowledged`.
-`cloudfield timeline` prints the send as `<from-run> -> <to-run> · question`.
-Neither shows the body. Bodies come from `cloudfield messages` and
+`cfd timeline` prints the send as `<from-run> -> <to-run> · question`.
+Neither shows the body. Bodies come from `cfd messages` and
 `coord.messages.list`.
 Board > **Lanes** marks each send on the sender's and recipient's lanes at
 the time it was sent, draws it as a link for the focused lane, and clicking
@@ -574,7 +574,7 @@ the time of the event at `older_seq`: the page covers everything after it,
 including events a filter left out. A session snapshot's
 `unacked_messages` counts mail addressed to the session that it has not
 acknowledged, and `oldest_unacked_at` is when the oldest of it was sent.
-`cloudfield sessions` shows the count in its `MAIL` column, and `cloudfield
+`cfd sessions` shows the count in its `MAIL` column, and `cfd
 sessions <session-id>` shows both on its `mail` line.
 
 Mail stays as history until its session is explicitly deleted, including through
@@ -656,7 +656,7 @@ backup. The error's `data.reason` is `cursor_ahead`:
 
 Start again without a cursor and re-read any state you cached.
 
-`cloudfield changes` prints the feed. `--since <cursor>` resumes, `--run`
+`cfd changes` prints the feed. `--since <cursor>` resumes, `--run`
 and `--workspace` narrow it, `--kinds` takes a comma-separated
 list, and `--follow` polls every two seconds until interrupted. It reads
 every page; `--limit` sets the page size. It ends, on Ctrl-C (exit 130, even
@@ -665,7 +665,7 @@ resumes, naming the workspace by ID so it still works after the workspace is
 deleted:
 
 ```text
-$ cloudfield changes --since 1 --kinds pr,reports
+$ cfd changes --since 1 --kinds pr,reports
 SEQ  TIME                 RUN       KIND     DETAIL
 3    2026-10-26 20:08:20  run-demo  reports  waiting for ci: pushed fix ...
 4    2026-10-26 20:08:20  run-demo  pr       #42 OPEN
@@ -808,7 +808,7 @@ Where the instructions go:
   [mcp-bridge.md](mcp-bridge.md#registration).
 
 Each launch attempt records where its instructions went as a `note` entry in
-`cloudfield timeline <workspace>`: `session instructions: system prompt`,
+`cfd timeline <workspace>`: `session instructions: system prompt`,
 `developer instructions` (Codex), `instructions file` (OpenCode, Copilot
 CLI), `first message` (an agent with no other route, given a task), or
 `SessionStart hook and MCP server instructions` (no route and no task).
@@ -1301,14 +1301,14 @@ path of at most 512 bytes and repeats up to 20 times; gitleaks scans the
 files with the text. `--supersedes <id>` replaces a note; an
 agent may replace only an unpinned note an agent wrote, with text no
 other live note holds. `--scope me` makes
-it a member-scope note: a member who pins it with `cloudfield memory pin <id>`
+it a member-scope note: a member who pins it with `cfd memory pin <id>`
 gets it in their own sessions' briefs only. Flags may come before or
 after the text; put `--` before text that starts with a dash. The server
 fills in the member, session, agent and the session's current commit, and accepts
 at most 20 notes per session. Adding text a live note already holds returns that
 note. The receipt lists up to three similar live notes and says the note is
 searchable now but reaches new sessions only after a member pins it with
-`cloudfield memory pin <id>`. Agents cannot pin, unpin or remove notes.
+`cfd memory pin <id>`. Agents cannot pin, unpin or remove notes.
 
 `brief` prints the session's brief byte for byte as the server builds it now:
 the workspace's pins and the session owner's own pins, up to five sessions finished
@@ -1356,11 +1356,11 @@ The server log of that upgrade says how many, and names each one (up to 20):
 then `store: questions turned on in workspace "web" (ws-…)` per workspace.
 The dashboard's workspace settings dialog shows a **Questions** switch with the
 line "Questions is on. Turn it off here or with
-`cloudfield workspace settings --questions off`." A workspace admin turns them
+`cfd workspace settings --questions off`." A workspace admin turns them
 off, or on again, with:
 
 ```sh
-cloudfield workspace settings --questions off
+cfd workspace settings --questions off
 ```
 
 Each change, from the CLI or the dialog, records when and by which member it
@@ -1381,7 +1381,7 @@ move, or a wake or server restart after which Cloudfield could not reattach to
 the agent, noted as "Agent restarted") or, where a hook carries the role card,
 after compaction; never mid-turn. A wake that resumes a sleeping VM, or that
 reattaches to or prompts the agent still running, keeps the card the agent
-has. `cloudfield workspace settings --questions`
+has. `cfd workspace settings --questions`
 sends no `steer_others` unless `--message-others` is given, so who may steer
 stays as the server holds it, and refuses, changing nothing, when the
 server's workspaces carry no `questions` field:
@@ -1406,7 +1406,7 @@ never a default. `--urgency` is `blocking`, `soon` (the default) or `fyi`.
 `--in-person` marks a question only a person in the Cloudfield app or the
 `cloudfield` CLI may answer: releases, tags, credentials, repository settings
 and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
-`_`, at most 8 of them; `-` alone is refused, as `cloudfield answer` reads
+`_`, at most 8 of them; `-` alone is refused, as `cfd answer` reads
 an answer in words from stdin for it.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
@@ -1570,12 +1570,12 @@ The board's **Answer** on a session with a question, the session's header and
 a tapped question push open Needs you at the question
 (`/?page=needs-you&id=<question-id>`).
 
-`cloudfield sessions <session-id>` prints a question's pick, default and
+`cfd sessions <session-id>` prints a question's pick, default and
 deadline and the commands that answer it:
 
 ```sh
-cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 merge
-cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 merge
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
 ```
 
 An argument that is one of the question's option ids answers with that
@@ -1682,7 +1682,7 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   unavailable: ...`. So does one whose owner is at their
   [live session limit](environments.md#live-sessions-per-member), with
   `<member> has 8 live sessions, the limit; close one or ask a super admin` in
-  `error`. Its parent's inbox says once that it is waiting. `cloudfield subsessions` prints the refusal after
+  `error`. Its parent's inbox says once that it is waiting. `cfd subsessions` prints the refusal after
   `waiting to start:`. Every 30 seconds the server tries the oldest waiting
   subsession that has a free slot; when one starts, the next is tried at
   once. A younger subsession of the same parent does not start ahead of a
@@ -1740,7 +1740,7 @@ parent. New work starts a new spell. A subsession a person paused sends none. A 
 so it can answer within the task.
 
 Mail to a subsession that a member controls (a control lease, from the
-dashboard terminal or `cloudfield attach`; see [terminal.md](terminal.md))
+dashboard terminal or `cfd attach`; see [terminal.md](terminal.md))
 waits. It lists as `held` in `last_sent` and as the receipt's
 `recipient_status`, and is delivered when they let go. Do not resend it.
 
@@ -1847,7 +1847,7 @@ with different report inputs; use a new key for a new report`). A `waiting`,
 error, never accepted and dropped, and one that never took effect does not
 keep its key. Every accepted report, `waiting`, `answered` and `needs-input`
 included, is a
-`report` entry in `cloudfield timeline <workspace>` with its outcome,
+`report` entry in `cfd timeline <workspace>` with its outcome,
 `waiting_for` and summary.
 
 **Background sessions have one terminal outcome per launch.**
@@ -1891,7 +1891,7 @@ What a report does depends on the session:
   The summary is the question; ask one specific question, then end the turn.
   At turn end the session shows `needs input: <question>` as its **Needs you**
   reason, separate from `blocked: <summary>`. The user's reply, such as
-  `cloudfield message <session-id> "<reply>"`, arrives as the next prompt, and
+  `cfd message <session-id> "<reply>"`, arrives as the next prompt, and
   resuming work clears the reason. It is nonterminal: it has no
   `report_id` or evidence, takes no `--evidence-ref`, and does not use the
   terminal slot. The latest report decides the turn's reason: a question
@@ -1983,9 +1983,9 @@ development resources. A capture receipt is not proof that an image was viewed.
 Reports publish durable timeline/evidence records, not terminal keystrokes.
 Use `inbox --wait 30` while actively coordinating.
 
-People read reports from the CLI too: `cloudfield timeline` prints one as
-`<outcome>: <summary>`, `cloudfield sessions <session-id>` shows the latest, and
-`cloudfield wait <session-id>` returns on a terminal report and on a needs-input or
+People read reports from the CLI too: `cfd timeline` prints one as
+`<outcome>: <summary>`, `cfd sessions <session-id>` shows the latest, and
+`cfd wait <session-id>` returns on a terminal report and on a needs-input or
 blocked one, exits 4 on an answered
 one, keeps waiting on a waiting one, and exits 5 when a condition the wait
 named resolved but its wake never reached the agent, its source went

@@ -37,6 +37,14 @@ const (
 	// DefaultExpiry and MaxExpiry bound a watch's life.
 	DefaultExpiry = 14 * 24 * time.Hour
 	MaxExpiry     = 90 * 24 * time.Hour
+	// sweepEvery is how often housekeeping records the needs of members
+	// who use grants that have no event yet.
+	sweepEvery = time.Hour
+	// heldStep is how far a held watch's expiry may fall behind
+	// DefaultExpiry from now before followGranted writes it again: the
+	// dashboard shows the end date to the day, and each held watch is
+	// written at most once an hour rather than every tick.
+	heldStep = time.Hour
 	// maxBackoff caps the wait between failing evaluations.
 	maxBackoff = 15 * time.Minute
 	// maxPushAttempts bounds the pushes of one notice.
@@ -56,6 +64,13 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
 	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
+	HoldWatch(ctx context.Context, id string) error
+	ReleaseWatch(ctx context.Context, id string, expires time.Time) (bool, error)
+	ExtendHeldWatch(ctx context.Context, id string, expires time.Time) error
+	HeldWatches(ctx context.Context) ([]*store.Watch, error)
+	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
+	ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error)
+	MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*store.Question, error)
 }
 
 // Runs is what the scheduler knows about a live run that its row does not.
@@ -65,6 +80,7 @@ type Runs interface {
 	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Paused(run domain.RunID) bool
 	ACPPending(run domain.RunID) []acphost.Request
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 }
 
 // Pusher delivers to a member's Web Push devices. Satisfied by
@@ -97,6 +113,10 @@ type Config struct {
 	// Grants decides the relays of the Assistant's watches; nil keeps no
 	// grants.
 	Grants *grant.Decider
+	// Events records the needs the watches Follow makes find, and has
+	// housekeeping close wake batches, follow the runs grants cover and
+	// sweep for needs with no event; nil does none of it.
+	Events Events
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
 	// left. Until then a run's open requests are not known yet, and its
@@ -118,6 +138,7 @@ type Service struct {
 	pr       PRSource
 	notifier RunNotifier
 	grants   *grant.Decider
+	events   Events
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -143,6 +164,9 @@ type Service struct {
 	// unsaved holds watches whose startup check failed and whose retry
 	// could not be saved; housekeep retries them until one is.
 	unsaved map[string]bool
+	// swept is when housekeep last swept for needs with no event; only
+	// housekeep reads or writes it.
+	swept time.Time
 }
 
 // New builds the service; call Start to begin.
@@ -162,7 +186,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants,
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events,
 	}, nil
 }
 
@@ -464,6 +488,9 @@ func (s *Service) background(ctx context.Context) {
 }
 
 func (s *Service) housekeep(ctx context.Context) {
+	// Held watches' expiry moves forward before anything expires, so a
+	// restart after a long stop does not expire them.
+	s.keepEvents(ctx)
 	now := s.now()
 	expired, err := s.store.ExpireWatches(ctx, now)
 	if err != nil {

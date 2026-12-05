@@ -17,7 +17,7 @@ Each member's assistant runs in a sandbox of its own, created from the
 server's standard image: the container `cloudfield-run-assistant-<member>`, or with
 `session-runtime vm` the VM unit `aether-vm-assistant-<member id>.service`.
 Your sessions and your [environment](environments.md) (the persistent sandbox
-`cloudfield terminal` opens) cannot see it:
+`cfd terminal` opens) cannot see it:
 
 - Its home is `<data>/assistant/<member>/home` on the server. It mounts
   nothing from your home or any other member's: no `CLAUDE.md`, `AGENTS.md`,
@@ -424,8 +424,8 @@ it passed. **Revoke** deletes it in one click and applies to the next card.
 The CLI does the same:
 
 ```sh
-cloudfield member assistant rules                    # list
-cloudfield member assistant rules --revoke <rule-id>
+cfd member assistant rules                    # list
+cfd member assistant rules --revoke <rule-id>
 ```
 
 ```
@@ -458,12 +458,12 @@ This release grants two capabilities. Any other name is refused with
 | `answer.questions` | Answer a question your own session asked, with one of its options, without a card. Never a question for a person, or one in a session handed to you |
 
 ```sh
-cloudfield grant show [--workspace <name>]
-cloudfield grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
-cloudfield grant revoke --workspace <name>
-cloudfield grant ceiling [--workspace <name>] [--set <capability>,...]
-cloudfield grant pause
-cloudfield grant resume
+cfd grant show [--workspace <name>]
+cfd grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
+cfd grant revoke --workspace <name>
+cfd grant ceiling [--workspace <name>] [--set <capability>,...]
+cfd grant pause
+cfd grant resume
 ```
 
 ```text
@@ -473,7 +473,7 @@ ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.s
 pause      off
 ```
 
-A grant does not reach a session handed to you until you run `cloudfield adopt
+A grant does not reach a session handed to you until you run `cfd adopt
 <session-id>` ([teams](teams.md#hand-off-and-finish-sessions)).
 
 Each change writes the grant's next version. `grant set` sends the version
@@ -487,7 +487,7 @@ admin sets one it is every capability but `merge.when` and
 is refused with `the workspace's ceiling does not allow <capability>`. A
 call is checked against the grant and the ceiling as they are then.
 
-`cloudfield grant pause` stops every grant you hold until `cloudfield grant
+`cfd grant pause` stops every grant you hold until `cfd grant
 resume`; only you resume. Once you hold a grant in any workspace, revoked
 included, or have paused, a call of the assistant that no running turn of
 it asked for waits on a card or is refused, and approval rules and
@@ -540,9 +540,9 @@ it is on, the panel says **Acts without asking**. The dashboard asks you to
 confirm before turning it on. The CLI does not ask:
 
 ```sh
-cloudfield member assistant                     # show the setting
-cloudfield member assistant --auto-approve on
-cloudfield member assistant --auto-approve off
+cfd member assistant                     # show the setting
+cfd member assistant --auto-approve on
+cfd member assistant --auto-approve off
 ```
 
 ```
@@ -665,7 +665,7 @@ already did stays done.
 Before the assistant had its own container it ran in your environment, in
 `~/.aether/assistant`, and kept its sessions in your home. That state, and the
 login it borrowed from your home, are not moved, because any session could have
-changed them. Delete the old state from `cloudfield terminal`; the session
+changed them. Delete the old state from `cfd terminal`; the session
 directory is named after your home's path, `-root--aether-assistant` when it
 is `/root`:
 
@@ -725,9 +725,9 @@ and connected apps such as ChatGPT cannot reach them.
   was sent from, which the message carries only while **Share the page I am
   on with the assistant** is on. It belongs to you on this server and is not
   synced to other servers.
-- **Take them elsewhere:** `cloudfield export` writes your preferences,
+- **Take them elsewhere:** `cfd export` writes your preferences,
   those switched off included, and the notes you typed to one file;
-  `cloudfield import FILE` adds a file's preferences as yours, on or off as
+  `cfd import FILE` adds a file's preferences as yours, on or off as
   they were, after showing each one ([Privacy](privacy.md#portable-export)).
   **Settings → Memory** has both as **Export…** and **Import…**; an
   imported preference reads **Imported**.

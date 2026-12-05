@@ -135,7 +135,7 @@ Limits:
   The HTTP body cap for this method is 6 MiB.
 - The server transcribes one clip at a time. Four more may wait, each for at
   most 1 minute; each member has at most one transcribing or waiting. A clip has 3 minutes once its turn
-  comes, and `cloudfield gui` waits 4 minutes for the answer.
+  comes, and `cfd gui` waits 4 minutes for the answer.
 - `hints` holds at most 200 names, each 1 to 80 bytes: the dashboard sends
   workspace, repository and session names. After transcription, a run of one to
   four words is respelled as a hint only when its letters and digits,

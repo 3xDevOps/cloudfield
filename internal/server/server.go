@@ -33,6 +33,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/preference"
@@ -625,6 +626,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Config:            sshd.NewConfigBackend(homes, s.db),
 		AuthorizationMu:   authMu,
 		DeleteWorkspace:   workspaces.Delete,
+
+		StagingGitUnconfined: !cfg.GitView,
 	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),
@@ -636,6 +639,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
+		Events:          memberevent.New(s.db),
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
