@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 )
 
 // plantFromRun is a "claude" argv that prints the login it finds, then
@@ -311,13 +312,12 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	if image == "" {
 		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"))
 	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e.sched.cfg.Runtime = docker
+	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
 	e.sched.cfg.StandardImage = image
 	assistantDir := filepath.Join(t.TempDir(), "assistant")
 	e.sched.cfg.AssistantDir = assistantDir
@@ -440,7 +440,7 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 			t.Errorf("the assistant's sign-in holds %s", key)
 		}
 		for name := range inner {
-			if !slices.Contains(assistantLoginKeys[".claude/.credentials.json"]["claudeAiOauth"], name) {
+			if !slices.Contains(signinfile.Fields[signinfile.ClaudeFile]["claudeAiOauth"], name) {
 				t.Errorf("the assistant's sign-in holds claudeAiOauth.%s", name)
 			}
 		}
@@ -468,13 +468,15 @@ func TestIntegrationAssistantIssuerMatchesTheBundledCLIs(t *testing.T) {
 	if image == "" {
 		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	e := newTestEnv(t, func(c *Config) { c.AssistantDir = filepath.Join(t.TempDir(), "assistant") })
 	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e.sched.cfg.Runtime = docker
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantDir = filepath.Join(t.TempDir(), "assistant")
+		c.Runtime = docker
+	})
 	e.sched.cfg.StandardImage = image
 	for agent, want := range map[string]struct {
 		binary  string

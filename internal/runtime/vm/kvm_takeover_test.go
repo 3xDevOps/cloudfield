@@ -25,7 +25,7 @@ func TestKVMSavesAVMAnOlderServerLeftPaused(t *testing.T) {
 	frozen := fmt.Sprintf("run-vmtakeover-%x", time.Now().Unix())
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), frozen) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(frozen)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(frozen), base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(frozen), base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestKVMSavesAVMAnOlderServerLeftPaused(t *testing.T) {
 				t.Fatalf("%s: save a paused VM as %s does: %v", key, saves, err)
 			}
 			saveTook := time.Since(start)
-			saved, _ := e.savedMemory(key)
+			saved, _ := e.savedMemory(context.Background(), key)
 			start = time.Now()
 			if err := e.restore(t.Context(), key); err != nil {
 				t.Fatalf("%s: restore: %v", key, err)

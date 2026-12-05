@@ -10,8 +10,8 @@ import (
 
 // A session VM's disks and saved state belong to its session, the VMs that
 // run for a member to that member, even when its ID and the updater's agent
-// hold dashes, and the shared image store and the dictation engine's VM to
-// the server. A spare session, which no member can open, is its member's as
+// hold dashes, and the shared image store, the dictation engine's VM and a
+// login's sign-in VM to the server. A spare session, which no member can open, is its member's as
 // their environment is.
 func TestVMStorageOwners(t *testing.T) {
 	s, root, admin, workspace := newWorkspaceDeletionServer(t)
@@ -28,7 +28,7 @@ func TestVMStorageOwners(t *testing.T) {
 		{"vm", string(run.ID)}, {"vm-state", string(run.ID)}, {"vm-db", string(run.ID)}, {"vm", "terminal-" + string(admin.ID)},
 		{"vm", "assistant-install-" + string(admin.ID)}, {"vm", "assistant-" + string(admin.ID)},
 		{"vm", "harness-update-" + string(admin.ID) + "-claude-code"}, {"vm", "harness-update-gone-claude"},
-		{"vm", "dictation-0123abcd"},
+		{"vm", "dictation-0123abcd"}, {"vm", "login-signin-lgn-0123abcd"},
 		{"vm", "run-gone"}, {"vm-image", ""}, {"vm-cache", "0123456789abcdef"},
 		{"vm", string(spare.ID)}, {"checkout", string(spare.ID)},
 	} {
@@ -37,7 +37,7 @@ func TestVMStorageOwners(t *testing.T) {
 	attributeStorage(t.Context(), Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root}, &u, time.Now())
 	want := []struct{ ownerKind, ownerID, reason string }{
 		{"run", string(run.ID), "Active session"},
-		{"run", string(run.ID), "Saved memory of a sleeping session VM; deleted when it wakes or its VM is deleted"},
+		{"run", string(run.ID), "Memory file of a session VM that has slept, which a woken VM keeps running from; deleted when the VM stops or is deleted"},
 		{"run", string(run.ID), "Agent databases of a session VM; deleted with the session's VM, kept across an account move"},
 		{"member", string(admin.ID), "Environment VM disks, with what the member installed; deleted when the environment is removed"},
 		{"member", string(admin.ID), "VM that installs the assistant's agent; deleted when the install ends"},
@@ -45,6 +45,7 @@ func TestVMStorageOwners(t *testing.T) {
 		{"member", string(admin.ID), "Agent updater VM disks; deleted when the update ends"},
 		{"server", "", "No durable owner found; cleanup eligibility unknown"},
 		{"server", "", "Dictation engine VM disks; deleted after 10 minutes without a clip and when the server stops"},
+		{"server", "", "VM of an agent login's sign-in; deleted when the sign-in ends"},
 		{"server", "", "No durable owner found; cleanup eligibility unknown"},
 		{"server", "", "Disks session VMs boot from, stored once and shared by every VM; cleanup deletes those no image tag or VM still uses"},
 		{"server", "", "Package cache new session VMs start from; rebuildable"},

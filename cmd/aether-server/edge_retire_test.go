@@ -113,7 +113,7 @@ func TestEdgeStatusRetiringRow(t *testing.T) {
 			}
 			pub, _, _ := ed25519.GenerateKey(rand.Reader)
 			state := edgeagent.OpenState(dir)
-			if err := state.Pin(pub); err != nil {
+			if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 				t.Fatal(err)
 			}
 			writeJSON(t, filepath.Join(edgeagent.StateDir(dir), "status.json"), tt.status)
@@ -212,11 +212,19 @@ func TestApplyMoveFromARetiringOrRetiredAddress(t *testing.T) {
 			want: enrolled + "the edge announces " + from + " too, so links and connectors made there keep working until it is retired; " +
 				"it is retiring, so there is no moving back\n"},
 		{name: "another pin since", moved: edgeagent.Moved{To: to, Retired: true},
-			meanwhile: func(dir, _ string) error { return edgeagent.OpenState(dir).Pin(other) },
-			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; nothing changed, run it again"},
+			meanwhile: func(dir, _ string) error {
+				return edgeagent.OpenState(dir).Trust(other, pub, time.Time{}, time.Time{}, nil)
+			},
+			err: "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; edge-url was not changed, run it again"},
 		{name: "the same key pinned again since", moved: edgeagent.Moved{To: to},
-			meanwhile: func(dir, _ string) error { return edgeagent.OpenState(dir).Pin(pub) },
-			err:       "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; nothing changed, run it again"},
+			meanwhile: func(dir, _ string) error {
+				state := edgeagent.OpenState(dir)
+				if err := state.Trust(other, pub, time.Time{}, time.Time{}, nil); err != nil {
+					return err
+				}
+				return state.Trust(pub, other, time.Time{}, time.Time{}, nil)
+			},
+			err: "the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(pub) + " while this ran; edge-url was not changed, run it again"},
 		{name: "edge-url removed since", moved: edgeagent.Moved{To: to},
 			meanwhile: func(dir, path string) error {
 				return serversetup.WriteConfig(path, map[string]string{"data-dir": dir})
@@ -232,7 +240,7 @@ func TestApplyMoveFromARetiringOrRetiredAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := edgeagent.OpenState(dir)
-		if err := state.Pin(pub); err != nil {
+		if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 			t.Fatal(err)
 		}
 		held, err := state.HoldPin()
@@ -245,7 +253,7 @@ func TestApplyMoveFromARetiringOrRetiredAddress(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.err == "" {
-				tc.err = path + ` changed while edge move ran: edge-url is now "", was "` + from + `"; nothing changed, run it again`
+				tc.err = path + ` changed while edge move ran: edge-url is now "", was "` + from + `"; edge-url was not changed, run it again`
 				wantURL = ""
 			}
 		}

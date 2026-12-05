@@ -14,7 +14,7 @@ import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const fileProblem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
-const signInSteps = 'dashboard Agents page, or aether agent login claude'
+const signInSteps = 'dashboard Agents page, or cloudfield agent login claude'
 
 function credential(accessToken: string): string {
   const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000
@@ -33,7 +33,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
   await page.goto(alice.url)
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })
-  const alert = page.getByRole('alert').filter({ hasText: 'Sign in on Agents' })
+  const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Dismiss notification' }) })
   const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(nav.getByRole('button', { name: 'New session' })).toBeVisible()
   await expect(alert).toHaveCount(0)
@@ -43,7 +43,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(alert).toContainText('Claude Code is signed out')
   await expect(alert).toContainText(fileProblem)
   const dismiss = alert.getByRole('button', { name: 'Dismiss notification' })
-  const signIn = alert.getByRole('button', { name: 'Sign in on Agents' })
+  const signIn = alert.getByRole('button', { name: 'Sign in to Claude Code again' })
   const signInBox = await signIn.boundingBox()
   const dismissBox = await dismiss.boundingBox()
   expect(signInBox).not.toBeNull()
@@ -57,11 +57,18 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await page.reload()
   await expect(alert).toContainText('Claude Code is signed out')
   await expect(alert).toContainText(fileProblem)
-  await alert.getByRole('button', { name: 'Sign in on Agents' }).click()
+  await alert.getByRole('button', { name: 'Sign in to Claude Code again' }).click()
+  const signInDialog = page.getByRole('dialog', { name: 'Sign in to Claude Code again' })
+  await expect(signInDialog).toBeVisible()
+  await signInDialog.getByRole('button', { name: 'Close' }).last().click()
+  await expect(signInDialog).toBeHidden()
+  const agentsURL = new URL(alice.url)
+  agentsURL.searchParams.set('page', 'agents')
+  await page.goto(agentsURL.toString())
   const row = page.getByRole('listitem').filter({ hasText: 'Claude Code' }).first()
   await expect(row).toContainText('Signed out')
   await expect(row).toContainText(fileProblem)
-  await expect(row.getByRole('button', { name: 'Log in Claude Code' })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Sign in again to Claude Code' })).toBeVisible()
 
   await nav.getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
@@ -103,7 +110,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   expect(await reason()).toContain(`Refused again? Sign in: ${signInSteps}`)
   await expect(page.getByText(/Turn failed: .*Authentication required/).first()).toBeVisible()
   const callout = page.locator('[data-slot="callout"]').filter({ hasText: "Claude Code's sign-in was refused" })
-  await expect(callout.getByRole('button', { name: 'Sign in on Agents' })).toBeVisible()
+  await expect(callout.getByRole('button', { name: 'Sign in again' })).toBeVisible()
   await expect(alert).toHaveCount(0)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Board', exact: true }).click()
   await expect(alert).toContainText("Claude Code's sign-in was refused")

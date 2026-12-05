@@ -19,8 +19,9 @@ import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { useMediaQuery } from '@/lib/hooks'
 import { message } from '@/lib/format'
-import type { AgentLogin, Member, UsageProvider } from '@/lib/types'
+import type { AgentLogin, AgentLoginListResult, Member, UsageProvider } from '@/lib/types'
 import { currentWindows, limitWords, UsageMeters } from '@/routes/settings/usage'
+import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
@@ -31,10 +32,10 @@ const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agent
 
 export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare' | 'accountUsage'>
 
-/** The signed-in member's logins: a read made for another identity never shows. */
-export function useAgentLogins(client: Pick<Api, 'agentLoginList'>, enabled: boolean) {
+/** The signed-in member's logins, running sign-in and remembered share choice: a read made for another identity never shows. */
+export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean) {
   const identity = useStore((s) => s.identityKey)
-  const [read, setRead] = useState<{ identity: string | null; logins: AgentLogin[] | null; error: string | null }>({ identity: null, logins: null, error: null })
+  const [read, setRead] = useState<{ identity: string | null; state: AgentLoginListResult | null; error: string | null }>({ identity: null, state: null, error: null })
   // Only the newest read lands, so an older answer arriving last never replaces it.
   const reads = useRef(0)
   // Each caller waits for the newest read, which says whether a list read since the call is now shown.
@@ -47,15 +48,15 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginList'>, enabled: boo
     const settle = (landed: boolean) => {
       for (const resolve of waiting.current.splice(0)) resolve(landed)
     }
-    client.agentLoginList(loginAgent).then(
-      (list) => {
+    client.agentLoginState(loginAgent).then(
+      (state) => {
         if (read !== reads.current) return
-        setRead({ identity: at, logins: list, error: null })
+        setRead({ identity: at, state, error: null })
         settle(true)
       },
       (err: unknown) => {
         if (read !== reads.current) return
-        setRead((current) => ({ identity: at, logins: current.identity === at ? current.logins : null, error: message(err) }))
+        setRead((current) => ({ identity: at, state: current.identity === at ? current.state : null, error: message(err) }))
         settle(false)
       },
     )
@@ -63,7 +64,8 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginList'>, enabled: boo
   }, [client, enabled])
   useEffect(() => { void reload() }, [reload, identity])
   const shown = enabled && read.identity === identity
-  return { logins: shown ? read.logins : null, error: shown ? read.error : null, reload }
+  const state = shown ? read.state : null
+  return { logins: state?.logins ?? null, signIn: state?.sign_in ?? null, shareNew: state?.share_new ?? true, addedRefused: state?.added_refused || null, error: shown ? read.error : null, reload }
 }
 
 export function kindWords(login: AgentLogin): string {
@@ -84,9 +86,20 @@ export function perUsePayer(login: AgentLogin): string {
 }
 
 /** Whose sessions Use for shares lets run on a login, and for one billed per use who is charged. */
+/** Who a login on for shares serves, naming them once account.list has: without the closing period. */
+export function shareReach(sharedWith: Member[] | null): string {
+  return `Sessions of the teammates you share your account with${sharedWith?.length ? ` (${names(sharedWith)})` : ''} can run on this login too`
+}
+
 export function shareWords(login: AgentLogin, sharedWith: Member[] | null): string {
-  const who = sharedWith?.length ? names(sharedWith) : 'teammates you share your account with'
-  return `Sessions of ${who} can run here too${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
+  return `${shareReach(sharedWith)}${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
+}
+
+const unshareableWords = 'A share cannot use this kind of login.'
+
+/** A default login kept as an API key or a Console profile has no file a share mounts. */
+function unshareable(login: AgentLogin): boolean {
+  return login.id === 'default' && (login.kind === 'api_key' || login.kind === 'console')
 }
 
 /**
@@ -95,7 +108,7 @@ export function shareWords(login: AgentLogin, sharedWith: Member[] | null): stri
  */
 export function reach(login: AgentLogin, sharedWith: Member[] | null): string | null {
   if (!login.shared) return null
-  if (login.id === 'default' && (login.kind === 'api_key' || login.kind === 'console')) return 'A share cannot use this kind of login.'
+  if (unshareable(login)) return unshareableWords
   if (!login.automatic) return 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
   return sharedWith?.length ? shareWords(login, sharedWith) : null
 }
@@ -235,23 +248,25 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
   )
 }
 
-/** A login's switch; `detail` says what it does for this login. */
-export function SwitchRow({ label, detail, checked, pending, onChange }: { label: string; detail?: string; checked: boolean; pending: boolean; onChange: (on: boolean) => void }) {
+/** A login's switch; `detail` says what it does for this login, and `disabled` why it cannot be changed, in its place. */
+export function SwitchRow({ label, detail, disabled, checked, pending = false, onChange }: { label: string; detail?: string; disabled?: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
   const id = useId()
+  const said = disabled ?? detail
   return (
     <span className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
       <span className="flex min-w-0 flex-col">
-        <label htmlFor={id} className="text-ui-sm text-text">{label}</label>
-        {detail && <span id={`${id}-detail`} className="text-ui-sm text-muted">{detail}</span>}
+        <label htmlFor={id} className={cn('text-ui-sm', disabled ? 'text-muted' : 'text-text')}>{label}</label>
+        {said && <span id={`${id}-detail`} className="text-ui-sm text-muted">{said}</span>}
       </span>
       <span className="flex shrink-0 items-center gap-2">
         {pending && <Pending label="Saving…" />}
         <Switch
           id={id}
           checked={checked}
+          disabled={disabled !== undefined}
           aria-disabled={pending || undefined}
-          aria-describedby={detail ? `${id}-detail` : undefined}
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          aria-describedby={said ? `${id}-detail` : undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 disabled:border-icon-faint disabled:bg-icon-faint/40 disabled:data-[state=checked]:border-icon-faint disabled:data-[state=checked]:bg-icon-faint/40 disabled:*:bg-icon-faint disabled:*:data-[state=checked]:bg-icon-faint"
           onCheckedChange={(on) => { if (!pending) onChange(on) }}
         />
       </span>
@@ -277,10 +292,48 @@ export function useLoginControls(onChanged: () => Promise<unknown>) {
   return { pending, error, act }
 }
 
+/** An added or signed-in-again login's two switches, each saying what it does for this login, live as on its row. */
+export function AddedSwitches({ login, sharedWith, client, onChanged }: {
+  login: AgentLogin
+  sharedWith: Member[] | null
+  client: Pick<Api, 'agentLoginAutomatic' | 'agentLoginShare'>
+  onChanged: () => Promise<unknown>
+}) {
+  const { pending, error, act } = useLoginControls(onChanged)
+  return (
+    <div className="flex flex-col gap-2 pt-1">
+      <SwitchRow
+        label="Automatic"
+        detail={automaticWords(login) ?? 'Sessions can move here when the automatic logins above it run out.'}
+        checked={login.automatic}
+        pending={`automatic:${login.id}` in pending}
+        onChange={(on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
+      />
+      <SwitchRow
+        label="Use for shares"
+        detail={
+          unshareable(login) ? unshareableWords
+            : !login.automatic ? 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
+            : login.per_use && !login.shared ? (sharedWith?.length
+              ? `Off, because sessions of ${names(sharedWith)} here would be charged per use to ${perUsePayer(login)}. Turn it on to let them run here.`
+              : `Off, because a teammate's session here would be charged per use to ${perUsePayer(login)}. Turn it on to let sessions of teammates you share your account with run here.`)
+              : shareWords(login, sharedWith)
+        }
+        checked={login.shared}
+        pending={`shared:${login.id}` in pending}
+        onChange={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
+      />
+      {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed">{error}</p>}
+    </div>
+  )
+}
+
 type Control = 'automatic' | 'shared'
 
-function LoginRow({ login, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
+  /** Why the login cannot sign its agent in, verbatim. */
+  problem?: string
   index: number
   count: number
   /** This login is the first in the order with Automatic on. */
@@ -297,6 +350,10 @@ function LoginRow({ login, index, count, firstAutomatic, usage, sharedWith, orde
   onShare: (on: boolean) => void
   onRename: () => void
   onRemove: () => void
+  /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
+  onSignIn?: () => void
+  /** The id of the line saying why the server refuses added logins: an added login's Sign in again shows disabled, described by it. */
+  signInRefusedBy?: string
   renaming?: ReactNode
 }) {
   const now = Date.now()
@@ -350,9 +407,14 @@ function LoginRow({ login, index, count, firstAutomatic, usage, sharedWith, orde
           {who && <span className="min-w-0 truncate text-ui-sm text-muted" title={who}>{who}</span>}
           {!stacked && shares && <span className="text-ui-sm text-muted">{shares}</span>}
           {!stacked && automatic && <span className="text-ui-sm text-muted">{automatic}</span>}
-          {!added && (
-            <span className="text-ui-sm text-muted">
-              Your default login, the one <span className="font-code">cloudfield agent login claude</span> signs in. It cannot be renamed or removed.
+          {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
+          {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
+          {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
+          {onSignIn && (
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
+              {added || problem || login.kind === undefined
+                ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
+                : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
             </span>
           )}
         </div>
@@ -378,14 +440,20 @@ function LoginRow({ login, index, count, firstAutomatic, usage, sharedWith, orde
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ logins, sharedWith, sharedError, client, onChanged }: {
+export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   logins: AgentLogin[]
+  /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
+  defaultProblem?: string
   /** Whom the account is shared with; null until `account.list` answers. */
   sharedWith: Member[] | null
   sharedError?: string | null
   client: LoginsClient
   /** Reads the list again, resolving true once a list read since is shown; a pending control waits for it, so it shows what the server keeps. */
   onChanged: () => Promise<boolean>
+  /** The sign-in a login's row offers; undefined where it offers none. */
+  onSignIn?: (login: AgentLogin) => (() => void) | undefined
+  /** The id of the line saying why the server refuses added logins, when it does. */
+  addedRefusedBy?: string
 }) {
   const usage = useLoginUsage(client, logins)
   useClock()
@@ -405,7 +473,7 @@ export function LoginList({ logins, sharedWith, sharedError, client, onChanged }
     act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), () => onChanged().then((landed) => setUnread(!landed)))
   }
   const firstAutomatic = logins.find((login) => login.automatic)?.id
-  // The launch dialog offers no pick with one login, so a lone login with Automatic off starts nothing.
+  // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (
     <section aria-label="Claude Code logins" className="flex min-w-0 basis-full flex-col gap-3 border-t border-seam pt-3 sm:pl-11">
@@ -425,6 +493,7 @@ export function LoginList({ logins, sharedWith, sharedError, client, onChanged }
           <LoginRow
             key={login.id}
             login={login}
+            problem={login.id === 'default' ? defaultProblem : login.problem}
             index={index}
             count={logins.length}
             firstAutomatic={login.id === firstAutomatic}
@@ -438,6 +507,8 @@ export function LoginList({ logins, sharedWith, sharedError, client, onChanged }
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
+            onSignIn={onSignIn?.(login)}
+            signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />
               : undefined}

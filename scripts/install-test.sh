@@ -90,9 +90,13 @@ EOF
 openssl genpkey -algorithm ed25519 -out "$tmp/test-key.pem" 2>/dev/null ||
 	{ echo "install-test: needs OpenSSL 3 to sign fixture releases (macOS ships LibreSSL: brew install openssl@3 and put its bin first on PATH)" >&2; exit 1; }
 test_pub="$(openssl pkey -in "$tmp/test-key.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
+openssl genpkey -algorithm ed25519 -out "$tmp/nightly-key.pem" 2>/dev/null
+nightly_pub="$(openssl pkey -in "$tmp/nightly-key.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
 script="$tmp/install.sh"
-sed "s|^RELEASE_KEYS=.*|RELEASE_KEYS=\"$test_pub\"|" "$script_dir/install.sh" >"$script"
+sed -e "s|^RELEASE_KEYS=.*|RELEASE_KEYS=\"$test_pub\"|" -e "s|^NIGHTLY_KEYS=.*|NIGHTLY_KEYS=\"$nightly_pub\"|" \
+	"$script_dir/install.sh" >"$script"
 grep -q "^RELEASE_KEYS=\"$test_pub\"\$" "$script" || { echo "install-test: could not swap the release key" >&2; exit 1; }
+grep -q "^NIGHTLY_KEYS=\"$nightly_pub\"\$" "$script" || { echo "install-test: could not swap the nightly key" >&2; exit 1; }
 
 platforms="linux-amd64 linux-arm64 darwin-amd64 darwin-arm64"
 
@@ -132,6 +136,17 @@ sign_release() {
 	openssl pkeyutl -sign -inkey "$2" -rawin -in "$fixtures/releases/$1/aether-release.json" |
 		openssl base64 -A >"$fixtures/releases/$1/aether-release.json.sig"
 	echo >>"$fixtures/releases/$1/aether-release.json.sig"
+}
+
+# channel_release TAG CHANNEL KEY [AWK] writes a complete release whose
+# manifest signs CHANNEL and build 7, rewritten by the awk program AWK when
+# given, and signs it with KEY.
+channel_release() {
+	make_release "$1"
+	awk -v c="$2" '{ print } /^  "schema": 1,$/ { printf "  \"channel\": \"%s\",\n  \"build\": 7,\n", c }' \
+		"$fixtures/releases/$1/aether-release.json" | awk "${4:-1}" >"$tmp/manifest"
+	mv "$tmp/manifest" "$fixtures/releases/$1/aether-release.json"
+	sign_release "$1" "$3"
 }
 
 # api TAG:FLAGS ... writes the releases API answer, in that order, listing
@@ -541,6 +556,7 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
+printed "did not set up the server: cloudfield-server setup asks questions and there is no terminal"
 printed "sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 not_printed "This machine is your Cloudfield server"
 
@@ -559,7 +575,7 @@ plain
 
 reset "--role client, gui build fails"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 not_printed "The desktop app was not built"
 
 # --- a client run from a terminal on the desktop opens the app -----------
@@ -642,7 +658,7 @@ printed "launcher $home/.local/share/applications/aether-desktop.desktop"
 not_ran "gio "
 not_printed "Cloudfield is starting"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-tail -n 1 "$out" | grep -q "^aether install: the desktop app is installed but did not open: \`aether gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
+tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cloudfield gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
 	fail "the last line is not mkfifo's error"
 
 # The checks for someone to see the app come first, so a run nobody watches
@@ -655,7 +671,7 @@ not_opened
 reset "--role client whose build fails does not open the app"
 GUI_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 
 reset "--role server on a desktop does not open the app"
 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
@@ -671,12 +687,12 @@ STUB_OPEN_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"
 ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
 not_printed "Cloudfield is starting"
-ends_with "aether install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
+ends_with "cloudfield install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
 
 reset "--role client with neither gio nor gtk-launch"
 PATH="$no_launcher_path" DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-ends_with "aether install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
+ends_with "cloudfield install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
 
 # --- --role none: binaries only ------------------------------------------
 
@@ -752,12 +768,20 @@ not_printed "warning"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+status=0
+# shellcheck disable=SC2086
+$guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
+[ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
+printed "did not set up the server: aether-server setup asks questions and there is no terminal"
+printed "sudo aether-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "the CLI was not installed"
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
-printed "aether install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
+printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
@@ -812,7 +836,7 @@ not_ran "aether gui build"
 reset "--server --role client"
 sh "$script" --server --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_ran "aether gui build"
-printed "the aether CLI was not installed here"
+printed "the cloudfield CLI was not installed here"
 not_printed "No such file or directory"
 printed "$quickstart"
 
@@ -1306,6 +1330,7 @@ not_requested "https://api.github.com/"
 
 host "prereleases and drafts are ignored, newest semver wins"
 make_release v0.8.0-rc.1
+channel_release v0.8.1-nightly.1 nightly "$tmp/nightly-key.pem"
 make_release v0.7.1
 make_release v0.7.0-alpha.9
 make_release v0.7.0-alpha.10
@@ -1314,13 +1339,14 @@ rm "$fixtures/releases/v0.7.0-alpha.10.5/aether-release.json"
 make_release v0.7.0-alpha.11
 mkdir -p "$fixtures/releases/v0.9.0"
 set_latest v0.9.0
-api v0.7.0-alpha.9: v0.8.0-rc.1:p v0.7.0-alpha.10.5: v0.9.0: v0.7.1:d v0.7.0-alpha.11: v0.7.0-alpha.10: not-a-version:
+api v0.7.0-alpha.9: v0.8.0-rc.1:p v0.8.1-nightly.1:p v0.7.0-alpha.10.5: v0.9.0: v0.7.1:d v0.7.0-alpha.11: v0.7.0-alpha.10: not-a-version:
 STUB_GONE=v0.7.0-alpha.11/aether-server-linux-amd64 latest_install || fail "installer exited non-zero"
 printed "skipping v0.7.0-alpha.11: not fully published (no aether-server-linux-amd64)"
 not_requested "/v0.7.0-alpha.10.5/"
 printed "v0.9.0 is not fully published yet (no checksums.txt); installing v0.7.0-alpha.10, $complete"
 installed_from v0.7.0-alpha.10 linux-amd64
 not_requested "/v0.8.0-rc.1/"
+not_requested "/v0.8.1-nightly.1/"
 not_requested "/v0.7.1/"
 not_requested "/v0.7.0-alpha.9/"
 
@@ -1390,6 +1416,96 @@ if AETHER_VERSION=v0.7.0-alpha.12 sh "$script_dir/install.sh" --role none >"$out
 fi
 printed "is not signed by a trusted release key"
 untouched
+
+host "the shipped installer refuses a nightly signed by another nightly key"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+if sh "$script_dir/install.sh" --role none --version v0.11.0-nightly.5 >"$out" 2>&1; then
+	fail "the real installer accepted a test-signed nightly"
+fi
+printed "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+untouched
+
+pinned() { sh "$script" --role none --version "$1" >"$out" 2>&1; }
+
+host "a nightly signed with the nightly key installs"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+pinned v0.11.0-nightly.5 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly key $nightly_pub"
+installed_from v0.11.0-nightly.5 linux-amd64 aether
+installed_from v0.11.0-nightly.5 linux-amd64 aether-server
+
+host "CLOUDFIELD_VERSION naming a nightly installs it"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+(
+	unset AETHER_VERSION
+	CLOUDFIELD_VERSION=v0.11.0-nightly.5 sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly key $nightly_pub"
+installed_from v0.11.0-nightly.5 linux-amd64
+
+host "without a named tag, a nightly-key Latest is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+set_latest v0.11.0-nightly.5
+if latest_install; then fail "installed a nightly nobody named"; fi
+printed "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+not_requested "/v0.11.0-nightly.5/aether-linux-amd64"
+untouched
+
+host "a nightly signed with the release key installs"
+channel_release v0.11.0-nightly.5 nightly "$tmp/test-key.pem"
+pinned v0.11.0-nightly.5 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against release key $test_pub"
+installed_from v0.11.0-nightly.5 linux-amd64
+
+# nightly_refused TAG MESSAGE: the pinned install of TAG stops with MESSAGE
+# before any binary is downloaded.
+nightly_refused() {
+	if pinned "$1"; then fail "installed $1"; fi
+	printed "$2"
+	not_requested "/$1/aether-linux-amd64"
+	untouched
+}
+
+host "a beta signed with the nightly key is refused"
+channel_release v0.11.0-beta.1 beta "$tmp/nightly-key.pem"
+nightly_refused v0.11.0-beta.1 'aether-release.json for v0.11.0-beta.1 is signed by a nightly key, but its channel is "beta", not nightly; not installing it'
+
+host "a stable release signed with the nightly key is refused"
+channel_release v0.11.0 stable "$tmp/nightly-key.pem"
+nightly_refused v0.11.0 'aether-release.json for v0.11.0 is signed by a nightly key, but its channel is "stable", not nightly; not installing it'
+
+host "a nightly-key manifest saying nightly for a stable tag is refused"
+channel_release v0.11.0 nightly "$tmp/nightly-key.pem"
+nightly_refused v0.11.0 "aether-release.json for v0.11.0 is signed by a nightly key, but v0.11.0 is not a nightly tag (vX.Y.Z-nightly.N); not installing it"
+
+host "a nightly-key manifest saying beta for a nightly tag is refused"
+channel_release v0.11.0-nightly.5 beta "$tmp/nightly-key.pem"
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its channel is "beta", not nightly; not installing it'
+
+host "a nightly signed with an unknown key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/other-key.pem"
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+
+host "a nightly-key manifest with a second channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"channel\": \"beta\"," }'
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key "channel" repeats; not installing it'
+
+host "a nightly-key manifest with an escaped channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"ch\\u0061nnel\": \"beta\"," }'
+bs='\'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key \"ch${bs}u0061nnel\" is not lowercase ASCII; not installing it"
+
+host "a nightly-key manifest with a miscased channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"Channel\": \"beta\"," }'
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key "Channel" is not lowercase ASCII; not installing it'
+
+host "a nightly-key manifest with text after the object is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } END { print "{\"channel\": \"beta\"}" }'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but it is not valid JSON: text follows the object; not installing it"
+
+host "a nightly-key manifest without a positive build is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ sub(/^  "build": 7,$/, "  \"build\": 0,"); print }'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its build is 0, not a positive whole number; not installing it"
 
 host "an older release's signed manifest replayed under a new tag"
 make_release v0.7.0-alpha.11
@@ -1637,11 +1753,14 @@ STUB_ARCH=aarch64 latest_install || fail "installer exited non-zero"
 installed_from v0.7.0-alpha.12 linux-arm64 aether
 installed_from v0.7.0-alpha.12 linux-arm64 aether-server
 
-case_name="release keys"
-go_keys="$(sed -n '/^var releaseKeys/,/^)/p' "$script_dir/../internal/selfupdate/keys.go" | grep -o '"[A-Za-z0-9+/]\{43\}="' | tr -d '"' | sort | tr '\n' ' ')"
-sh_keys="$(sed -n 's/^RELEASE_KEYS="\(.*\)"$/\1/p' "$script_dir/install.sh" | tr ' ' '\n' | sort | tr '\n' ' ')"
-[ -n "$go_keys" ] && [ "$go_keys" = "$sh_keys" ] ||
-	fail "RELEASE_KEYS in install.sh ($sh_keys) differs from internal/selfupdate/keys.go ($go_keys)"
+for pair in RELEASE_KEYS:releaseKeys NIGHTLY_KEYS:nightlyKeys; do
+	sh_var="${pair%%:*}" go_var="${pair#*:}"
+	case_name="$sh_var"
+	go_keys="$(sed -n "/^var ${go_var}/,/^)/p" "$script_dir/../internal/selfupdate/keys.go" | grep -o '"[A-Za-z0-9+/]\{43\}="' | tr -d '"' | sort | tr '\n' ' ')"
+	sh_keys="$(sed -n "s/^${sh_var}=\"\(.*\)\"\$/\1/p" "$script_dir/install.sh" | tr ' ' '\n' | sort | tr '\n' ' ')"
+	[ -n "$go_keys" ] && [ "$go_keys" = "$sh_keys" ] ||
+		fail "${sh_var} in install.sh ($sh_keys) differs from ${go_var} in internal/selfupdate/keys.go ($go_keys)"
+done
 
 # --- an unknown role is a usage error ------------------------------------
 
@@ -1651,5 +1770,14 @@ if sh "$script" --role bogus >"$out" 2>&1; then
 fi
 printed "unknown role bogus"
 [ ! -e "$bindir/aether" ] || fail "a bad role downloaded anything"
+
+# --- help names the CLOUDFIELD_ variables --------------------------------
+
+reset "--help"
+sh "$script" --help >"$out" 2>&1 || fail "--help failed"
+printed "CLOUDFIELD_VERSION"
+printed "CLOUDFIELD_BIN_DIR"
+printed "CLOUDFIELD_ROLE"
+printed "AETHER_ form of each is still read"
 
 echo "install-test: ok"

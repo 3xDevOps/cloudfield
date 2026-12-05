@@ -22,10 +22,13 @@ const (
 
 // newSharerEnv is a shareEnv where the launcher (Ada) has shared their own
 // account with the owner (Grace).
-func newSharerEnv(t *testing.T) *shareEnv {
+func newSharerEnv(t *testing.T, mutate ...func(*Config)) *shareEnv {
 	t.Helper()
 	e := newShareEnv(t, func(cfg *Config) {
 		cfg.Harnesses["codex"] = HarnessSpec{TUIArgs: []string{"fake-codex", "{task}"}}
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
 	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, e.owner.ID); err != nil {
 		t.Fatal(err)
@@ -175,8 +178,7 @@ func (preSubpathEngine) CheckSubpathAPI(context.Context) error {
 // login either, nothing is pinned and the member's own run still starts.
 func TestOlderEngineLaunchesWithoutPins(t *testing.T) {
 	t.Parallel()
-	e := newSharerEnv(t)
-	e.sched.cfg.Runtime = preSubpathEngine{e.rt}
+	e := newSharerEnv(t, func(cfg *Config) { cfg.Runtime = preSubpathEngine{cfg.Runtime.(*fakeRuntime)} })
 	e.assertLoginMounts(t, e.ownRun(t), "runs")
 }
 

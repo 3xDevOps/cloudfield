@@ -90,13 +90,16 @@ type Run struct {
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
-	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, WakeError is the
-	// last wake's failure and WakeErrorSince when the wakes that failed
-	// without a break began.
+	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
+	// every process, AsleepInMemory while it keeps them in memory, not yet
+	// saved to disk, Waking while a wake starts it and WakingSince when
+	// that wake began, WakeError is the last wake's failure and
+	// WakeErrorSince when the wakes that failed without a break began.
 	AsleepSince    *string `json:"asleep_since,omitempty"`
 	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
 	Waking         bool    `json:"waking,omitempty"`
+	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
@@ -232,6 +235,10 @@ type Workspace struct {
 	Origin string `json:"origin,omitempty"`
 	// OwnerMemberID is the admin who owns and administers the workspace.
 	OwnerMemberID string `json:"owner_member_id,omitempty"`
+	// Questions is whether its sessions may ask their owners questions.
+	// Always sent: a client tells a server without the setting by its
+	// absence.
+	Questions bool `json:"questions"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -364,6 +371,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		SteerOthers:   w.SteerOthers,
 		Origin:        w.Origin,
 		OwnerMemberID: string(w.OwnerID),
+		Questions:     w.Questions,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -430,6 +438,11 @@ const FeatureLogins = "logins"
 // FeatureLoginsPerUseUnshared marks a server that adds a login billed per
 // use with Use for shares off. An older server adds every login shared.
 const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
+// FeatureLoginsShareChoice marks a server whose agent.login.add takes
+// shared and whose agent.login.list returns share_new. An older server
+// ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
+const FeatureLoginsShareChoice = "logins-share-choice"
 
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
@@ -827,10 +840,13 @@ type RunInjectParams struct {
 	ControlGeneration uint64 `json:"control_generation,omitempty"`
 }
 
-// RunCloseParams.Outcome is "merged" or "abandoned".
+// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged is the
+// boot_error of run.close_check's warning a person was shown: while the
+// session still holds that error, it closes without the work in its VM.
 type RunCloseParams struct {
-	RunID   string `json:"run_id"`
-	Outcome string `json:"outcome"`
+	RunID        string `json:"run_id"`
+	Outcome      string `json:"outcome"`
+	Acknowledged string `json:"acknowledged,omitempty"`
 }
 
 type RunHandoffParams struct {
@@ -869,10 +885,17 @@ type RunSeenParams struct {
 }
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
-// "admins_only".
+// "admins_only"; nil leaves the key out. Questions, when set, turns the
+// workspace's questions on or off; a request that sets it and has no
+// steer_others key changes only questions. Knowledge works the same way
+// for the knowledge switch, which no help text or dashboard control names
+// until Release 1 of the knowledge layer is on (docs/knowledge.md). A
+// request with none of the three keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
-	WorkspaceID string `json:"workspace_id"`
-	SteerOthers string `json:"steer_others"`
+	WorkspaceID string  `json:"workspace_id"`
+	SteerOthers *string `json:"steer_others,omitempty"`
+	Questions   *bool   `json:"questions,omitempty"`
+	Knowledge   *bool   `json:"knowledge,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {
@@ -1205,6 +1228,9 @@ type AgentInfo struct {
 	// needs nothing typed back, else "interactive".
 	LoginCommand string `json:"login_command,omitempty"`
 	LoginKind    string `json:"login_kind,omitempty"`
+	// ConsoleLoginCommand signs in with an Anthropic Console account instead
+	// of a subscription; empty when the agent offers no such choice.
+	ConsoleLoginCommand string `json:"console_login_command,omitempty"`
 	// Why a launch on a shared account would be refused; at most one is set,
 	// and none for the caller's own account.
 	LoginMissing   bool   `json:"login_missing,omitempty"`

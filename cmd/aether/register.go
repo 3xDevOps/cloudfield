@@ -22,7 +22,10 @@ type command struct {
 	// flags is set when run parses a flag set named name before it does
 	// anything else, so dispatch hands it -h and the help lists each flag.
 	flags bool
-	run   func(args []string) error
+	// unlisted keeps the command out of cloudfield help; its own --help
+	// still works.
+	unlisted bool
+	run      func(args []string) error
 }
 
 var commands []command
@@ -46,6 +49,7 @@ var flagSubcommands = []string{
 	"workspace mirror adopt", "workspace mirror disable",
 	"profile push", "profile status", "profile rollback",
 	"member git", "member assistant", "member link",
+	"grant show", "grant set", "grant revoke", "grant ceiling",
 	"daemon run", "daemon install",
 	"server update", "gui build",
 }
@@ -81,8 +85,16 @@ func withControl(fn func(*protocol.Client) error) error {
 		_ = conn.Close()
 	}
 	// mcp.go wraps its own calls with olderServer already.
-	if err != nil && strings.Contains(err.Error(), "aether server update") {
+	if namesServerUpdate(err) {
 		return err
 	}
 	return olderServer(err)
+}
+
+func namesServerUpdate(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return strings.Contains(text, "cloudfield server update") || strings.Contains(text, "aether server update")
 }

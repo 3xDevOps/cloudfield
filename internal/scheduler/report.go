@@ -310,6 +310,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		s.startReportedFinishLocked(entry)
 	}
 	refreshErr := s.refreshActivityLocked(ctx, entry)
+	if clearsIdle && strings.HasPrefix(priorIdle, needsInputReasonPrefix) {
+		refreshErr = errors.Join(refreshErr, s.inputAnswered(ctx, run, entry.workspaceID))
+	}
 	var newSession *supervised
 	if s.recordReportedSessionLocked(entry, report.SessionID) {
 		newSession = entry
@@ -360,13 +363,27 @@ func (s *Scheduler) publishPendingInputLocked(ctx context.Context, entry *superv
 // PendingInputs decorates API snapshots from the current supervised lifetime.
 // The caller owns the returned slice; no request can survive a terminal row.
 func (s *Scheduler) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	inputs, _ := s.InputState(run)
+	return inputs
+}
+
+// InputState is PendingInputs and whether the run's needs are held back:
+// while it is paused, and from its agent's exit or a move's claim until the
+// scheduler writes its row again, nobody can answer and the row can still
+// read as needing a member.
+func (s *Scheduler) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.retained || entry.destroyPending {
-		return []domain.RunInputRequest{}
+	if entry == nil || entry.status.Terminal() {
+		return []domain.RunInputRequest{}, false
 	}
-	return entry.inputs()
+	held := entry.paused && entry.asleepSince.IsZero() ||
+		entry.exitObserved || entry.exitYielded || entry.finalizing || entry.retained || entry.destroyPending
+	if entry.exitObserved || entry.retained || entry.destroyPending {
+		return []domain.RunInputRequest{}, held
+	}
+	return entry.inputs(), held
 }
 
 // inputs is a new slice of the run's sudo requests, then its agent's. The

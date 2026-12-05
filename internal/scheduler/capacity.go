@@ -43,7 +43,7 @@ const (
 	capacityProbeTimeout        = 5 * time.Second
 	startupDiskBytes     uint64 = 1 << 30
 	// startupMemoryBytes covers what a session VM holds of the host once it
-	// has booted, which TestKVMWakeLoadsBackWhatWasSaved measures.
+	// has booted, which TestKVMABootedVMHoldsUnderAStartsMemory measures.
 	startupMemoryBytes uint64 = 512 << 20
 	// memoryLoadTime is how long what a woken VM holds stays flat before its
 	// claim ends: Cloud Hypervisor loads the rest of the saved memory in the
@@ -115,7 +115,7 @@ type memoryClaim struct {
 	bytes uint64
 	// spare is a spare session's start, which fits only above the lines
 	// below which spares are removed: the memory guard's calm line, twice
-	// the floor, and disk reclaim's, the reserve plus disk.ReclaimHeadroom.
+	// the floor, and disk reclaim's (disk.Lines.Reclaim).
 	spare bool
 	// op and run name the admission in the capacity counters.
 	op  string
@@ -195,9 +195,9 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 
 // reserveWake admits the wake of a sleeping container: a saved VM must fit
 // the memory its restore loads back, and the disk needs startupDiskBytes
-// free but not the reserve.
+// free that no write under way has booked, but not the reserve.
 func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
-	claim := s.wakeClaim(cid)
+	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run, claim.admitted = opWake, run, admitted
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
@@ -209,7 +209,7 @@ func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runti
 // alone, as a wake: disk reclaim runs that boot to free checkouts, so it
 // neither waits on disk nor saves idle VMs.
 func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (release func(), err error) {
-	claim := s.wakeClaim(cid)
+	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run = opBoot, run
 	defer func() { s.countRefusal(ctx, claim, err) }()
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
@@ -241,13 +241,13 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 // wakeClaim is the memory waking cid takes: what its saved state holds on
 // disk, or the most it may when that cannot be read, and no less than a
 // start.
-func (s *Scheduler) wakeClaim(cid runtime.ID) *memoryClaim {
+func (s *Scheduler) wakeClaim(ctx context.Context, cid runtime.ID) *memoryClaim {
 	claim := &memoryClaim{bytes: startupMemoryBytes, wake: true}
 	saver, ok := s.saver(cid)
 	if !ok {
 		return claim
 	}
-	saved, err := saver.SavedMemory(cid)
+	saved, err := saver.SavedMemory(ctx, cid)
 	if err != nil {
 		slog.Warn("scheduler: measure the saved memory of a session VM; counting the most it may load", "container", cid, "bytes", saved, "error", err)
 	}
@@ -264,6 +264,15 @@ func (s *Scheduler) wakeClaim(cid runtime.ID) *memoryClaim {
 // a pre-completion snapshot.
 func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release func(), err error) {
 	defer func() { s.countRefusal(ctx, claim, err) }()
+	defer func() {
+		var short *disk.Shortage
+		switch {
+		case errors.As(err, &short) && short.Lacking() == 0:
+			err = fmt.Errorf("%w; no disk space has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end", err)
+		case errors.Is(err, ErrDiskFull):
+			err = fmt.Errorf("%w; %s", err, s.reclaimState())
+		}
+	}()
 	release, err = s.tryReserveCapacity(ctx, claim)
 	// One reclaim or save pass, then fresh measurements. Never loop or
 	// reinterpret unavailable capacity.
@@ -277,13 +286,43 @@ func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release fu
 		s.reclaimDisk(ctx, "")
 		return s.tryReserveCapacity(ctx, claim)
 	case errors.As(err, &short) && s.dropSpares(ctx, true, nil):
-		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed) {
-			return s.tryReserveCapacity(ctx, claim)
+		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) {
+			return s.reserveWithSaves(ctx, claim, err)
 		}
-	case errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed):
-		return s.tryReserveCapacity(ctx, claim)
+	case errors.As(err, &short):
+		return s.reserveWithSaves(ctx, claim, err)
 	}
 	return release, err
+}
+
+// bookStart books the disk claim's start takes first in the ledger, on the
+// data filesystem and on the runtime's.
+func (s *Scheduler) bookStart(claim *memoryClaim, runtimes []runtime.FilesystemCapacity) (func(), error) {
+	if s.cfg.MinFreeBytes < 0 {
+		return func() {}, nil
+	}
+	class, what := disk.Growth, "a start"
+	switch {
+	case claim.wake:
+		class, what = disk.Wake, "a wake"
+	case claim.spare:
+		// Disk reclaim removes the spares below this line.
+		class, what = disk.Optional, "a spare session"
+	case claim.op == opLaunch || claim.op == opLaunchRetry:
+		what = "a launch"
+	}
+	var also []disk.Measured
+	for _, fs := range runtimes {
+		also = append(also, disk.Measured{Name: fs.Name, Usage: disk.Usage{TotalBytes: fs.TotalBytes, FreeBytes: fs.FreeBytes}})
+	}
+	release, err := s.cfg.Ledger.Book(class, startupDiskBytes, what, also...)
+	switch {
+	case errors.As(err, new(*disk.Shortage)):
+		return nil, fmt.Errorf("%w: %w", ErrDiskFull, err)
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
+	}
+	return release, nil
 }
 
 // fitMemory refuses claim unless available memory covers the floor, claim
@@ -348,20 +387,31 @@ func (s *Scheduler) releaseClaim(claim *memoryClaim) {
 	claim.released, claim.grew = true, time.Now()
 }
 
-// measureCapacity returns the Aether data filesystem (unless the free-disk
-// guard is disabled) and, when the runtime reports it, the runtime's capacity.
-func (s *Scheduler) measureCapacity(ctx context.Context) ([]runtime.FilesystemCapacity, *runtime.HostCapacity, error) {
+// measureCapacity returns the filesystems a start must fit on: the Aether
+// data filesystem (unless the free-disk guard is disabled) and, when the
+// runtime reports them, the runtime's.
+func (s *Scheduler) measureCapacity(ctx context.Context) ([]runtime.FilesystemCapacity, error) {
 	var filesystems []runtime.FilesystemCapacity
 	if s.cfg.MinFreeBytes >= 0 {
 		data, err := s.dataFilesystem()
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: Cloudfield data filesystem: %w", ErrCapacityUnknown, err)
+			return nil, fmt.Errorf("%w: Cloudfield data filesystem: %w", ErrCapacityUnknown, err)
 		}
-		filesystems = append(filesystems, runtime.FilesystemCapacity{Name: "Cloudfield data filesystem", TotalBytes: data.TotalBytes, FreeBytes: data.FreeBytes})
+		filesystems = append(filesystems, runtime.FilesystemCapacity{Name: disk.DataFilesystem, TotalBytes: data.TotalBytes, FreeBytes: data.FreeBytes})
 	}
+	runtimes, _, err := s.runtimeCapacity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(filesystems, runtimes...), nil
+}
+
+// runtimeCapacity returns the runtime's capacity and filesystems, when the
+// runtime reports them.
+func (s *Scheduler) runtimeCapacity(ctx context.Context) ([]runtime.FilesystemCapacity, *runtime.HostCapacity, error) {
 	provider, ok := s.cfg.Runtime.(runtime.CapacityRuntime)
 	if !ok {
-		return filesystems, nil, nil
+		return nil, nil, nil
 	}
 	capacity, err := provider.Capacity(ctx)
 	if err != nil {
@@ -370,7 +420,7 @@ func (s *Scheduler) measureCapacity(ctx context.Context) ([]runtime.FilesystemCa
 	if s.cfg.MinFreeBytes >= 0 && len(capacity.Filesystems) == 0 {
 		return nil, nil, fmt.Errorf("%w: runtime filesystems were not measured", ErrCapacityUnknown)
 	}
-	return append(filesystems, capacity.Filesystems...), &capacity, nil
+	return capacity.Filesystems, &capacity, nil
 }
 
 func (s *Scheduler) dataFilesystem() (disk.Usage, error) {
@@ -400,36 +450,20 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	if err := probeCtx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}
-	checkDisk := func(fs runtime.FilesystemCapacity) error {
-		if s.cfg.MinFreeBytes < 0 {
-			return nil
-		}
-		if fs.TotalBytes == 0 || fs.FreeBytes > fs.TotalBytes {
-			return fmt.Errorf("%w: %s disk measurement is invalid", ErrCapacityUnknown, fs.Name)
-		}
-		floor := disk.Reserve(fs.TotalBytes, s.cfg.MinFreeBytes)
-		if claim.wake {
-			floor = 0
-		}
-		// Disk reclaim removes the spares below this line.
-		if claim.spare {
-			floor += disk.ReclaimHeadroom
-		}
-		if !hasProvisioningHeadroom(fs.FreeBytes, floor, startupDiskBytes, s.capacityReservations) {
-			return fmt.Errorf("%w: %s has %d free bytes; reserve %d bytes plus %d bytes per provisioning (%d already in flight)",
-				ErrDiskFull, fs.Name, fs.FreeBytes, floor, startupDiskBytes, s.capacityReservations)
-		}
-		return nil
-	}
-	filesystems, capacity, err := s.measureCapacity(probeCtx)
+	runtimes, capacity, err := s.runtimeCapacity(probeCtx)
 	if err != nil {
 		return nil, err
 	}
-	for _, fs := range filesystems {
-		if err := checkDisk(fs); err != nil {
-			return nil, err
-		}
+	unbook, err := s.bookStart(claim, runtimes)
+	if err != nil {
+		return nil, err
 	}
+	admitted := false
+	defer func() {
+		if !admitted {
+			unbook()
+		}
+	}()
 	if capacity != nil {
 		if capacity.MemoryTotalBytes == 0 || capacity.MemoryAvailableBytes > capacity.MemoryTotalBytes {
 			return nil, fmt.Errorf("%w: host memory measurement is invalid", ErrCapacityUnknown)
@@ -458,21 +492,15 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	if err := probeCtx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}
-	s.capacityReservations++
+	admitted = true
 	s.memoryClaims = append(s.memoryClaims, claim)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			s.capacityGate <- struct{}{}
-			s.capacityReservations--
+			unbook()
 			s.releaseClaim(claim)
 			<-s.capacityGate
 		})
 	}, nil
-}
-
-// Division after subtraction avoids overflowing when a probe or override is
-// near uint64's limit. The next provisioning also needs its own allowance.
-func hasProvisioningHeadroom(available, floor, allowance, outstanding uint64) bool {
-	return available >= floor && (available-floor)/allowance > outstanding
 }

@@ -29,6 +29,32 @@ type checkoutVMs struct {
 	mu      sync.Mutex
 	down    map[runtime.ID]bool
 	bootErr error
+	// bootHook, when set, is the boot's outcome.
+	bootHook func(context.Context) error
+	// booting holds, for each VM a capture boots, a channel that closes as
+	// the boot ends: its git service answers nothing until then, as a
+	// guest's dial waits for a booting guest.
+	booting map[runtime.ID]chan struct{}
+}
+
+// untilBooted waits for a boot of run's VM for capture to end.
+func (r *checkoutVMs) untilBooted(ctx context.Context, run domain.RunID) error {
+	c := r.byName(string(run))
+	if c == nil {
+		return nil
+	}
+	r.mu.Lock()
+	booted := r.booting[c.id]
+	r.mu.Unlock()
+	if booted == nil {
+		return nil
+	}
+	select {
+	case <-booted:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *checkoutVMs) setDown(id runtime.ID, down bool) {
@@ -62,9 +88,23 @@ func (r *checkoutVMs) Restore(ctx context.Context, id runtime.ID) error {
 
 func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.boots.Add(1)
+	booted := make(chan struct{})
 	r.mu.Lock()
-	err := r.bootErr
+	err, hook := r.bootErr, r.bootHook
+	if r.booting == nil {
+		r.booting = map[runtime.ID]chan struct{}{}
+	}
+	r.booting[id] = booted
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.booting, id)
+		r.mu.Unlock()
+		close(booted)
+	}()
+	if hook != nil {
+		err = hook(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -77,6 +117,8 @@ func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.setDown(id, false)
 	return nil
 }
+
+func (r *checkoutVMs) EndCapture(runtime.ID) {}
 
 func (r *checkoutVMs) Capacity(context.Context) (runtime.HostCapacity, error) {
 	if r.refuse.Load() {
@@ -101,9 +143,27 @@ type vmCheckoutGit struct {
 
 	mu    sync.Mutex
 	final map[domain.RunID]bool
+	// publishHook, when set, runs before each publication of a session
+	// whose VM serves, as the one after a capture boot.
+	publishHook func(context.Context) error
+}
+
+func (g *vmCheckoutGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	hook := g.publishHook
+	g.mu.Unlock()
+	if hook != nil && g.rt.serves(run) {
+		if err := hook(ctx); err != nil {
+			return "", err
+		}
+	}
+	return g.fakeGit.PublishRunBranch(ctx, run)
 }
 
 func (g *vmCheckoutGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+	if err := g.rt.untilBooted(ctx, run); err != nil {
+		return "", err
+	}
 	if !g.rt.serves(run) {
 		return "", fmt.Errorf("fake git: session %s: %w", run, guest.ErrVMNotRunning)
 	}
@@ -129,6 +189,9 @@ func (g *vmCheckoutGit) StartDiffWatch(ctx context.Context, workspace domain.Wor
 }
 
 func (g *vmCheckoutGit) evidenceErr(run domain.RunID) error {
+	if err := g.rt.untilBooted(context.Background(), run); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	final := g.final[run]
 	g.mu.Unlock()
@@ -154,7 +217,7 @@ func newVMEnv(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *vmCh
 			mutate(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.gitErr = vg.evidenceErr
 	e.sched.UseEvidence(capture)
@@ -179,34 +242,31 @@ func (e *testEnv) waitTerminal(t *testing.T, run domain.RunID) *domain.Run {
 	return got
 }
 
-// A sleeping VM that cannot wake, because its restore fails or admission
-// refuses the wake, ends asleep, its work in the stopped VM: the capture
-// boots the VM to commit it, and stops it again.
+// A sleeping VM that cannot wake, and whose saved state is gone, ends
+// asleep, its work in the stopped VM: the capture boots the VM to commit
+// it, and stops it again.
 func TestEndingAVMThatCannotWakeBootsItToCommit(t *testing.T) {
 	t.Parallel()
-	for _, why := range []string{"restore", "admission"} {
-		for _, how := range []string{"kill", "close"} {
-			t.Run(why+" "+how, func(t *testing.T) {
-				t.Parallel()
-				endAVMThatCannotWake(t, why, how)
-			})
-		}
+	for _, how := range []string{"kill", "close"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			endAVMThatCannotWake(t, how)
+		})
 	}
 }
 
-func endAVMThatCannotWake(t *testing.T, why, how string) {
+// endAVMThatCannotWake ends, by how, a sleeping session whose restore
+// failed with its saved state gone, as the VM runtime's does when the saved
+// state's directory is missing: nothing is left to keep.
+func endAVMThatCannotWake(t *testing.T, how string) {
 	e, vr, _, capture := newVMEnv(t, nil)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	c := e.container(t, run.ID)
-	if why == "admission" {
-		vr.refuse.Store(true)
-	} else {
-		vr.saveMu.Lock()
-		vr.restoreErr = errors.New("restore: monitor exited")
-		vr.saveMu.Unlock()
-	}
+	vr.saveMu.Lock()
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
+	vr.saveMu.Unlock()
 	if err := e.end(t, run.ID, how); err != nil {
 		t.Fatalf("%s of a VM that cannot wake: %v", how, err)
 	}
@@ -286,7 +346,7 @@ func TestAFinishAfterTheLingerBootsTheVMToCommit(t *testing.T) {
 	startScheduler(t, restarted)
 	<-restarted.RecoveryReady()
 	waitFor(t, "the session's VM removed", func() bool { return e.rt.byName(string(run.ID)) == nil })
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "aether: ") || vr.boots.Load() != 1 || capture.packetCount() != 1 {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "cloudfield: ") || vr.boots.Load() != 1 || capture.packetCount() != 1 {
 		t.Fatalf("commits %q, %d capture boots, %d packets; want the completed work committed by one boot and captured", got, vr.boots.Load(), capture.packetCount())
 	}
 }
@@ -301,7 +361,7 @@ func TestDeletingAStoppedVMCommitsItsWorkFirst(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")
@@ -340,7 +400,7 @@ func TestFailingCaptureBootsKeepTheCheckoutUntilTheVMIsGone(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no memory")

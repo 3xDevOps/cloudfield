@@ -209,14 +209,14 @@ func TestAccountUsageReadsTheOwnersAddedLogin(t *testing.T) {
 	}
 }
 
-// Without the sign-in seam the server says it keeps no added logins.
+// Without the sign-in seam the server says it keeps no added logins, before
+// it reads the name: no name could be added.
 func TestAgentLoginAddNeedsTheSignInSeam(t *testing.T) {
 	e := newLoginEnv(t)
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "work"}); perr == nil || perr.Code != protocol.CodeUnavailable {
-		t.Fatalf("agent.login.add without the seam: %v; want unavailable", perr)
-	}
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Default"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("agent.login.add with a bad name: %v; want invalid params", perr)
+	for _, name := range []string{"work", "Default"} {
+		if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name}); perr == nil || perr.Code != protocol.CodeUnavailable {
+			t.Fatalf("agent.login.add %q without the seam: %v; want unavailable", name, perr)
+		}
 	}
 }
 
@@ -273,19 +273,49 @@ type fakeLoginSignIns struct {
 	volumeErr  error
 	// reconcileErr is what ReconcileLogins fails with, when set.
 	reconcileErr error
+	// addedRefused is what AddedLoginsRefusal answers.
+	addedRefused string
+	// inUseErr is what LoginInUse fails with, when set.
+	inUseErr error
+	// asked records the logins LoginInUse was asked about, and agents the
+	// agent each was for.
+	asked  []domain.Account
+	agents []string
+	// steps records the logins' lock taken and released, and each volume
+	// removed.
+	steps []string
 }
 
 func (f *fakeLoginSignIns) RemoveLoginVolume(_ context.Context, _ domain.MemberID, _ string, id domain.LoginID) error {
 	f.volumes = append(f.volumes, id)
+	f.steps = append(f.steps, "volume")
 	return f.volumeErr
 }
 
-func (f *fakeLoginSignIns) LoginInUse(context.Context, domain.Account) (map[domain.RunID]domain.MemberID, error) {
+func (f *fakeLoginSignIns) LockLogins(member domain.MemberID) func() {
+	f.steps = append(f.steps, "lock "+string(member))
+	return func() { f.steps = append(f.steps, "unlock") }
+}
+
+func (f *fakeLoginSignIns) LoginInUse(_ context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
+	f.asked = append(f.asked, account)
+	f.agents = append(f.agents, agent)
+	if f.inUseErr != nil {
+		return nil, f.inUseErr
+	}
 	return f.inUse, nil
 }
 
 func (f *fakeLoginSignIns) EndLoginSignIns(context.Context, domain.MemberID) error {
 	return f.endErr
+}
+
+func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
+	return nil
+}
+
+func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, string) string {
+	return f.addedRefused
 }
 
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
@@ -312,6 +342,60 @@ func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T)
 	}
 }
 
+// When the scheduler cannot read a kept session container's record, a
+// removal and a check refuse with its reason alone, nothing added: the
+// scheduler leaves the record's path, which names a session, to its log
+// (TestLoginInUseFailsClosedOnAnUnreadSession).
+func TestAnUnreadKeptRecordRefusesARemovalAndACheckWithItsReasonAlone(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	const reason = "the server could not read the record of a kept session container, so that container may still mount this login; the server reads its records again every hour, and the server's operator, whose log names the file, repairs or removes it if this persists"
+	seam := &fakeLoginSignIns{inUseErr: errors.New(reason)}
+	e.srv.cfg.LoginSignIns = seam
+	for _, p := range []struct {
+		method string
+		params protocol.AgentLoginParams
+	}{
+		{protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-work000000"}},
+		{protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"}},
+	} {
+		if _, perr := e.call(t, e.member.ID, p.method, p.params); perr == nil || perr.Message != reason {
+			t.Fatalf("%s with an unread kept record: %v; want only %q", p.method, perr, reason)
+		}
+	}
+	if len(seam.volumes) != 0 {
+		t.Fatalf("the refused removal removed %v", seam.volumes)
+	}
+}
+
+// agent.login.check asks about the default login, which a run records as
+// "", and refuses while sessions use it in the words a removal uses; with
+// none it answers. The member has no added login: the check needs none.
+func TestCheckingTheDefaultLoginNamesTheSessionsOnIt(t *testing.T) {
+	e := newLoginEnv(t)
+	_, bo := addMember(t, e.testEnv, "Bo", domain.RoleCollaborator, false)
+	seam := &fakeLoginSignIns{inUse: map[domain.RunID]domain.MemberID{e.run.ID: e.member.ID, "run-queuedchild": e.member.ID, "run-teammate000": bo.ID}}
+	e.srv.cfg.LoginSignIns = seam
+	_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"})
+	own := []string{string(e.run.ID), "run-queuedchild"}
+	slices.Sort(own)
+	want := `your default login is in use by your sessions ` + strings.Join(own, ", ") + ` (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it`
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("check with sessions on the default login: %v; want %q", perr, want)
+	}
+	if len(seam.asked) != 1 || seam.asked[0] != (domain.Account{Member: e.member.ID}) || seam.agents[0] != "claude" {
+		t.Fatalf("LoginInUse was asked about %v for %v; want only %s's default login for claude", seam.asked, seam.agents, e.member.ID)
+	}
+	seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate000": bo.ID}
+	if _, perr = e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"}); perr == nil || strings.Contains(perr.Message, "run-teammate000") || !strings.HasPrefix(perr.Message, "your default login is in use by 1 of your teammates' sessions") {
+		t.Fatalf("check with a teammate's session on the default login: %v; want it counted, not named", perr)
+	}
+	seam.inUse = nil
+	if _, perr = e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"}); perr != nil {
+		t.Fatalf("check with no session on the default login: %v", perr)
+	}
+}
+
 // Removing a login removes the volume its sessions' mounts came from
 // before its directory and row; a volume the runtime will not remove keeps
 // the login, so the removal can be asked again.
@@ -333,6 +417,12 @@ func TestRemovingALoginRemovesItsVolume(t *testing.T) {
 	}
 	if !slices.Equal(signIns.volumes, []domain.LoginID{"lgn-work000000", "lgn-work000000"}) {
 		t.Fatalf("volumes removed = %v; want work's, once per attempt", signIns.volumes)
+	}
+	// Under the lock a sign-in again swaps files in, so the swap finds the
+	// login whole or gone.
+	attempt := "lock " + string(e.member.ID) + ",volume,unlock"
+	if got := strings.Join(signIns.steps, ","); got != attempt+","+attempt {
+		t.Fatalf("removal steps = %s; want each attempt under the member's logins' lock", got)
 	}
 }
 

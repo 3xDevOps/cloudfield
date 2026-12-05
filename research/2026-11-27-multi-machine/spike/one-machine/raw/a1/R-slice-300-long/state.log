@@ -1,0 +1,32 @@
+1796274504.831302538 before S ticks_in_checkout=40 ticks_in_server_log=40 effective_frozen=0
+1796274505.370286849 before E ticks_in_checkout=38 ticks_in_server_log=38 effective_frozen=0
+1796274506.039810337 before B ticks_in_checkout=35 ticks_in_server_log=36 effective_frozen=0
+1796274506.691384206 before BA ticks_in_checkout=32 ticks_in_server_log=32 effective_frozen=0
+1796274827.239847009 thaw+20 S ticks_in_checkout=62 ticks_in_server_log=62 effective_frozen=0
+1796274827.749930073 thaw+20 E ticks_in_checkout=59 ticks_in_server_log=39 effective_frozen=0
+1796274828.313351519 thaw+20 B ticks_in_checkout=57 ticks_in_server_log=57 effective_frozen=0
+1796274828.818743645 thaw+20 BA ticks_in_checkout=53 ticks_in_server_log=32 effective_frozen=0
+1796274909.362018126 thaw+80 S ticks_in_checkout=142 ticks_in_server_log=142 effective_frozen=0
+1796274909.794748110 thaw+80 E ticks_in_checkout=139 ticks_in_server_log=39 effective_frozen=0
+1796274910.248155404 thaw+80 B ticks_in_checkout=137 ticks_in_server_log=138 effective_frozen=0
+1796274910.767367482 thaw+80 BA ticks_in_checkout=134 ticks_in_server_log=32 effective_frozen=0
+1796274971.194877521 thaw+140 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796274971.657385339 thaw+140 E ticks_in_checkout=150 ticks_in_server_log=39 effective_frozen=0
+1796274972.100552556 thaw+140 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796274972.152665935 thaw+140 BA ticks_in_checkout=150 ticks_in_server_log=32 effective_frozen=0
+1796275032.528731615 thaw+200 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796275033.025048697 thaw+200 E ticks_in_checkout=150 ticks_in_server_log=39 effective_frozen=0
+1796275033.483780019 thaw+200 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796275033.536403029 thaw+200 BA ticks_in_checkout=150 ticks_in_server_log=32 effective_frozen=0
+1796275093.920215308 thaw+260 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796275094.343654386 thaw+260 E ticks_in_checkout=150 ticks_in_server_log=39 effective_frozen=0
+1796275094.714695351 thaw+260 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796275094.764669308 thaw+260 BA ticks_in_checkout=150 ticks_in_server_log=32 effective_frozen=0
+1796275155.145807180 thaw+320 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796275155.574683480 thaw+320 E ticks_in_checkout=150 ticks_in_server_log=39 effective_frozen=0
+1796275156.022951369 thaw+320 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796275156.076522725 thaw+320 BA ticks_in_checkout=150 ticks_in_server_log=32 effective_frozen=0
+1796275216.558174565 thaw+380 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796275217.056122759 thaw+380 E ticks_in_checkout=150 ticks_in_server_log=39 effective_frozen=0
+1796275217.460735790 thaw+380 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796275217.512036451 thaw+380 BA ticks_in_checkout=150 ticks_in_server_log=32 effective_frozen=0

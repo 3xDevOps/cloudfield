@@ -85,7 +85,7 @@ func guiBuildTo(args []string, events io.Writer) error {
 		return errors.New("--zip and --source are mutually exclusive")
 	}
 	if *zipPath != "" && runtime.GOOS != "windows" {
-		return fmt.Errorf("--zip installs the prebuilt Windows desktop app; on %s, run aether gui build without it", runtime.GOOS)
+		return fmt.Errorf("--zip installs the prebuilt Windows desktop app; on %s, run cloudfield gui build without it", runtime.GOOS)
 	}
 	// With --json stdout carries the phase lines and nothing else, so the
 	// build's own output and every note move to stderr.
@@ -150,9 +150,9 @@ func buildAndInstall(buildDir, zipPath string, source bool, mode buildMode, note
 	found, _ := localops.DesktopFindsCLI(home)
 	if !found {
 		if explicit := envname.Getenv("AETHER_BIN"); explicit != "" {
-			return fmt.Errorf("aether CLI is required to build the desktop app: AETHER_BIN %q is not an installed executable; install the CLI or set AETHER_BIN to its path (see docs/install.md)", explicit)
+			return fmt.Errorf("cloudfield CLI is required to build the desktop app: the configured CLI path %q is not an installed executable; install the CLI or set CLOUDFIELD_BIN to its path (see docs/install.md)", explicit)
 		}
-		return fmt.Errorf("aether CLI is required to build the desktop app but was not found (PATH or %s); install the CLI first (see docs/install.md)", installDirs)
+		return fmt.Errorf("cloudfield CLI is required to build the desktop app but was not found (PATH or %s); install the CLI first (see docs/install.md)", installDirs)
 	}
 	cliPath, err := os.Executable()
 	if err != nil {
@@ -269,7 +269,7 @@ func prebuiltDesktop(ctx context.Context, goos, tag, zipPath string, source bool
 	case zipPath == "" && (source || goos != "windows"):
 		return nil, release, nil
 	case zipPath == "" && !selfupdate.ValidTag(tag):
-		_, _ = fmt.Fprintf(notes, "this aether is a development build (%s) with no release to download the desktop app from; building it from source\n", tag)
+		_, _ = fmt.Fprintf(notes, "this cloudfield is a development build (%s) with no release to download the desktop app from; building it from source\n", tag)
 		return nil, release, nil
 	}
 	unlock, err := localops.LockDesktopBuild(ctx, buildDir)

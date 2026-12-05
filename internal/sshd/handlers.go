@@ -51,7 +51,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		features = append(features, protocol.FeatureDictation)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
-		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared)
+		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
@@ -289,12 +289,21 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.authCtx(), cancel)()
-	// A member merge brings a waiting launch's key without the receipt that
-	// held its request, so no receipt refuses another request under it.
-	// This does, before that request reserves the key for itself.
+	// A member merge by a server that did not move the receipt with it
+	// brought a launch's key without the receipt that held its request, so
+	// no receipt refuses another request under it. This does, before that
+	// request reserves the key for itself. A started launch keeps no
+	// request to compare, so any request under its key is refused.
 	if attempt == nil && key != "" {
-		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil && prior.State.Open() && !sameRequest(prior.Params, p) {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil {
+			switch {
+			case prior.State.Open() && !sameRequest(prior.Params, p):
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+			case prior.State == domain.IntentStarted:
+				if _, _, rerr := s.cfg.Store.LaunchReceipt(ctx, member, key); errors.Is(rerr, store.ErrNotFound) {
+					return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch that waited for room and started as session %s, and its request is no longer kept to compare with this one; use a new key for a new launch", protocol.MethodRunLaunch, key, prior.ID)}
+				}
+			}
 		}
 	}
 	var skipped []protocol.SkippedAccount
@@ -572,7 +581,11 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
-			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
+			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
+			if sleep.WakingSince != nil {
+				waking := sleep.WakingSince.UTC().Format(time.RFC3339Nano)
+				out.WakingSince = &waking
+			}
 			if sleep.WakeErrorSince != nil {
 				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
 				out.WakeErrorSince = &failing
@@ -722,22 +735,37 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if perr != nil {
 		return nil, perr
 	}
+	out, run, posted, perr := s.inject(ctx, rooms, member, p)
+	if perr != nil {
+		return nil, perr
+	}
+	if out.Receipt == string(collab.ReceiptSent) {
+		if perr = s.promptAnswersInput(ctx, run, posted); perr != nil {
+			return nil, perr
+		}
+	}
+	return out, nil
+}
+
+// inject posts p as run.inject does, and returns the run it reached and
+// when the post was stored, before its delivery.
+func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.MemberID, p protocol.RunInjectParams) (protocol.RunRoomPostResult, *domain.Run, time.Time, *protocol.Error) {
 	if p.RunID == "" || (p.Message == "" && len(p.Attachments) == 0) || p.IdempotencyKey == "" {
-		return nil, invalidParams("run_id, message or attachments, and idempotency_key are required")
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, invalidParams("run_id, message or attachments, and idempotency_key are required")
 	}
 	if len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes {
-		return nil, invalidParams("idempotency_key is too long")
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, invalidParams("idempotency_key is too long")
 	}
-	if perr = validateCollaborationAttachments(p.Attachments); perr != nil {
-		return nil, perr
+	if perr := validateCollaborationAttachments(p.Attachments); perr != nil {
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, perr
 	}
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
-		return nil, rpcError(err)
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 	}
 	// Woken before the room's delivery admission, which a wake must not hold.
 	if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
-		return nil, rpcError(err)
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 	}
 	result, err := rooms.Post(ctx, collab.MessageInput{
 		WorkspaceID:    run.WorkspaceID,
@@ -753,13 +781,17 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 		ControllerGeneration: p.ControlGeneration,
 	})
 	if err != nil {
-		return nil, collaborationRPCError(err)
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, collaborationRPCError(err)
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
 	s.markBehindTurn(marked, time.Now())
 	out.Message = marked[0]
-	return out, nil
+	var posted time.Time
+	if result.Message != nil {
+		posted = result.Message.CreatedAt
+	}
+	return out, run, posted, nil
 }
 
 func (s *Server) runClose(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -775,8 +807,14 @@ func (s *Server) runClose(ctx context.Context, member domain.MemberID, params js
 		return nil, invalidParams(`outcome must be "merged" or "abandoned"`)
 	}
 	id := domain.RunID(p.RunID)
-	if err := s.cfg.Runs.CloseRun(ctx, id, member, outcome); err != nil {
-		return nil, rpcError(err)
+	var closeErr error
+	if p.Acknowledged != "" {
+		closeErr = s.cfg.Runs.CloseRunAnyway(ctx, id, member, outcome, p.Acknowledged)
+	} else {
+		closeErr = s.cfg.Runs.CloseRun(ctx, id, member, outcome)
+	}
+	if closeErr != nil {
+		return nil, rpcError(closeErr)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
@@ -929,6 +967,23 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			if l.ID == id && !l.Shared {
 				return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: the session is on a login its owner keeps out of shares", recipient.DisplayName))
 			}
+		}
+	}
+	if !s.superAdmin(ctx, to) {
+		saved, lerr := s.cfg.Store.ServerRunLimits(ctx)
+		if lerr != nil {
+			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
+		}
+		auto := s.cfg.RunLimits
+		server := domain.RunLimits{
+			CPUs:        cmp.Or(saved.CPUs, auto.CPUs),
+			MemoryBytes: cmp.Or(saved.MemoryBytes, auto.MemoryBytes),
+			Pids:        cmp.Or(saved.Pids, auto.Pids),
+		}
+		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
+			sessionText, serverText := limitsTexts(run.Limits, server)
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
+				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
 		}
 	}
 	from := run.MemberID

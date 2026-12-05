@@ -1,11 +1,12 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -46,7 +47,7 @@ func TestPrintAgentsNamesASignedOutLoginAndTheWayBackIn(t *testing.T) {
 		"claude  shipped  yes        installed      signed out\n" +
 		"codex   shipped  yes        not installed  found\n" +
 		"claude is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid\n" +
-		"  sign in again: a human runs in a terminal: aether agent login claude\n"
+		"  sign in again: a human runs in a terminal: cloudfield agent login claude\n"
 	if b.String() != want {
 		t.Fatalf("output =\n%s\nwant\n%s", b.String(), want)
 	}
@@ -63,12 +64,12 @@ func (l *loginTab) Write(p []byte) (int, error) { return l.typed.Write(p) }
 
 func TestFollowLoginPassesPlainLinesAndTheExitStatus(t *testing.T) {
 	const command = "codex login --device-auth"
-	pty := "\x1b]0;root@env: ~\x07\x1b[?2004hroot@env:~# codex login --device-auth; echo aether-login-exit $?; exit\r\n\x1b[?2004l\r" +
+	pty := "\x1b]0;root@env: ~\x07\x1b[?2004hroot@env:~# codex login --device-auth; echo cloudfield-login-exit $?; exit\r\n\x1b[?2004l\r" +
 		"\x1b[1mWelcome to Codex\x1b[0m\r\n" +
 		"1. Open this link in your browser\r\n   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\r\n" +
 		"2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\r\n   \x1b[94mABCD-EFGH\x1b[0m\r\n" +
 		"⠋ Waiting\r⠙ Waiting\r\x1b[2K\x1b[1GSuccessfully logged in\r\n"
-	want := "root@env:~# codex login --device-auth; echo aether-login-exit $?; exit\n" +
+	want := "root@env:~# codex login --device-auth; echo cloudfield-login-exit $?; exit\n" +
 		"Welcome to Codex\n" +
 		"1. Open this link in your browser\n" +
 		"   https://auth.openai.com/codex/device\n" +
@@ -76,14 +77,15 @@ func TestFollowLoginPassesPlainLinesAndTheExitStatus(t *testing.T) {
 		"   ABCD-EFGH\n" +
 		"Successfully logged in\n" +
 		"logout\n"
-	typed := command + "; echo aether-login-exit $?; exit\n"
+	typed := command + "; echo cloudfield-login-exit $?; exit\n"
 	for _, tc := range []struct {
 		name string
 		tail string
 		exit int
 	}{
-		{name: "new sign-in", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
-		{name: "failed sign-in", tail: "aether-login-exit 1\r\nlogout\r\n", exit: 1},
+		{name: "new sign-in", tail: "cloudfield-login-exit 0\r\nlogout\r\n", exit: 0},
+		{name: "legacy marker", tail: "aether-login-exit 0\r\nlogout\r\n", exit: 0},
+		{name: "failed sign-in", tail: "cloudfield-login-exit 1\r\nlogout\r\n", exit: 1},
 		{name: "tab ended early", tail: "logout", exit: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,7 +115,35 @@ func TestPrintAgentsEmpty(t *testing.T) {
 	}
 }
 
-func TestAgentInstallGuidance(t *testing.T) {
+// At the tab limit, an install from a terminal asks the server for a new
+// tab of its own, never the main tab, and stops with the server's error and
+// the command that retries it.
+func TestInstallInOwnTabAtTheTabLimit(t *testing.T) {
+	var asked []protocol.TerminalRequest
+	var mu sync.Mutex
+	fakeLinkedTerminal(t, nil, func(req protocol.TerminalRequest) protocol.TerminalResponse {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, req)
+		return protocol.TerminalResponse{Code: protocol.CodeInvalidState, Error: "terminal: at most 6 tabs"}
+	})
+	codex := protocol.AgentInfo{Name: "codex", InstallScript: "npm install codex", EnhancedInstallScript: "npm install codex && npm install codex-acp"}
+	var out strings.Builder
+	err := installInOwnTab(&out, codex, true)
+	want := "cli: terminal: terminal: at most 6 tabs\nthe install runs in a terminal tab of its own, never in one already open. " +
+		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. " +
+		"Then run cloudfield agent add codex --enhanced again"
+	if err == nil || err.Error() != want || out.Len() != 0 {
+		t.Fatalf("installInOwnTab at the tab limit = %v, printed %q; want\n%s", err, out.String(), want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || !regexp.MustCompile(`^install-codex-[a-z0-9]{6}$`).MatchString(asked[0].Tab) {
+		t.Fatalf("terminal requests = %+v; want one for a new tab install-codex-<six letters or digits>", asked)
+	}
+}
+
+func TestAgentInstallScriptPrefersTheEnhancedOne(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		script   string
@@ -127,9 +157,8 @@ func TestAgentInstallGuidance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := protocol.AgentInfo{Name: tc.name, InstallScript: tc.script, EnhancedInstallScript: tc.enhanced}
-			got := terminalGuidanceError("open the terminal", errors.New("dial: refused"), agentInstallScript(agent, true)).Error()
-			if !strings.Contains(got, "aether terminal") || !strings.Contains(got, tc.want) {
-				t.Fatalf("guidance = %q, want terminal and %q", got, tc.want)
+			if got := agentInstallScript(agent, true); got != tc.want {
+				t.Fatalf("agentInstallScript = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -252,14 +281,6 @@ func TestParseAgentAddLoginUnderLocalHome(t *testing.T) {
 	}
 	if want := []string{"~/.cursor/auth.json", "~/.config/x.json"}; !slices.Equal(opts.login, want) {
 		t.Fatalf("login = %v, want %v: a shell-expanded local home goes back to ~/", opts.login, want)
-	}
-}
-
-func TestTerminalGuidanceErrorKeepsTheCause(t *testing.T) {
-	cause := errors.New("start terminal: image pull failed")
-	err := terminalGuidanceError("open the environment terminal", cause, "npm install codex")
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "image pull failed") || !strings.Contains(err.Error(), "aether terminal") || !strings.Contains(err.Error(), "npm install codex") {
-		t.Fatalf("err = %v, want the cause and the guidance", err)
 	}
 }
 

@@ -76,6 +76,9 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// HiddenSubagents keeps the session from declaring subagent sessions,
+	// for an agent whose child sessions Cloudfield does not read.
+	HiddenSubagents bool
 	// AgentCommand is the ACP server's executable. A terminal auth method's
 	// args belong to it.
 	AgentCommand string
@@ -95,6 +98,10 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// OnPart, when set, is called as each request that opens the session
+	// returns, answered or not: initialize, then session_resume,
+	// session_load or session_new as Start sends them.
+	OnPart func(name string)
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
@@ -106,6 +113,13 @@ type Config struct {
 	// Adopt takes over the session an earlier server process opened through
 	// the agent's keeper instead of initializing the agent and opening one.
 	Adopt *Adoption
+	// Hold makes Start return once the agent is initialized, with no
+	// conversation: Open opens it.
+	Hold bool
+	// Initialized is what the agent answered the initialize of an earlier
+	// server process, as its keeper reported it. The agent is not
+	// initialized again.
+	Initialized json.RawMessage
 }
 
 // TurnState is the session's execution state: working with reason "prompt"
@@ -136,6 +150,9 @@ type TurnState struct {
 // Receipt says what happened to a prompt.
 type Receipt struct {
 	Outcome string `json:"outcome"`
+	// Grace marks a prompt reported sent because the agent neither took
+	// nor refused it within the grace a prompt that starts a turn waits.
+	Grace bool `json:"-"`
 }
 
 const (
@@ -380,18 +397,8 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
-	s.conn.childSessions = !cfg.ClaudeCode
-	if cfg.SystemPrompt != "" || cfg.ClaudeCode {
-		s.conn.sessionMeta = map[string]any{}
-	}
-	if cfg.SystemPrompt != "" {
-		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": cfg.SystemPrompt}
-	}
-	if cfg.ClaudeCode {
-		// Claude's adapter forwards a subagent's text and thinking only when
-		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
-	}
+	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
+	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
 		open = func(context.Context) error {
@@ -422,9 +429,56 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 }
 
 func (s *Session) open(ctx context.Context) error {
-	if err := s.conn.initialize(ctx); err != nil {
+	var err error
+	if len(s.cfg.Initialized) > 0 {
+		var init initializeResult
+		if err = json.Unmarshal(s.cfg.Initialized, &init); err == nil {
+			err = s.conn.setInfo(init)
+		}
+		if err != nil {
+			err = fmt.Errorf("acphost: take up the agent's initialize result: %w", err)
+		}
+	} else {
+		err = s.conn.initialize(ctx)
+		s.part("initialize")
+	}
+	if err != nil || s.cfg.Hold {
 		return err
 	}
+	return s.openConversation(ctx)
+}
+
+// setSessionMeta sets the _meta the conversation is created or restored with.
+func (s *Session) setSessionMeta() {
+	s.conn.sessionMeta = nil
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+		s.conn.sessionMeta = map[string]any{}
+	}
+	if s.cfg.SystemPrompt != "" {
+		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
+	}
+	if s.cfg.ClaudeCode {
+		// Claude's adapter forwards a subagent's text and thinking only when
+		// asked; they arrive stamped with the subagent's parent link.
+		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+	}
+}
+
+// Open opens the conversation of a session Start held back with Config.Hold,
+// as Start opens any other, with the system prompt and MCP servers of now.
+// The agent was told of no conversation before it. Nothing else uses the
+// session meanwhile.
+func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpServer, onPart func(name string)) error {
+	s.cfg.SystemPrompt, s.cfg.MCPServers, s.cfg.OnPart = systemPrompt, mcp, onPart
+	s.setSessionMeta()
+	s.mu.Lock()
+	s.openedAt = time.Now()
+	s.mu.Unlock()
+	return s.openConversation(ctx)
+}
+
+func (s *Session) openConversation(ctx context.Context) error {
+	var err error
 	info := s.conn.Info()
 	var res sessionResult
 	var restoreErr error
@@ -432,17 +486,20 @@ func (s *Session) open(ctx context.Context) error {
 		restoreErr = errors.New("acphost: the agent supports neither session/resume nor session/load")
 		if info.Resume {
 			res, restoreErr = s.conn.resumeSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_resume")
 		}
 		if restoreErr != nil && info.LoadSession {
 			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_load")
 		}
 		if restoreErr != nil && s.cfg.RequireRestore {
 			return fmt.Errorf("restore conversation %s: %w", id, restoreErr)
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
-		var err error
-		if res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers); err != nil {
+		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
+		s.part("session_new")
+		if err != nil {
 			return errors.Join(restoreErr, err)
 		}
 	}
@@ -462,6 +519,12 @@ func (s *Session) open(ctx context.Context) error {
 	}
 	s.sessionOptionsLocked(res)
 	return nil
+}
+
+func (s *Session) part(name string) {
+	if s.cfg.OnPart != nil {
+		s.cfg.OnPart(name)
+	}
 }
 
 // sessionOptionsLocked takes the agent's models, modes and options from its
@@ -542,6 +605,12 @@ func (s *Session) Answer(requestID, optionID string, content map[string]any) err
 // closed, and the log's error when the item was not recorded.
 func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
+}
+
+func (s *Session) notice(n Notice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recordLocked(n)
 }
 
 // Record writes n as a notice item of the current turn.

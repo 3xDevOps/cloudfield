@@ -51,9 +51,16 @@ type Config struct {
 	// DataDir is the server data directory; the agent keeps its state in
 	// OpenState(DataDir).
 	DataDir string
-	// HostKey is the server's SSH host key. It derives the server id and
-	// signs enrollment.
+	// HostKey is the server's SSH host key. It derives the server id,
+	// signs enrollment, and signs the control messages to an edge that
+	// asks, unless it is a DSA key.
 	HostKey ssh.Signer
+	// Committed reports whether this start is committed: an update's
+	// trial start is not until it commits, and may still roll back. Once
+	// it is, the agent sends Signing on every connection whose messages
+	// it signs, and the edge refuses unsigned ones from then on. Nil is a
+	// start that is not a trial.
+	Committed func() bool
 	// SSH receives relayed connections and the edge's notices. Leave
 	// needs none.
 	SSH SSH
@@ -178,6 +185,10 @@ func New(cfg Config) (*Agent, error) {
 	}, nil
 }
 
+func (a *Agent) committed() bool {
+	return a.cfg.Committed == nil || a.cfg.Committed()
+}
+
 // Run keeps the control connection until ctx is done, reconnecting with
 // jittered exponential backoff. It never gives up: an unreachable or
 // misbehaving edge is logged and retried, and leaves the rest of the server
@@ -203,9 +214,18 @@ func (a *Agent) Run(ctx context.Context) {
 			down = time.Now()
 		}
 		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down})
+		window := backoff
+		a.mu.Lock()
+		if a.grace != nil {
+			// Half the grace is left for the enrollment that brings the
+			// Carried, so the backoff alone never closes the connections
+			// at regional relays.
+			window = min(window, a.carriedGrace/2-a.minBackoff)
+		}
+		a.mu.Unlock()
 		// The window is never empty, so servers an edge restart dropped
 		// together do not redial together.
-		wait := a.minBackoff + rand.N(backoff)
+		wait := a.minBackoff + rand.N(window)
 		var drain drained
 		if errors.As(err, &drain) {
 			// The hint only lengthens the wait: an edge that drains on
@@ -277,6 +297,6 @@ func (a *Agent) logPolicy() {
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {
-	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`",
+	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`",
 		edgeproto.EdgeKeyFingerprint(pinned), edgeproto.EdgeKeyFingerprint(offered))
 }

@@ -28,7 +28,7 @@ func stoppedVM(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *dom
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
-	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no space left on device")
@@ -85,6 +85,29 @@ func TestDeletingAGivenUpVMTriesItsCaptureOnceMore(t *testing.T) {
 				t.Fatal("delete kept the VM of the session given up on")
 			}
 		})
+	}
+}
+
+// Once the tries were spent, each close booted the VM again with no
+// backoff, holding the server's one capture boot each time. A close inside
+// the last boot's backoff boots none and says when one may; a delete still
+// makes its one more try.
+func TestARepeatedCloseOfAGivenUpVMWaitsForTheBackoff(t *testing.T) {
+	t.Parallel()
+	e, vr, run := givenUpStoppedVM(t, nil)
+	for range 2 {
+		if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "a close after ") {
+			t.Fatalf("close inside the backoff = %v, want when a close boots the VM again", err)
+		}
+	}
+	if got := vr.boots.Load(); got != 6 {
+		t.Fatalf("%d capture boots, want the closes inside the backoff to boot none", got)
+	}
+	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("delete of the session given up on: %v", err)
+	}
+	if got := vr.boots.Load(); got != 7 {
+		t.Fatalf("%d capture boots, want the delete's one more", got)
 	}
 }
 
@@ -248,8 +271,7 @@ func TestAnOpenSessionsFailingCaptureIsGivenUpBeforeItsSandboxRemoval(t *testing
 	if err = e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &destroyRetryRuntime{Runtime: e.rt}
+	s2 := e.newScheduler(t, &destroyRetryRuntime{Runtime: e.rt}, newFakePTY())
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatal(err)
 	}

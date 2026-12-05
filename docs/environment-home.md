@@ -4,8 +4,8 @@ Your home is a directory on the server that Cloudfield mounts read-write as
 `$HOME` in your environment (see [environments.md](environments.md)) and in
 every session you launch, including sessions on another member's shared agent
 account. Agent installs, logins, GitHub credentials and agent configuration live
-here. This guide covers what survives, how to set up an agent and GitHub, and
-how to edit files in the home.
+here. This guide covers what survives, how to set up an agent and GitHub, how
+to edit files in the home, and how to see who holds a lock on one.
 
 A share of your agent account exposes only that agent's login to the
 recipient's sessions and, when they have no installation of that agent, your
@@ -24,6 +24,9 @@ The home survives every stop, save, reset and server restart:
 - Agent logins and other files the agent writes.
 - Agent configuration, uploaded with `cloudfield config push` or edited in
   **Files**.
+- Your environment recipe, `~/.aether/environment.sh`: the setup script that
+  rebuilds what you installed outside the home
+  ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
   `~/.ssh/aether_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
@@ -38,8 +41,9 @@ until **Reset to standard**, and reach sessions only after **Save environment**
 ([environments.md](environments.md#save-the-environment)).
 
 `/tmp` is scratch on disk, not memory. A session's `/tmp` is deleted with the session,
-the environment's is emptied each time the environment starts, and **Save
-environment** never captures it. A session in a virtual machine
+the environment's is emptied each time the environment starts, or in a
+virtual machine each time its VM is made, and **Save environment** never
+captures it. A session in a virtual machine
 ([environments.md](environments.md#sessions-in-virtual-machines)) has about
 29 GiB of `/tmp`, on a 32 GiB disk nested Docker writes to as well; a write
 that finds it full fails with `No space left on device` until the session
@@ -211,10 +215,10 @@ identity in `~/.gitconfig` in step with your name and address.
 
 | Error | Fix |
 | --- | --- |
-| `github: not logged in to github.com in the environment terminal; run aether github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
+| `github: not logged in to github.com in the environment terminal; run cloudfield github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
 | `github: the gh login on github.com lacks the admin:ssh_signing_key scope; run gh auth refresh -h github.com -s admin:ssh_signing_key in the environment terminal` | Run the command it names. Nothing in the home was changed. |
 | `github: gh ssh-key list on the account does not include the signing key Cloudfield generated for this member (SHA256:...); this is not about your own GitHub keys` | Run `cloudfield github connect` again. |
-| `github: gh is not on PATH in the environment terminal; ask a server admin to run aether server update, then run aether terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
+| `github: gh is not on PATH in the environment terminal; ask a server admin to run cloudfield server update, then run cloudfield terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 | `github: the gh in the environment terminal is too old to check the login: 2.81.0 is the oldest gh that answers auth status --json; ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 
 A missing `ssh-keygen` on the server host refuses the command before
@@ -278,9 +282,10 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
   `.aether-profile-ignore` are never read. `cloudfield config ls` lists each
   agent's credential and runtime paths.
 - A file the secret scanner flags is left out on your computer, so its bytes
-  never leave it. There is no override.
+  never leave it. There is no override, and a `gitleaks:allow` comment in the
+  file does not exempt it.
 - A file over 64 MiB is left out with `<size> bytes is over the 64 MiB upload
-  limit; copy it onto the server from aether terminal`.
+  limit; copy it onto the server from cloudfield terminal`.
 - A file the server has with different content is refused and the server's
   copy stays. `--overwrite` replaces it, and applies to every path in the
   command, so name only the files you mean to replace.
@@ -289,13 +294,13 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
 A push with a refused file uploads the rest, then exits non-zero:
 
 ```text
-aether: refused 1: the server has a different file at each of those paths; read it with aether config cat claude <path>, then push with --overwrite to replace it
+cloudfield: refused 1: the server has a different file at each of those paths; read it with cloudfield config cat claude <path>, then push with --overwrite to replace it
 ```
 
 If the server stops answering mid-push, the files it may not have are printed
-as `unconfirmed <path>`, and the error ends with `aether config ls -r <agent>
+as `unconfirmed <path>`, and the error ends with `cloudfield config ls -r <agent>
 shows what the server has`. A server older than the CLI fails with `the server
-is older than this CLI, and an admin updates it with aether server update`.
+is older than this CLI, and an admin updates it with cloudfield server update`.
 
 The upload writes your own home, so your environment and active sessions see it at
 once. The agent may need to reload. Nothing watches the local directory: push
@@ -307,12 +312,14 @@ session files. It shows your whole home, dotfiles included. Each row's **…** m
 deletes. Drag a row onto a folder to move it, or drag files from your desktop
 to upload. Deleting, moving and replacing ask first, and there is no trash.
 
-- Nothing is filtered in **Files**. The upload exclusions apply to `aether
+- Nothing is filtered in **Files**. The upload exclusions apply to `cloudfield
   config push` only.
 - Credential files show a lock and cannot be opened, edited, downloaded,
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,
   `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.netrc`, `*.pem` and `.env*`. You can delete or upload over one.
+  Only `cloudfield export --logins` carries named fields of some of them off
+  the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
   or stale save keeps your draft, and **Reload from server** discards it.
@@ -322,4 +329,58 @@ to <branch>** (one commit, not pushed) and needs permission to push. Saving a
 live session's file edits its uncommitted checkout and needs permission to steer the
 session
 ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+
+## Who holds a lock on a home file
+
+Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
+database or a `*.lock` file. Every session that mounts your home shares them,
+so an agent can wait on a lock another session holds. `cloudfield home locks
+<path>` lists the locks on one regular file, the path relative to your home,
+and who holds each:
+
+```console
+$ cloudfield home locks .claude/history.db
+KIND   MODE   RANGE          HOLDER                        SESSION     STATE
+fcntl  write  bytes 0-9      your session "Fix the login"  run-abc123  running
+flock  write  whole file     Bob's session                 run-def456  paused
+flock  read   whole file     your Environment terminal                 running
+fcntl  read   bytes 124-124  unknown holder
+$ cloudfield home locks notes.txt
+no lock on notes.txt
+```
+
+- `RANGE` is the locked bytes; a `flock` always covers the whole file.
+- A session is named only when it is yours, mounts your home, or runs on your
+  agent account: your own by its title (none for a session without one),
+  another member's by that member's name. `STATE` is the session's state,
+  such as `running` or `paused`; a closed session shows its final status even
+  while its sandbox still runs. Your Environment terminal's is `running`.
+- `unknown holder` is a lock the server cannot name, with only its kind, mode
+  and range: another member's Environment terminal, a session not related to
+  you, a process outside every session, a `flock` whose taker has exited, an
+  OFD lock (`F_OFD_SETLK`) a container session holds, or a lock the server
+  could not read within its limits.
+- `no lock` means none was seen. The kernel does not list locks as one
+  snapshot, so a lock held throughout can be missed: ask again.
+- A session in a virtual machine holds its locks only inside its VM, and so
+  does the Environment terminal on a server whose sessions run in VMs: none
+  of their locks is listed until VMs take host locks
+  ([vm-guest.md](vm-guest.md#the-file-service)).
+
+The server's refusals are printed as they are, for example:
+
+```text
+cloudfield: rpc error -32001: "../x" is not a path inside the home
+cloudfield: rpc error -32001: .claude/history.db is on Btrfs: locks cannot be told apart on this file system
+cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>
+cloudfield: rpc error -32603: could not read the host's locks; the server log has the cause
+```
+
+A file on another mount than the home, or on Btrfs or overlayfs, is refused.
+A host kernel older than Linux 5.14 cannot name lock holders
+([install.md](install.md#server-prerequisites)). The last line needs an
+admin, who reads the cause in the server log.
+[local-gateway.md](local-gateway.md#files-and-member-configuration) documents
+the `home.locks` method behind the command. When a lock does not come free,
+see [failure-handling.md](failure-handling.md#a-lock-in-your-home-does-not-come-free).
 

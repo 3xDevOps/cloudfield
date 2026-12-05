@@ -14,7 +14,7 @@ workspace.
 ## Where it runs
 
 Each member's assistant runs in a sandbox of its own, created from the
-server's standard image: the container `aether-assistant-<member>`, or with
+server's standard image: the container `cloudfield-run-assistant-<member>`, or with
 `session-runtime vm` the VM unit `aether-vm-assistant-<member id>.service`.
 Your sessions and your [environment](environments.md) (the persistent sandbox
 `cloudfield terminal` opens) cannot see it:
@@ -66,7 +66,7 @@ refresh token, so the next start asks you to sign in again.
 
 On the first start, and after a server upgrade that pins a newer adapter, the
 panel shows **Installing** while a short-lived container,
-`aether-assistant-install-<member>`, runs `npm install` of the pinned adapter
+`cloudfield-run-assistant-install-<member>`, runs `npm install` of the pinned adapter
 into that directory. It needs network access to the npm registry. The adapter
 carries the agent itself: the Claude Code binary of its Agent SDK, or the Codex
 version Cloudfield pins with the adapter. Neither updates on its own; both move
@@ -103,20 +103,18 @@ Otherwise select **Sign in** on a row.
 
 The sign-in runs in the assistant's container: `claude-agent-acp --cli auth
 login` for Claude Code, or `codex login --device-auth` for Codex. It installs
-the adapter first if needed. The panel reads the sign-in's output and shows:
-
-- Claude Code: **Open Claude sign-in**, the URL the sign-in printed, and a
-  **Paste the code** field that types the code the page shows into the
-  sign-in, followed by Enter.
-- Codex: **Open Codex sign-in** and the one-time code to enter there, with a
-  copy button.
+the adapter first if needed. The panel shows the URL the sign-in printed with
+**Open sign-in page** and **Copy link**. For Claude Code it adds a **Paste
+code** field that types the code the page shows into the sign-in, followed by
+Enter. Codex's one-time code is read and copied from the sign-in's terminal,
+which shows from the start.
 
 The button opens only a URL on the vendor's own hosts (`claude.com`,
 `claude.ai`, `anthropic.com`; `openai.com`, `chatgpt.com`), the newest one the
 sign-in printed. After you send a code the terminal opens, since the sign-in
 reports only there whether the code worked.
 
-**Show terminal** shows the sign-in's own terminal; when the sign-in exits or
+**Show terminal** shows Claude Code's sign-in terminal; when the sign-in exits or
 cannot start, the panel shows the terminal and the real error. In **Settings >
 Assistant > Sign-in** the terminal shows from the start.
 
@@ -444,6 +442,56 @@ After you approve three cards of one kind in a row, the next card of that
 kind highlights **Always approve** and says `You approved this kind three
 times in a row.`
 
+## Grants and Pause
+
+A grant says what your assistant may do in one workspace without a card.
+You write only your own grants. The server refuses setting or revoking a
+grant, setting a ceiling and resuming when the call comes from the
+assistant or a connector.
+
+This release grants two capabilities. Any other name is refused with
+`<capability> is not granted in this release`.
+
+| Capability | What it lets the assistant do |
+| --- | --- |
+| `observe` | Nothing in this release |
+| `answer.questions` | Answer a question your own session asked, with one of its options, without a card. Never a question for a person, or one in a session handed to you |
+
+```sh
+cloudfield grant show [--workspace <name>]
+cloudfield grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
+cloudfield grant revoke --workspace <name>
+cloudfield grant ceiling [--workspace <name>] [--set <capability>,...]
+cloudfield grant pause
+cloudfield grant resume
+```
+
+```text
+workspace  ws-1a2b3c4d5e
+grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
+ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
+pause      off
+```
+
+Each change writes the grant's next version. `grant set` sends the version
+it read; a grant changed in between refuses it with `the grant is at version
+3, not 2`. `--expires` takes an RFC3339 time or a duration; without it the
+grant does not expire. A revoked grant holds nothing.
+
+The workspace's ceiling is the most any grant there may hold. Until an
+admin sets one it is every capability but `merge.when` and
+`directive.broadcast`. Only a workspace admin sets it, and a grant above it
+is refused with `the workspace's ceiling does not allow <capability>`. A
+call is checked against the grant and the ceiling as they are then.
+
+`cloudfield grant pause` stops every grant you hold until `cloudfield grant
+resume`; only you resume. Once you hold a grant in any workspace, revoked
+included, or have paused, a call of the assistant that no running turn of
+it asked for waits on a card or is refused, and approval rules and
+auto-approval never pass it. While paused, a card a rule or auto-approval
+would pass asks you. Every grant, ceiling, Pause and resume change is a
+security entry in the audit log, naming who made it and how.
+
 ## See what it did
 
 Each action appears in the conversation as a card. The card names the action
@@ -659,6 +707,12 @@ and connected apps such as ChatGPT cannot reach them.
   was sent from, which the message carries only while **Share the page I am
   on with the assistant** is on. It belongs to you on this server and is not
   synced to other servers.
+- **Take them elsewhere:** `cloudfield export` writes your preferences,
+  those switched off included, and the notes you typed to one file;
+  `cloudfield import FILE` adds a file's preferences as yours, on or off as
+  they were, after showing each one ([Privacy](privacy.md#portable-export)).
+  **Settings → Memory** has both as **Export…** and **Import…**; an
+  imported preference reads **Imported**.
 
 The assistant never saves anything you did not ask it to, never imports your
 agent's own memory files or past conversations, and never stores pull

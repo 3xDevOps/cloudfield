@@ -31,7 +31,7 @@ var coAuthorInstruction = "Before each commit, read " + coAuthorsPath +
 	". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
 	" and it changes while you work. End every commit message you write, and the description of any pull" +
 	" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
-	" After those lines, end every pull request description with \"Opened from Aether session <session id>\", using the run_id" +
+	" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
 	" aether-internal status reports."
 
 // runInstructions are the rules a run's agent follows: its role card, with
@@ -87,6 +87,10 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 		g.Role = coordhooks.RoleInteractive
 	}
 	if r != nil {
+		// coord refuses ask --owner from a protected run, as mail does not wake it.
+		if ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID); err == nil {
+			g.Questions = ws.Questions && !r.Protected
+		}
 		g.Parent = string(r.ParentRunID)
 		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
@@ -214,20 +218,20 @@ func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message str
 		slog.Warn("scheduler: resolve run for commit author", "run", run, "error", err)
 	} else {
 		// The run's owner is both who the commit is authored as and whose
-		// key signs it. A key the server cannot read costs the signature,
-		// not the commit.
-		if s.cfg.Signing != nil {
-			key, kerr := s.cfg.Signing.Key(r.MemberID)
-			if kerr != nil {
-				slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
-			} else {
-				signingKey = key
-			}
-		}
+		// key signs it, so an owner the store cannot answer for, or a key
+		// the server cannot read, costs the signature, not the commit.
 		if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
 			slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
 		} else {
 			author = owner.GitIdentity()
+			if s.cfg.Signing != nil {
+				key, kerr := s.cfg.Signing.Key(r.MemberID)
+				if kerr != nil {
+					slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
+				} else {
+					signingKey = key
+				}
+			}
 		}
 		trailers, terr := s.runCoAuthors(ctx, r, author.Email)
 		if terr != nil {

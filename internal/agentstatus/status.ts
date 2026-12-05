@@ -18,7 +18,7 @@ const key = (session: string, kind: string, id: string) => JSON.stringify([sessi
 function warnOnce(err: unknown): void {
   if (shared.warned) return
   shared.warned = true
-  console.warn('[aether] status report failed:', err)
+  console.warn('[cloudfield] status report failed:', err)
 }
 
 function spawnReport(body: string): Promise<void> {

@@ -39,10 +39,26 @@ var (
 	_ sshdGitTransport   = (*Engine)(nil)
 )
 
+// newConfiguredEngine is New with the view on when AETHER_TEST_GIT_VIEW is 1,
+// as TestKVMGitEngineInAView runs this package. There a GitPath, a test's
+// script, is set after New, as a view starts only a program.
+func newConfiguredEngine(cfg Config) (*Engine, error) {
+	if os.Getenv("AETHER_TEST_GIT_VIEW") != "1" {
+		return New(cfg)
+	}
+	git := cfg.GitPath
+	cfg.GitView, cfg.GitPath = true, ""
+	e, err := New(cfg)
+	if err == nil && git != "" {
+		e.cfg.GitPath = git
+	}
+	return e, err
+}
+
 func newUnitEngine(t *testing.T) *Engine {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -349,6 +365,34 @@ func TestConfigureWorkspaceRepoHidesAetherRefsForBothPackServices(t *testing.T) 
 	got, err := e.git(t.Context(), repo, "config", "--get-all", "transfer.hideRefs")
 	if err != nil || strings.TrimSpace(got) != "refs/aether" {
 		t.Fatalf("transfer.hideRefs = %q, %v", got, err)
+	}
+}
+
+func TestAFetchIntoAWorkspaceRepoStartsNoMaintenance(t *testing.T) {
+	e := newUnitEngine(t)
+	e.cfg.GitConfig = []string{"maintenance.auto=true"}
+	repo, err := e.InitWorkspaceRepo(t.Context(), "maintained")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if _, err = e.git(t.Context(), "", "init", "--initial-branch=main", source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.git(t.Context(), source, "-c", "user.name=Source", "-c", "user.email=source@example.test", "commit", "--allow-empty", "-m", "source"); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace2.json")
+	env := append(e.gitEnv(), "GIT_TRACE2_EVENT="+trace)
+	if _, err = e.gitIn(t.Context(), repo, env, "fetch", "--quiet", source, "+refs/heads/main:refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(events), `"maintenance","run"`) {
+		t.Fatalf("the fetch started git maintenance:\n%s", events)
 	}
 }
 

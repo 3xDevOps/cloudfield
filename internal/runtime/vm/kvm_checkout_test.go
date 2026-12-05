@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -37,6 +38,9 @@ type checkoutHost struct {
 	git   *gitengine.Engine
 	repos string
 	diffs <-chan events.Event
+	// newGit makes the git engine a server start makes over the same
+	// repositories and checkouts.
+	newGit func() (*gitengine.Engine, error)
 }
 
 func newCheckoutHost(t *testing.T) *checkoutHost {
@@ -45,7 +49,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	if dir == "" || kernel == "" || server == "" || os.Geteuid() != 0 {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER and run as root to boot real VMs")
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, -1)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,20 +66,32 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	h.diffs = sub.Events()
 	h.e = newEngine(Config{
 		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
-		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
-			return h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
-		},
+		CheckoutDisks: hostCheckouts{h},
 	}, SystemdUnits{}, dialHelper)
 	vms := &Runtime{vms: h.e}
-	h.git, err = gitengine.New(gitengine.Config{
-		ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
-		VM: &gitengine.VM{Disks: images, Guest: vms.Git},
-	})
-	if err != nil {
+	h.newGit = func() (*gitengine.Engine, error) {
+		return gitengine.New(gitengine.Config{
+			ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
+			VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+		})
+	}
+	if h.git, err = h.newGit(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.git.Close() })
 	return h
+}
+
+// hostCheckouts is the git engine h has now, which is made after the VM
+// engine and again for a server restart.
+type hostCheckouts struct{ h *checkoutHost }
+
+func (c hostCheckouts) VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+	return c.h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
+}
+
+func (c hostCheckouts) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	return c.h.git.VMCheckout(key, uid, gid)
 }
 
 func hostGit(t *testing.T, dir string, args ...string) string {
@@ -116,7 +132,7 @@ func (h *checkoutHost) session(t *testing.T, ws domain.WorkspaceID, key, base st
 	t.Helper()
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(key)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +325,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if err != nil || published != final {
 		t.Fatalf("publish after the final commit = %s, %v", published, err)
 	}
-	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Aether|"+head {
+	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Cloudfield|"+head {
 		t.Fatalf("published final commit: %s", author)
 	}
 	if files := hostGit(t, repo, "ls-tree", "-r", "--name-only", final); !strings.Contains(files, "after-commit.txt") || !strings.Contains(files, "uploads/blob.bin") {

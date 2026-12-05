@@ -7,6 +7,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // MemoryService is team memory as members reach it; *memory.Service
@@ -19,6 +20,18 @@ type MemoryService interface {
 	Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error)
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
+	Typed(ctx context.Context, member domain.MemberID) ([]*store.KnowledgeItem, error)
+	Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error)
+	Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error)
+	KnowledgeList(ctx context.Context, member domain.MemberID, p protocol.KnowledgeListParams) (protocol.KnowledgeListResult, error)
+	KnowledgeSearch(ctx context.Context, member domain.MemberID, p protocol.KnowledgeSearchParams) (protocol.KnowledgeListResult, error)
+	KnowledgeShow(ctx context.Context, member domain.MemberID, p protocol.KnowledgeShowParams) (protocol.KnowledgeShowResult, error)
+	KnowledgeWrite(ctx context.Context, member domain.MemberID, p protocol.KnowledgeWriteParams) (protocol.KnowledgeItemResult, error)
+	KnowledgePropose(ctx context.Context, member domain.MemberID, p protocol.KnowledgeWriteParams) (protocol.KnowledgeItemResult, error)
+	KnowledgeActivate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeActivateParams) (protocol.KnowledgeItemResult, error)
+	KnowledgeSupersede(ctx context.Context, member domain.MemberID, p protocol.KnowledgeSupersedeParams) (protocol.KnowledgeSupersedeResult, error)
+	KnowledgeInvalidate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeInvalidateParams) (protocol.KnowledgeItemResult, error)
+	KnowledgeRestore(ctx context.Context, member domain.MemberID, p protocol.KnowledgeRestoreParams) (protocol.KnowledgeItemResult, error)
 }
 
 func init() {
@@ -29,6 +42,16 @@ func init() {
 	registerMemory(protocol.MethodMemoryUnpin, permissions.Push, MemoryService.Unpin)
 	registerMemory(protocol.MethodMemoryRm, permissions.Push, MemoryService.Remove)
 	registerGuarded(protocol.MethodMemoryBrief, permissions.View, workspaceTarget, (*Server).memoryBrief)
+	// No connector reaches these: connectorMethodScopes leaves them out.
+	registerMemory(protocol.MethodKnowledgeList, permissions.View, MemoryService.KnowledgeList)
+	registerMemory(protocol.MethodKnowledgeSearch, permissions.View, MemoryService.KnowledgeSearch)
+	registerMemory(protocol.MethodKnowledgeShow, permissions.View, MemoryService.KnowledgeShow)
+	registerMemory(protocol.MethodKnowledgeWrite, permissions.Push, MemoryService.KnowledgeWrite)
+	registerMemory(protocol.MethodKnowledgePropose, permissions.Push, MemoryService.KnowledgePropose)
+	registerMemory(protocol.MethodKnowledgeActivate, permissions.Push, MemoryService.KnowledgeActivate)
+	registerMemory(protocol.MethodKnowledgeSupersede, permissions.Push, MemoryService.KnowledgeSupersede)
+	registerMemory(protocol.MethodKnowledgeInvalidate, permissions.Push, MemoryService.KnowledgeInvalidate)
+	registerMemory(protocol.MethodKnowledgeRestore, permissions.Push, MemoryService.KnowledgeRestore)
 }
 
 // registerMemory serves one team memory method on a workspace behind cap.

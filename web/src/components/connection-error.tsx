@@ -59,7 +59,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The dashboard token is no longer valid. Open a new link with{' '}
-          <Cmd>aether gui</Cmd> and try again.
+          <Cmd>cloudfield gui</Cmd> and try again.
         </>
       ),
       action: null,
@@ -180,7 +180,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
         <>
           The edge holds no valid sign-in for this computer: it signed out, or its sign-in was
           revoked on the edge&apos;s Devices page. Session{' '}
-          <Cmd>{edge ? `aether login --edge ${edge}` : 'aether login'}</Cmd>, then retry.
+          <Cmd>{edge ? `cloudfield login --edge ${edge}` : 'cloudfield login'}</Cmd>, then retry.
         </>
       ),
       action: 'Retry connection',
@@ -212,6 +212,17 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       ) : (
         "This server admits approved devices only, and has not approved this computer's device key: it is new, or it was registered while signing in was enough. An admin approves it from the dashboard's Needs you, or you do from a device of yours that is already approved. Then retry."
       ),
+      action: 'Retry connection',
+    }
+  }
+
+  if (kind === 'admit-failed') {
+    return {
+      icon: CircleAlert,
+      eyebrow: 'Server error',
+      title: 'Your server failed while admitting this computer',
+      description:
+        'The server hit an error of its own before it finished admitting this computer, so nothing was refused. Retry. If it fails again, ask an admin of the server to run the log command under Technical details; if you run the server, run it yourself.',
       action: 'Retry connection',
     }
   }
@@ -268,7 +279,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The local dashboard gateway stopped answering. Restart the desktop app, or run{' '}
-          <Cmd>aether gui</Cmd> again, then retry.
+          <Cmd>cloudfield gui</Cmd> again, then retry.
         </>
       ),
       action: 'Retry connection',

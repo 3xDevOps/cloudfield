@@ -13,23 +13,34 @@
   in a console that is not elevated or redirected.
 
 .EXAMPLE
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+
+.EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
 
 .EXAMPLE
   pwsh -NoProfile -File .\scripts\install.ps1 -Version v0.4.0-alpha.6 -Role none
 
 .PARAMETER Version
-  Release tag.  AETHER_VERSION is used when omitted; otherwise the newest
+  Release tag.  CLOUDFIELD_VERSION is used when omitted; otherwise the newest
   complete GitHub release is installed.  A pinned tag is installed exactly or
   not at all.
 
 .PARAMETER BinDir
-  CLI installation directory.  AETHER_BIN_DIR is used when omitted; otherwise
-  %LOCALAPPDATA%\Programs\Aether is used.
+  CLI installation directory.  CLOUDFIELD_BIN_DIR is used when omitted;
+  otherwise %LOCALAPPDATA%\Programs\Aether is used.
 
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
-  only the CLI.  AETHER_ROLE supplies the default.
+  only the CLI.  CLOUDFIELD_ROLE supplies the default.
+
+.NOTES
+  CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
+  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  the release assets (default https://github.com/<repo>/releases/download).
+  The AETHER_ form of each variable (AETHER_VERSION, AETHER_BIN_DIR,
+  AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL) is still read when the
+  CLOUDFIELD_ one is empty.
 #>
 [CmdletBinding()]
 param(
@@ -1216,7 +1227,7 @@ function Invoke-AetherInstall {
     $script:AetherStep = 0
     $script:AetherSteps = if ($role -eq 'client') { 3 } else { 2 }
     $scope = if ($role -eq 'client') { 'CLI and desktop app' } else { 'CLI only' }
-    Write-Host ('aether install: windows/{0}, {1}' -f $architecture, $scope)
+    Write-Host ('cloudfield install: windows/{0}, {1}' -f $architecture, $scope)
     $tempRoot = $null
     try {
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
@@ -1294,7 +1305,7 @@ function Invoke-AetherInstall {
         Write-Host '  aether link --claim <code>     # with the claim link server setup printed'
         Write-Host '  aether link ''<invite link>''    # or with an invite link from an admin'
         if ($null -ne $openFailure) {
-            Write-Host ('aether install: the desktop app is installed but did not open: {0}' -f $openFailure)
+            Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
         Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
@@ -1320,7 +1331,7 @@ try {
     Invoke-AetherInstall $Version $BinDir $Role
 }
 catch {
-    [Console]::Error.WriteLine(("aether install: error: {0}" -f $_.Exception.Message))
+    [Console]::Error.WriteLine(("cloudfield install: error: {0}" -f $_.Exception.Message))
     # Run with -File or from a prompt, exit sets $LASTEXITCODE without a
     # second error record. From another script, rethrow so its catch runs;
     # under Invoke-Expression, exit would close the user's session.

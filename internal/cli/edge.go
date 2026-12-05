@@ -31,9 +31,15 @@ const (
 // EdgeHost is the logical host name of serverID in git remote URLs.
 func EdgeHost(serverID string) string { return serverID + "." + edgeDomain }
 
-// ServerIDFromEdgeHost returns the server id of a logical edge host name.
+// ServerIDFromEdgeHost returns the server id of a logical edge host name
+// in edgeDomain or in edge.cloudfield.invalid.
 func ServerIDFromEdgeHost(host string) (string, bool) {
-	return edgeproto.ServerIDFromHostname(host, edgeDomain)
+	for _, domain := range []string{edgeDomain, "edge.cloudfield.invalid"} {
+		if id, ok := edgeproto.ServerIDFromHostname(host, domain); ok {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // DialLinked opens an SSH client connection to the server of cfg, a link
@@ -86,7 +92,7 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 		case errors.As(directErr, &refused):
 			directErr = refused.err
 		}
-		fmt.Fprintf(os.Stderr, "aether: %v\naether: reached server %s through %s instead\n", directErr, cfg.ServerID, cfg.EdgeURL)
+		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", directErr, cfg.ServerID, cfg.EdgeURL)
 		return client, nil
 	}
 	return nil, fmt.Errorf("cli: server %s is unreachable\n  direct: %w\n  edge: %w", cfg.ServerID, directErr, edgeErr)
@@ -134,7 +140,7 @@ func dialEdge(ctx context.Context, dir string, cfg Config, signer ssh.Signer) (*
 // through edge instead of the regional relay edge named, when it did.
 func reportFallback(nc *edgeclient.Conn, edge *edgeclient.Client, serverID string) {
 	if nc.Fallback != nil {
-		fmt.Fprintf(os.Stderr, "aether: %v\naether: reached server %s through %s instead\n", nc.Fallback, serverID, edge.Host())
+		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", nc.Fallback, serverID, edge.Host())
 	}
 }
 

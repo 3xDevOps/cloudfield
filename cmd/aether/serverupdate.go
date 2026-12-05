@@ -52,18 +52,18 @@ type serverUpdateOptions struct {
 const serverUpdateUsage = "usage: cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes] [--auto off|idle|available]"
 
 // autoUpdateMeaning says what each automatic-updates setting does, in the
-// words the dashboard's Settings uses. Nightly cuts a release at most every
-// 4 hours (scripts/nightly-plan.sh), so "available" can restart a nightly
-// server 6 times a day.
+// words the dashboard's Settings uses. Nightly publishes about every hour
+// (scripts/nightly-plan.sh); with automatic updates on the server looks
+// every 5 minutes (internal/serverupdate/check.go).
 var autoUpdateMeaning = map[string]string{
-	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
-	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
-	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
+	protocol.AutoUpdateOff:  "off: the server never updates itself; it looks for a release every 6 hours and tells its super admins when one is out",
+	protocol.AutoUpdateIdle: "when idle: the server looks for a release every 5 minutes and applies one once no session is working, no terminal is attached and no ssh connection into a session is open",
+	protocol.AutoUpdateAvailable: "as soon as a release is out: the server looks for a release every 5 minutes and applies it whatever is running, waiting only for sessions that are starting. " +
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
-		"and every older app and CLI must update before it connects again. A scheduled nightly is cut at most every 4 hours, " +
-		"so on nightly that is 6 times a day, more when an admin cuts builds by hand",
+		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour, " +
+		"so on nightly the server restarts up to about once an hour, more when a nightly is built by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status
@@ -91,36 +91,36 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 
 	if seen["auto"] {
 		if len(seen) > 2 || len(seen) == 2 && !seen["yes"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --auto combines with --yes only")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --auto combines with --yes only")
 		}
 		if _, ok := autoUpdateMeaning[*auto]; !ok {
-			return serverUpdateOptions{}, errors.New(`aether server update: --auto must be "off", "idle" or "available"`)
+			return serverUpdateOptions{}, errors.New(`cloudfield server update: --auto must be "off", "idle" or "available"`)
 		}
 		return serverUpdateOptions{auto: *auto, yes: *yes}, nil
 	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --status cannot be combined with other flags")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --status cannot be combined with other flags")
 		}
 		return serverUpdateOptions{status: true}, nil
 	}
 	if *cancel {
 		if seen["when"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --when cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --when cannot be used together")
 		}
 		if seen["version"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --version cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --version cannot be used together")
 		}
 		if seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --allow-downgrade cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --allow-downgrade cannot be used together")
 		}
 		return serverUpdateOptions{when: protocol.ServerUpdateCancel}, nil
 	}
 	if *when != protocol.ServerUpdateNow && *when != protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New(`aether server update: --when must be "now" or "idle"`)
+		return serverUpdateOptions{}, errors.New(`cloudfield server update: --when must be "now" or "idle"`)
 	}
 	if *allowDowngrade && *when == protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New("aether server update: --allow-downgrade applies now only; drop --when idle")
+		return serverUpdateOptions{}, errors.New("cloudfield server update: --allow-downgrade applies now only; drop --when idle")
 	}
 	return serverUpdateOptions{version: *version, when: *when, yes: *yes, allowDowngrade: *allowDowngrade}, nil
 }
@@ -297,32 +297,32 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
 	}
-	if rule == protocol.AutoUpdateAvailable {
-		switch {
-		case w.Starting > 0:
-			return "waiting: " + plural(w.Starting, "session") + " still starting"
-		case w.RetryAt != "":
-			return "waiting: a session was starting when the release had downloaded; the next attempt is at " + shortTime(w.RetryAt)
-		}
-		return "waiting: the server could not tell whether a session is starting"
-	}
-	parts := make([]string, 0, 4)
+	available := rule == protocol.AutoUpdateAvailable
+	parts := make([]string, 0, 5)
 	if w.Starting > 0 {
 		parts = append(parts, plural(w.Starting, "session")+" still starting")
 	}
-	// A session that is starting is one of the runs too.
-	if working := w.Runs - w.Starting; working > 0 {
-		parts = append(parts, plural(working, "session")+" still working")
+	if !available {
+		// A session that is starting is one of the runs too.
+		if working := w.Runs - w.Starting; working > 0 {
+			parts = append(parts, plural(working, "session")+" still working")
+		}
+		if w.Shells > 0 {
+			parts = append(parts, plural(w.Shells, "attached terminal")+" open")
+		}
+		if w.Paused > 0 {
+			// Named because a paused run shows as running in `aether sessions`;
+			// leaving it out would make the count look wrong.
+			parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+		}
 	}
-	if w.Shells > 0 {
-		parts = append(parts, plural(w.Shells, "attached terminal")+" open")
-	}
-	if w.Paused > 0 {
-		// Named because a paused run shows as running in `aether sessions`;
-		// leaving it out would make the count look wrong.
-		parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+	if w.RetryAt != "" {
+		parts = append(parts, "the server took the last attempt back and tries again no earlier than "+shortTime(w.RetryAt))
 	}
 	if len(parts) == 0 {
+		if available {
+			return "waiting: the server could not tell whether a session is starting"
+		}
 		// The server reported busy without naming anything this client
 		// understands, which means it is running a newer protocol.
 		return "waiting: the server did not say what for"
@@ -476,7 +476,7 @@ func awaitServerVersion(ctx context.Context, w io.Writer, target string, probe s
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the server did not come back on %s: %s; check with: aether server update --status", target, last)
+			return fmt.Errorf("the server did not come back on %s: %s; check with: cloudfield server update --status", target, last)
 		case <-time.After(interval):
 		}
 	}

@@ -158,10 +158,20 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	await(lead, worker)
 	retained := newRun("retained", finished)
 	failedCleanup := newRun("failed-cleanup", finished)
+	uncaptured := newRun("uncaptured", finished)
+	removing := newRun("removing", finished)
+	// Live and asleep: its saved memory could not be loaded.
+	unloadable := newRun("unloadable", nil)
+	bootError := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"
+	loadError := "the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: restore: monitor exited"
 	e.runs.mu.Lock()
 	e.runs.retentions = map[domain.RunID]scheduler.RetentionInfo{
 		retained.ID:      {CleanupPending: true},
 		failedCleanup.ID: {CleanupError: "remove container: device busy"},
+		uncaptured.ID:    {CleanupPending: true, CleanupError: bootError, BootError: bootError},
+		// Its removal is pending: a close does not give its capture up.
+		removing.ID:   {CleanupPending: true, CleanupError: bootError},
+		unloadable.ID: {BootError: loadError},
 	}
 	e.runs.mu.Unlock()
 
@@ -198,6 +208,9 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		}},
 		{retained, "", []protocol.CloseWarning{{Kind: "cleanup_pending", Detail: "Cleanup of its container and checkout is still pending"}}},
 		{failedCleanup, "", []protocol.CloseWarning{{Kind: "cleanup_pending", Detail: "Cleanup failed: remove container: device busy"}}},
+		{uncaptured, "", []protocol.CloseWarning{{Kind: "cleanup_pending", Detail: "Cleanup failed: " + bootError, BootError: bootError}}},
+		{removing, "", []protocol.CloseWarning{{Kind: "cleanup_pending", Detail: "Cleanup failed: " + bootError}}},
+		{unloadable, "", []protocol.CloseWarning{{Kind: "cleanup_pending", Detail: loadError, BootError: loadError}}},
 	} {
 		t.Run(c.run.Title+"/"+c.outcome, func(t *testing.T) {
 			var res protocol.RunCloseCheckResult

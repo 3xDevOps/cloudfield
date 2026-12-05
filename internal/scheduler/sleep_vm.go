@@ -8,22 +8,30 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // woke is how a wake brought a sleeping session's container back.
 type woke struct {
+	// started is set once the wake tried to start the container, also on
+	// a wake that then failed.
+	started bool
 	// restored is a VM restored with every process it had. running is one
-	// that was never saved and still ran.
+	// that was never saved and still ran or was halted. held is a halted
+	// one this server never let go of.
 	restored bool
 	running  bool
+	held     bool
 	// restoreErr is why a VM's saved state could not be restored, so it
 	// started again from its disks.
 	restoreErr error
@@ -49,7 +57,7 @@ func (w woke) notice() string {
 	}
 	switch {
 	case w.running:
-		return "Cloudfield had left this sleeping session's VM running, not saved to disk, and took it up again. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
+		return "Cloudfield had left this sleeping session's VM in memory, not saved to disk, and took it up again. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
 	case w.restored:
 		return "Cloudfield had saved this session to disk and restored it. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
 	case w.restoreErr != nil:
@@ -67,7 +75,57 @@ func (s *Scheduler) saver(cid runtime.ID) (runtime.SaveRuntime, bool) {
 	if !ok || cid == "" || !saver.Saves(cid) {
 		return nil, false
 	}
-	return saver, true
+	return bookedSaver{SaveRuntime: saver, s: s}, true
+}
+
+// bookedSaver books the memory a VM holds in the disk ledger for as long as
+// its save runs. A save the data filesystem has no room for above its
+// reserve fails before it starts, and the VM runs on.
+type bookedSaver struct {
+	runtime.SaveRuntime
+	s *Scheduler
+}
+
+func (b bookedSaver) Save(ctx context.Context, cid runtime.ID) error {
+	release, err := b.s.bookSave(b.s.vmMemoryUse(ctx)[cid])
+	if err != nil {
+		return err
+	}
+	defer release()
+	return b.SaveRuntime.Save(ctx, cid)
+}
+
+// bookSave books memory, the host memory a VM holds, on the data filesystem
+// until release. That is what the save of a VM that never slept writes at
+// most. The save of a woken VM writes less, a clone of its memory file and
+// the pages it changed, which are part of what it holds, unless Cloud
+// Hypervisor cannot clone the file and writes all of the guest's memory.
+// A save of unknown size is refused: it could write anything. Every error
+// is a saveRefused.
+func (s *Scheduler) bookSave(memory uint64) (release func(), err error) {
+	if memory == 0 {
+		return nil, saveRefused{errors.New("scheduler: the memory the VM holds could not be read, so its save is not started")}
+	}
+	if release, err = s.cfg.Ledger.Book(disk.Save, memory, "a memory save"); err != nil {
+		return nil, saveRefused{fmt.Errorf("scheduler: no room on disk to save the VM's memory: %w", err)}
+	}
+	return release, nil
+}
+
+// saveRefused is a save bookSave did not let start.
+type saveRefused struct{ error }
+
+func (e saveRefused) Unwrap() error { return e.error }
+
+// stampSaveLocked records when entry's save ended in err. A refused save
+// did not fail: the memory guard, which asks saveFits at every check, may
+// still save the VM. Caller holds s.mu.
+func stampSaveLocked(entry *supervised, err error) {
+	if errors.As(err, new(saveRefused)) {
+		entry.saveRefusedAt = time.Now().UTC()
+		return
+	}
+	entry.saveFailedAt = time.Now().UTC()
 }
 
 func (s *Scheduler) entrySaver(entry *supervised) (runtime.SaveRuntime, bool) {
@@ -90,6 +148,19 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	if s.agentWorking(entry) {
 		return errors.Join(errStayAwake, s.unmarkAsleep(entry))
 	}
+	// Asked before the session is detached: a save without room would
+	// detach it, fail and reattach it at every sweep.
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
+	if err != nil {
+		s.mu.Lock()
+		stampSaveLocked(entry, err)
+		s.mu.Unlock()
+		return errors.Join(err, s.unmarkAsleep(entry))
+	}
+	release()
 	return s.saveMarked(ctx, entry, saver, false)
 }
 
@@ -125,29 +196,14 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	var detachErr, saveErr error
 	aborted := false
 	if frozen {
-		agent := s.acp.letGo(entry.runID)
-		detachCtx, saved := context.WithCancel(saveCtx)
-		detached := make(chan struct{})
-		go func() {
-			defer close(detached)
-			_ = s.detachForSave(detachCtx, entry)
-		}()
-		saveErr = saver.Save(saveCtx, cid)
-		if saveErr != nil {
-			// The detach, and the reattach below, need the guest to answer.
-			s.endFrozenSave(entry, cid)
-		}
-		saved()
-		<-detached
-		if agent != nil {
-			agent.release()
-			// As detach does: a callback of the session still running would
-			// report on the saved run, after a shutdown too.
-			select {
-			case <-agent.session.Done():
-			case <-saveCtx.Done():
+		saveErr = s.whileLettingGo(saveCtx, entry, func() error {
+			err := saver.Save(saveCtx, cid)
+			if err != nil {
+				// The detach, and the reattach below, need the guest to answer.
+				s.endFrozenSave(entry, cid)
 			}
-		}
+			return err
+		})
 	} else {
 		s.mu.Lock()
 		// A save the memory guard or admission makes is for memory the host
@@ -180,7 +236,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	if aborted {
 		entry.quietFrom = time.Now().UTC()
 	} else {
-		entry.saveFailedAt = time.Now().UTC()
+		stampSaveLocked(entry, saveErr)
 	}
 	entry.paused = false
 	s.mu.Unlock()
@@ -198,6 +254,33 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	return errors.Join(saveErr, s.unmarkAsleep(entry))
 }
 
+// whileLettingGo runs work, which saves entry's VM, while it lets go of
+// everything this server holds in it without waiting for the guest, which
+// answers no detach: the keeper is let go of as a server restart lets go of
+// it, and work ends the wait for the rest.
+func (s *Scheduler) whileLettingGo(ctx context.Context, entry *supervised, work func() error) error {
+	agent := s.acp.letGo(entry.runID)
+	detachCtx, done := context.WithCancel(ctx)
+	detached := make(chan struct{})
+	go func() {
+		defer close(detached)
+		_ = s.detachForSave(detachCtx, entry)
+	}()
+	err := work()
+	done()
+	<-detached
+	if agent != nil {
+		agent.release()
+		// As detach does: a callback of the session still running would
+		// report on the saved run, after a shutdown too.
+		select {
+		case <-agent.session.Done():
+		case <-ctx.Done():
+		}
+	}
+	return err
+}
+
 // detachForSave lets go of everything this server holds in entry's VM: the
 // agent's session and terminal, the development terminals and the diff
 // watch. What they connect to keeps running, and is saved with the VM, so
@@ -207,28 +290,37 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 func (s *Scheduler) detachForSave(ctx context.Context, entry *supervised) error {
 	run := entry.runID
 	s.cfg.Git.StopDiffWatch(run)
-	var errs []error
+	errs, acpDriven := s.detachTerminals(ctx, entry)
+	if acpDriven {
+		if err := s.acp.detach(ctx, run); err != nil {
+			errs = append(errs, fmt.Errorf("let go of the agent: %w", err))
+		}
+		if err := s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)); err != nil && !errors.Is(err, ptyhost.ErrNoSession) {
+			errs = append(errs, fmt.Errorf("let go of the agent's terminal: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// detachTerminals lets go of entry's development terminals and, for a
+// Standard driver, which only holds the terminal and the bridge, of the
+// agent. A halt already let go of them. It reports whether the agent is an
+// ACP session, which it leaves attached.
+func (s *Scheduler) detachTerminals(ctx context.Context, entry *supervised) (errs []error, acpDriven bool) {
+	run := entry.runID
 	if err := s.detachDevelopmentTerminals(ctx, run); err != nil {
 		errs = append(errs, fmt.Errorf("let go of the terminals: %w", err))
 	}
 	s.cfg.PTY.StopSessionsWithPrefix(ctx, string(ptyhost.RunShellSession(run, "")))
 	s.mu.Lock()
-	acpDriven := entry.acp && !entry.appServer
+	acpDriven = entry.acp && !entry.appServer
 	s.mu.Unlock()
 	if !acpDriven {
-		// The Standard drivers only hold the terminal and the bridge.
-		if err := s.entryDriver(entry).Stop(ctx, run); err != nil {
+		if err := s.entryDriver(entry).Stop(ctx, run); err != nil && !errors.Is(err, ptyhost.ErrNoSession) {
 			errs = append(errs, fmt.Errorf("let go of the agent: %w", err))
 		}
-		return errors.Join(errs...)
 	}
-	if err := s.acp.detach(ctx, run); err != nil {
-		errs = append(errs, fmt.Errorf("let go of the agent: %w", err))
-	}
-	if err := s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)); err != nil && !errors.Is(err, ptyhost.ErrNoSession) {
-		errs = append(errs, fmt.Errorf("let go of the agent's terminal: %w", err))
-	}
-	return errors.Join(errs...)
+	return errs, acpDriven
 }
 
 // reattach takes up the session in entry's running container again: its
@@ -239,6 +331,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	cid, workspace := entry.containerID, entry.workspaceID
 	s.mu.Unlock()
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
+	runtime.Part(ctx, "attach")
 	if err != nil {
 		return err
 	}
@@ -246,7 +339,9 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 		_ = att.Close()
 		return fmt.Errorf("restore the agent's conversation (if this keeps failing, launch a new session on this session's branch, which is kept with its checkout): %w", err)
 	}
-	if err = s.cfg.Git.StartDiffWatch(ctx, workspace, entry.runID); err != nil {
+	err = s.cfg.Git.StartDiffWatch(ctx, workspace, entry.runID)
+	runtime.Part(ctx, "diff_watch")
+	if err != nil {
 		return err
 	}
 	if restored {
@@ -256,6 +351,44 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 		return nil
 	}
 	return s.reopenDevelopment(ctx, entry.runID)
+}
+
+// resupplyCacheMount gives a resuming session VM the run cache mount the
+// scheduler builds for it from the session's own member, the same mount launch
+// builds: the host path is the member's run pool, and an isolated run keeps its
+// cache overlay so a stop does not promote its cache to the pool. The runtime
+// adds the mount when the record has none, as a migrated record does, and
+// overwrites one already present. It is best effort: when it cannot derive a
+// pool the VM is left mount-less and performs no cache operation, and a failure
+// logs and does not fail the wake. It holds the member's cache lock while
+// setting the mount, as the launch path does.
+func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid runtime.ID) {
+	cr, ok := s.cfg.Runtime.(runtime.CacheRuntime)
+	if !ok || s.cfg.Homes == nil || run == nil || cid == "" {
+		return
+	}
+	member := run.HomeMember()
+	if member == "" {
+		return
+	}
+	unlock := s.cfg.Homes.LockCaches(member)
+	defer unlock()
+	mount := runtime.Mount{
+		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data"),
+		ContainerPath: "/aether-cache",
+		Kind:          runtime.MountCache,
+	}
+	if run.Permission == domain.PermissionIsolated {
+		overlay, err := s.ensureOverlay(run.ID, "cache")
+		if err != nil {
+			slog.Warn("scheduler: build a waking isolated session's cache overlay", "run", run.ID, "error", err)
+			return
+		}
+		mount.Overlay = overlay
+	}
+	if err := cr.SetCacheMount(ctx, cid, mount); err != nil {
+		slog.Warn("scheduler: set a waking session's cache pool from its member", "run", run.ID, "member", member, "error", err)
+	}
 }
 
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
@@ -268,6 +401,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	s.mu.Lock()
 	cid, closed := entry.containerID, entry.retained
 	s.mu.Unlock()
+	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
+		s.resupplyCacheMount(ctx, run, cid)
+	} else {
+		slog.Warn("scheduler: load the waking session to set its cache pool", "run", entry.runID, "error", runErr)
+	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
 		// A closed session was saved paused, and comes back paused.
@@ -280,6 +418,7 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			// the guest comes back frozen, and resuming any other fails.
 			_ = s.cfg.Runtime.Resume(ctx, cid)
 		}
+		runtime.Part(ctx, "vm_resume")
 		s.superviseWoken(entry)
 		return woke{restored: true}, nil
 	}
@@ -315,7 +454,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			return woke{}, fmt.Errorf("restore the saved session: %w; and whether it can start again from its disk is unknown: %w", restoreErr, err)
 		}
 		if reason != "" {
-			return woke{}, fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
+			err = fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
+			if errors.Is(restoreErr, runtime.ErrNotLoaded) {
+				return woke{}, err
+			}
+			return woke{}, &saveLoadFailure{load: restoreErr, err: err}
 		}
 	}
 	// A closed session has no saved state by design; an open one without it
@@ -325,7 +468,7 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		how.restoreErr = restoreErr
 	}
 	// Stop discards the saved state and a half-restored VM alike.
-	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
+	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))
 	}
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
@@ -462,7 +605,7 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	s.mu.Lock()
 	// The ACP driver will not exec into a container it thinks is frozen.
 	entry.paused = false
-	entry.asleepSaved, entry.asleepRunning = false, false
+	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.sleepGen++
 	entry.waitStarted = true
 	s.wg.Add(1)
@@ -474,7 +617,8 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry.asleepSaved, entry.asleepRunning = saved, false
+	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
+	entry.loadErr = ""
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
 	}
@@ -508,7 +652,7 @@ func (s *Scheduler) saveRecoveredAsleep(ctx context.Context, entry *supervised, 
 	s.mu.Unlock()
 	if err := saver.Save(ctx, cid); err != nil {
 		s.mu.Lock()
-		entry.saveFailedAt = time.Now().UTC()
+		stampSaveLocked(entry, err)
 		s.mu.Unlock()
 		return fmt.Errorf("save the sleeping session: %w", err)
 	}
@@ -516,46 +660,46 @@ func (s *Scheduler) saveRecoveredAsleep(ctx context.Context, entry *supervised, 
 }
 
 // saveAsleepRunning is saveRecoveredAsleep for the memory guard: the VM is
-// frozen first and saved as it stands. Caller holds entry.lifecycleMu.
+// frozen first and saved as it stands. A halted VM this server is still
+// attached to is let go of meanwhile, and stays let go of when the save
+// fails: its next wake reattaches. Caller holds entry.lifecycleMu.
 func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	cid := entry.containerID
 	asleep := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero() && !entry.asleepSaved && !entry.killRequested && !entry.finalizing && s.guestsNeeded[cid] == 0
-	s.mu.Unlock()
 	saver, ok := s.saver(cid)
+	held := asleep && ok && entry.asleepHeld
+	if held {
+		entry.asleepHeld = false
+	}
+	s.mu.Unlock()
 	if !asleep || !ok {
 		return nil
 	}
 	defer s.endFrozenSave(entry, cid)
 	s.freezeToSave(entry, cid)
-	if err := s.saveRecoveredAsleep(ctx, entry, saver); err != nil {
+	save := func() error { return s.saveRecoveredAsleep(ctx, entry, saver) }
+	var err error
+	if held {
+		// As saveMarked bounds it: the guard's ctx ends only with the server.
+		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
+		defer cancel()
+		err = s.whileLettingGo(letGoCtx, entry, save)
+	} else {
+		err = save()
+	}
+	if err != nil {
 		return err
 	}
 	s.publishSleep(entry)
 	return nil
 }
 
-// wakeBeforeEnd wakes a sleeping session VM before a kill or close takes its
-// lifecycle lock, so its processes end, and its work is committed, in a
-// running VM as in any running session. A wake that fails leaves the run to
-// endAsleepVM, so the kill or close goes ahead.
-func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) {
-	s.mu.Lock()
-	asleep := !entry.asleepSince.IsZero() && !entry.retained && !entry.status.Terminal()
-	cid := entry.containerID
-	s.mu.Unlock()
-	if _, saving := s.saver(cid); !saving || !asleep {
-		return
-	}
-	if err := s.WakeRun(ctx, entry.runID, actor); err != nil {
-		slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
-	}
-}
-
-// endAsleepVM ends a session VM a kill or close found still asleep: it
-// discards the saved state, which ends every process the save kept, and
-// records the terminals ended, so neither needs the VM running. Caller
-// holds entry.lifecycleMu.
+// endAsleepVM ends a session VM a kill or close found still asleep, which
+// lockToEnd lets through only once the runtime holds none of its state or
+// a close acknowledged its loadErr: it discards what is left of the saved
+// state and records the terminals ended, so neither needs the VM running.
+// Caller holds entry.lifecycleMu.
 func (s *Scheduler) endAsleepVM(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero() && !entry.retained

@@ -130,7 +130,7 @@ what you typed: Claude Code's adapter takes `Sonnet` as `sonnet`.
 refuses fails with its reason:
 
 ```text
-aether: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
+cloudfield: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
 ```
 
 The model is set first and stays changed if the effort then fails: the error
@@ -139,7 +139,7 @@ note names the model alone. The effort levels can depend on the model, and an
 agent with no option for one is refused:
 
 ```text
-aether: rpc error -32602: scheduler: the session's agent offers no such option: effort
+cloudfield: rpc error -32602: scheduler: the session's agent offers no such option: effort
 ```
 
 A paused session is refused, and the error names
@@ -147,7 +147,7 @@ A paused session is refused, and the error names
 its model and effort change only inside the agent's own terminal:
 
 ```text
-aether: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
+cloudfield: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
 ```
 
 The error names `cloudfield session switch` only when the session's agent can
@@ -161,72 +161,233 @@ the checkout ([terminal.md](terminal.md)).
 ## Spare sessions
 
 A launch waits for a session VM to boot and for the agent to start. With
-`session-runtime vm`, the server skips that wait by keeping one **spare
-session** for each member who launched recently: a session VM with its
-checkout and a started agent, and no task. No member can see a spare. It is
-in no session list, count, notification or event, and
+`session-runtime vm`, the server skips that wait by keeping **spare
+sessions**: a session VM with its checkout and an agent that is started
+and has opened no conversation. A launch that a spare matches becomes that
+spare. No member can see a
+spare. It is in no session list, count, notification or event, and
 `cloudfield kill <session-id>` of one answers that the session is not found.
 On **Insights → System** it is in nobody's list of sandboxes or container
 layers. A super admin sees it only in the count of **Other sandboxes** and,
 by its member, among the largest storage owners.
 
-- **Who gets one.** When a launch of yours that a spare can stand in for
-  succeeds, the server makes you a spare. The spare copies that launch's
-  workspace, agent, permission tier and limits. Its start begins once the
-  launch's own agent has started.
-- **Which launches.** An Enhanced Claude Code session on your own default
-  login, in one repository, from the workspace's base. A launch on an added,
-  per-use or shared login, with extra repositories, from another session's
-  commit, with a Linear issue, from a connector, or of a subsession leaves
-  no spare and claims none. A launch a template's schedule fired does not
-  count as you being at work, but claims your spare when it matches.
-- **Claim.** Your next such launch becomes the spare when the spare is the
-  session that launch would start now: the same workspace, agent, permission
-  tier and limits, base commit, profile snapshot and sandbox (image, user,
-  mounts, environment, secrets, installed agent programs and agent command).
-  The launch returns the spare's session, makes its branch, named after the
-  task, sets its `--model` and `--effort` on the running agent and sends the
-  task as the agent's first prompt. The agent is not started again.
-- **Miss.** When anything differs, the spare is removed and the launch runs
-  as it does without one. A launch while your spare is still starting
-  cancels that spare and does the same. Only a launch a spare can stand in
-  for starts the next one, so a subsession's launch cancels a starting spare
-  and leaves none.
-- **Removal.** A spare is removed 15 minutes after your last launch, when
-  memory or disk runs short
+- **Kinds of launch.** A spare is made for one kind of launch of one
+  member: a workspace, an agent, the account whose default login it runs
+  on, a permission tier, limits, and whether a lead session starts it as a
+  subsession. The subsessions of all your lead sessions are one kind: a
+  spare serves whichever lead starts one next. You keep a **pool** of 2
+  spares for each kind you launched in the last 8 hours, and 3 for 2 hours
+  after two launches of the kind came within 10 seconds, at most 12 in
+  all. After the 2 hours the server removes the spare made first of a kind
+  that still has 3. The server keeps at most 16 for all members. 12 are four kinds
+  at 3 or six at 2; on the production host no member launched more than
+  four kinds of subsession in 8 hours. At 12, a kind that
+  has no spare takes the place of one of the kind you launched longest ago.
+  On the production host the 2 would have served 91 to 94 of 100
+  subsessions, where a spare for each lead served 31 to 66.
+- **Which launches.** An Enhanced session in one repository, on your
+  default login or on the default login of an account shared with you, from
+  the dashboard, the CLI or a connector, and a subsession a lead session
+  starts. A launch on an added or per-use login, one moved to another
+  account by usage fallback, one with extra repositories or a Linear issue,
+  one that waited for room, one of an agent that takes its effort only
+  when it starts (GitHub Copilot CLI), one that names a model for an agent
+  that takes it in its environment (OpenCode with `--model`), and a
+  subsession in a workspace with a
+  [setup script](environments.md#setup-script) leaves no spare and claims
+  none. The rule behind the list: a spare's sandbox started with what is in
+  its kind and nothing else of a launch, so a launch that would start in
+  another sandbox is one no spare stands in for.
+  A launch a template's schedule fired does not count as you being at work,
+  but claims your spare when it matches.
+- **When one is made.** Once the agent of a launch has opened its
+  conversation, the server makes a spare you lack, for the kind that has
+  the fewest and then the one you launched last, one at a time. Every
+  spare starts at the head of the workspace's base branch. None starts
+  while a launch of yours runs or its agent still opens: making one takes
+  about 10 seconds of a VM's CPU, which the session that just began would
+  wait for. Opening the launch dialog in a workspace counts as a launch for
+  the kinds you launched there yourself: their 8 hours start again and
+  missing spares are made. It is no launch for the 10 seconds above: the
+  launch that follows the dialog does not make the pool 3. A launch of
+  yours while a spare still starts
+  cancels that start, which begins again after the launch. A kind whose
+  spare could not be made, as when memory is short, gets no more until your
+  next launch of it.
+- **What it costs while it waits.** Once its agent has started, the server
+  stops the spare's vCPUs with Cloud Hypervisor's pause, as it does for a
+  session [asleep in memory](failure-handling.md#sessions-in-vms). A
+  waiting spare uses no CPU and keeps the memory it held. The claim runs it
+  again and sets its clock. A spare is not a sleeping session: it is never
+  saved to disk, `--vm-unload-after` does not apply to it, and it is
+  removed when its 8 hours end or the host needs its memory.
+- **Claim.** Your launch becomes the spare of its kind when the spare is
+  the session that launch would start now but for its commit: the same
+  member, account, workspace, agent, permission tier, limits, profile
+  snapshot and sandbox (image, user, mounts, environment, secrets, installed agent
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the waiting agent opens its
+  conversation (ACP `session/new`), in the checkout as it is then and with
+  the instructions, memory brief and MCP server a launch without a spare
+  sends; the server sets the mode, `--model` and `--effort` and sends the
+  task as the agent's first prompt. A message you send meanwhile reaches
+  the agent after the task. The agent's process is not started again,
+  unless it refuses the conversation: then the server starts it again in
+  the same VM, as a launch without a spare starts it.
+- **The launch's commit.** A spare starts at the head of the workspace's
+  base branch. A launch from another commit or base branch, as every
+  subsession is, which starts from its lead's commit on its lead's branch,
+  has the claim switch the spare's checkout there before the agent opens
+  its conversation. The commit may be ahead of the spare's, behind it or
+  on a history that diverged. The server sends the VM the commit's objects
+  from the workspace's repository, with no fetch from a remote. The
+  checkout then is the one a session started from that commit has: its
+  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  session's base branch, its fork point, its diff history and its diff
+  watch are your launch's, so its changes and every diff in **Files** count
+  from there, also after its VM is stopped and started. Two things make
+  such a launch a miss, since the spare cannot
+  become that session: a file in the spare's checkout that its base does
+  not have, tracked, untracked or ignored; and a workspace
+  [setup script](environments.md#setup-script), which ran in the spare at
+  the spare's base. Every subsession in a workspace with a setup script
+  would miss, so no spare is kept for subsessions there and none is
+  reserved.
+- **Subsessions.** When a lead session starts a subsession and one of your
+  spares for subsessions waits, the subsession gets that spare's session
+  ID, and its launch claims that spare alone. The spare's sandbox started
+  with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
+  lead: the lead is recorded with the reservation, and the agent's
+  instructions name it when the conversation opens. The server chooses the
+  subsession's account and login when the lead asks for it, as it does
+  again when the subsession starts, and reserves a spare for that launch.
+  A subsession no spare can stand in for (extra repositories, a Linear
+  issue in its task or on its lead, an added login, also one the server
+  chose because it comes first among the account's logins, a move to
+  another account by usage fallback, a workspace with a setup script, a
+  model its agent takes in its environment) reserves
+  none. Nor does one that is queued behind its lead's limit of busy
+  subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
+  stays for your other leads. A spare whose subsession is cancelled or
+  refused before it starts is removed.
+- **Miss.** When anything else differs, the spare is removed and the
+  launch runs as it does without one. A subsession starts once its spare is
+  gone, since it starts under the same session ID. No other launch waits
+  for that removal.
+- **Busy caches.** The claim compares the spare under your cache lock,
+  which another start of yours holds until its VM has booted. A launch that
+  finds the lock held leaves the spare and runs as it does without one. A
+  subsession starts once the lock is free, and then claims its spare.
+- **Removal.** A spare is removed 8 hours after your last launch of its
+  kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
-  when the server starts, when its workspace is deleted, and when you are
-  removed, merged into another member, change role or lose your grant of the
-  workspace.
+  when its workspace is deleted, when the share of
+  the account it runs on is revoked or its login turned off for shares, and
+  when you or the owner of the account it runs on are removed, merged into
+  another member, change role or lose a workspace grant. Nothing of a spare
+  is kept, so its removal kills the processes of its VM and asks nothing of
+  the guest, whose vCPUs are stopped.
+- **Server restart.** A spare that waits with its vCPUs stopped stays as it
+  is while the server restarts or updates. The next server keeps it in the
+  pool of the same kind of launch, a spare for subsessions under no lead as
+  before, after it has checked again what the start of a new spare checks: you, the account's owner and the workspace exist, the agent
+  still starts an Enhanced session that takes an effort while it runs, the
+  account's default login is shared with you, signed in and not billed per
+  use, and you and the account's owner reach the workspace. It removes a
+  spare that fails a check, so a share revoked while no server ran leaves
+  none. It also removes one made more than 8 hours ago, one that was
+  still starting, being claimed or reserved for a subsession when the server
+  stopped, one past the limits above or past 2 of its kind, one a server
+  from before the pools made for the subsessions of one lead, and one whose
+  VM a server with another
+  [guest protocol](vm-guest.md) started. Kept spares count toward the
+  pool's 2, so none is made beside them; a kind that had 3 keeps the 2
+  made last, since the next server does not know of the burst.
+  A kept spare is at the commit the base branch had when it was made, and
+  the claim switches its checkout to your launch's commit as it does for
+  any spare. The next server does not run a kept
+  spare's VM and starts no agent in it. The claim runs the VM and attaches
+  to the agent the last server started, through that agent's
+  [keeper](#restarts-and-failures), which kept what the agent answered when
+  it was initialized (ACP `initialize`). The agent is neither started nor
+  initialized again: it opens its first conversation for your launch, as
+  the agent of a spare this server made does. So a kept spare saves your
+  launch what any spare saves: the VM's boot, the checkout and the agent's
+  start. When the server cannot attach to the agent as it waited, the
+  spare is a miss: it is removed and your launch runs as it does without
+  one. The VM keeps the helper of the server that started it, as a session
+  that ran through the update does. A kind of launch outlives a restart
+  only with its spare, whose 8 hours then count from when it was made.
 
-What follows from an agent that started before the launch:
+A spare never serves another member, account, workspace or permission
+tier: a subsession is reserved only under a spare of its own member,
+workspace, agent, account and tier, the claim compares member, account and
+workspace with the launch and its sandbox with the one the launch would
+start, checks your access to the workspace again, and your launch has
+passed the checks of the account's share before it looks for a spare. A
+spare carries nothing from one lead to another: it has had no prompt, its
+agent has opened no conversation, so it has read no instruction file,
+started no MCP server and written no transcript, and its checkout is
+switched only while it holds nothing but its base. A spare nobody claims
+leaves no transcript in your home.
 
-- The [team memory brief](memory.md#what-sessions-see-automatically) and the
-  date in the agent's instructions are from the spare's start, up to 15
-  minutes before your launch.
-- Your own Claude Code `SessionStart` hooks run when a spare starts, and
-  your `SessionEnd` hooks when a spare nobody claimed is removed. Such a
-  spare is removed as it is: the server commits nothing in its checkout and
-  publishes nothing of it, so what its hooks or agent committed goes with
-  it.
-- What Claude Code reads from your home when it starts, such as
-  `~/.claude/settings.json` (hooks), `~/.claude.json` (MCP servers) and
-  `~/.claude/CLAUDE.md`, is as it was at the spare's start. The claim does
-  not compare these files, so a change made after the spare started first
-  applies to the session after the claimed one.
+What follows from an agent whose process started before the launch:
+
+- What the agent's process reads when it starts, before any conversation,
+  is from the spare's start, up to 8 hours before your launch. Claude
+  Code's adapter (0.86.0) reads nothing of your home or the checkout then:
+  Claude Code itself starts with the conversation, so `~/.claude/settings.json`
+  (hooks), `~/.claude.json` (MCP servers), `~/.claude/CLAUDE.md` and the
+  repository's instruction files are read at the claim, and your
+  `SessionStart` hooks run then. oh-my-pi (17.3.8) reads its settings in
+  your home and the checkout's project settings when its process starts,
+  and reads the project settings again for each conversation. Codex's
+  adapter (2.13.0) starts `codex app-server` when it is initialized; what
+  that program reads then was not checked. pi, OpenCode, Gemini CLI and
+  Cursor were not checked. The claim does not compare these files.
+- A spare nobody claimed is removed as it is: the server commits nothing in
+  its checkout and publishes nothing of it.
+- After a claim that switched the checkout, its remote-tracking branches
+  other than `origin/<base branch>` are as old as the spare, and its reflog
+  also lists the commit the spare started at.
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cloudfield sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
   fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
-  every session branch has, at what the spare's hooks committed, if
-  anything. The agent started on the local branch `cloudfield/run-<id>`,
-  which the claim renames in the checkout before the task reaches the
-  agent.
+  every session branch has. The checkout's local branch is
+  `cloudfield/run-<id>` until the claim renames it, before the agent opens
+  its conversation.
 - The server makes a spare only while 1 GiB is available for it above its
-  other memory reserves. What a spare then holds is not measured
-  ([install.md](install.md#server-prerequisites)). The tool caches a spare
+  other memory reserves
+  ([install.md](install.md#server-prerequisites)). On the production host
+  a waiting spare's VM held 1.3 to 1.5 GB with oh-my-pi started, so a pool
+  of 2 holds about 3 GB for each kind. The tool caches a spare
   writes are kept out of your cache pool until a launch claims it
   ([vm-guest.md](vm-guest.md#kernel-command-line)).
+
+On a bare-metal test host with a scripted agent, a launch that claimed a
+spare returned in 25 to 70 ms, of which running the VM again took 2 to
+8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
+launch with no spare in 511 to 704 ms. A claim with a task and a model
+returned in 25 to 50 ms, whether the agent answered the task at once or
+sent nothing for 3 s. A claim of a spare kept over a server restart
+returned in 60 ms, 33 ms of it attaching to the agent, and the same launch
+after a restart with no spare in 618 ms. A claim that switches the
+checkout waits for the switch. On a quiet host that was about 0.1 s for a
+checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
+diverged branch, also after a restart, or one with a changed
+`.gitattributes`, where every file is checked out again) and 0.5 to 0.6 s (487
+to 615 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+other builds ran on the host, up to 275 ms and 748 ms.
+
+What the launch does not wait for is the agent's own: opening the
+conversation. The scripted agent opens one at once. Made to take 1.8 s, as
+oh-my-pi took on a production host, the claimed session's agent had its
+task 1.86 to 1.88 s after the launch began, and the agent of a launch with
+no spare 2.5 to 2.7 s after: on that test host a VM boots and the scripted
+agent starts in 0.6 to 0.8 s. On the production host those take about 7 of
+a launch's 9 seconds.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
@@ -689,8 +850,12 @@ retries a waiting prompt at least every 30 seconds.
 The agent's ACP server runs under a keeper: a process in the session sandbox,
 started from the staged server binary as `aether-internal acp-keeper`, that
 owns the adapter's stdin and stdout and serves them on a socket in
-`/run/aether-acp/`. The server attaches to the keeper with a short-lived
-`aether-internal acp-keeper attach` exec and a token only the server holds.
+`/run/aether-acp/`. The server attaches to the keeper with a token only the
+server holds. In a session VM it reaches the keeper's socket through the
+VM's helper ([vm-guest.md](vm-guest.md#sessions-and-processes)), so
+attaching after a launch, a server restart or a wake starts no process in
+the session; in a container, and in a VM booted by a server from before
+that, it runs a short-lived `aether-internal acp-keeper attach` exec.
 The keeper and that exec run as root, out of the agent's reach; the adapter
 runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
@@ -716,6 +881,9 @@ one the memory brake froze does: the server waits 3 seconds for the keeper
 to confirm the detach and 1 second for it to take the ack of the last output
 recorded, then lets go as a killed server would
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)).
+A VM asleep in memory is not asked: the server lets go of its agent at once,
+as a killed server would
+([failure-handling.md](failure-handling.md#sessions-in-vms)).
 A killed one can, rarely, record twice the agent output it logged in the
 instant before it died. A server killed
 after it recorded a new turn but before the turn's prompt reached the keeper
@@ -756,7 +924,10 @@ container; a new session, or an account switch at a usage limit, gets a new
 container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
-a keeper beside one the keeper may have started. Rolling the server back to a build without keepers
+a keeper beside one the keeper may have started. A keeper whose start ran out
+of its 1 minute, as in a sandbox short of CPU, is not a container without
+keepers either: the session fails with **Enhanced agent failed** and the
+start's error, and **Retry Enhanced** starts the agent under a keeper. Rolling the server back to a build without keepers
 stops each keeper with its agent and restores the conversation as above.
 
 Restoration depends on the agent's own saved conversation and login. Check the
@@ -805,9 +976,9 @@ waiting for its turn to end is not restarted. The session parks with the
 agent's error followed by what to do, one of:
 
 ```text
-enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or aether agent login claude
+enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or cloudfield agent login claude
 ```
 
 The first is a login file that cannot sign the agent in; the notice quotes
@@ -952,7 +1123,15 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

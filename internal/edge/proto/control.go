@@ -54,7 +54,10 @@ type Challenge struct {
 // announces a changed policy by enrolling again. NoticeNonce, NonceSize
 // random bytes the server draws for each enrollment, is what the edge
 // signs Ready.Notices for; an edge that does not know it, or gets
-// another size, signs none.
+// another size, signs none. SignFrames asks the edge to send the Ready and
+// every later message in a SignFrame envelope, numbered from 0, signed for
+// NoticeNonce and Version; an edge that does not know it, or gets a
+// NoticeNonce of another size, sends them plain.
 type Hello struct {
 	Version      int           `json:"version"`
 	HostKey      []byte        `json:"host_key"`
@@ -63,6 +66,7 @@ type Hello struct {
 	Name         string        `json:"name"`
 	AccessPolicy AccessPolicy  `json:"access_policy"`
 	NoticeNonce  OptionalBytes `json:"notice_nonce,omitempty"`
+	SignFrames   bool          `json:"sign_frames,omitempty"`
 }
 
 // PublicKey parses HostKey.
@@ -78,21 +82,27 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // signed with; the server pins it. RelayOrigins, sent only by an edge that
 // serves more than one relay origin, lists every one of them, the origin
 // the server enrolled at among them. A server that does not know the
-// member ignores it. Notices holds a Notice for each retiring or retired
+// member ignores it. ConfirmsClaims states that the edge answers a Claimed
+// with Confirm set. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
 // the members ignores them. RegionalRelays lists the regional relays of
 // the edge, each written as CanonicalOrigin writes it, for the server to
 // choose from with Home; a server that does not know the member ignores
-// it.
+// it. SignFrames asks the server to send every later message in a
+// SignServerFrame envelope, numbered from 0, signed for the Challenge's
+// nonce, the transcript of this connection and the hello's Version; a
+// server that does not know it sends them plain.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`
 	EdgeKey          ed25519.PublicKey `json:"edge_key"`
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
-	Notices          Notices           `json:"notices,omitempty"`
+	Notices          Notices           `json:"notices,omitzero"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
+	ConfirmsClaims   bool              `json:"confirms_claims,omitempty"`
+	SignFrames       bool              `json:"sign_frames,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
@@ -131,10 +141,23 @@ type OpenResult struct {
 // Claimed (server to edge) states that the claim connection ConnID
 // presented the server's claim code, and that Owner, the account of that
 // connection's grant, is now the server's owner. The edge records Owner
-// only when it opened ConnID as a claim for that account.
+// only when it opened ConnID as a claim for that account. Confirm, sent
+// only to an edge whose Ready had ConfirmsClaims, asks the edge to answer
+// with a ClaimResult; the server keeps its claim code until then.
 type Claimed struct {
+	ConnID  string    `json:"conn_id"`
+	Owner   Principal `json:"owner"`
+	Confirm bool      `json:"confirm,omitempty"`
+}
+
+// ClaimResult (edge to server) answers a Claimed with Confirm set and the
+// same ConnID and Owner. An empty Error means the edge holds Owner as the
+// server's owner; otherwise the edge refused the report for good, and
+// Error says why.
+type ClaimResult struct {
 	ConnID string    `json:"conn_id"`
 	Owner  Principal `json:"owner"`
+	Error  string    `json:"error,omitempty"`
 }
 
 // OwnerTransferred (server to edge) states that an admin transferred the
@@ -243,6 +266,13 @@ type CarriedConn struct {
 	ConnID string `json:"conn_id"`
 }
 
+// Signing (server to edge), sent only in a SignServerFrame envelope,
+// states that the server's start is committed and that it signs its
+// control messages to this edge from now on. The edge records it and then
+// refuses a control connection from the server whose messages are not
+// signed. An edge that does not know the message skips it.
+type Signing struct{}
+
 // Ping and Pong keep the control channel alive: see PingInterval and
 // ControlIdleTimeout.
 type (
@@ -256,6 +286,7 @@ func (Ready) controlType() string                  { return "ready" }
 func (Open) controlType() string                   { return "open" }
 func (OpenResult) controlType() string             { return "open_result" }
 func (Claimed) controlType() string                { return "claimed" }
+func (ClaimResult) controlType() string            { return "claim_result" }
 func (OwnerTransferred) controlType() string       { return "owner_transferred" }
 func (OwnerTransferResult) controlType() string    { return "owner_transfer_result" }
 func (Ownerless) controlType() string              { return "ownerless" }
@@ -269,6 +300,7 @@ func (Home) controlType() string                   { return "home" }
 func (ConnClosed) controlType() string             { return "conn_closed" }
 func (CloseConn) controlType() string              { return "close_conn" }
 func (Carried) controlType() string                { return "carried" }
+func (Signing) controlType() string                { return "signing" }
 func (Ping) controlType() string                   { return "ping" }
 func (Pong) controlType() string                   { return "pong" }
 
@@ -308,13 +340,6 @@ func (m Ready) validate() error {
 		return fmt.Errorf("unknown server state %q", m.State)
 	case len(m.EdgeKey) != ed25519.PublicKeySize:
 		return fmt.Errorf("edge key is %d bytes, want %d", len(m.EdgeKey), ed25519.PublicKeySize)
-	case len(m.Notices) > MaxRelayOrigins:
-		return fmt.Errorf("%d notices, limit %d", len(m.Notices), MaxRelayOrigins)
-	}
-	for _, n := range m.Notices {
-		if err := n.validate(); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -399,6 +424,13 @@ func (m Claimed) validate() error {
 	return m.Owner.Validate()
 }
 
+func (m ClaimResult) validate() error {
+	if err := validateReply(m.ConnID, m.Error); err != nil {
+		return err
+	}
+	return Claimed{ConnID: m.ConnID, Owner: m.Owner}.validate()
+}
+
 func (m OwnerTransferred) validate() error {
 	if !ValidConnID(m.ID) {
 		return fmt.Errorf("invalid id %q", m.ID)
@@ -446,6 +478,7 @@ func (m AccountDeletionApplied) validate() error {
 func (Ownerless) validate() error { return nil }
 func (Unenroll) validate() error  { return nil }
 func (Drain) validate() error     { return nil }
+func (Signing) validate() error   { return nil }
 func (Ping) validate() error      { return nil }
 func (Pong) validate() error      { return nil }
 
@@ -539,6 +572,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[OpenResult](data)
 	case "claimed":
 		return decodeAs[Claimed](data)
+	case "claim_result":
+		return decodeAs[ClaimResult](data)
 	case "owner_transferred":
 		return decodeAs[OwnerTransferred](data)
 	case "owner_transfer_result":
@@ -565,6 +600,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[CloseConn](data)
 	case "carried":
 		return decodeAs[Carried](data)
+	case "signing":
+		return decodeAs[Signing](data)
 	case "ping":
 		return decodeAs[Ping](data)
 	case "pong":

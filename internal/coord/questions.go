@@ -1,0 +1,429 @@
+package coord
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// questionSweepInterval is how often open questions past their deadline
+// take their default.
+const questionSweepInterval = time.Minute
+
+// questionSweepBatch bounds the due questions one pass reads at a time.
+const questionSweepBatch = 100
+
+// askOwner is coord.ask to the session's owner: it stores the question and
+// returns at once, and the answer, or the default at the deadline, arrives
+// as mail.
+func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.CoordAskParams) (protocol.CoordAskResult, *protocol.Error) {
+	const method = protocol.MethodCoordAsk
+	self, rpcErr := s.resolveRun(ctx, method, from)
+	if rpcErr != nil {
+		return protocol.CoordAskResult{}, rpcErr
+	}
+	on, err := s.questionsOn(ctx, self)
+	if err != nil {
+		return protocol.CoordAskResult{}, internalError(method, err)
+	}
+	if !on {
+		return protocol.CoordAskResult{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: to owner is off: workspace %s has the questions setting off (a workspace admin turns it on with `cloudfield workspace settings --questions on`); report needs-input instead",
+			method, self.WorkspaceID)}
+	}
+	switch {
+	case p.ToRunID != "":
+		return protocol.CoordAskResult{}, invalidParams(method, "to owner takes no to_run_id")
+	case p.IdempotencyKey == "":
+		return protocol.CoordAskResult{}, invalidParams(method, "idempotency_key is required")
+	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
+		return protocol.CoordAskResult{}, invalidParams(method, "idempotency_key is invalid")
+	case p.Default == "":
+		return protocol.CoordAskResult{}, invalidParams(method,
+			"to owner needs options and a default, the option taken at the deadline while you keep working; if nothing can proceed without an answer, report needs-input")
+	}
+	if err = protocol.ValidateQuestion(p.Body, p.CoordQuestionChoice); err != nil {
+		return protocol.CoordAskResult{}, invalidParams(method, err.Error())
+	}
+	if !s.mailWakes(self) {
+		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf(
+			"mail does not wake session %s, so an answer would wait unread; report needs-input, whose answer comes as your next prompt", from))
+	}
+	q := newQuestion(from, store.QuestionFromAsk, p.IdempotencyKey, p.Body, p.CoordQuestionChoice, s.now())
+	created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+	if err != nil {
+		return protocol.CoordAskResult{}, questionError(method, from, err)
+	}
+	if created {
+		s.questionChanged(ctx, q)
+	}
+	return protocol.CoordAskResult{QuestionID: q.ID}, nil
+}
+
+// mailWakes reports whether mail starts a turn in run, which coord.ask to
+// owner needs.
+func (s *Service) mailWakes(run *domain.Run) bool {
+	return !run.Protected && (s.cfg.MailWakes == nil || s.cfg.MailWakes(run.ID))
+}
+
+// questionsOn reports whether run's workspace has questions on. With it
+// off, nothing about questions reaches the run: no to owner, no report
+// questions, no needs-input question, no hint, no guide text.
+func (s *Service) questionsOn(ctx context.Context, run *domain.Run) (bool, error) {
+	if s.cfg.Questions == nil {
+		return false, nil
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return false, fmt.Errorf("read workspace %s: %w", run.WorkspaceID, err)
+	}
+	return ws.Questions, nil
+}
+
+// questionChanged tells Needs you and pushes to read q's run again.
+func (s *Service) questionChanged(ctx context.Context, q *store.Question) {
+	_, err := s.cfg.Bus.Publish(context.WithoutCancel(ctx), events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+		Payload: events.RunQuestionPayload{QuestionID: q.ID, State: q.State}})
+	if err != nil {
+		slog.Warn("coord: publish run.question", "question", q.ID, "error", err)
+	}
+}
+
+func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQuestionChoice, now time.Time) *store.Question {
+	q := &store.Question{RunID: run, Source: source, IdempotencyKey: key, Text: text,
+		Pick: c.Pick, Reason: c.Reason, Default: c.Default, Urgency: c.Urgency, InPerson: c.InPerson}
+	for _, o := range c.Options {
+		q.Options = append(q.Options, store.QuestionOption{ID: o.ID, Label: o.Label})
+	}
+	if d := c.Deadline(); d > 0 {
+		at := now.Add(d)
+		q.Deadline = &at
+	}
+	return q
+}
+
+func questionError(method string, run domain.RunID, err error) *protocol.Error {
+	switch {
+	case errors.Is(err, store.ErrQuestionCap):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: session %s and its lead's other subsessions hold %d open questions for their owner, the limit; work on, and read the answers or defaults in your inbox",
+			method, run, protocol.CoordMaxOpenQuestions)}
+	case errors.Is(err, store.ErrQuestionKeyConflict):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": " + err.Error() + "; use a new key for a new question"}
+	}
+	return internalError(method, err)
+}
+
+// reportQuestionsDone, once a report took effect in a workspace with
+// questions on, files a needs-input report's question and the report's
+// questions, and supersedes the run's earlier needs-input question.
+// summary is the report's cleaned summary.
+func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p protocol.CoordReportParams, summary string, result *protocol.CoordReportResult) *protocol.Error {
+	const method = protocol.MethodCoordReport
+	self, rpcErr := s.resolveRun(ctx, method, run)
+	if rpcErr != nil {
+		return rpcErr
+	}
+	on, err := s.questionsOn(ctx, self)
+	if err != nil {
+		return internalError(method, err)
+	}
+	if !on {
+		if s.cfg.Questions == nil {
+			return nil
+		}
+		// Needs-input questions asked while it was on: superseded here so
+		// turning it on again brings no stale one back.
+		if _, err = s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, ""); err != nil {
+			return internalError(method, err)
+		}
+		return nil
+	}
+	keep := ""
+	if p.Outcome == protocol.CoordOutcomeNeedsInput {
+		inPerson := slices.ContainsFunc(p.Questions, func(q protocol.CoordQuestion) bool { return q.InPerson })
+		q, askErr := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary, inPerson)
+		if askErr != nil {
+			return internalError(method, askErr)
+		}
+		keep = q.ID
+		result.QuestionIDs = append(result.QuestionIDs, q.ID)
+	}
+	superseded, err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, keep)
+	if err != nil {
+		return internalError(method, err)
+	}
+	for _, q := range superseded {
+		s.questionChanged(ctx, q)
+	}
+	var refused []string
+	for i, asked := range p.Questions {
+		q := newQuestion(run, store.QuestionFromReport, fmt.Sprintf("report:%s:%d", p.IdempotencyKey, i), asked.Text, asked.CoordQuestionChoice, s.now())
+		created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+		if errors.Is(err, store.ErrQuestionCap) {
+			refused = append(refused, fmt.Sprint(i+1))
+			continue
+		}
+		if err != nil {
+			return questionError(method, run, err)
+		}
+		if created {
+			s.questionChanged(ctx, q)
+		}
+		result.QuestionIDs = append(result.QuestionIDs, q.ID)
+	}
+	if len(refused) > 0 {
+		result.Hint = fmt.Sprintf("Question %s was not filed: this session and its lead's other subsessions hold %d open questions, the limit. File it again once one is answered.",
+			strings.Join(refused, ", "), protocol.CoordMaxOpenQuestions)
+	} else if len(p.Questions) == 0 && p.Outcome != protocol.CoordOutcomeNeedsInput &&
+		(strings.Contains(p.Summary, "?") || strings.Contains(p.Summary, "ASK")) {
+		result.Hint = "Your summary may ask something. A question written in a summary reaches nobody: if you need your owner's answer, put it in questions or ask with to owner."
+	}
+	return nil
+}
+
+// validateReportQuestions refuses a report whose questions the server
+// would not store.
+func validateReportQuestions(questions []protocol.CoordQuestion) string {
+	if len(questions) > protocol.CoordMaxReportQuestions {
+		return fmt.Sprintf("questions lists %d; at most %d are allowed", len(questions), protocol.CoordMaxReportQuestions)
+	}
+	for i, q := range questions {
+		if err := protocol.ValidateQuestion(q.Text, q.CoordQuestionChoice); err != nil {
+			return fmt.Sprintf("question %d: %v", i+1, err)
+		}
+	}
+	return ""
+}
+
+// askNeedsInput files a needs-input report's question: blocking, with no
+// default, answered as the run's next prompt; in person when any question
+// filed with the report is, so a connector cannot answer it either.
+func (s *Service) askNeedsInput(ctx context.Context, run domain.RunID, key, summary string, inPerson bool) (*store.Question, error) {
+	q := &store.Question{RunID: run, Source: store.QuestionFromNeedsInput, IdempotencyKey: key, Text: summary,
+		Urgency: protocol.QuestionUrgencyBlocking, InPerson: inPerson}
+	created, err := s.cfg.Questions.CreateQuestion(ctx, q, 0)
+	if created {
+		s.questionChanged(ctx, q)
+	}
+	return q, err
+}
+
+// Question returns a question.
+func (s *Service) Question(ctx context.Context, id string) (*store.Question, error) {
+	if s.cfg.Questions == nil {
+		return nil, store.ErrNotFound
+	}
+	return s.cfg.Questions.QuestionByID(ctx, id)
+}
+
+// ReopenQuestion undoes by's answer to a needs-input question whose
+// delivery as the next prompt failed, and returns its state afterwards.
+func (s *Service) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error) {
+	state, err := s.cfg.Questions.ReopenQuestion(ctx, id, by, s.now())
+	if err == nil {
+		if q, getErr := s.cfg.Questions.QuestionByID(ctx, id); getErr == nil {
+			s.questionChanged(ctx, q)
+		}
+	}
+	return state, err
+}
+
+// DismissQuestion closes by's open question of a run that ended.
+func (s *Service) DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error) {
+	q, err := s.cfg.Questions.DismissQuestion(ctx, id, by, device, s.now())
+	if err == nil {
+		s.questionChanged(ctx, q)
+	}
+	return q, err
+}
+
+// OpenQuestionsOwnedBy lists the open questions of member's sessions in
+// workspace ws.
+func (s *Service) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*store.Question, error) {
+	return s.cfg.Questions.OpenQuestionsOwnedBy(ctx, ws, member)
+}
+
+// DefaultedQuestionsOwnedBy lists the questions of member's sessions in
+// workspace ws that took their default after since.
+func (s *Service) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*store.Question, error) {
+	return s.cfg.Questions.DefaultedQuestionsOwnedBy(ctx, ws, member, since)
+}
+
+// RunQuestions lists the open questions of runs and those that took their
+// default at or after defaultedSince.
+func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error) {
+	return s.cfg.Questions.RunQuestions(ctx, runs, defaultedSince)
+}
+
+// AnswerQuestion records a's answer: from open as answered, or after the
+// default was taken, while the run is live, as answered_late. It writes
+// the reply mail in the same transaction and wakes its reader. A
+// needs-input question gets no mail: its answer is the run's next prompt,
+// which the caller delivers. A losing answer returns the question as it
+// stands and store.ErrQuestionClosed; an answer whose mail would pass
+// protocol.CoordMaxBodyBytes fails store.ErrAnswerTooLong before anything
+// changes.
+func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
+	q, err := s.Question(ctx, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	answer := a.Text
+	shown := strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || !unicode.IsControl(r) {
+			return r
+		}
+		return ' '
+	}, a.Text)
+	who := a.ByName
+	if a.Through != "" {
+		who += " through " + a.Through
+	}
+	if a.OptionID != "" {
+		label := q.Label(a.OptionID)
+		if label == "" {
+			return q, fmt.Errorf("option %q: %w", a.OptionID, store.ErrUnknownOption)
+		}
+		// The session wrote the label: quoted on one line, it cannot pass for
+		// more of the person's answer or for another mail.
+		answer = a.OptionID
+		shown = fmt.Sprintf("%s chose option %s: %q", cleanCoordText(who, protocol.CoordMaxBodyBytes), a.OptionID, cleanCoordText(label, protocol.CoordMaxBodyBytes))
+	}
+	to := protocol.QuestionAnswered
+	if q.State == protocol.QuestionDefaulted {
+		to = protocol.QuestionAnsweredLate
+	}
+	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now()}
+	if q.Source != store.QuestionFromNeedsInput {
+		quoted := quoteQuestion(q.Text)
+		switch {
+		case a.OptionID != "" && to == protocol.QuestionAnsweredLate:
+			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered after your default was taken:", q.ID, quoted), shown)
+		case a.OptionID != "":
+			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered:", q.ID, quoted), shown)
+			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. Its answer:", q.RunID, q.ID, quoted), shown)
+		case to == protocol.QuestionAnsweredLate:
+			c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your question %s (%s) after your default was taken:", who, q.ID, quoted), shown)
+		default:
+			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered by %s:", q.ID, quoted, who), shown)
+			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. %s answered:", q.RunID, q.ID, quoted, who), shown)
+		}
+		most := protocol.CoordMaxBodyBytes
+		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
+			if m != nil {
+				most = min(most, protocol.CoordMaxBodyBytes-(len(m.Body)-len(shown)))
+			}
+		}
+		if len(shown) > most {
+			return q, fmt.Errorf("%w: question %s takes an answer of at most %d bytes, so its mail fits %d bytes",
+				store.ErrAnswerTooLong, q.ID, most, protocol.CoordMaxBodyBytes)
+		}
+	}
+	q, wrote, err := s.cfg.Questions.CloseQuestion(ctx, c)
+	if err != nil {
+		return q, err
+	}
+	// A needs-input answer is told once its delivery settles
+	// (QuestionSettled), so the card that sent it is still shown to say
+	// how delivery went.
+	if q.Source != store.QuestionFromNeedsInput {
+		s.questionChanged(ctx, q)
+	}
+	if wrote != nil {
+		s.wakeInbox(wrote.ToRun)
+	}
+	return q, nil
+}
+
+// QuestionSettled tells Needs you and pushes that the delivery of q's
+// answer as its run's next prompt settled, delivered or uncertain.
+func (s *Service) QuestionSettled(ctx context.Context, q *store.Question) {
+	s.questionChanged(ctx, q)
+}
+
+// SupersedeNeedsInput marks run's open needs-input question superseded: a
+// member's prompt posted at posted reached the session in its place. A
+// question filed after the post is the agent's answer to it, and stays.
+func (s *Service) SupersedeNeedsInput(ctx context.Context, run domain.RunID, posted time.Time) error {
+	superseded, err := s.cfg.Questions.SupersedeNeedsInputPostedBy(ctx, run, posted)
+	if err != nil {
+		return err
+	}
+	for _, q := range superseded {
+		s.questionChanged(ctx, q)
+	}
+	return nil
+}
+
+// questionMail is the reply an answer writes: the cleaned head, then the
+// answer as the person wrote it. CloseQuestion picks its recipient.
+func questionMail(q *store.Question, to, head, shown string) *store.RunMessage {
+	return &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
+		Body: cleanCoordText(head, protocol.CoordMaxBodyBytes) + " " + shown, IdempotencyKey: "question:" + q.ID + ":" + to}
+}
+
+func quoteQuestion(text string) string {
+	text = cleanCoordText(text, 200)
+	return fmt.Sprintf("%q", text)
+}
+
+// sweepQuestions takes the default of every open question past its
+// deadline, once at start and then every QuestionSweep, so a restart
+// misses none.
+func (s *Service) sweepQuestions() {
+	ticker := time.NewTicker(s.cfg.QuestionSweep)
+	defer ticker.Stop()
+	for {
+		s.defaultDueQuestions(s.serveCtx)
+		select {
+		case <-s.serveCtx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) defaultDueQuestions(ctx context.Context) {
+	for {
+		due, err := s.cfg.Questions.DueQuestions(ctx, s.now(), questionSweepBatch)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("coord: read questions past their deadline; the next sweep tries again", "error", err)
+			}
+			return
+		}
+		for _, q := range due {
+			reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
+				IdempotencyKey: "question:" + q.ID + ":" + protocol.QuestionDefaulted,
+				Body: cleanNoticeText(fmt.Sprintf("Nobody answered your question %s (%s) by its deadline, so your default stands: %s (%s).",
+					q.ID, quoteQuestion(q.Text), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)}
+			closed, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
+				Answer: q.Default, At: s.now(), Reply: reply})
+			switch {
+			case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff):
+				continue
+			case err != nil:
+				slog.Warn("coord: take a question's default; the next sweep tries again", "question", q.ID, "error", err)
+				return
+			}
+			s.questionChanged(ctx, closed)
+			if wrote != nil {
+				s.wakeInbox(wrote.ToRun)
+			}
+		}
+		if len(due) < questionSweepBatch {
+			return
+		}
+	}
+}

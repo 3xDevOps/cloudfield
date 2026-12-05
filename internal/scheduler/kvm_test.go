@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -28,10 +29,10 @@ const (
 	kvmAgentMiB      = 200
 )
 
-// kvmEnhancedSession launches an Enhanced session of the mock agent in a
-// real VM, as the server runs one, and returns once its task's turn ended.
-// It needs what the VM runtime's own KVM tests need, and Docker.
-func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
+// kvmScheduler returns a scheduler that runs sessions and terminals in real
+// VMs, as the server does. It needs what the VM runtime's own KVM tests
+// need, and Docker.
+func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
@@ -45,23 +46,17 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker, -1)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	vms, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
 		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
+		HostCheck: func() error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	agent := filepath.Join(t.TempDir(), "acp-mock")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
-	build.Dir = "../.."
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")
-	if out, buildErr := build.CombinedOutput(); buildErr != nil {
-		t.Fatalf("build the mock agent: %v\n%s", buildErr, out)
 	}
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = vms
@@ -69,10 +64,33 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		cfg.ServerBinary = server
 		cfg.StandardImage = "docker.io/library/ubuntu:24.04"
 		cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit = 1, kvmSessionMemory, 512
+		if mutate != nil {
+			mutate(cfg)
+		}
+	})
+	return e, vms
+}
+
+// kvmEnhancedSession launches an Enhanced session of the mock agent in a
+// real VM, as the server runs one, and returns once its task's turn ended.
+func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
+	t.Helper()
+	agent := filepath.Join(t.TempDir(), "acp-mock")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
+	build.Dir = "../.."
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")
+	if out, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build the mock agent: %v\n%s", buildErr, out)
+	}
+	e, vms := kvmScheduler(t, func(cfg *Config) {
 		// Claude Code's profile, so the session is set up as one of its
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
-			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) + ` exec "$HOME/.local/bin/acp-mock"`}},
+			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) +
+				` ACP_MOCK_SESSION_NEW_MS=` + strconv.Quote(os.Getenv("ACP_MOCK_SESSION_NEW_MS")) + ` exec "$HOME/.local/bin/acp-mock"`}},
+		}
+		for _, m := range mutate {
+			m(cfg)
 		}
 	})
 	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
@@ -117,6 +135,39 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 	return e, run, cid
 }
 
+// TestKVMTerminalTmpWorksForEveryUser opens the member's environment
+// terminal in a real VM and has two unprivileged users other than the
+// terminal's own create a file in /tmp, write it and set its times, as apt's
+// _apt user does with the signatures it checks.
+func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
+	e, vms := kvmScheduler(t, nil)
+	// ExecAttached runs through the coordination CLI in the guest.
+	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	terminal, err := e.sched.EnsureTerminal(ctx, e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
+		defer ccancel()
+		_ = vms.Destroy(cctx, runtime.ID(terminal.ContainerID))
+	})
+	for _, user := range []string{"42:65534", "65534:65534"} {
+		var out, errOut strings.Builder
+		code, err := vms.ExecAttached(ctx, runtime.ID(terminal.ContainerID), runtime.AttachedExec{
+			Argv:       []string{"/bin/sh", "-c", `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`},
+			User:       user,
+			WorkingDir: "/",
+			Stdout:     &out, Stderr: &errOut,
+		})
+		if err != nil || code != 0 || out.String() != "signed\n" {
+			t.Errorf("user %s in /tmp: %d %q %q %v", user, code, out.String(), errOut.String(), err)
+		}
+	}
+}
+
 // TestKVMEnhancedAgentKilledMidSessionRestarts kills the agent of a live
 // Enhanced session in a real VM, as the kernel's OOM killer or a stray
 // `pkill` does, and sends the next prompt without pressing anything: the
@@ -151,6 +202,42 @@ func TestKVMEnhancedAgentKilledMidSessionRestarts(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "the turn after the kill", turnEnded("end_turn", 2))
 	t.Logf("agent killed, restarted with its conversation in %s, next prompt answered %s after the kill", restarted.Round(time.Millisecond), time.Since(killed).Round(time.Millisecond))
+}
+
+// TestKVMEnhancedStartLogsWhereItsTimeGoes launches an Enhanced session in a
+// real VM and reads from the server's log where its agent's start spent its
+// time: each part, the host's CPU pressure, the VMs running, the CPU the VM
+// used and waited for, and the adapter's own timing line.
+func TestKVMEnhancedStartLogsWhereItsTimeGoes(t *testing.T) {
+	// The host's CPU pressure comes from its procfs, which TestMain keeps
+	// the other tests off.
+	procRoot = "/proc"
+	t.Cleanup(func() { procRoot = isolatedProcRoot })
+	logs := captureLog(t)
+	_, run, _ := kvmEnhancedSession(t)
+	logged := func(msg string, want ...string) {
+		t.Helper()
+		var line string
+		waitFor(t, msg, func() bool {
+			if lines := logs.of(msg, run.ID); len(lines) > 0 {
+				line = lines[0]
+			}
+			return line != ""
+		})
+		t.Log(strings.TrimSpace(line))
+		at := 0
+		for _, attr := range want {
+			i := strings.Index(line[at:], " "+attr)
+			if i < 0 {
+				t.Fatalf("%q lacks %s after what comes before it", msg, attr)
+			}
+			at += i
+		}
+	}
+	logged("scheduler: agent timing", `line="[session/create] `)
+	logged("scheduler: agent start", "host_cpu_some_avg10=", "running_vms=", "vm_cpu_ms=", "vm_cpu_wait_ms=",
+		"guest_setup_ms=", "setup_user_ms=", "setup_git_ms=", "helper_boot_ms=", "boot_kernel_ms=", "boot_volumes_ms=", "boot_sockets_ms=", "boot_swap_ms=", "agent_ms=", "agent_start_ms=",
+		"agent_prep_ms=", "keeper_wait_ms=", "keeper_exec_ms=", "keeper_ready_ms=", "bridge_ms=", "initialize_ms=", "session_new_ms=", "prompt_ms=", "prompt_accepted=")
 }
 
 // kvmTurn sends prompt and returns what the agent said in the turn it

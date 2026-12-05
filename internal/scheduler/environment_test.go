@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -339,7 +340,7 @@ func TestBuildEnvironmentPlanRejectsMissingSavedMemberImage(t *testing.T) {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
 	_, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
-	if err == nil || !strings.Contains(err.Error(), "aether env reset") || !strings.Contains(err.Error(), saved) {
+	if err == nil || !strings.Contains(err.Error(), "cloudfield env reset") || !strings.Contains(err.Error(), saved) {
 		t.Fatalf("missing image error = %v, want saved tag and reset command", err)
 	}
 }
@@ -433,7 +434,9 @@ func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	fingerprint := "fixed"
-	id, err := s.createContainer(t.Context(), runtime.Spec{Name: "n", Image: "standard:latest", Command: []string{"true"}, Env: plan.Env, Fingerprint: fingerprint})
+	env := maps.Clone(plan.Env)
+	env[coordtransport.RunIDEnv], env[coordtransport.WorkspaceIDEnv], env[coordtransport.RoleCardEnv] = "run-1", "ws", "1"
+	id, err := s.createContainer(t.Context(), runtime.Spec{Name: "n", Image: "standard:latest", Command: []string{"true"}, Env: env, Fingerprint: fingerprint})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,14 +444,146 @@ func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
 	if created.Fingerprint != fingerprint {
 		t.Errorf("createContainer changed the fingerprint to %q", created.Fingerprint)
 	}
+	if created.Env[envname.New(coordtransport.RunIDEnv)] != "run-1" || created.Env[envname.New(coordtransport.WorkspaceIDEnv)] != "ws" {
+		t.Errorf("created container %v, want the run and workspace ids under both names", created.Env)
+	}
+	checkSessionTwins(t, created.Env)
+}
+
+// checkSessionTwins checks a created container's env: each session
+// variable's CLOUDFIELD_ name has the AETHER_ name's value, empty for one
+// whose readers take it first when the session leaves it unset, and the role
+// card's stays empty.
+func checkSessionTwins(t *testing.T, env map[string]string) {
+	t.Helper()
 	for _, name := range coordtransport.SessionEnv {
-		twin := envname.New(name)
-		if v, ok := created.Env[twin]; !ok || v != "" {
-			t.Errorf("created container %s = %q (set %v), want it set empty so neither the workspace nor an image's ENV supplies it", twin, v, ok)
+		old, oldSet := env[name]
+		twin, twinSet := env[envname.New(name)]
+		want, wantSet := old, oldSet || slices.Contains(coordtransport.NewNameReadEnv[:], name)
+		if name == coordtransport.RoleCardEnv {
+			want = ""
 		}
-		if plan.Env[twin] != "workspace" {
-			t.Errorf("plan %s = %q; the workspace's value must stay in the plan, which a terminal's fingerprint hashes", twin, plan.Env[twin])
+		if twin != want || twinSet != wantSet {
+			t.Errorf("container %s = %q (set %v), want %q (set %v); %s = %q", envname.New(name), twin, twinSet, want, wantSet, name, old)
 		}
+	}
+}
+
+// What each process reads, through the reader the bridge and the hooks use,
+// after this server creates a session's container and then this server or a
+// v0.10.0 server starts a process in it that sets the variable: the
+// process's environment is the container's with the writer's on top, and a
+// next-command file runs in it through the shell.
+func TestSessionVariablesReadWhatTheLastWriterMeant(t *testing.T) {
+	s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Runtime: newFakeRuntime()}}
+	create := func(env map[string]string) map[string]string {
+		id, err := s.createContainer(t.Context(), runtime.Spec{Name: "n", Image: "standard:latest", Command: []string{"true"}, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.cfg.Runtime.(*fakeRuntime).containers[id].spec.Env
+	}
+	standard := create(map[string]string{coordtransport.RunIDEnv: "run-1", coordtransport.RoleCardEnv: "1", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"})
+	enhanced := create(map[string]string{coordtransport.RunIDEnv: "run-1", coordtransport.EnhancedEnv: "1"})
+	over := func(env map[string]string, kvs ...string) map[string]string {
+		env = maps.Clone(env)
+		for _, kv := range kvs {
+			k, v, _ := strings.Cut(kv, "=")
+			env[k] = v
+		}
+		return env
+	}
+	shell := func(env map[string]string, script string) map[string]string {
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("run %q: %v", script, err)
+		}
+		got := map[string]string{}
+		for line := range strings.Lines(string(out)) {
+			if k, v, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "="); ok {
+				got[k] = v
+			}
+		}
+		return got
+	}
+	// v0.10.0's next-command file for a switch to Standard of a steered agent.
+	oldToStandard := shell(enhanced, "unset AETHER_ENHANCED CLOUDFIELD_ENHANCED\nexport AETHER_IDLE_WAKE='1'\nexport AETHER_MANAGED_HOOKS='1'\nexec env\n")
+	toStandard := shell(enhanced, string(nextCommand("n", []string{"env"}, map[string]string{coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"})))
+	for _, tc := range []struct {
+		what    string
+		process map[string]string
+		want    map[string]string
+	}{
+		{"the SessionStart hook in a fresh Standard session", standard, map[string]string{coordtransport.RoleCardEnv: "1", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1", coordtransport.EnhancedEnv: ""}},
+		{"v0.10.0's MCP entry without a system prompt", over(standard, coordtransport.RoleCardEnv+"="), map[string]string{coordtransport.RoleCardEnv: ""}},
+		{"v0.10.0's MCP entry with a system prompt", over(enhanced, coordtransport.RoleCardEnv+"=1"), map[string]string{coordtransport.RoleCardEnv: "1"}},
+		{"this server's MCP entry without a system prompt", over(standard, coordtransport.RoleCardEnv+"=", "CLOUDFIELD_ROLE_CARD="), map[string]string{coordtransport.RoleCardEnv: ""}},
+		{"this server's MCP entry with a system prompt", over(enhanced, coordtransport.RoleCardEnv+"=1", "CLOUDFIELD_ROLE_CARD=1"), map[string]string{coordtransport.RoleCardEnv: "1"}},
+		{"v0.10.0's adapter after a switch to Enhanced", over(standard, coordtransport.EnhancedEnv+"=1"), map[string]string{coordtransport.EnhancedEnv: "1"}},
+		{"this server's adapter after a switch to Enhanced", over(standard, enhancedExecEnv...), map[string]string{coordtransport.EnhancedEnv: "1"}},
+		{"v0.10.0's switch of an Enhanced session to Standard", oldToStandard, map[string]string{coordtransport.EnhancedEnv: "", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"}},
+		{"this server's switch of an Enhanced session to Standard", toStandard, map[string]string{coordtransport.EnhancedEnv: "", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"}},
+	} {
+		for name, want := range tc.want {
+			if got := envname.Get(func(k string) string { return tc.process[k] }, name); got != want {
+				t.Errorf("%s: %s reads %q, want %q (%s = %q)", tc.what, name, got, want, envname.New(name), tc.process[envname.New(name)])
+			}
+		}
+	}
+}
+
+// Neither name of a variable the server sets in a session comes from a
+// workspace's variables or secrets, also where the server leaves it unset,
+// such as AETHER_ENHANCED in a Standard session.
+func TestServerOnlyEnvironmentComesFromTheServer(t *testing.T) {
+	t.Parallel()
+	secrets := secretstore.New(t.TempDir())
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.StandardImage = "standard:latest"
+		cfg.Secrets = secrets
+	})
+	variables, saved := map[string]string{"NODE_ENV": "test"}, map[string]string{"API_TOKEN": "kept"}
+	for i, old := range coordtransport.SessionEnv {
+		names := envname.Names(old)
+		variables[names[i%2]], saved[names[(i+1)%2]] = "workspace", "secret"
+	}
+	e.ws.Environment.Variables = variables
+	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(e.ws.ID, saved); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Env["NODE_ENV"] != "test" || plan.Env["API_TOKEN"] != "kept" || !slices.Equal(plan.SecretEnv, []string{"API_TOKEN"}) {
+		t.Errorf("plan NODE_ENV %q, API_TOKEN %q, secrets %v; want the workspace's other variable and secret", plan.Env["NODE_ENV"], plan.Env["API_TOKEN"], plan.SecretEnv)
+	}
+	run := &domain.Run{ID: "run-standard", WorkspaceID: e.ws.ID, Mode: domain.LaunchTUI}
+	spec := e.sched.containerSpec(run, e.member, []string{"agent"}, plan, domain.RunLimits{})
+	id, err := e.sched.createContainer(t.Context(), runtime.Spec{Name: "n", Image: spec.Image, Command: spec.Command, Env: spec.Env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := e.rt.containers[id].spec.Env
+	for _, old := range coordtransport.SessionEnv {
+		for _, name := range envname.Names(old) {
+			if v := created[name]; v == "workspace" || v == "secret" {
+				t.Errorf("a Standard session's %s = %q, from the workspace", name, v)
+			}
+		}
+	}
+	if v, ok := created[coordtransport.EnhancedEnv]; ok {
+		t.Errorf("a Standard session's %s = %q, want it unset", coordtransport.EnhancedEnv, v)
+	}
+	if created[coordtransport.RunIDEnv] != string(run.ID) {
+		t.Errorf("%s = %q, want %s", coordtransport.RunIDEnv, created[coordtransport.RunIDEnv], run.ID)
 	}
 }
 
@@ -465,6 +600,31 @@ func TestTerminalFingerprintHasNoCloudfieldNames(t *testing.T) {
 	for key := range plan.Env {
 		if strings.HasPrefix(key, "CLOUDFIELD_") {
 			t.Errorf("terminal plan carries %s, which changes every kept terminal's fingerprint", key)
+		}
+	}
+}
+
+// A kept Environment terminal mounts the server binary at neither of its
+// paths, so the one this release adds to sessions leaves the spec its
+// fingerprint hashes as an earlier server built it.
+func TestTerminalFingerprintHasNoServerBinaryMount(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	st, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	c, err := e.rt.get(runtime.ID(st.ContainerID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mountFor(c.spec, coordtransport.CLIPath); !ok {
+		t.Fatalf("terminal mounts %+v lack the coordination CLI, so coordination is not on", c.spec.Mounts)
+	}
+	for _, p := range []string{coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath} {
+		if _, ok := mountFor(c.spec, p); ok {
+			t.Errorf("terminal mounts %s, which changes every kept terminal's fingerprint", p)
 		}
 	}
 }

@@ -420,6 +420,34 @@ func TestAuditLeavesOutTheUnreachableWorkspaceOfARefusedCall(t *testing.T) {
 	}
 }
 
+// A device approval acts on no workspace: a run_id the caller adds does not
+// put the entry in that run's workspace, where its owner would read it.
+func TestDeviceApprovalAuditIgnoresRunID(t *testing.T) {
+	t.Parallel()
+	w := newScopeWorld(t)
+	if err := w.call(t, "U", protocol.MethodMemberDeviceApprove, map[string]string{
+		"device_id": "dev-unknown", "run_id": string(w.runUA.ID),
+	}, nil); err == nil {
+		t.Fatal("U approving an unknown device succeeded")
+	}
+	entries, err := w.e.store.(store.AuditStore).ListAudit(t.Context(), store.AuditQuery{Member: w.u.ID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Method != protocol.MethodMemberDeviceApprove || entries[0].WorkspaceID != "" {
+		t.Fatalf("U's audit entries = %+v, want one device approval without a workspace", entries)
+	}
+	var res protocol.AuditListResult
+	if err := w.call(t, "A", protocol.MethodAuditList, protocol.AuditListParams{}, &res); err != nil {
+		t.Fatalf("A audit.list: %v", err)
+	}
+	for _, en := range res.Entries {
+		if en.Method == protocol.MethodMemberDeviceApprove {
+			t.Errorf("A, owner of the run's workspace, reads U's device approval %+v", en)
+		}
+	}
+}
+
 // A workspace owner's audit view leaves out another member's entries about
 // a session they do not reach in every workspace, or that no longer
 // exists, and fills each page with the entries it shows.
@@ -487,7 +515,7 @@ func TestAuditLeavesOutNotesOfSessionsTheReaderDoesNotReach(t *testing.T) {
 		return m.ID
 	}
 	shown, hidden, deleted := note(w.runUA, "shown"), note(w.runA, "hidden"), note(w.runUA, "deleted")
-	if err := w.e.db.DeleteMemory(ctx, w.wsA.ID, deleted, func(*store.Memory) error { return nil }); err != nil {
+	if err := w.e.db.DeleteMemory(ctx, w.wsA.ID, deleted, "", func(*store.Memory) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	as := w.e.store.(store.AuditStore)

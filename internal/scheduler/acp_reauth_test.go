@@ -30,7 +30,7 @@ func TestEnhancedAuthRefusalRestartsTheAgentAndResendsTheTurn(t *testing.T) {
 	waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
 	waitFor(t, "the refusal shown after the restart", func() bool {
 		row, err := e.db.GetRun(t.Context(), run.ID)
-		return err == nil && row.Status == domain.RunNeedsAttention && strings.Contains(row.Reason, "send the message again")
+		return err == nil && row.Status == domain.RunNeedsAttention && strings.Contains(row.Reason, "send it again")
 	})
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
 		t.Fatalf("message after the restart: %v", err)
@@ -65,7 +65,7 @@ func TestEnhancedAuthRefusalAfterARestartShowsTheFailure(t *testing.T) {
 		row, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && row.Status == domain.RunNeedsAttention &&
 			strings.HasPrefix(row.Reason, acpTurnFailedReason) && strings.Contains(row.Reason, "Authentication required") &&
-			strings.Contains(row.Reason, "a restart did not help. Start a new session, or if Ada's fake login is signed out, sign in: aether terminal, then fake's own sign-in")
+			strings.Contains(row.Reason, "a restart did not help. Start a new session, or if Ada's fake login is signed out, sign in: cloudfield terminal, then fake's own sign-in")
 	})
 	time.Sleep(200 * time.Millisecond)
 	if n := len(rt.all()); n != before+1 {

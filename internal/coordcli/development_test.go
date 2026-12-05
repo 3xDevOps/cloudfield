@@ -117,7 +117,7 @@ func TestDevelopmentSkillGitMarksPullRequestsWithRunID(t *testing.T) {
 		return protocol.Response{Result: data}
 	})
 	code, raw := runCLI(t, s.path, []string{"skill", "git"}, "")
-	if code != ExitOK || !strings.Contains(raw, "\n  Opened from Aether session run-7\n") {
+	if code != ExitOK || !strings.Contains(raw, "\n  Opened from Cloudfield session run-7\n") {
 		t.Fatalf("git skill lost the pull request run marker: %d %s", code, raw)
 	}
 }

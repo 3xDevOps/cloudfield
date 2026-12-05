@@ -153,13 +153,19 @@ func TestNoSpareIsMadeWhileTheHostStallsOnMemory(t *testing.T) {
 func (e *testEnv) spareStarted() bool {
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
-	m := e.sched.members[e.member.ID]
-	return m != nil && m.spare != nil
+	if m := e.sched.members[e.member.ID]; m != nil {
+		for _, slot := range m.slots {
+			if len(slot.spares) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// Only a launch a spare can stand in for leaves one: a subsession's or a
-// connector's launch starts none for the launch before it.
-func TestALaunchThatSetsNoTargetStartsNoSpare(t *testing.T) {
+// A launch no spare can stand in for leaves the member's kinds of launch
+// as they were: the spare that was dropped is made again after it.
+func TestALaunchNoSpareCanStandInForMakesTheMissingSpareAgain(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
 	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
@@ -169,11 +175,7 @@ func TestALaunchThatSetsNoTargetStartsNoSpare(t *testing.T) {
 	if _, err := rt.get(spare); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the dropped spare's VM: %v, want it gone", err)
 	}
-	e.sched.launchBegan(e.member.ID)(first, nil)
-	if e.spareStarted() {
-		t.Fatal("a launch no spare can stand in for started a spare")
-	}
-	e.sched.launchBegan(e.member.ID)(first, &spareTarget{workspace: e.ws.ID, harness: "claude"})
+	e.sched.launchBegan(e.member.ID)(first, nil, false)
 	e.waitSpare(t)
 }
 
@@ -187,12 +189,17 @@ func TestALaunchThatRanThroughADropLeavesNoSpare(t *testing.T) {
 	e.waitSpare(t)
 	ended := e.sched.launchBegan(e.member.ID)
 	e.sched.DropSpares(t.Context(), e.member.ID, true)
-	ended(first, &spareTarget{workspace: e.ws.ID, harness: "claude", permission: domain.PermissionRoot})
+	ended(first, &spareTarget{workspace: e.ws.ID, harness: "claude", permission: domain.PermissionRoot}, false)
 	e.sched.mu.Lock()
-	target := e.sched.members[e.member.ID].target
+	live := 0
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		if !slot.last.IsZero() {
+			live++
+		}
+	}
 	e.sched.mu.Unlock()
-	if target != nil || e.spareStarted() {
-		t.Fatalf("after the drop the member has target %+v and a spare started = %v, want neither", target, e.spareStarted())
+	if live != 0 || e.spareStarted() {
+		t.Fatalf("after the drop the member has %d targets and a spare started = %v, want neither", live, e.spareStarted())
 	}
 }
 
@@ -203,13 +210,23 @@ func TestTheGuardDoesNotWaitForASpareWithNoVMYet(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
 	session, _ := spareAndSession(t, e, rt)
-	e.sched.dropSpares(t.Context(), true, nil)
-	// The dropped spare's removal takes the cache lock too, after the
-	// destroy dropSpares waits for.
-	e.waitNoSpares(t)
+	e.sched.mu.Lock()
+	slots := e.sched.members[e.member.ID].slots
+	var target spareTarget
+	for kind := range slots {
+		target = kind
+	}
+	e.sched.mu.Unlock()
+	// The kind of launch is forgotten with its spare until the cache lock
+	// is held: the start that made the spare goes on to make the member's
+	// next, which would be another of this kind.
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
 	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
 	defer unlock()
-	e.sched.goSpare(e.member.ID)
+	e.sched.mu.Lock()
+	slots[target] = &spareSlot{last: time.Now()}
+	e.sched.mu.Unlock()
+	e.sched.goSpares(e.member.ID)
 	waitFor(t, "the spare's start to reach the cache lock", func() bool {
 		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
 		return err == nil && len(spares) == 1 && spares[0].Worktree != ""
@@ -322,7 +339,7 @@ func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 	}
 }
 
-// A spare the last server left holds its VM while recovery removes it, so a
+// A spare the next server kept holds its VM as one it made does, so a
 // caller short of memory waits for that VM's destroy as for any spare's.
 func TestTheGuardWaitsForTheVMOfASpareTheLastServerLeft(t *testing.T) {
 	t.Parallel()
@@ -341,11 +358,6 @@ func TestTheGuardWaitsForTheVMOfASpareTheLastServerLeft(t *testing.T) {
 	rt.heldVM, rt.destroyGate, rt.destroyHeld = spare, gate, entered
 	rt.cacheMu.Unlock()
 	next := e.restartACP(t)
-	select {
-	case <-entered:
-	case <-time.After(waitTimeout):
-		t.Fatal("the leftover spare's destroy never began")
-	}
 	waitFor(t, "the member's session adopted", func() bool { return next.acp.session(first.ID) != nil })
 	waitFor(t, "the agent idle", func() bool {
 		next.mu.Lock()
@@ -356,8 +368,13 @@ func TestTheGuardWaitsForTheVMOfASpareTheLastServerLeft(t *testing.T) {
 	for range 6 {
 		next.guardVMMemory(t.Context())
 	}
+	select {
+	case <-entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("the kept spare's destroy never began")
+	}
 	if slices.Contains(rt.did(), "save "+string(session)) {
-		t.Fatalf("the guard saved the member's session while the leftover spare's VM was not destroyed yet: %q", rt.did())
+		t.Fatalf("the guard saved the member's session while the kept spare's VM was not destroyed yet: %q", rt.did())
 	}
 	release()
 	waitFor(t, "the guard to save the idle session once the spare's VM is gone", func() bool {

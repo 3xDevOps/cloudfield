@@ -1,15 +1,13 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
-
-	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -18,23 +16,68 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// claimSpare makes launch out of its member's spare when the spare is the
-// session a cold launch would start now, and returns the run. It returns
-// nil, nil for a miss, a launch that goes on cold: there is no ready spare,
-// or it differs and is removed. Until the spare's row is claimed nothing of
-// it is visible, so every refusal before that is a miss; after it the
-// launch is this run's, whatever happens.
-func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, error) {
-	sp := s.takeSpare(launch.MemberID)
-	if sp == nil {
-		return nil, nil
+// claimFor makes launch out of one of its member's spares for that kind of
+// launch, or out of the one a subsession of parent was reserved under the
+// session ID reserved of, and returns the run with its kind. It returns nil, nil
+// for a launch that goes on cold. A subsession never does under a spare's
+// ID: it gets errSpareMissed, and is launched again after AwaitSpare.
+func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
+	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
+	if reserved == "" && !spareable {
+		// A launch no spare can stand in for leaves the member's spare.
+		return nil, kind, nil
 	}
+	// The spare is compared under the member's cache lock, taken before the
+	// spare is: a holder that came between would remove it as a miss. It is
+	// never waited for under the caller's admission, and another start of
+	// the member's may hold it through a VM boot: a launch that finds it
+	// held leaves the spare too.
+	unlock, free := func() {}, true
+	if s.cfg.Homes != nil {
+		unlock, free = s.cfg.Homes.TryLockCaches(launch.MemberID)
+	}
+	if !free {
+		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy")
+		if reserved != "" {
+			return nil, kind, fmt.Errorf("scheduler: start session %s: the member's caches are busy: %w", reserved, errSpareMissed)
+		}
+		return nil, kind, nil
+	}
+	unlock = sync.OnceFunc(unlock)
+	defer unlock()
+	if held := s.takeSpare(launch.MemberID, kind, reserved); held != nil {
+		if claimed, err := s.claimSpare(ctx, held, kind, spareable, launch, ws, actor, profile, opts, unlock); claimed != nil || err != nil {
+			return claimed, kind, err
+		}
+	}
+	// The subsession starts under the ID of the spare it missed once that
+	// is gone, which its caller's admission is not held for.
+	if reserved != "" {
+		return nil, kind, fmt.Errorf("scheduler: start session %s: its spare session is being removed: %w", reserved, errSpareMissed)
+	}
+	return nil, kind, nil
+}
+
+// claimSpare makes launch, of kind target, out of its member's spare sp
+// when the spare is the session a cold launch would start now but for its
+// base, which the claim then switches it to, and returns the run. It returns nil, nil for a miss, a launch that
+// goes on cold: the spare differs and is removed. Until the spare's row is
+// claimed nothing of it is visible, so every refusal before that is a
+// miss; after it the launch is this run's, whatever happens. The caller
+// holds the member's cache lock, which unlockCaches releases once the spare
+// is compared.
+func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarget, spareable bool, launch *domain.Run, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions, unlockCaches func()) (*domain.Run, error) {
 	began := time.Now()
 	miss := func(reason string) {
 		slog.Info("scheduler: launch missed the spare session", "member", sp.member, "run", sp.run, "reason", reason)
 		s.goRemoveSpare(sp)
 	}
+	if !spareable || sp.target != target {
+		miss("another kind of launch")
+		return nil, nil
+	}
 	run, entry, plan, differs := s.spareFor(ctx, sp, launch, ws, actor, profile)
+	unlockCaches()
 	if differs == "" && !entry.lifecycleMu.TryLock() {
 		differs = "its session is busy"
 	}
@@ -43,22 +86,46 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 		return nil, nil
 	}
 	defer entry.lifecycleMu.Unlock()
-	// The run forgets its agent session until the task has reached it, so a
-	// server that restarts in between sends the task to a new one. The
-	// sidecar goes first: a row claimed beside a sidecar that still names
-	// the session would be taken up again without its task.
+	if err := s.takeUpSpare(ctx, entry); err != nil {
+		miss(err.Error())
+		return nil, nil
+	}
 	s.mu.Lock()
-	cid, session := entry.containerID, entry.agentSessionID
-	entry.agentSessionID = ""
-	err := s.writeSidecar(entry.sidecar())
+	cid, paused, waited := entry.containerID, sp.paused, time.Since(sp.since)
 	s.mu.Unlock()
 	// The brake leaves a spare's VM alone, and must leave the session it
 	// becomes alone until its agent has the task.
 	defer s.needGuest(cid)()
-	if err != nil {
-		miss("claim its session: " + err.Error())
-		return nil, nil
+	var err error
+	resuming := time.Now()
+	if paused {
+		if err = s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+			miss("resume its VM: " + err.Error())
+			return nil, nil
+		}
+		s.mu.Lock()
+		sp.paused = false
+		s.mu.Unlock()
 	}
+	resumed := time.Since(resuming)
+	// The spare started at the head of its workspace's base branch, and the
+	// launch starts from another commit or branch, as every subsession
+	// does. It becomes the session a launch from that base starts, which
+	// its workspace's setup would have run in: its agent has opened no
+	// conversation yet, and opens it in the switched checkout.
+	switching := time.Now()
+	if run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch {
+		if plan.SetupScript != "" {
+			miss("its workspace's setup ran at another commit than the launch's base")
+			return nil, nil
+		}
+		if err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {
+			miss("switch its checkout to the launch's base: " + err.Error())
+			return nil, nil
+		}
+		run.BaseCommit, run.BaseBranch = launch.BaseCommit, launch.BaseBranch
+	}
+	switched := time.Since(switching)
 	// The choice is written while the row is still a spare's, as a cold
 	// launch writes it before the session has a name.
 	if err = s.recordLaunchChoice(ctx, run.ID, launch.MemberID, opts); err != nil {
@@ -77,6 +144,11 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	}
 	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
+		// The limit refuses a cold launch too: the launch ends here, and
+		// never waits behind others as one refused for room would.
+		if limit := (*store.LiveSessionLimitError)(nil); errors.As(err, &limit) {
+			return nil, err
+		}
 		return nil, nil
 	}
 	s.cfg.Bus.(runHider).Show(run.ID)
@@ -124,7 +196,16 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 			}
 		}
 		if err == nil {
-			err = s.acp.claim(ctx, entry, run, profile, session)
+			readied := time.Since(switching) - switched
+			// The agent, which waits initialized, opens its conversation
+			// now, as a new session's does, without holding the launch.
+			if !s.acp.openBehindLaunch(ctx, entry) {
+				s.acp.connect(ctx, entry, openNew)
+			}
+			slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID,
+				"took", time.Since(began).Round(time.Millisecond), "compare", resuming.Sub(began).Round(time.Millisecond),
+				"resume", resumed.Round(time.Millisecond), "base", switched.Round(time.Millisecond),
+				"session", readied.Round(time.Millisecond), "waited", waited.Round(time.Second))
 		}
 	}
 	if err != nil {
@@ -137,13 +218,13 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	}
 	run.Status = domain.RunRunning
 	s.leaveIfRevoked(ctx, entry, run)
-	slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID, "took", time.Since(began).Round(time.Millisecond))
 	return s.freshen(ctx, run), nil
 }
 
 // spareFor compares sp with the session a cold launch would make of launch
 // now. It returns the spare's row carrying the launch's own fields, its
-// entry and the launch's environment plan, or what differs.
+// entry and the launch's environment plan, or what differs. The caller
+// holds the member's cache lock.
 func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run, ws *domain.Workspace, actor *domain.Member, profile harness.Profile) (*domain.Run, *supervised, *EnvironmentPlan, string) {
 	run, err := s.cfg.Store.GetRun(ctx, sp.run)
 	if err != nil {
@@ -152,8 +233,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	s.mu.Lock()
 	entry := s.runs[sp.run]
 	live := entry != nil && entry.spare == sp && !entry.status.Terminal() && !entry.paused && !entry.killRequested && !entry.finalizing
+	detached := sp.detached
 	s.mu.Unlock()
-	if _, liveErr, _ := s.acp.liveNow(sp.run); !run.Spare || !live || liveErr != nil {
+	// One the last server left has its agent taken up under the claim.
+	if held, _ := s.acp.holds(sp.run); !run.Spare || !live || held == nil && !detached {
 		return nil, nil, nil, "its session ended"
 	}
 	switch {
@@ -163,11 +246,6 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 		return nil, nil, nil, "another workspace"
 	case run.Harness != launch.Harness || run.Mode != launch.Mode:
 		return nil, nil, nil, "another agent or mode"
-	// No tier named is the default tier.
-	case cmp.Or(sp.target.permission, domain.PermissionDefault) != cmp.Or(launch.Permission, domain.PermissionDefault) || sp.target.limits != launch.Limits:
-		return nil, nil, nil, "another permission tier or limits"
-	case run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch:
-		return nil, nil, nil, "the base moved"
 	}
 	if s.cfg.Profiles != nil {
 		latest, latestErr := s.cfg.Profiles.Latest(ctx, string(run.MemberID), run.Harness)
@@ -178,19 +256,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 			return nil, nil, nil, "the member's profile changed"
 		}
 	}
-	run.Task, run.Model, run.Effort, run.Fallback = launch.Task, launch.Model, launch.Effort, launch.Fallback
+	run.Task, run.Model, run.Effort, run.Fallback, run.Via = launch.Task, launch.Model, launch.Effort, launch.Fallback, launch.Via
 	run.BaseSource, run.BaseCheckedAt = launch.BaseSource, launch.BaseCheckedAt
 	if err = s.checkRunReach(ctx, run); err != nil {
 		return nil, nil, nil, "check workspace access: " + err.Error()
-	}
-	// Never waited for: the launch holds its caller's admission, and
-	// another start of the member's may hold the lock through a VM boot.
-	if s.cfg.Homes != nil {
-		unlock, ok := s.cfg.Homes.TryLockCaches(run.HomeMember())
-		if !ok {
-			return nil, nil, nil, "the member's caches are busy"
-		}
-		defer unlock()
 	}
 	plan, err := s.BuildEnvironmentPlan(ctx, run, ws, actor, profile, EnvironmentPurposeRun)
 	if err != nil {
@@ -204,35 +273,6 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 		return nil, nil, nil, "the session's environment changed"
 	}
 	return run, entry, plan, ""
-}
-
-// claim gives the open session of a claimed spare what the launch chose,
-// without starting its agent again: the model and effort, then the task as
-// its first prompt, as the open of a new session does. session is the agent
-// session the run forgot for the claim, recorded again once it has the task.
-func (d *acpDriver) claim(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, session string) error {
-	defer d.lockOp(run.ID)()
-	sess, err, _ := d.liveNow(run.ID)
-	if err != nil {
-		return err
-	}
-	_, _ = d.setModelAndEffort(ctx, sess, run, profile, false)
-	d.s.mu.Lock()
-	coordDir := entry.coordDir
-	d.s.mu.Unlock()
-	if coordDir != "" {
-		d.noteInstructions(ctx, run, true)
-	}
-	if run.Task != "" {
-		if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(run.Task)}, false, nil); err != nil {
-			slog.Warn("scheduler: send the task to the agent", "run", run.ID, "error", err)
-		}
-	}
-	if err := d.s.cfg.Store.SetRunAgentSession(ctx, run.ID, session); err != nil {
-		slog.Warn("scheduler: record agent session", "run", run.ID, "error", err)
-	}
-	d.record(entry, func() { entry.agentSessionID = session })
-	return nil
 }
 
 // noteInstructions records on the timeline how a new session was given its

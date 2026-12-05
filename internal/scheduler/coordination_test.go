@@ -224,6 +224,9 @@ func TestRunCarriesCoordinationAssets(t *testing.T) {
 	if !ok || !bin.ReadOnly {
 		t.Fatalf("no read-only staged bridge mount in %+v", container.spec.Mounts)
 	}
+	if server, found := mountFor(container.spec, coordtransport.CloudfieldBinaryPath); !found || server.HostPath != bin.HostPath || !server.ReadOnly || server.Kind != bin.Kind {
+		t.Fatalf("cloudfield server mount = %+v, want %+v at %s", server, bin, coordtransport.CloudfieldBinaryPath)
+	}
 	cli, ok := mountFor(container.spec, coordtransport.CLIPath)
 	if !ok || !cli.ReadOnly {
 		t.Fatalf("no read-only coordination CLI mount in %+v", container.spec.Mounts)
@@ -588,7 +591,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, CLI: coordhooks.NewCLI}
+				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -599,6 +602,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				profile, _ := harness.Lookup(name)
 				env := e.rt.byName(string(run.ID)).spec.Env
+				checkSessionTwins(t, env)
 				if background := env[coordtransport.BackgroundEnv] == "1"; background != g.Background {
 					t.Fatalf("%s = %q in a %s launch", coordtransport.BackgroundEnv, env[coordtransport.BackgroundEnv], tc.mode)
 				}
@@ -614,7 +618,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, CLI: g.CLI})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return

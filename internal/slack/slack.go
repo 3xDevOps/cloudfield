@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -201,6 +202,28 @@ func codeHash(c string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Farewell posts the last message of member's Slack link: it is no longer
+// linked because of why, done from from, and notices of sign-in exports
+// and imports stop. Every path that ends or replaces a link calls it
+// first. With devices non-nil, only a link made from one of them gets it;
+// no such link is no error.
+func (s *Service) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
+	link, err := s.cfg.Store.GetSlackLink(ctx, member)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if devices != nil && !slices.Contains(devices, link.Device) {
+		return nil
+	}
+	text := fmt.Sprintf("Slack is no longer linked to Cloudfield: %s, at %s from %s. Notices of sign-in exports and imports no longer arrive here.",
+		why, s.now().UTC().Format("2006-01-02 15:04 UTC"), from)
+	_, err = s.post(ctx, message{Channel: link.Channel, Text: escape(text), Blocks: []block{section("plain_text", text)}})
+	return err
+}
+
 func (s *Service) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
 	link, err := s.cfg.Store.DeleteSlackLink(ctx, member)
 	if err != nil {
@@ -216,8 +239,11 @@ func linkToWire(l *store.SlackLink) protocol.SlackLink {
 // local is the client link acts through, or why it no longer may.
 func (s *Service) local(ctx context.Context, link *store.SlackLink) (Caller, error) {
 	c, err := s.cfg.Local(ctx, sshd.ConnectorGrant{Member: link.Member, Device: link.Device}, link.UserID)
+	if errors.As(err, new(sshd.GrantRefused)) {
+		return nil, fmt.Errorf("your Slack link no longer works (%w); run cloudfield slack link again", err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("your Slack link no longer works (%v); run aether slack link again", err)
+		return nil, fmt.Errorf("check your Slack link: %w", err)
 	}
 	return c, nil
 }

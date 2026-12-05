@@ -163,8 +163,8 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. Today that is 35 tools and 14814 bytes, the largest tool
-`aether_launch_session` at 2041 bytes; the whole `tools/list` JSON is 20953 bytes.
+bytes, 15000 for all of them together. Today that is 35 tools and 14895 bytes, the largest tool
+`aether_launch_session` at 2041 bytes; the whole `tools/list` JSON is 21034 bytes.
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does
@@ -234,13 +234,15 @@ The rest of the setup:
   `--edge-access account` and `edge-reviewer` on
   ([edge.md](edge.md), [connectors.md](connectors.md)).
   Install and sign in Claude Code on it so test 1 can launch, and give it
-  GitHub access to the sample repository only. Every member reads every
-  workspace on a server, so keep the demo server for the review.
-- **Reviewer member.** A collaborator, bound as in step 4. Enter the login,
-  password and these steps in **Review details**, never in the ZIP: open
-  the connector, choose **Sign in with the reviewer account** on the edge's
-  sign-in page, enter the login and password, choose the demo server, and
-  allow on its consent page.
+  GitHub access to the sample repository only. `edge-reviewer` and
+  `--edge-access account` apply to the whole server, so keep the demo server
+  for the review.
+- **Reviewer member.** A collaborator, bound as in step 4, and granted the
+  sample workspace: `cloudfield workspace grant aether-demo <member-id>`.
+  Enter the login, password and these steps in **Review details**, never in
+  the ZIP: open the connector, choose **Sign in with the reviewer account**
+  on the edge's sign-in page, enter the login and password, choose the demo
+  server, and allow on its consent page.
 - **Sample data.** A workspace `aether-demo` from a public sample repository
   with: two active sessions that both edit `README.md`; a session with an open pull
   request whose checks have finished and that has one review comment; a session
@@ -325,9 +327,9 @@ them), each account's agents and whether they are signed in, and each usage
 window's label, percentage used and reset time; never money, plan prices or
 credentials. A session's receipt names its account's owner by id, and by
 name when the account is the user's or shared with them. No tool returns
-member emails or logins. Every member can read every session on the
-server, so results cover teammates' sessions too. Sizes are capped
-([connectors.md](connectors.md#what-it-can-do)).
+member emails or logins. A member reads every session whose workspaces
+they all reach, so results cover teammates' sessions there too. Sizes are
+capped ([connectors.md](connectors.md#what-it-can-do)).
 
 **Purpose.** To answer the user's request and carry out the action they
 confirmed.
@@ -349,7 +351,7 @@ plaintext in memory while relaying.
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reusing a rotated token revokes the connector | Hashes only |
 | Server log | One line per write call: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Read calls are not logged | Server operator's log retention |
 | Server records | Sessions and messages created through a connector record `via ChatGPT` or `via Claude` | With the session |
-| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device and edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
+| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device approvals and removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
 **Controls.** `cloudfield mcp` lists a member's connectors and `cloudfield mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately

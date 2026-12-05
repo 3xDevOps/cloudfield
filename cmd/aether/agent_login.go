@@ -19,13 +19,16 @@ import (
 	"golang.org/x/term"
 )
 
-const loginExitMark = "aether-login-exit"
+const loginExitMark = "cloudfield-login-exit"
 
-var loginExitLine = regexp.MustCompile(`^` + loginExitMark + ` ([0-9]+)$`)
+// followLogin writes and reads the marker itself; the old spelling is still
+// accepted only because the rename plan keeps every old name working.
+var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {
-	const usage = "usage: cloudfield agent login <name> [--as <login> | --attach <login-id>]"
+	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
+	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
 	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")
 	attach := fs.String("attach", "", "return to the sign-in of a login --as started and did not finish, by the login id it printed")
 	name, err := parseLeadingArg(fs, args)
@@ -45,6 +48,8 @@ func agentLogin(args []string) error {
 		return errors.New("--as needs a name: cloudfield agent login " + shellquote.Quote(name) + " --as <name>")
 	case attaching && *attach == "":
 		return errors.New("--attach needs the login id cloudfield agent login " + shellquote.Quote(name) + " --as printed")
+	case attaching && *console:
+		return errors.New("--attach returns to a sign-in that already runs the command it started with; leave out --console")
 	case (adding || attaching) && name != addedLoginsAgent:
 		return fmt.Errorf("only Claude Code keeps added logins, so %s has none; cloudfield agent login %s signs in its one login", name, shellquote.Quote(name))
 	}
@@ -60,47 +65,140 @@ func agentLogin(args []string) error {
 	if err := withControl(func(c *protocol.Client) error {
 		var err error
 		agent, found, err = loginAgent(c, name, added)
-		return err
+		if err != nil || !found || added != "" {
+			return err
+		}
+		return checkDefaultSignIn(c, agent)
 	}); err != nil {
 		return err
 	}
 	switch {
 	case !found:
-		return fmt.Errorf("no agent %q; aether agent list shows yours", name)
+		return fmt.Errorf("no agent %q; cloudfield agent list shows yours", name)
 	case agent.LoginCommand == "":
-		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in aether terminal", agent.Name)
+		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal", agent.Name)
 	case !agent.Installed:
-		return fmt.Errorf("agent %s is not installed in your environment; run aether agent add %s first", agent.Name, agent.Name)
+		return fmt.Errorf("agent %s is not installed in your environment; run cloudfield agent add %s first", agent.Name, agent.Name)
+	case *console && agent.ConsoleLoginCommand == "":
+		return fmt.Errorf("--console: the server lists no Anthropic Console sign-in for %s (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update", agent.Name)
+	}
+	command := loginCommand(agent, *console)
+	flags := ""
+	if *console {
+		flags = " --console"
 	}
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			command := signInCommand(agent.Name, "--as", *as)
 			if attaching {
-				command = attachCommand(agent.Name, *attach)
+				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand(agent.Name, *attach))
 			}
-			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, agent.LoginCommand, command)
+			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, signInCommand(agent.Name, "--as", *as)+flags)
 		}
 		if attaching {
 			return attachLogin(os.Stdout, agent, *attach)
 		}
-		return addLogin(os.Stdout, agent, *as)
+		return signInOnTerminal(os.Stdout, agent, *as, *console)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return typeInTerminal(agent.LoginCommand)
+		return signInOnTerminal(os.Stdout, agent, "", *console)
 	}
 	if agent.LoginKind != "device" {
 		return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n"+
-			"  aether agent login %s\n"+
-			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, agent.LoginCommand, agent.Name)
+			"  cloudfield agent login %s%s\n"+
+			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, command, agent.Name, flags)
 	}
 	return deviceLogin(os.Stdout, agent)
+}
+
+// loginCommand is the sign-in command of agent: its Anthropic Console one
+// when console is set.
+func loginCommand(agent protocol.AgentInfo, console bool) string {
+	if console {
+		return agent.ConsoleLoginCommand
+	}
+	return agent.LoginCommand
+}
+
+// signInOnTerminal runs a sign-in on this terminal: of a new login named as,
+// or of the default login when as is empty, with the Anthropic Console
+// sign-in when console is set.
+func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, console bool) error {
+	if err := subscriptionNote(out, agent, console); err != nil {
+		return err
+	}
+	if as != "" {
+		return addLogin(out, agent, as, console)
+	}
+	again := "cloudfield agent login " + shellquote.Quote(agent.Name)
+	if console {
+		again += " --console"
+	}
+	command := loginCommand(agent, console)
+	// exec makes the sign-in the tab's own process, so the tab closes when it
+	// ends, Ctrl-C included; env runs a command that starts with VAR=value.
+	return runInOwnTab(out, newAgentTab("login", agent.Name), "sign-in", command, "exec env "+command, ", and the tab closes when it ends", again)
+}
+
+// tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit.
+const tabLimitRefusal = "terminal: at most 6 tabs"
+
+// runInOwnTab types typed into a new terminal tab named tab and attaches
+// this terminal to it until the tab closes. Typed into a tab already open,
+// it would reach whatever program runs there. step names what runs, ends
+// says when the tab closes, and again is the command that retries it after
+// the tab limit refused the tab.
+func runInOwnTab(out io.Writer, tab, step, command, typed, ends, again string) error {
+	cfg, err := cli.Load()
+	if err != nil {
+		return err
+	}
+	conn, err := cli.Dial(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	cols, rows := termSize()
+	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
+	if err != nil && ack.Error == tabLimitRefusal {
+		return fmt.Errorf("%w\nthe %s runs in a terminal tab of its own, never in one already open. "+
+			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
+			"Then run %s again", err, step, again)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	if _, err = fmt.Fprintf(out, "running %s in terminal tab %s; follow its prompts%s\n", command, tab, ends); err != nil {
+		return err
+	}
+	if _, err = io.WriteString(stream, typed+"\n"); err != nil {
+		return err
+	}
+	// A member terminal records no steerer, so there is no replay to mute.
+	return describeTerminalEnd(copyRaw(stream, 0))
+}
+
+// newAgentTab names a new terminal tab for kind, such as login, of agent.
+func newAgentTab(kind, agent string) string {
+	return kind + "-" + agent + "-" + strings.ToLower(rand.Text()[:6])
+}
+
+// subscriptionNote says, before a sign-in of an agent that offers the
+// Anthropic Console starts without it, which account it signs in to.
+func subscriptionNote(out io.Writer, agent protocol.AgentInfo, console bool) error {
+	if console || agent.ConsoleLoginCommand == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(out, "%s signs in with a Claude subscription; add --console to sign in with an Anthropic Console account (API usage billing) instead\n", agent.LoginCommand)
+	return err
 }
 
 // loginAgent looks up the agent to sign in. The sign-in of an added login,
 // asked for by the flag added, needs a server that keeps added logins: an
 // older one ignores the login in the terminal request and opens the
 // member's own terminal, where a code typed would sign in the default
-// login.
+// login. --as stops on the server's reason no added login can run there.
 func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, bool, error) {
 	if added != "" {
 		var info protocol.ServerInfoResult
@@ -111,14 +209,39 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 			return protocol.AgentInfo{}, false, err
 		}
 	}
+	if added == "--as" {
+		var list protocol.AgentLoginListResult
+		if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: name}, &list); err != nil {
+			return protocol.AgentInfo{}, false, err
+		}
+		if list.AddedRefused != "" {
+			return protocol.AgentInfo{}, false, errors.New(list.AddedRefused)
+		}
+	}
 	return lookupAgent(c, name)
+}
+
+// checkDefaultSignIn stops a sign-in of Claude Code's signed-in default
+// login, with the server's words, while sessions use it. A login that is
+// signed out or missing is not checked, so a session waiting for its
+// sign-in does not hold it up; a server without agent.login.check checks
+// nothing.
+func checkDefaultSignIn(c *protocol.Client, agent protocol.AgentInfo) error {
+	if agent.Name != addedLoginsAgent || agent.LoginFound == nil || !*agent.LoginFound || agent.LoginProblem != "" {
+		return nil
+	}
+	err := c.Call(protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: agent.Name}, nil)
+	if rpcErr := (*protocol.Error)(nil); errors.As(err, &rpcErr) && rpcErr.Code == protocol.CodeMethodNotFound {
+		return nil
+	}
+	return err
 }
 
 // deviceLogin runs the sign-in in a new tab each time: a tab found by name
 // may end between the lookup and the attach, leaving a fresh shell that
 // would never start the sign-in.
 func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
-	tab := "login-" + agent.Name + "-" + strings.ToLower(rand.Text()[:6])
+	tab := newAgentTab("login", agent.Name)
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
@@ -144,9 +267,9 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	}
 	switch {
 	case exit < 0:
-		return fmt.Errorf("the sign-in in terminal tab %s ended before %s did; run aether agent login %s again", tab, agent.LoginCommand, agent.Name)
+		return fmt.Errorf("the sign-in in terminal tab %s ended before %s did; run cloudfield agent login %s again", tab, agent.LoginCommand, agent.Name)
 	case exit != 0:
-		return fmt.Errorf("%s exited %d; its output is above. Run aether agent login %s to try again", agent.LoginCommand, exit, agent.Name)
+		return fmt.Errorf("%s exited %d; its output is above. Run cloudfield agent login %s to try again", agent.LoginCommand, exit, agent.Name)
 	}
 
 	c, err := conn.Control()
@@ -162,11 +285,11 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	case after.LoginFound == nil:
 		_, err = fmt.Fprintf(out, "%s exited 0\n", agent.LoginCommand)
 	case !*after.LoginFound:
-		return fmt.Errorf("%s exited 0, but %s's login file is not in your home; run aether agent login %s again", agent.LoginCommand, agent.Name, agent.Name)
+		return fmt.Errorf("%s exited 0, but %s's login file is not in your home; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, agent.Name)
 	case after.LoginProblem != "":
-		return fmt.Errorf("%s exited 0, but %s is still signed out: %s; run aether agent login %s again", agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
+		return fmt.Errorf("%s exited 0, but %s is still signed out: %s; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
 	default:
-		_, err = fmt.Fprintf(out, "%s: login file found; aether account usage checks that the vendor accepts it\n", agent.Name)
+		_, err = fmt.Fprintf(out, "%s: login file found; cloudfield account usage checks that the vendor accepts it\n", agent.Name)
 	}
 	return err
 }

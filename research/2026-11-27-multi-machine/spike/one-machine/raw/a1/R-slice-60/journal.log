@@ -1,0 +1,29 @@
+Dec 03 05:02:34 <host> aether-server[283061]: 2026/12/03 05:02:34 INFO connection closed run=run-6t93tmwtq0 cause="peer connection closed"
+Dec 03 05:02:35 <host> aether-server[283061]: 2026/12/03 05:02:35 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 05:02:36 <host> aether-server[283061]: 2026/12/03 05:02:36 WARN scheduler: stop pty session run=run-6t93tmwtq0 error="stop the agent's ACP server (exec managed-38d892b477886c8f): runtime: managed execution unavailable: command exit record unavailable: runtime: managed execution unavailable: helper status: vm runtime: exec in VM run-6t93tmwtq0: it is not running"
+Dec 03 05:02:37 <host> aether-server[283061]: 2026/12/03 05:02:37 INFO scheduler: launch steps run=run-76bwkas7g2 total_ms=2909.9 admission_ms=12.8 base_ms=1 checkout_ms=11.2 cache_lock_ms=0.2 plan_ms=115.3 image_ms=0.1 disks_ms=25.7 checkout_disk_ms=5.1 prepare_ms=4.3 helper_disk_ms=50.2 network_ms=23 unit_ms=40.5 hypervisor_ms=23.4 guest_boot_ms=2323.9 guest_setup_ms=195.5 helper_boot_ms=57.7 agent_ms=10.2
+Dec 03 05:02:37 <host> aether-server[283061]: 2026/12/03 05:02:37 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 05:02:40 <host> aether-server[283061]: 2026/12/03 05:02:40 INFO scheduler: launch steps run=run-p8447gky12 total_ms=2457.7 admission_ms=10.7 base_ms=1.2 checkout_ms=16.1 cache_lock_ms=0.1 plan_ms=5.4 image_ms=0.1 disks_ms=19 checkout_disk_ms=7.6 prepare_ms=5.8 helper_disk_ms=0.2 network_ms=14.6 unit_ms=33.6 hypervisor_ms=11.4 guest_boot_ms=1672.5 guest_setup_ms=468 helper_boot_ms=165.3 agent_ms=17.9
+Dec 03 05:02:40 <host> aether-server[283061]: 2026/12/03 05:02:40 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 05:02:41 <host> aether-server[283061]: 2026/12/03 05:02:41 INFO scheduler: agent start run=run-p8447gky12 total_ms=3782.3 admission_ms=10.7 base_ms=1.2 checkout_ms=16.1 cache_lock_ms=0.1 plan_ms=5.4 image_ms=0.1 disks_ms=19 checkout_disk_ms=7.6 prepare_ms=5.8 helper_disk_ms=0.2 network_ms=14.6 unit_ms=33.6 hypervisor_ms=11.4 guest_boot_ms=1672.5 guest_setup_ms=468 helper_boot_ms=165.3 agent_ms=17.9 agent_start_ms=1333.1
+Dec 03 05:02:43 <host> aether-server[283061]: 2026/12/03 05:02:43 INFO scheduler: launch steps run=run-gm7f8b6eev total_ms=2990.8 admission_ms=15.3 base_ms=0.9 checkout_ms=16.1 cache_lock_ms=0.2 plan_ms=6.4 image_ms=0.1 disks_ms=20 checkout_disk_ms=12.6 prepare_ms=4.4 helper_disk_ms=2.6 network_ms=22 unit_ms=43 hypervisor_ms=23.4 guest_boot_ms=2158.1 guest_setup_ms=511.5 helper_boot_ms=130.6 agent_ms=9.7
+Dec 03 05:02:43 <host> aether-server[283061]: 2026/12/03 05:02:43 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 05:02:45 <host> aether-server[283061]: 2026/12/03 05:02:45 ERROR scheduler: provisioning failed run=run-eh51pxyq4h error="start container: runtime: the host could not start the container now: vm runtime: VM run-eh51pxyq4h failed to boot: mount volumes: mount home 0 at /root: interrupted system call"
+Dec 03 05:03:22 <host> systemd[1]: Stopping aether-server.service - Aether agent development server...
+Dec 03 05:03:25 <host> aether-server[283061]: 2026/12/03 05:03:25 WARN scheduler: detach from the agent's keeper error="acpkeeper: detach: context deadline exceeded"
+Dec 03 05:03:31 <host> aether-server[283061]: 2026/12/03 05:03:31 INFO connection closed run=run-p8447gky12 cause="io: read/write on closed pipe"
+Dec 03 05:03:31 <host> systemd[1]: aether-server.service: Deactivated successfully.
+Dec 03 05:03:31 <host> systemd[1]: Stopped aether-server.service - Aether agent development server.
+Dec 03 05:03:31 <host> systemd[1]: aether-server.service: Consumed 6.653s CPU time.
+Dec 03 05:03:31 <host> systemd[1]: Started aether-server.service - Aether agent development server.
+Dec 03 05:03:31 <host> aether-server[287445]: aether-server dev (unknown) serving SSH on :2222 (data dir /var/lib/aether) from /etc/aether/server.conf
+Dec 03 05:03:31 <host> aether-server[287445]: 2026/12/03 05:03:31 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 05:03:31 <host> aether-server[287445]: 2026/12/03 05:03:31 INFO scheduler: recovery: reconnecting sessions sessions=3 at_once=4
+Dec 03 05:03:31 <host> aether-server[287445]: 2026/12/03 05:03:31 INFO scheduler: recovery: session started run=run-gm7f8b6eev
+Dec 03 05:03:31 <host> aether-server[287445]: 2026/12/03 05:03:31 INFO scheduler: recovery: session started run=run-76bwkas7g2
+Dec 03 05:03:31 <host> aether-server[287445]: 2026/12/03 05:03:31 INFO scheduler: recovery: session started run=run-p8447gky12
+Dec 03 05:03:36 <host> aether-server[287445]: 2026/12/03 05:03:36 INFO scheduler: recovery: session done run=run-76bwkas7g2 took=5.016s
+Dec 03 05:03:36 <host> aether-server[287445]: 2026/12/03 05:03:36 INFO scheduler: recovery: session done run=run-gm7f8b6eev took=5.019s
+Dec 03 05:04:18 <host> aether-server[287445]: 2026/12/03 05:04:18 INFO scheduler: recovery: session done run=run-p8447gky12 took=46.759s
+Dec 03 05:04:18 <host> aether-server[287445]: 2026/12/03 05:04:18 INFO scheduler: recovery: sessions done sessions=3 took=46.759s
+Dec 03 05:07:41 <host> aether-server[287445]: 2026/12/03 05:07:41 INFO connection closed run=run-p8447gky12 cause="peer connection closed"

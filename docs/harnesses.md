@@ -86,13 +86,20 @@ You do this once per agent, per person.
    cloudfield agent add <name>
    ```
 
-   On a terminal, this opens your environment's terminal, the same shell
-   `cloudfield terminal` opens, types the vendor's install command and leaves you in
-   that shell. Without a terminal (an agent's shell, CI), it runs the install
+   For a shipped agent, on a terminal, this opens a new tab of your
+   environment's terminal, named `install-<name>-<six letters or digits>`,
+   types `sh -c '<install command>' && exit` into it and attaches your
+   terminal until the tab closes. A successful install closes the tab; a
+   failed one, or Ctrl-C, leaves it at its shell with the error on screen,
+   and `exit` closes it. It never types into a tab already open, such as
+   `main`, where an editor or an agent would take the command as input. At
+   six tabs the server refuses the new one and the CLI stops with
+   `cloudfield: cli: terminal: terminal: at most 6 tabs` and how to close a
+   tab. Without a terminal (an agent's shell, CI), it runs the install
    on the server, waits up to 10 minutes, prints the end of the install log and
-   `installed <name>`, then `sign in with: aether agent login <name>`. A failed
+   `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with
-   `aether: agent <name>: the install command exited <n>; its output is above`.
+   `cloudfield: agent <name>: the install command exited <n>; its output is above`.
    The agent installs into `~/.local/bin`, which persists in your home. Add
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
@@ -103,7 +110,19 @@ You do this once per agent, per person.
    The environment has no `cloudfield` command, so run
    `cloudfield` commands on your computer, never in this shell.
 
-2. Sign in:
+2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
+   the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
+   the agent's own sign-in command (the **Sign in** column above, such as
+   `claude auth login`) in a new tab of your environment terminal. The dialog
+   does not forward ports. Its **Copy link** and **Open sign-in page** buttons
+   appear only for Claude Code's and Codex's own sign-in hosts. When the
+   sign-in link redirects to a `localhost` callback (a loopback OAuth link,
+   as opencode, pi and omp print), the dialog shows it only in its terminal:
+   run `cloudfield forward terminal <callback-port>` on your computer, then
+   copy the link the sign-in printed and open it on that computer. Or sign in
+   in a terminal tab of the Environment page on a gateway that can forward,
+   where clicking the link starts the forward. The alternative, from your own
+   computer:
 
    ```sh
    cloudfield agent login <name>
@@ -112,8 +131,8 @@ You do this once per agent, per person.
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
-   In the dashboard, clicking an OAuth URL with a loopback redirect starts the
-   callback forward for you. From the CLI, start it yourself in a second
+   In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
+   with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
    terminal on your computer before you finish the browser flow:
 
    ```sh
@@ -127,20 +146,23 @@ You do this once per agent, per person.
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
-   `codex: login file found; aether account usage checks that the vendor accepts it`,
+   `codex: login file found; cloudfield account usage checks that the vendor accepts it`,
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
-   the server.
+   the server; no call returns it but a
+   [sign-ins export](privacy.md#sign-ins) you make, encrypted.
 
    Every other agent's sign-in needs typed input (a pasted code, a picker, a
    y/N), so without a terminal the command exits 1 at once:
 
    ```text
-   aether: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
-     aether agent login claude
+   cloudfield: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
+     cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
+
+   The dashboard's **Agents** > **Sign in** needs no terminal of your own.
 
 3. Check the agent:
 
@@ -240,11 +262,12 @@ While the server knows a login is signed out:
 
 | Where | What you see |
 | --- | --- |
-| Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in on Agents**, on every page but Agents and the refused session, which show it themselves |
-| **Agents** page, **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem, and **Log in** |
+| Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
+| **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band offers **Sign in again** there only when the server has the terminal socket |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
-| `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `aether agent login claude` |
+| `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |
 | `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
 | Connector `aether_launch_options`, `aether_list_workspaces` | `signed_in: false` and `signed_out` with the problem, the way to sign in, and whether a launch is refused until then |
 | A refused turn or open | The session's reason ends with whose login it is and where to sign in ([enhanced-sessions.md](enhanced-sessions.md)) |
@@ -257,7 +280,7 @@ A new launch, including a sub-session, is refused before anything is created
 when the login file is signed out:
 
 ```text
-Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or aether agent login claude
+Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or cloudfield agent login claude
 ```
 
 A refusal only warns: the refusing agent can hold a stale copy of a sound
@@ -271,7 +294,7 @@ the server cannot see, such as an `apiKeyHelper` or `env` in
 `~/.claude/settings.json`, does not lift the refusal: remove the dead OAuth
 login with the agent's own sign-out, or sign in again.
 
-The account's owner signs in again on the **Agents** page (**Log in**) or with
+The account's owner signs in again on the **Agents** page (**Sign in again**) or with
 `cloudfield agent login <name>`. Nothing needs dismissing: every surface reads the
 login again and clears by itself.
 
@@ -291,21 +314,30 @@ Standard sessions run, by setting `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` to
 it. A CLI in `~/.local/bin` is the one Cloudfield
 [updates before launch](#updates-before-launch), so a new model reaches
 Enhanced sessions with the next CLI update, without a Cloudfield release. The
-adapter runs its own copy instead when the CLI is not on `PATH`, or its
-`--version` is older than the adapter's copy or prints no version Cloudfield can
-read within 10 seconds. Update a CLI in your home in `cloudfield terminal`, with
-`claude update` or the `npm install` line under [Codex](#codex), and one
-installed in the image by rebuilding the image. A `CLAUDE_CODE_EXECUTABLE` or
-`CODEX_PATH` set as a workspace variable wins, so a session can go back to the
-adapter's own Codex with `CODEX_PATH` set to
+adapter runs its own copy instead when the CLI is not on `PATH` or is older
+than the adapter's copy. For a CLI in your `~/.local/bin`, the first directory
+on the session's `PATH`, the server reads the version from where the installer
+put it, without starting the CLI: the file name under
+`~/.local/share/claude/versions/` for Claude Code's native installer, or the
+`version` in the npm package's `package.json`. The session uses that answer
+only when its own `~/.local/bin` holds a CLI it can run. When it does not, or
+the server could read no version, as for a CLI installed in the image or the
+account owner's that a session on a shared account borrows, the session runs
+`--version` of the CLI it finds on `PATH` before the adapter starts, one more
+start of the CLI, and a CLI that prints no version Cloudfield can read within
+10 seconds counts as older. Update a CLI in your home in
+`cloudfield terminal`, with `claude update` or the `npm install` line under
+[Codex](#codex), and one installed in the image by rebuilding the image. A
+`CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` set as a workspace variable wins, so
+a session can go back to the adapter's own Codex with `CODEX_PATH` set to
 `<home>/.local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/.bin/codex`,
 where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, or
 `/home/aether` in an image whose user is not root.
 
 ### Per-agent setup
 
-Run each login in your environment's shell, which `cloudfield terminal` opens from
-your computer. API keys set in the server's environment
+Run each login from the dashboard's **Agents** page, or in your environment's
+shell, which `cloudfield terminal` opens from your computer. API keys set in the server's environment
 (`/etc/aether/aether-server.env` with the shipped systemd unit) replace the
 login. To send an agent through a model gateway such as LiteLLM or OpenRouter,
 also set the base-URL variable its section names. A variable Cloudfield does not
@@ -314,15 +346,41 @@ pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
 
 #### Claude Code
 
-Run `claude auth login`, or start `claude` and use `/login`. Either prints a URL
-to open in your own browser and takes a code back. `/status` shows which
-credential is active. Where the login lands depends on the account:
+Run `claude auth login` for a Claude subscription, `claude auth login
+--console` for an Anthropic Console account, or start `claude` and use
+`/login`. Each prints a URL to open in your own browser and takes a code back.
+If Claude Code asks how to sign in to the Console, **Sign in with your
+Console account** saves an Anthropic profile and creates no API key, and
+**Create an API key** saves a Console API key; Claude Code's documentation
+describes the question at `/login` and lists settings, such as
+`forceLoginOrgUUID`, under which the first answer is not offered
+([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
+The table below says where each is kept by what was saved. The dashboard's
+sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
+the matching command; the CLI runs the second with `cloudfield agent login
+claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
+`/status` shows which credential is active. Where the login lands depends on
+the account:
 
-| Sign-in | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
-| --- | --- | --- | --- |
-| Claude subscription (claude.ai) | `~/.claude/.credentials.json` | Yes | Yes |
-| Anthropic Console, creating an API key | `primaryApiKey` in `~/.claude.json` | No: the API bills it | No |
-| Anthropic Console, without an API key | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
+| Sign-in | Command | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
+| --- | --- | --- | --- | --- |
+| Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes | Yes |
+| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it | No |
+| Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
+
+A home can hold more than one of these. Cloudfield labels it by the first it
+finds of a subscription, a Console API key, and an Anthropic profile, and
+reads no variable or token to decide. Anthropic's published order
+([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence))
+agrees with that label only under conditions Cloudfield does not check:
+"If `/login` saved an API key and `CI` isn't set, Claude Code uses that key
+instead of" a profile; and the active profile, when its auth mode is
+`user_oauth`, ranks "below a claude.ai login that still works", while a
+profile named in `ANTHROPIC_PROFILE` ranks above it. Which of a subscription
+and a saved Console API key Claude Code uses is not documented. So the label
+may not name the account Claude Code bills: for a home holding a subscription
+and a saved key; for a subscription that no longer works beside a Console
+profile; with `ANTHROPIC_PROFILE` set; and with `CI` set.
 
 All three sign in your own Standard, Enhanced and Background sessions, which
 mount your whole home, and count as **Login found**. An
@@ -343,8 +401,9 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 `~/.config/anthropic`; a workspace variable `ANTHROPIC_CONFIG_DIR` or
 `ANTHROPIC_PROFILE` that points Claude Code elsewhere is not followed.
 
-`cloudfield agent login claude --as <name>` adds a login beside this one
-([agents.md](agents.md#several-logins)). A session on an added login mounts,
+**Agents** > **Add login**, or `cloudfield agent login claude --as <name>
+[--console]`, adds a login beside this one
+([agents.md](agents.md#several-logins)); it refuses the API key row above. A session on an added login mounts,
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;
 the one the login does not use is read-only. `ANTHROPIC_CONFIG_DIR` points at
@@ -369,8 +428,8 @@ then says:
 
 | Message | What to do |
 | --- | --- |
-| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`. |
-| `scheduler: login is signed out: login <name>: <problem>; its owner removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | A login is signed in once, when it is added, so its owner runs those two commands. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
+| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner uses **Sign in again**, which keeps the login ([agents.md](agents.md#sign-a-login-in-again)), or runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`, adding `--console` for an Anthropic Console login. |
+| `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same; the message ends with `--console` for an Anthropic Console login. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
 | `scheduler: login lgn-… has no directory on this server; it was removed` | The login's directory is missing or is not a directory the server can read. If `cloudfield agent logins` no longer lists the login, it was removed: start a new session. Otherwise the server's operator checks `<data-dir>/logins/`. |
 
 Removing a login is refused while a session, or a closed session's kept
@@ -384,6 +443,13 @@ subscription logins.
 
 Claude Code refuses `--dangerously-skip-permissions` as root, so every `claude`
 session gets `IS_SANDBOX=1`.
+
+Cloudfield updates Claude Code itself, with `claude update`
+([Updates before launch](#updates-before-launch)), so every `claude` session
+gets `DISABLE_AUTOUPDATER=1`: no Claude Code a session starts downloads an
+update of its own into the home all your sessions share. The variable also
+stops Claude Code's automatic plugin updates in sessions; `claude` in
+`cloudfield terminal` still makes them.
 
 Claude Code reruns a model call that ends without text, adding the hidden
 prompt `[Your previous response had no visible output...]`. A turn whose
@@ -471,6 +537,52 @@ not follow `XDG_CONFIG_HOME`, `OPENCODE_CONFIG_DIR` or `OPENCODE_CONFIG`.
 Cloudfield never updates OpenCode, because an upgrade can cross a major version
 that Cloudfield's launch wrapper refuses. Update it yourself in `cloudfield
 terminal`.
+
+OpenCode 2's terminal starts a new session on the configured model only once
+that model is in its loaded list. Until then it takes the first model it
+lists, which can be another provider's, such as one of OpenCode's free models
+([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)). So before a
+Standard OpenCode 2 session starts, its launch reads the model OpenCode will
+use, from the layers OpenCode 2.4.5 reads in the order it applies them:
+
+1. `opencode.json` and `opencode.jsonc` in `$OPENCODE_CONFIG_DIR`, or else in
+   `$XDG_CONFIG_HOME/opencode`, or else in `~/.config/opencode`;
+2. the file `$OPENCODE_CONFIG` names;
+3. every `opencode.json(c)` from `/` down to the session's directory, then every
+   `.opencode/opencode.json(c)` likewise, unless
+   `OPENCODE_DISABLE_PROJECT_CONFIG` is set;
+4. `OPENCODE_CONFIG_CONTENT`, which carries a model chosen in Cloudfield;
+5. `/etc/opencode/opencode.json(c)`.
+
+The last top-level `model` wins, written as `provider/model` or as
+`{"providerID": …, "model": …}`. The launch sets `enabled_providers` to that
+model's provider in `OPENCODE_CONFIG_CONTENT` and drops `--model`, which
+OpenCode 2's terminal refuses. OpenCode decides which providers a session may
+use from the earliest-loaded setting that matches. `OPENCODE_CONFIG_CONTENT`
+loads after every file except `/etc/opencode`, so a setting in any of those
+files would outrank the pin. The launch is therefore refused, naming the file
+and the setting, when any layer's `enabled_providers`, `policies` or
+`experimental.policies` allows a provider other than the model's, or when the
+setting that decides the model's provider denies it. Settings that only deny
+other providers are kept.
+
+With that, a session uses only the model's provider, as far as OpenCode's
+config files decide it. Policies OpenCode Console sends for an organization
+are not read. The model within the provider is not pinned: OpenCode 2 has no
+setting for it, so a turn can still run on another model of the same
+provider, which may cost more or behave differently.
+
+A new Standard OpenCode 2 session that no layer names a model for is refused
+with
+``OpenCode has no default model: set `model` in `~/.config/opencode/opencode.json` or choose one in Cloudfield``.
+That includes one that relies on a model picked earlier with `/models`, which
+OpenCode keeps as a recent model, not in its config. A config file that does
+not parse, or a `model` that is not `provider/model` or uses a `{env:…}` or
+`{file:…}` substitution, refuses the launch with the file and the reason. A
+session that resumes a conversation (a sleep wake, a mode switch, or
+`--session`) is not refused: the conversation carries its model. It still gets
+the provider pin when a layer names a model. OpenCode 1 sessions get neither
+the pin nor the refusal.
 
 #### GitHub Copilot CLI
 
@@ -582,7 +694,7 @@ history. Sessions already going keep going. A mode switch, resume, reattach or u
 fallback that needs the removed agent fails until you set it up again, as do
 templates that name it. Removal only touches your own home. It
 is refused while an install or an update runs in the home. A launch of a removed
-agent you defined answers `unknown harness "x"; register it with: aether agent add x`.
+agent you defined answers `unknown harness "x"; register it with: cloudfield agent add x`.
 
 ### Updates before launch
 
@@ -813,6 +925,19 @@ an Isolated session keeps its own, so nothing it writes there reaches the home.
 omp's memories, history and model cache are each session's own. Settings in
 `~/.omp/agent/config.yml` stay shared.
 
+At its start omp unpacks its native module, 130 to 150 MB, into
+`<omp version>/` of its natives directory, unless the file is there at its
+size. In an omp session's VM that directory is not in the session's own
+`~/.local/share/omp`, where every session would unpack it again:
+`PI_NATIVES_DIR` is `/aether-cache/omp/natives`, in the member's tool caches
+([environments.md](environments.md#sessions-in-virtual-machines)), unless the
+workspace sets the variable. One session of the member unpacks a version, and
+the sessions that start after its caches became the member's newest read it
+from there. Only the member's own sessions write those caches, the sessions
+that also write the member's home and omp plugins, and what an Isolated
+session writes to them never goes back. An omp release that does not read
+`PI_NATIVES_DIR` (18.0.0 does not, 18.10.0 does) unpacks in every session.
+
 The server checks every request: a session reaches only the broker of the
 account it runs on, while it is open and its launcher may still launch on that
 account. A session on another member's account may only read the logins,
@@ -943,11 +1068,8 @@ environment.
 
 Cloudfield gives each session its role card and the co-author rule
 ([agent instructions](coordination.md#agent-instructions)), followed by the
-[team memory brief](memory.md#what-sessions-see-automatically). An Enhanced
-Claude Code session made from a
-[spare](enhanced-sessions.md#spare-sessions) has the text of the spare's
-start, up to 15 minutes before the launch. How the text reaches the agent
-depends on the agent:
+[team memory brief](memory.md#what-sessions-see-automatically). How the
+text reaches the agent depends on the agent:
 
 | Agent | Delivery |
 | --- | --- |
@@ -990,7 +1112,7 @@ none and `cloudfield-internal skill` says `no packaged integration`.
 Your definition shapes launches only in your own containers, and runs only on
 your own account. Shipped names and the reserved names `custom` and `fake` cannot
 be registered. An administrator can pin a definition for every member with
-`--agent-definitions` (or `AETHER_AGENT_DEFINITIONS`), which wins over member
+`--agent-definitions` (or `CLOUDFIELD_AGENT_DEFINITIONS`; `AETHER_AGENT_DEFINITIONS` still works), which wins over member
 registrations and is the only way to change a shipped agent. An override
 replaces the shipped definition, so Cloudfield stops passing its status
 reporter, inbox hooks and instructions flags to it, because nothing checks that
@@ -1221,7 +1343,9 @@ mounts.
 - Antigravity has no Enhanced mode.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
-- Codex subagents do not nest in the Enhanced timeline.
+- Codex subagents do not nest in the Enhanced timeline: Cloudfield does not
+  ask Codex for subagent sessions, so a spawn shows as a `spawnAgent` tool
+  call holding its prompt, and the subagent's own work is not shown (#1900).
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.

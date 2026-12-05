@@ -259,6 +259,15 @@ describe('service worker', () => {
     expect(self.clients.openWindow).not.toHaveBeenCalled()
   })
 
+  it("opens a run's question at Needs you, not the run", async () => {
+    const front = window(true)
+    const { dispatch } = worker([front])
+    const url = '/?page=needs-you&id=q-7k2m9q4xbd'
+    await dispatch('notificationclick', { notification: { close: vi.fn(), data: { run: 'run-7k2m9q4xbd', url } } })
+    expect(front.postMessage).not.toHaveBeenCalledWith({ type: 'aether:open-run', run: 'run-7k2m9q4xbd' })
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-url', url }, expect.any(Array))
+  })
+
   it('keeps one notification per workspace budget and opens the workspace', async () => {
     const { self, dispatch } = worker()
     await dispatch('push', {

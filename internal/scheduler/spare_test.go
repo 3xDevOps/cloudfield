@@ -26,6 +26,7 @@ import (
 // unpublished until PublishCache.
 type spareRuntime struct {
 	*freezeRuntime
+	halts      *haltRuntime
 	cacheMu    sync.Mutex
 	published  []runtime.ID
 	publishErr error
@@ -47,6 +48,10 @@ func (r *spareRuntime) PublishCache(_ context.Context, id runtime.ID) error {
 		return r.publishErr
 	}
 	r.published = append(r.published, id)
+	return nil
+}
+
+func (r *spareRuntime) SetCacheMount(_ context.Context, _ runtime.ID, _ runtime.Mount) error {
 	return nil
 }
 
@@ -98,15 +103,17 @@ func (r *spareRuntime) Freeze(id runtime.ID) (bool, error) {
 
 // newSpareEnv's scheduler reads spare sessions, as the server's does, while
 // e.db is the handle every other service holds. Its host has 32 GiB, 24 GiB
-// of it available.
+// of it available. It keeps one spare of a kind, so a test follows that
+// one; withSparePool keeps as many as a server does.
 func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) {
 	t.Helper()
 	var sr *spareRuntime
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-		sr = &spareRuntime{freezeRuntime: &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}}
+		sr = &spareRuntime{freezeRuntime: &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}, halts: &haltRuntime{memoryRuntime: mr}}
 		return sr
 	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
+		cfg.spareDepth = 1
 	}}, opts...)...)
 	withCoordination(t, e)
 	return e, sr
@@ -123,14 +130,25 @@ func (e *testEnv) launchClaude(t *testing.T, task string, opts domain.LaunchOpti
 	return run
 }
 
-// spare is the run of the member's ready spare, or "".
+// spare is the run of the member's spare a launch takes first, or "" while
+// they have none or one is still to be made or being made.
 func (e *testEnv) spare() domain.RunID {
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
-	if m := e.sched.members[e.member.ID]; m != nil && m.spare != nil && m.spare.ready {
-		return m.spare.run
+	m := e.sched.members[e.member.ID]
+	if m == nil {
+		return ""
 	}
-	return ""
+	var first domain.RunID
+	for _, slot := range m.slots {
+		if !slot.failed && len(slot.spares) < e.sched.spareDepthOf(slot) || slices.ContainsFunc(slot.spares, func(sp *spare) bool { return !sp.ready }) {
+			return ""
+		}
+		if len(slot.spares) > 0 {
+			first = slot.spares[0].run
+		}
+	}
+	return first
 }
 
 func (e *testEnv) waitSpare(t *testing.T) domain.RunID {
@@ -144,14 +162,9 @@ func (e *testEnv) waitSpare(t *testing.T) domain.RunID {
 func (e *testEnv) waitNoSpares(t *testing.T) {
 	t.Helper()
 	waitFor(t, "the spare sessions to go", func() bool {
-		e.sched.mu.Lock()
-		for _, m := range e.sched.members {
-			if m.spare != nil {
-				e.sched.mu.Unlock()
-				return false
-			}
+		if e.spareStarted() {
+			return false
 		}
-		e.sched.mu.Unlock()
 		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
 		return err == nil && len(spares) == 0
 	})
@@ -239,7 +252,10 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 	if claimed.ID != spare {
 		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
 	}
-	if claimed.Task != "say pong again" || claimed.Status != domain.RunRunning || claimed.Spare || !slices.Equal(created, []domain.RunID{spare}) {
+	// The claim returns the row as it reads then, and the fake agent's turn
+	// can have ended by then.
+	turnOver := claimed.Status == domain.RunNeedsAttention && claimed.Reason == turnEndedReason
+	if claimed.Task != "say pong again" || claimed.Status != domain.RunRunning && !turnOver || claimed.Spare || !slices.Equal(created, []domain.RunID{spare}) {
 		t.Fatalf("claimed session = %+v, created %v", claimed, created)
 	}
 	if got := len(rt.all()); got != agents {
@@ -254,6 +270,7 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 		t.Fatalf("claimed session's branch = %q, renamed in its VM by %+v; want %q", claimed.Branch, renames, named)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	e.opened(t, spare)
 	wire := &rt.all()[agents-1].wire
 	if prompts := wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
 		t.Fatalf("the spare's agent was prompted %v, want the launch's task alone", prompts)
@@ -316,37 +333,47 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 	eligible := func() *domain.Run {
 		return &domain.Run{MemberID: "m", AccountMemberID: "m", Mode: domain.LaunchACP, ACP: true}
 	}
-	if !spareable(eligible(), domain.LaunchOptions{}, claude) {
-		t.Fatal("an Enhanced Claude Code launch on the member's own login leaves no spare")
-	}
 	codex, _ := harness.Lookup("codex")
+	openCode, _ := harness.Lookup("opencode")
 	effort := claude
 	effort.ACPEffortArgs = true
 	for name, c := range map[string]struct {
-		run     func(*domain.Run)
-		opts    domain.LaunchOptions
-		profile harness.Profile
+		run       func(*domain.Run)
+		opts      domain.LaunchOptions
+		profile   harness.Profile
+		parent    domain.RunID
+		ws        domain.Workspace
+		spareable bool
 	}{
-		"Standard":                          {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
-		"Background":                        {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
-		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child"}, profile: claude},
-		"from a session":                    {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
-		"extra repository":                  {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
-		"added login":                       {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
-		"login billed per use":              {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
-		"shared account":                    {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude},
-		"requested account":                 {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
-		"Linear issue":                      {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
-		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude},
-		"instructions as the first message": {profile: codex},
-		"effort set at the agent's start":   {profile: effort},
+		"own login":                         {profile: claude, spareable: true},
+		"shared account":                    {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude, spareable: true},
+		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude, spareable: true},
+		"instructions as the first message": {profile: codex, spareable: true},
+		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent", spareable: true},
+		"launch where a setup script runs":  {profile: claude, ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}}, spareable: true},
+		"subsession where a setup script runs": {
+			opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent",
+			ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}},
+		},
+		"Standard":                         {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
+		"Background":                       {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
+		"from a session not its parent":    {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
+		"a launch that waited for room":    {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
+		"extra repository":                 {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
+		"added login":                      {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
+		"login billed per use":             {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
+		"requested account":                {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
+		"Linear issue":                     {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
+		"effort set at the agent's start":  {profile: effort},
+		"model set on the agent's session": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: claude, spareable: true},
+		"model in the agent's environment": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: openCode},
 	} {
 		run := eligible()
 		if c.run != nil {
 			c.run(run)
 		}
-		if spareable(run, c.opts, c.profile) {
-			t.Errorf("%s: the launch leaves a spare", name)
+		if _, spareable := spareTargetOf(run, &c.ws, c.opts, c.profile, c.parent != ""); spareable != c.spareable {
+			t.Errorf("%s: a spare stands in for the launch = %v, want %v", name, spareable, c.spareable)
 		}
 	}
 }
@@ -357,17 +384,10 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 	settled := func(t *testing.T, e *testEnv, run domain.RunID) {
 		t.Helper()
 		e.opened(t, run)
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		if m := e.sched.members[e.member.ID]; m.spare != nil {
-			t.Fatalf("the launch left a spare: %+v", m.spare)
+		if e.spareStarted() {
+			t.Fatal("the launch left a spare")
 		}
 	}
-	t.Run("an agent that reads its instructions as a message", func(t *testing.T) {
-		t.Parallel()
-		e, _ := newSpareEnv(t)
-		settled(t, e, e.launchACP(t, "say pong").ID)
-	})
 	t.Run("a schedule's launch", func(t *testing.T) {
 		t.Parallel()
 		e, _ := newSpareEnv(t)
@@ -392,8 +412,8 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 		e.waitNoSpares(t)
 		e.sched.mu.Lock()
 		defer e.sched.mu.Unlock()
-		if m := e.sched.members[e.member.ID]; m.target != nil {
-			t.Fatalf("a failed launch is the member's target: %+v", m.target)
+		if m := e.sched.members[e.member.ID]; m != nil && len(m.slots) != 0 {
+			t.Fatalf("a failed launch is the member's target: %+v", m.slots)
 		}
 	})
 }
@@ -403,17 +423,13 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, e *testEnv) domain.WorkspaceID{
-		"another workspace": func(t *testing.T, e *testEnv) domain.WorkspaceID {
-			other := &domain.Workspace{Name: "other", BaseBranch: "main"}
-			if err := e.db.CreateWorkspace(t.Context(), other); err != nil {
-				t.Fatal(err)
-			}
-			return other.ID
-		},
-		"the base moved": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
+		"the base moved and something wrote to its checkout": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
 			e.base.mu.Lock()
-			defer e.base.mu.Unlock()
-			e.base.result.Commit = "fedcba9876543210fedcba9876543210fedcba98"
+			e.base.result.Commit = movedBaseCommit
+			e.base.mu.Unlock()
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
@@ -459,6 +475,11 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			}
 			if len(rt.published) != 0 {
 				t.Fatalf("published the cache of %v", rt.published)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if len(e.git.switched) != 0 {
+				t.Fatalf("switched %v, want the missed spare's checkout left as it was", e.git.switched)
 			}
 		})
 	}
@@ -509,7 +530,9 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	if _, err := rt.get(held); err != nil {
 		t.Fatalf("the launch returned after the cancelled spare's VM was gone: %v", err)
 	}
-	if run.Status != domain.RunRunning {
+	// The launch returns the row as it reads then, and the fake agent's turn
+	// can have ended by then.
+	if run.Status != domain.RunRunning && (run.Status != domain.RunNeedsAttention || run.Reason != turnEndedReason) {
 		t.Fatalf("the launch = %+v", run)
 	}
 	release()
@@ -519,10 +542,13 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	})
 	// The launch leaves a spare of its own, and nothing of the cancelled one.
 	next := e.waitSpare(t)
-	spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
-	if err != nil || len(spares) != 1 || spares[0].ID != next {
-		t.Fatalf("spare sessions = %v, %v; want only %s", runIDsOf(spares), err, next)
-	}
+	waitFor(t, "the cancelled spare's session to go", func() bool {
+		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(spares) == 1 && spares[0].ID == next
+	})
 }
 
 func (r *spareRuntime) DiskUse(context.Context) (map[runtime.ID]int64, error) {
@@ -731,7 +757,9 @@ func TestASpareNobodyClaimsIsRemovedAfterTheWindow(t *testing.T) {
 		t.Fatal("the sweep removed a spare inside the window")
 	}
 	e.sched.mu.Lock()
-	e.sched.members[e.member.ID].last = time.Now().Add(-spareWindow)
+	for _, slot := range e.sched.members[e.member.ID].slots {
+		slot.last = time.Now().Add(-spareLife)
+	}
 	e.sched.mu.Unlock()
 	e.sched.sweepSpares()
 	e.waitNoSpares(t)
@@ -769,34 +797,6 @@ func TestASpareThatCouldNotBeRemovedIsRemovedByTheNextSweep(t *testing.T) {
 	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the spare's VM after the sweep: %v, want it gone", err)
 	}
-}
-
-// A spare is never taken up again by the next server: its member's next
-// launch may no longer match it.
-func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
-	t.Parallel()
-	e, rt := newSpareEnv(t)
-	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
-	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
-	spare := e.waitSpare(t)
-	cid := e.cid(t, spare)
-	sub := e.subscribe(t)
-	next := e.restartACP(t)
-	waitFor(t, "the leftover spare to go", func() bool {
-		spares, err := next.cfg.Store.ListSpareRuns(t.Context())
-		_, vmErr := rt.get(cid)
-		return err == nil && len(spares) == 0 && errors.Is(vmErr, runtime.ErrNotFound)
-	})
-	if released := e.git.releasedSpares(); !slices.Equal(released, []domain.RunID{spare}) {
-		t.Fatalf("released spares = %v, want %s", released, spare)
-	}
-	e.nothingPublished(t, spare)
-	for len(sub.Events()) > 0 {
-		if ev := <-sub.Events(); ev.RunID == spare {
-			t.Fatalf("the restart published %+v about the spare", ev)
-		}
-	}
-	waitFor(t, "the member's session adopted", func() bool { return next.acp.session(first.ID) != nil })
 }
 
 func TestASpareIsDroppedForItsMemberAndItsWorkspace(t *testing.T) {
@@ -896,14 +896,6 @@ func TestARestartInTheMiddleOfAClaimStillDeliversTheTask(t *testing.T) {
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	st := e.sched.cfg.Store
-	e.sched.mu.Lock()
-	entry := e.sched.runs[spare]
-	entry.agentSessionID = ""
-	err := e.sched.writeSidecar(entry.sidecar())
-	e.sched.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
 	row, err := st.GetRun(t.Context(), spare)
 	if err != nil {
 		t.Fatal(err)

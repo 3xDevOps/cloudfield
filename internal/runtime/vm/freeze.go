@@ -15,6 +15,9 @@ import (
 )
 
 func (r *Runtime) Freeze(id runtime.ID) (bool, error) {
+	if v, ok := r.onHost(id); ok {
+		return false, v.notHere("freeze")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return false, errors.New("vm runtime: only a VM can be frozen")
@@ -25,6 +28,9 @@ func (r *Runtime) Freeze(id runtime.ID) (bool, error) {
 func (r *Runtime) Frozen() []runtime.ID { return r.vms.frozenVMs() }
 
 func (r *Runtime) Thaw(id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("thaw")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return nil
@@ -49,13 +55,18 @@ func (e *engine) frozen(key string) bool {
 // freeze reports whether it froze key's VM; one already frozen stays so. It
 // never waits: a VM whose lock is held is in the middle of a start, stop,
 // save or restore that needs its monitor to answer, and is refused, as is
-// one that does not run.
+// one that does not run, or that boots or commits for capture.
 func (e *engine) freeze(key string) (bool, error) {
+	if e.flag(e.captured, key) {
+		return false, fmt.Errorf("vm runtime: freeze VM %s: it commits its session's work", key)
+	}
 	l := e.keyLock(key)
-	if !l.TryLock() {
+	select {
+	case l <- struct{}{}:
+	default:
 		return false, fmt.Errorf("vm runtime: freeze VM %s: it is starting, stopping, saving or restoring", key)
 	}
-	defer l.Unlock()
+	defer func() { <-l }()
 	if e.frozen(key) {
 		return false, nil
 	}

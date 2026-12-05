@@ -37,8 +37,31 @@ In your environment `sudo` needs no password; in a session it depends on the ses
 [permission tier](security.md#permission-tiers).
 
 The server uses the image tagged for its own release, from
-`ghcr.io/3xdevops/aether-standard:<tag>`. An admin can point it elsewhere with
-`--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
+`ghcr.io/3xdevops/cloudfield-standard:<tag>` when the release's signed manifest
+(`aether-release.json`) lists that image, and from
+`ghcr.io/3xdevops/aether-standard:<tag>` when it does not, as every release
+before the `cloudfield-*` images does. The server reads the manifest once at
+start; when it cannot (`serve` logs `session images keep their aether-*
+names`, or `CLOUDFIELD_NO_UPDATE_CHECK` is set) it uses the `aether-standard`
+name. The manifest lists both names at one digest, and only those two
+release images get a second local tag: Docker tags the `cloudfield-*` image it
+pulls or finds at that digest as its `aether-*` name, and takes a missing
+`cloudfield-*` name from a local `aether-*` image at that digest instead of
+pulling it; the session VM image store tags the `aether-*` name when it pulls
+the `cloudfield-*` one at that digest. So a start that cannot read the
+manifest finds the image on the host without a pull. When the
+`cloudfield-*` pull fails (a refusal, a missing package, the network), Docker
+and the VM image store pull `aether-standard@<digest>` (or `aether-browser`) at
+the manifest's digest, never by tag, use it under the `cloudfield-*` name and
+log the failed pull's error with `the old name at the same digest is used
+instead`; when that fails too, the session's reason ends with the
+`cloudfield-*` name, why its pull failed and the `aether-*` repository, and
+the server log has both errors in full. A pinned image gets no such fallback. The
+tag is local and never pushed. A change of name between starts keeps your environment and its
+unsaved changes. A container keeps the name it started from; the hourly
+cleanup keeps both names while either is used and removes them together. An
+admin can point the server elsewhere with `--standard-image`; a pinned image
+is used and fingerprinted by its own name only, and gets no second tag. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).
 
@@ -116,6 +139,15 @@ pushed to a registry.
   ones, and any saved image left in Docker without a tag. One a container
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
+- The new image also records the standard image your environment started
+  from, and the id the runtime reports for it, as the labels
+  `aether.standard-image` and `aether.standard-image-id`; later saves keep
+  them. An image saved before Cloudfield recorded them has neither, and a
+  [recipe](#recipe) drafted from it names no standard image. The
+  standard image lists its own manual apt packages, the SHA-256 of each of
+  its apt source files, and the paths under `/usr/local` and `/opt` in
+  `/usr/share/aether/baseline`, and every image saved from it keeps that
+  list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -137,6 +169,10 @@ pushed to a registry.
   through the upgrade is stopped and recreated at the first open after a
   session of yours holds your home as uid `1000`, since both cannot write it
   under different users. Save first to keep unsaved changes.
+- Upgrading to the release that moved a VM environment's `/tmp` onto its
+  data disk changes the environment's mounts under `session-runtime vm`, so
+  each such environment is recreated once at its next open after it stops.
+  Save first to keep unsaved changes.
 
 ### Saved image checks
 
@@ -146,7 +182,7 @@ container starts from such an image. If any file has one, the save fails,
 for example:
 
 ```
-scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run aether env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
+scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run cloudfield env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
 ```
 
 The rejected image is removed. Your saved image does not change, and your
@@ -206,9 +242,9 @@ home are lost. The next open and all new sessions use the standard image.
 
 On a terminal the command asks
 `This destroys your Environment's sandbox, unsaved changes and saved image. Your home stays. Reset? [y/N]: `.
-Anything but `y` or `yes` prints `aether: aether env reset: nothing was reset`
+Anything but `y` or `yes` prints `cloudfield: cloudfield env reset: nothing was reset`
 and exits 1. Without a terminal it needs `--yes`, or it fails with
-`aether: --yes is required because aether env reset destroys your Environment's sandbox, unsaved changes and saved image: aether env reset --yes`.
+`cloudfield: --yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes`.
 
 **Stop environment…** (`cloudfield terminal stop`) only stops the container. Your
 home, saved image and unsaved changes stay.
@@ -219,10 +255,98 @@ Saved images live only in the server's Docker. If an operator removes yours,
 your sessions and terminal fail with an error that names the missing tag:
 
 ```
-scheduler: saved environment image "<tag>" is missing from the runtime; run aether env reset to return to the standard image
+scheduler: saved environment image "<tag>" is missing from the runtime; run cloudfield env reset to return to the standard image
 ```
 
 Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.
+
+## Recipe
+
+A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
+and run yourself. It is how your environment moves to a newer standard image
+or to another Cloudfield server, where a saved image cannot follow (a server
+moved to hardware of the same CPU architecture can carry it:
+[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+runs it.
+
+Draft one from what your environment holds:
+
+```sh
+cloudfield env draft
+```
+
+The command starts your environment if it is stopped, as `cloudfield terminal
+exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
+`PATH`, not your login shell, so your shell start-up files do not run. It
+prints the draft on standard output and the next step on standard error. It
+writes the draft to `~/.aether/environment.sh`, executable, only when that
+file does not exist; otherwise nothing changes, and `cloudfield env draft
+--overwrite` replaces it.
+
+The draft starts with `#!/bin/sh` and `set -e`, and its header names the
+standard image your environment started from, and says so when your saved
+image could not start and the environment runs an older one. It holds:
+
+- apt packages marked manual (`apt-mark showmanual`) that the standard image
+  does not mark manual, as `sudo apt-get install -y`. Names only, no versions.
+- A `TODO` line for each apt source file the standard image does not have, or
+  has with other content (`/etc/apt/sources.list` and the `.list` and
+  `.sources` files in `/etc/apt/sources.list.d`). Add those sources by hand
+  before the install line: the draft never copies a source, whose address
+  can hold a token, nor its key.
+- Global npm packages: from your npm prefix as `npm install -g`, from the
+  image's Node as `sudo npm install -g`. npm, corepack and the agents and
+  adapters Cloudfield installs are left out; a package `npm link` put there
+  gets a `TODO` line instead.
+- Paths under `/usr/local` and `/opt`, two levels deep, that no apt package
+  owns and the standard image does not have, as comments with their size.
+  Nothing says how they were installed: add that command yourself.
+
+A name that is not a valid package or source name, and a path with a control
+character, a Unicode format character or invalid UTF-8, is left out with a
+`# not listed, unexpected name` line that shows it quoted. When a command fails, the draft says
+`# Could not read the <what>; none are listed.` instead of listing nothing.
+Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
+or cargo install outside your home.
+
+The standard image lists its own packages, the SHA-256 of its apt source
+files, and its paths in `/usr/share/aether/baseline`. An environment from an
+image without that list, a standard image built before it or a saved image
+made from one, gets no packages and no paths in its draft, because compared
+with the wrong base most of them would be wrong, and a `TODO` line for every
+apt source file. `grep Commandline: /var/log/apt/history.log` in your
+environment shows the apt commands run there.
+
+Edit the recipe in **Files** or the terminal, then rebuild a fresh
+environment from it. On your computer:
+
+```sh
+cloudfield env reset
+cloudfield terminal
+```
+
+In the environment's shell that opens:
+
+```sh
+bash ~/.aether/environment.sh
+```
+
+Leave that shell running: when the `main` shell exits, the environment stops,
+and a save needs it running. In another shell on your computer, or with
+**Save environment** in the dashboard:
+
+```sh
+cloudfield env save
+```
+
+On another server, put the file in your home there and do the same.
+`cloudfield export` carries the recipe, and `cloudfield import` writes it
+into your home there and never runs it
+([privacy.md](privacy.md#portable-export)).
+
+A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
+logins, outside [egress control](#egress-control). Anyone who can write your
+home can change it, your own sessions included. Read it before you run it.
 
 ## Docker inside sessions
 
@@ -328,6 +452,41 @@ pressure](failure-handling.md#recover-from-disk-pressure) and [Recover from
 memory pressure](failure-handling.md#recover-from-memory-pressure) have the
 thresholds and what to do.
 
+### Live sessions per member
+
+`max_live_sessions_per_member` is checked when a member starts or reopens a
+session: it refuses one that would give them more live sessions than the
+limit. Live means queued, provisioning, running or needing attention,
+subsessions included, in every workspace, paused or asleep or not. A
+handoff is not checked: it moves a session and adds no load, so it can take
+the member who receives it over the limit. A finished session,
+one that only keeps its sandbox, and a
+[spare session](enhanced-sessions.md#spare-sessions) do not count. It is
+`0`, no limit, on a new server and after an upgrade. Lowering it stops
+nothing that runs: a member over it is refused with
+`<member> has 9 live sessions, more than the limit of 8; close 2 or ask a
+super admin`: the number to close leaves them one under the limit.
+
+A super admin sets it in **Settings → Server → Live sessions per member**,
+which calls `server.live_session_limit`. The row suggests the most live
+sessions any member owns now; at that value a member who has that many can
+start no more until one closes. No
+role, launch option, preference or grant raises it for one member; a super
+admin's own sessions count too.
+
+At the limit, a launch, and a relaunch of a closed session, is refused with
+`-32002`:
+
+```text
+Ada has 8 live sessions, the limit; close one or ask a super admin
+```
+
+A launch that asked to wait for room is refused all the same. A subsession
+waits instead, as it does for room
+([coordination.md](coordination.md#subsessions)): it starts once the member
+is under the limit. The count and the new session are written in one
+transaction, so two launches at one below the limit never both start.
+
 ## Sessions in virtual machines
 
 `--session-runtime` (config key `session-runtime`) defaults to `docker`. With
@@ -352,7 +511,8 @@ through a root container. The host needs `/dev/kvm` and systemd, besides
 Docker; `cloudfield-server vm install` checks for KVM and installs the rest: Cloud
 Hypervisor, the tools VM disks and the VM firewall need, and the release's
 guest kernel at `/usr/local/lib/aether/vmlinux` (`--vm-kernel`, config key
-`vm-kernel`, names another path). [Hosts for VM
+`vm-kernel`, names another path, which needs the options in
+[the git service](vm-guest.md#the-git-service)). [Hosts for VM
 sessions](install.md#hosts-for-vm-sessions) lists what it installs and which
 cloud instances work.
 
@@ -391,8 +551,33 @@ What changes:
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
+- A session's VM starts, and wakes from disk, ahead of the other VMs for
+  the server's CPUs: its unit starts with `CPUWeight=1000`, where every
+  other VM unit has the default 100. A VM paused in memory wakes at 100:
+  its unit never stopped. While other sessions want more CPU than the server
+  has, a starting VM gets ten times the share of a running one, up to its
+  own CPU limit, which is all that the start of a session asks for. The
+  server puts the unit back
+  (`systemctl set-property --runtime <unit> CPUWeight=100`) once an
+  Enhanced session's agent has opened, once the terminal of any other
+  session has printed for the first time, or once a wake or a relaunch has
+  taken the session up again; a start that has not got there after a
+  minute is put back then, and a server that starts puts back every VM an
+  earlier server left raised. If that fails,
+  the journal has `vm runtime: return a started VM to the CPU weight of the
+  others; it keeps the CPUs ahead of them` with the error.
+  `cat /sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/cpu.weight`
+  prints the weight in force. The weight orders the units in `aether.slice`
+  among themselves only: the slice keeps its own weight against the rest of
+  the server
+  ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
+  of terminals, the assistant and the agent updater stay at 100, and so
+  does the VM of a [spare session](enhanced-sessions.md#spare-sessions)
+  until a launch claims it: it starts right after a launch, and nobody
+  waits for it.
 - `/tmp`, nested Docker's images and containers, and what an Isolated
-  session writes to its home share the session's data disk: 32 GiB plus the
+  session writes to its home share the session's data disk, as the
+  environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
   swap file. It takes server disk only as the session writes, and never more
   than its size. A write that finds it full fails with
   `No space left on device` until the session deletes files; for the
@@ -427,8 +612,10 @@ What changes:
   started on them), if another session's went back after this one started,
   if the stop had to kill the VM, or if the start or a server restart came
   before the write finished. Nor did they if writing them could leave
-  the data filesystem with less free than its reserve (`--min-free-disk`)
-  plus 4 GiB, the level below which the server starts deleting stopped
+  the data filesystem, after every write the server has under way, with less
+  free than its growth line plus 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)),
+  the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
   server log gives the sizes. Nor did they while the server was writing
   another session's, of any member: nothing waits for that write, so
@@ -464,7 +651,9 @@ What changes:
 - The agent's program loads from a read-only disk the server builds for
   each version the home holds ([vm-guest.md](vm-guest.md#agent-programs)).
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
-  about 1 GB per member. A version's disk is deleted once a newer one
+  about 1 GB per member who has them installed; a session that runs
+  another member's installation on a shared account attaches that member's
+  disks. A version's disk is deleted once a newer one
   exists and no VM uses it, and the newest once no VM has used it for 7
   days.
 - No ownership pass runs over the home: every file in it shows as the
@@ -556,8 +745,7 @@ What changes:
   and with `docker` each is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
-  under a second on a host whose filesystem can share blocks, such as XFS or
-  Btrfs), then builds a new base disk from the copy over the image while
+  under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
   the terminal goes on. A session started from a saved image gets a
   copy-on-write layer over it, as over any image. Writes to `/` wait
   meanwhile; the home and `/tmp` stay writable. A copy that takes longer
@@ -579,7 +767,8 @@ What changes:
   until it next starts from its disk; every such cold start also takes the
   current browser image, so a VM running across an upgrade keeps its older
   browser until then.
-- An idle session's VM is saved to disk with every process
+- An idle session's VM is paused in memory, then saved to disk, with every
+  process
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
   session stops its VM, which keeps its disks except the cache disk
   ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a
@@ -616,10 +805,12 @@ before the agent, **variables** set in the session's sandbox, and optional
 **egress control**, which limits the hosts sessions can reach. A variable can be
 marked **secret**.
 
-An admin edits both under **Environment** on the workspace's settings page
+The workspace's owner or a super admin
+([roles](teams.md#roles)) edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
 in **Manage workspaces**), or with `cloudfield workspace env`. Every
-member can read the script, the variable names and the non-secret values.
+member who reaches the workspace can read the script, the variable names and
+the non-secret values.
 
 A change applies to sessions launched afterwards. An existing container keeps its
 variables and never reruns the script, so pausing, reopening or switching the
@@ -641,8 +832,9 @@ session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec
 `/workspace` as the session's user, which is never root. A session with
 extra repos (`cloudfield session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
-workspace variables, your `$HOME` and tool caches, `AETHER_RUN_ID` and
-`AETHER_WORKSPACE_ID`.
+workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
+`CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
+the same value.
 
 Install system packages with `sudo`, for example `sudo apt-get install -y
 libpq-dev`. In a Default session that `sudo` runs without asking anyone, since no
@@ -657,7 +849,7 @@ dependencies here and leave builds and tests to the agent.
 If the script exits non-zero, the container is removed and the launch fails:
 
 ```
-aether: rpc error -32603: provisioning: start container: runtime: setup script exited 1
+cloudfield: rpc error -32603: provisioning: start container: runtime: setup script exited 1
 setup script output:
 npm error code E401
 ```
@@ -674,12 +866,25 @@ cloudfield workspace env set NODE_ENV=test API_URL=https://api.example.test
 cloudfield workspace env unset NODE_ENV
 ```
 
-A name cannot be empty or contain `=`. The server sets some variables after the
-workspace's, including `HOME`, `TERM`, `SSH_AUTH_SOCK` (the commit signing
-agent, [security.md](security.md#github-credentials-and-signing-keys)), the
-`AETHER_*` identifiers and the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity,
-so a workspace variable with one of those names has no effect. A `PATH`
-variable is kept, with `~/.local/bin` put in front.
+A name cannot be empty or contain `=`, and cannot be either name of a variable
+Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, `CLOUDFIELD_RUN_ID`
+or `AETHER_ENHANCED`. Setting one, as a variable or a secret, is refused:
+
+```
+cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
+```
+
+A variable or secret of such a name saved before this check, or sent in the
+`environment` of `workspace.add` or `workspace.import`, is kept but not passed
+into sessions. `cloudfield workspace env list` and the dashboard show that
+note under it; unset it to remove it.
+
+The server also sets some variables after the workspace's, including `HOME`,
+`TERM`, `SSH_AUTH_SOCK` (the commit signing agent,
+[security.md](security.md#github-credentials-and-signing-keys)) and the
+`GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
+of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
+put in front.
 
 ### Secrets
 
@@ -691,8 +896,8 @@ cloudfield workspace env set --secret NPM_TOKEN < token.txt
 cloudfield workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
 ```
 
-`cloudfield workspace env list` and the dashboard show only the name, to admins as
-well. To change a secret, set it again.
+`cloudfield workspace env list` and the dashboard show only the name, even to
+the workspace's owner or a super admin. To change a secret, set it again.
 
 Import a `.env` file to add many at once. Values are stored as secrets unless
 you pass `--plain`. The dashboard's **Import .env…** previews each line first.
@@ -721,7 +926,7 @@ one-off file in one session, upload it in that session's **Files**.
 
 ### Egress control
 
-Off by default. When an admin turns it on, the workspace's new sessions reach only
+Off by default. When the workspace's owner or a super admin turns it on, the workspace's new sessions reach only
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
@@ -754,18 +959,28 @@ the same names, and the setup script gets them too. HTTPS passes through
 the proxy variables cannot connect, and the session's browser companion, which
 shares its network without a proxy, reaches only the session's own servers.
 
+Every server on one Docker daemon shares `aether-egress`, so only one proxy can
+hold its gateway's port 3128. A server binds it when it launches a session
+with egress control, and at startup only when a container on `aether-egress`
+is one of its own sessions; a server with none, such as a test server, leaves
+the port to the server whose sessions need it. Two servers that both have
+sessions with egress control cannot share one daemon: the second one's
+launch fails with `prepare the egress proxy: egress: listen on <gateway>:3128:
+bind: address already in use`, and while one server holds the port, the
+other's sessions get `502` `cloudfield: look up session <session-id>: ...`.
+
 The proxy resolves each name itself and never connects to a loopback, private,
 link-local, tailnet (`100.64.0.0/10`) or cloud metadata address, or to the
 server's own, so an allowed name cannot lead to the host or your LAN. A refused
 request gets a 403 that reads, in its body and, for `CONNECT`, its status line:
 
 ```
-aether: egress to example.org denied; allow it with aether workspace env egress allow --workspace <workspace-id> example.org
+cloudfield: egress to example.org denied; allow it with cloudfield workspace env egress allow --workspace <workspace-id> example.org
 ```
 
 The session's timeline gets the same line once per host, for up to 20 hosts.
 
-Until an admin edits it, the list is the hosts below. Agent telemetry, update
+Until the owner or a super admin edits it, the list is the hosts below. Agent telemetry, update
 checks and error reports are left out. pi, oh-my-pi and OpenCode need the host
 of whichever provider they sign in to. A
 [model gateway](harnesses.md#per-agent-setup) needs its host allowed, and one

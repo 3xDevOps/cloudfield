@@ -139,6 +139,8 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 				user = "join:…"
 			} else if strings.HasPrefix(user, "claim:") {
 				user = "claim:…"
+			} else if strings.HasPrefix(user, "host-join:") {
+				user = "host-join:…"
 			}
 			if user != want {
 				return nil, refusal(fmt.Errorf("sshd: relayed connection as %q with a grant for %s", user, want),
@@ -154,7 +156,11 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 			invitation, secret, _, _ := edgeproto.ParseJoinUser(conn.User())
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
-			return s.admitEdge(authCtx, grant, key, invitation, secret)
+			perms, err := s.admitEdge(authCtx, grant, key, invitation, secret)
+			if err != nil {
+				return nil, admitRefusal(err, grant.Account)
+			}
+			return perms, nil
 		},
 	}
 	cfg.AddHostKey(s.hostKey)
@@ -221,6 +227,18 @@ func claimRefusal(err error) error {
 		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(refused))
 	}
 	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: err.Error()})
+}
+
+// admitRefusal shows the client an error admitEdge reached no refusal
+// for, such as a store error after an invitation was accepted, as
+// RefusedAdmitFailed. The banner carries no part of err; the log does.
+func admitRefusal(err error, account edgeproto.Account) error {
+	var banner *ssh.BannerError
+	if errors.As(err, &banner) {
+		return err
+	}
+	slog.Warn("sshd: edge admission failed", "provider", account.Provider, "subject", account.Subject, "error", err)
+	return refusal(fmt.Errorf("sshd: edge admission: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed})
 }
 
 func edgeConnIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
@@ -424,7 +442,19 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 	// approves the device first, under either policy, after the person
 	// joining was told whose member they would act as.
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount || inv.Member != "" {
-		return nil, s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		err = s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		// Since joinedInvitation read it, the invitation closed or the
+		// account became a member.
+		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(lookupErr, store.ErrNotFound) {
+			return m, lookupErr
+		}
+		if _, joinErr := s.joinedInvitation(ctx, ids, account, invitation, secret); joinErr != nil {
+			return nil, joinErr
+		}
+		return nil, err
 	}
 	m, err := s.acceptInvitation(ctx, ids, inv, account)
 	if errors.Is(err, store.ErrNotFound) {
@@ -475,6 +505,8 @@ func (s *Server) invitationDevice(ctx context.Context, ids store.IdentityStore, 
 	switch {
 	case errors.Is(err, store.ErrLimit):
 		return tooManyWaiting(err, account)
+	case errors.Is(err, store.ErrKeyHeld):
+		return errKeyOfAnotherAccount
 	case errors.Is(err, store.ErrConflict):
 		dev, err = ids.GetDeviceByCredential(ctx, keyLine)
 	case err == nil:
@@ -582,6 +614,8 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 		switch {
 		case errors.Is(err, store.ErrLimit):
 			return nil, tooManyWaiting(err, account)
+		case errors.Is(err, store.ErrKeyHeld):
+			return nil, errKeyOfAnotherAccount
 		case errors.Is(err, store.ErrConflict):
 			// A concurrent first contact of the same device registered it.
 			dev, err = ids.GetDeviceByCredential(ctx, keyLine)
@@ -792,6 +826,24 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 	if err != nil {
 		return err
 	}
+	// The edge cannot show the last message's error and would resend the
+	// deletion for it, so the error is the server's log line.
+	if owner, gerr := ids.GetMemberByIdentity(ctx, provider, subject); gerr == nil {
+		devs, lerr := ids.ListDevices(ctx, owner.ID)
+		if lerr != nil {
+			return fmt.Errorf("sshd: edge account deleted: %w", lerr)
+		}
+		signedIn := []domain.DeviceID{}
+		for _, d := range devs {
+			if d.Provider == provider && d.Subject == subject {
+				signedIn = append(signedIn, d.ID)
+			}
+		}
+		if serr := s.endSlackLink(ctx, owner.ID, signedIn, fmt.Sprintf("the %s account it was linked through was deleted at the edge", provider),
+			"the edge"); serr != nil {
+			slog.Warn("sshd: edge account deleted", "member", owner.ID, "error", serr)
+		}
+	}
 	member, devices, err := ids.RemoveIdentity(ctx, provider, subject)
 	if errors.Is(err, store.ErrNotFound) {
 		slog.Info("sshd: edge account deleted; no member has that identity", "provider", provider, "subject", subject)
@@ -921,7 +973,9 @@ func (s *Server) closeMemberConns(member domain.MemberID) {
 // it. Only relayed connections ever hold a device awaiting approval, so
 // it is admitted as a relayed one.
 func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
-	if _, err := s.memberFor(ctx, id.member); err != nil {
+	if _, err := s.memberFor(ctx, id.member); errors.Is(err, errMemberRemoved) {
+		return GrantRefused{Err: err}
+	} else if err != nil {
 		return err
 	}
 	if id.device == "" {
@@ -932,11 +986,14 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 		return err
 	}
 	dev, err := ids.GetDevice(ctx, id.device)
+	if errors.Is(err, store.ErrNotFound) {
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s: %w", id.device, err)}
+	}
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id.device, err)
 	}
 	if !s.deviceAdmitted(dev, true) {
-		return fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
 	}
 	return nil
 }

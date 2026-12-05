@@ -38,12 +38,11 @@ in `~/.local/bin` without `sudo`, then builds the desktop app with `cloudfield g
 build`, which downloads Electron and takes a few minutes. If `~/.local/bin` is
 not on your `PATH`, the script prints the line that adds it.
 
-On Windows, download and review the PowerShell installer, then run it. It
-installs the CLI and the desktop app without administrator rights:
+On Windows, run the installer in PowerShell. It installs the CLI and the
+desktop app without administrator rights:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 ```
 
 It worked if `cloudfield version` prints the release on your computer, and
@@ -509,8 +508,10 @@ an `answered` report or no report or it went silent, and a message continues it 
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
 check](failure-handling.md#waits-cloudfield-can-check)) or it is
-[stalled](failure-handling.md#stalled) (mail it was to be woken by sat unread
-for 10 minutes and no turn started), and 124 on timeout.
+[stalled](failure-handling.md#stalled) by `owed-wake` (mail it was to be
+woken by sat unread for 10 minutes and no turn started) or `ready-not-queued`
+(a pull request it waits on can merge and nobody queued it; a
+`message-behind-turn` stall exits 3), and 124 on timeout.
 Before exiting it prints `session
 <session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait
@@ -569,7 +570,7 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | `writing the unit and the config file needs root; re-run with sudo` | Run `sudo cloudfield-server setup`. |
 | `Docker does not answer: ...`, then `Continue without Docker` | Install or start Docker on the server (`sudo systemctl start docker`), then run setup again. |
 | `cli: dial <host>:2222: dial tcp <ip>:2222: connect: connection refused` | The server is not running, or the port is blocked. On the server, run `sudo systemctl enable --now aether-server` and check `systemctl status aether-server`. Open TCP 2222, or use the edge. |
-| `not signed in to edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` | Run `cloudfield login`, then link again. |
+| `not signed in to edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` | Run `cloudfield login`, then link again. |
 | `edgeproto: claim code must look like <26-character server id>-xxxxxxxxxxxxxxxx` | The code was cut short. Copy the whole `<server id>-<secret>`, or pass the claim link in single quotes: `cloudfield link --claim '<claim link>'`. |
 | `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cloudfield-server edge claim-code` prints a new link. |
 | `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cloudfield-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
@@ -578,12 +579,12 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cloudfield workspace list` prints. |
-| `[aether] harness exited with code 127` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |
+| `[cloudfield] harness exited with code 127` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |
 | **The agent is not signed in** in an Enhanced session | Log the agent in from a terminal in the session, then send your message again. |
 | `scheduler: insufficient host memory headroom: ...` | The server keeps 2 GiB (or a tenth of its memory) free, plus 512 MiB for each session that is starting and, for each saved session VM that wakes, the memory it saved. Free memory, or wait for other sessions to start. The error can instead say `the server stalled on memory for <n>% of the last 60s`: the server is blocked on memory even though some is free. See [Recover from memory pressure](failure-handling.md#recover-from-memory-pressure). |
 | `runrepo: gh exited <n>: ...` in **Publish…** | The session's account has no working `gh` login. Connect GitHub as in step 5, then click **Refresh status**. |
-| `session <id> not found; aether sessions lists sessions` | Pass a session id that `cloudfield sessions` prints; `cloudfield sessions --all` also prints the finished sessions past the newest 100. |
-| `no clone of workspace <id> is linked; in your clone of it run: aether link <server> --repo . --workspace <id>` | `cloudfield pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cloudfield workspace import <path>`. |
+| `session <id> not found; cloudfield sessions lists sessions` | Pass a session id that `cloudfield sessions` prints; `cloudfield sessions --all` also prints the finished sessions past the newest 100. |
+| `no clone of workspace <id> is linked; in your clone of it run: cloudfield link <server> --repo . --workspace <id>` | `cloudfield pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cloudfield workspace import <path>`. |
 
 Later failures, such as reboots, full disks and stalls, are in
 [failure-handling.md](failure-handling.md).

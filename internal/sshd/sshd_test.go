@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -390,8 +392,23 @@ type fakeRuns struct {
 	stalled  chan<- struct{}
 	stallEnd <-chan struct{}
 	// noRoom, when set, refuses every launch as admission does.
-	noRoom       error
-	paused       map[domain.RunID]bool
+	noRoom error
+	paused map[domain.RunID]bool
+	// homeLocks and homeLocksUnknown are what HomeLockHolders answers;
+	// homeLockAsks lists the member and file name of each call. When
+	// homeLockGate is set, a call sends on homeLockEntered and then waits
+	// for the gate.
+	homeLocks        []scheduler.HomeLock
+	homeLocksUnknown []hostproc.Lock
+	homeLocksErr     error
+	homeLockAsks     []string
+	homeLockGate     chan struct{}
+	homeLockEntered  chan struct{}
+	// exiting holds a run's needs as the scheduler does between its
+	// agent's exit and its final status.
+	exiting map[domain.RunID]bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
 	retentions   map[domain.RunID]scheduler.RetentionInfo
 	retentionErr error
 	// sharedLaunches is what CheckSharedLaunch reports, keyed by
@@ -774,6 +791,20 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error) {
+	f.mu.Lock()
+	f.homeLockAsks = append(f.homeLockAsks, string(member)+":"+filepath.Base(target.Name()))
+	gate, entered := f.homeLockGate, f.homeLockEntered
+	f.mu.Unlock()
+	if gate != nil {
+		entered <- struct{}{}
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.homeLocks, f.homeLocksUnknown, f.homeLocksErr
+}
+
 func (f *fakeRuns) CaptureLaunchBase(context.Context, domain.WorkspaceID, string) (domain.LaunchBase, error) {
 	return domain.LaunchBase{Commit: "0123456789abcdef0123456789abcdef01234567", Source: "local", CheckedAt: time.Now().UTC()}, nil
 }
@@ -813,6 +844,9 @@ func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall 
 func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	inputs := slices.Clone(f.sudo[run])
@@ -837,6 +871,13 @@ func (f *fakeRuns) DecideSudo(_ context.Context, run domain.RunID, request strin
 		return scheduler.ErrSudoNotPending
 	}
 	return f.record(fmt.Sprintf("sudo:%s:%s:%v:%s", run, request, allow, member))
+}
+
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	inputs := f.PendingInputs(run)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return inputs, f.paused[run] || f.exiting[run]
 }
 
 func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {
@@ -872,6 +913,10 @@ func (f *fakeRuns) RefreshMemberCoAuthors(_ context.Context, member domain.Membe
 
 func (f *fakeRuns) CloseRun(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
 	return f.record(fmt.Sprintf("close:%s:%s:%s", run, actor, outcome))
+}
+
+func (f *fakeRuns) CloseRunAnyway(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
+	return f.record(fmt.Sprintf("close-anyway:%s:%s:%s:%s", run, actor, outcome, bootError))
 }
 
 func (f *fakeRuns) Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
@@ -946,6 +991,8 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 
 func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
 
+func (f *fakeRuns) SpareAhead(domain.MemberID, domain.WorkspaceID) {}
+
 func (f *fakeRuns) DropSpares(_ context.Context, member domain.MemberID, wait bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -985,6 +1032,13 @@ func (f *fakeRuns) SaveEnvironment(_ context.Context, member domain.MemberID) (s
 
 func (f *fakeRuns) ResetEnvironment(_ context.Context, member domain.MemberID) error {
 	return f.record(fmt.Sprintf("env-reset:%s", member))
+}
+
+func (f *fakeRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (string, error) {
+	if err := f.record(fmt.Sprintf("env-draft:%s", member)); err != nil {
+		return "", err
+	}
+	return "#!/bin/sh\nset -e\n# drafted for " + string(member) + "\n", nil
 }
 
 func (f *fakeRuns) InstallAgent(_ context.Context, member domain.MemberID, command string) (string, int, error) {
@@ -1137,6 +1191,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // buildTestEnv builds a server on a fresh store. Unless scoped, the server
 // sees it through storetest.Unscoped, so tests written before workspace
 // access existed keep every member reaching every workspace.
+// testSealing is the one turn every test server shares to encrypt or open
+// a sign-ins file: each takes 256 MiB, which the race detector multiplies,
+// so tests in parallel ran out of memory under -race.
+var testSealing = make(chan struct{}, 1)
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1211,6 +1270,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	srv.sealing = testSealing
 	e.srv = srv
 	serveCtx, cancel := context.WithCancel(context.Background())
 	e.serveCancel = cancel

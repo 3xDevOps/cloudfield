@@ -2,6 +2,8 @@ package edgestore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,76 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
+
+// TestWritesQueueForOneConnection holds the writer connection inside a
+// write transaction, as a long operator command does, while enrollments
+// arrive: they wait for that one connection instead of each opening a
+// connection that polls SQLite's write lock, a read still answers, and
+// every enrollment is stored once the transaction ends.
+func TestWritesQueueForOneConnection(t *testing.T) {
+	s := openStore(t)
+	s.writerWait = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	const n = 32
+	if _, err := s.db.ExecContext(ctx, `WITH RECURSIVE i(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM i WHERE n + 1 < ?)
+		INSERT INTO servers (id, name, kind, access_policy, claimed_at) SELECT 's' || n, 'old', 'self-hosted', 'account', 0 FROM i`, n); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lock.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			id := fmt.Sprintf("s%d", i)
+			claimed, _, _, enrollErr := s.EnrollServer(ctx, id, "new", edgeproto.PolicyAccount, Enrollment{}, false)
+			if enrollErr == nil && !claimed {
+				enrollErr = fmt.Errorf("%s enrolled as unclaimed", id)
+			}
+			errs <- enrollErr
+		}()
+	}
+	for st := s.db.Stats(); st.WaitCount < n; st = s.db.Stats() {
+		if st.OpenConnections > 1 {
+			t.Errorf("%d writer connections open while a write holds one, %d enrollments waiting for one; want 1",
+				st.OpenConnections, st.WaitCount)
+			break
+		}
+		if ctx.Err() != nil {
+			t.Errorf("%d of %d enrollments waiting for the writer: %v", st.WaitCount, n, ctx.Err())
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err = s.ServerAccess(ctx, "s0", owner()); err != nil {
+		t.Errorf("read while enrollments wait for the writer: %v", err)
+	}
+
+	if _, err = lock.ExecContext(ctx, `ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range n {
+		if err = <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	var stored int
+	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM servers WHERE name = 'new'`).Scan(&stored); err != nil || stored != n {
+		t.Errorf("%d of %d enrollments stored, %v", stored, n, err)
+	}
+}
 
 // TestAccountAccessUsesIndexes checks the servers an account reaches, and
 // that finding them reads no server or directory the account has no
@@ -70,4 +142,187 @@ func TestAccountAccessUsesIndexes(t *testing.T) {
 			break
 		}
 	}
+}
+
+// An operator deletes a member's account while a directory the server
+// pushed before, naming the member, waits to be stored again. The
+// deletion commits as the retry is about to store.
+func TestRetriedDirectoryAfterAnAccountDeletionStoresNothing(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	gone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "gone"}
+	if _, err := s.SignIn(ctx, gone, testNow); err != nil {
+		t.Fatal(err)
+	}
+	member := edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: gone.Provider, Subject: gone.Subject, Role: "collaborator"}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{member}); err != nil {
+		t.Fatal(err)
+	}
+	retry := []edgeproto.DirectoryEntry{member,
+		{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "new", Role: "viewer", ExpiresAt: testNow.Add(time.Hour)}}
+
+	s.directoryTx = func() {
+		s.directoryTx = nil
+		stamp := func() time.Time {
+			if n := s.db.Stats().InUse; n != 1 {
+				t.Errorf("the deletion took its time with %d writer connections in use, want 1: its own transaction", n)
+			}
+			return testNow
+		}
+		if _, err := s.DeleteAccount(ctx, gone.Provider, gone.Subject, stamp); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := s.ReplaceRetriedDirectory(ctx, serverA, retry, testNow); !errors.Is(err, ErrDeletionOwed) {
+		t.Fatalf("retry pushed before the deletion: %v, want ErrDeletionOwed", err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM directory_entries WHERE server_id = ?`, serverA).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%s holds %d directory entries after the dropped retry, want the deletion's 0", serverA, n)
+	}
+
+	if err := s.ReplaceRetriedDirectory(ctx, serverA, retry[1:], testNow.Add(time.Nanosecond)); err != nil {
+		t.Fatalf("retry pushed after the deletion: %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM directory_entries WHERE server_id = ?`, serverA).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%s holds %d directory entries after the later retry, %v; want 1", serverA, n, err)
+	}
+}
+
+// An account is deleted while its server stays connected, and the
+// server pushes a directory that still names it before it has received
+// the deletion.
+func TestDirectoryReplaceKeepsOwedDeletions(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	claim(t, s, serverB, "beta", owner())
+	member := func(a edgeproto.Account) edgeproto.DirectoryEntry {
+		return edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "collaborator"}
+	}
+	gone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "gone"}
+	stays := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "8", Login: "stays"}
+	elsewhere := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "9", Login: "elsewhere"}
+	for _, a := range []edgeproto.Account{gone, stays, elsewhere} {
+		if _, err := s.SignIn(ctx, a, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{member(gone), member(stays)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceDirectory(ctx, serverB, []edgeproto.DirectoryEntry{member(elsewhere)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []edgeproto.Account{gone, elsewhere} {
+		if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := func() []string { return storedSubjects(t, s, serverA) }
+
+	push := []edgeproto.DirectoryEntry{member(gone), member(stays), member(elsewhere)}
+	want := []string{stays.Subject, elsewhere.Subject}
+	for range 2 {
+		if err := s.ReplaceDirectory(ctx, serverA, push); err != nil {
+			t.Fatal(err)
+		}
+		if got := stored(); !slices.Equal(got, want) {
+			t.Fatalf("a directory replace keeps owed deletions: %s stores members %v, want %v", serverA, got, want)
+		}
+	}
+	acc, err := s.ServerAccess(ctx, serverA, gone)
+	if err != nil || len(acc.Entries) != 0 {
+		t.Fatalf("a directory replace keeps owed deletions: %s access of the deleted account %+v, %v; want no entries", serverA, acc.Entries, err)
+	}
+
+	if err := s.DeletionApplied(ctx, serverA, edgeproto.AccountDeleted{Provider: gone.Provider, Subject: gone.Subject}); err != nil {
+		t.Fatal(err)
+	}
+	s.directoryTx = func() {
+		t.Errorf("a directory replace keeps owed deletions: the push without the deleted account wrote %s's directory", serverA)
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, push[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); !slices.Equal(got, want) {
+		t.Fatalf("a directory replace keeps owed deletions: after the deletion was received %s stores members %v, want %v", serverA, got, want)
+	}
+}
+
+// A database written before the edge filtered owed deletions holds a
+// member entry and a deletion owed for the same account on one server,
+// and the server pushes that same directory again.
+func TestUnchangedDirectoryDropsAStoredOwedMember(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	push := []edgeproto.DirectoryEntry{
+		{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "7", Role: "collaborator"},
+		{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "8", Role: "collaborator"},
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, push); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO pending_account_deletions (server_id, provider, subject, created_at)
+		VALUES (?, ?, ?, ?)`, serverA, edgeproto.ProviderGitHub, "7", unix(testNow)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReplaceDirectory(ctx, serverA, push); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := storedSubjects(t, s, serverA), []string{"8"}; !slices.Equal(got, want) {
+		t.Fatalf("unchanged push over a stored owed member: %s stores members %v, want %v", serverA, got, want)
+	}
+}
+
+// A server's push of [B] over a stored [A, B] fails to store, an operator
+// then deletes A, and the push is retried.
+func TestRetriedUnchangedDirectoryAfterAnAccountDeletion(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	a := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "a"}
+	if _, err := s.SignIn(ctx, a, testNow); err != nil {
+		t.Fatal(err)
+	}
+	b := edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "8", Role: "collaborator"}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{
+		{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "collaborator"}, b}); err != nil {
+		t.Fatal(err)
+	}
+	pushed := testNow
+	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, func() time.Time { return pushed.Add(time.Second) }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReplaceRetriedDirectory(ctx, serverA, []edgeproto.DirectoryEntry{b}, pushed); !errors.Is(err, ErrDeletionOwed) {
+		t.Fatalf("retry pushed before the deletion, equal to the stored directory: %v, want ErrDeletionOwed", err)
+	}
+}
+
+func storedSubjects(t *testing.T, s *Store, serverID string) []string {
+	t.Helper()
+	rows, err := s.db.QueryContext(context.Background(), `SELECT subject FROM directory_entries WHERE server_id = ? ORDER BY rowid`, serverID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, subject)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

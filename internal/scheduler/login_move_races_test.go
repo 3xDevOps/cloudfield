@@ -225,7 +225,7 @@ func TestRemovingALoginAMoveChoseIsRefused(t *testing.T) {
 	run := e.launchOwn(t, domain.LaunchTUI)
 	var inUse map[domain.RunID]domain.MemberID
 	var inUseErr error
-	ran := e.moveGap(run.ID, mu, func() { inUse, inUseErr = e.sched.LoginInUse(t.Context(), second) })
+	ran := e.moveGap(run.ID, mu, func() { inUse, inUseErr = e.sched.LoginInUse(t.Context(), second, "claude") })
 	e.report(t, run.ID, standardLimit(t))
 	e.assertMovedOnceTo(t, run.ID, second, notes)
 	if !ran.Load() || inUseErr != nil || inUse[run.ID] != e.member.ID {
@@ -884,7 +884,6 @@ func TestARevokeRecheckThatKeepsTheSessionSendsItsContinuation(t *testing.T) {
 			var usage fallback.QuotaReader = claudeUsage{e.owner.ID: 10}
 			if mode == domain.LaunchHeadless {
 				writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-				endsBackgroundRuns(e.testEnv)
 				usage = codexUsage{}
 			}
 			var once sync.Once

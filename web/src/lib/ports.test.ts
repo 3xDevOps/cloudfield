@@ -25,7 +25,7 @@ describe('a run port', () => {
   })
 
   it('names the command that forwards it', () => {
-    expect(forwardCommand('run-abc', 8000)).toBe('aether forward run-abc 8000')
+    expect(forwardCommand('run-abc', 8000)).toBe('cloudfield forward run-abc 8000')
   })
 
 })

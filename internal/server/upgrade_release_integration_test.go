@@ -153,6 +153,8 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 	if now := containerIdentity(t, run.ID); now != identity {
 		t.Errorf("the session's container changed across the update: %+v, was %+v", now, identity)
+	} else if now.image != soakImage {
+		t.Errorf("the session that began on the release runs image %q after the update, want the %q it started from", now.image, soakImage)
 	}
 
 	items := readLog()
@@ -181,6 +183,24 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 	if wrote := countKind(readEvents(run.ID, "ticker"), "tick"); wrote != ticks {
 		t.Errorf("the agent wrote %d of %d ticks", wrote, ticks)
+	}
+
+	if err := e.call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: run.ID, Outcome: string(domain.RunMerged)}, nil); err != nil {
+		t.Fatalf("run.close: %v", err)
+	}
+	var pull protocol.RunPullResult
+	if err := e.call(protocol.MethodRunPull, protocol.RunIDParams{RunID: run.ID}, &pull); err != nil {
+		t.Fatalf("run.pull: %v", err)
+	}
+	dir := t.TempDir()
+	env := e.gitEnv()
+	runGit(t, dir, env, "init", "-q", "-b", "scratch")
+	runGit(t, dir, env, "fetch", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID), pull.Branch)
+	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <cloudfield@localhost>" {
+		t.Errorf("the session started on the release ends with a commit by %q, want Cloudfield <cloudfield@localhost>", got)
+	}
+	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%s", "FETCH_HEAD")); !strings.HasPrefix(got, "cloudfield: ") {
+		t.Errorf("the session started on the release ends with the commit %q, want a subject that starts with \"cloudfield: \"", got)
 	}
 }
 

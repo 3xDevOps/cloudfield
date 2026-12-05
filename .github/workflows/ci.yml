@@ -6,10 +6,11 @@ on:
   # A pull request runs changes, audit, lint, script-tests, build-and-test,
   # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
   # integration and dashboard end-to-end jobs once when it is marked ready.
-  # The merge queue and the nightly run on main run
-  # every job, except that the merge queue boots VMs only for a change that
-  # can affect them. A push to main runs only changes and CI gate when its
-  # commit passed the merge queue and changed nothing a cache key hashes. A
+  # The merge queue runs those jobs too, and boots VMs only for a change
+  # that can affect them; it leaves arm64, the edge image, Windows and the
+  # release build to the push to main, which runs only audit and those when
+  # its commit passed the merge queue and changed nothing a cache key hashes,
+  # and every job otherwise. The nightly run on main runs every job. A
   # push to a release/X.Y hotfix branch runs every job and boots the VMs:
   # release.yml reads its verdict.
   pull_request:
@@ -61,7 +62,8 @@ jobs:
   # Lists changed files and decides whether the code jobs run. A merge-queue
   # entry and the nightly run always run them. A push to main runs them unless
   # scripts/ci-queue-verdict.sh finds the merge-queue run that passed on this
-  # commit and the push changed no cache key input. On a pull request
+  # commit and the push changed no cache key input: then it runs only the
+  # suite's jobs that the queue leaves to it (core false, full true). On a pull request
   # scripts/ci-classify-areas.sh sets go and web: a change confined to docs/
   # and root-level markdown files skips both, and one confined to web/ skips
   # the Go jobs; the Go files in those trees and the files there that Go code
@@ -86,6 +88,8 @@ jobs:
       go: ${{ steps.classify.outputs.go }}
       web: ${{ steps.classify.outputs.web }}
       suite: ${{ steps.classify.outputs.suite }}
+      core: ${{ steps.classify.outputs.core }}
+      full: ${{ steps.classify.outputs.full }}
       vm: ${{ steps.classify.outputs.vm }}
     steps:
       - uses: actions/checkout@v4
@@ -113,16 +117,22 @@ jobs:
           BEFORE: ${{ github.event.before }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         run: |
+          # What the suite runs: core is the integration, VM and dashboard
+          # end-to-end jobs, full is every job the merge queue leaves to the
+          # push that follows it.
+          verdict=
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             verdict=$(sh scripts/ci-queue-verdict.sh "$GITHUB_REPOSITORY" "$BEFORE" "$GITHUB_SHA") || verdict=
-            if [ -n "$verdict" ]; then
-              echo "The merge queue passed this commit in $verdict; this push runs no other job." >> "$GITHUB_STEP_SUMMARY"
-              printf '%s\n' go=false web=false suite=false "queue-run=${verdict##*/}" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
           fi
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf '%s\n' go=true web=true suite=true >> "$GITHUB_OUTPUT"
+            if [ -n "$verdict" ]; then
+              echo "The merge queue passed this commit in $verdict; this push runs only the jobs the queue leaves to it." >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' go=false web=false suite=true core=false full=true "queue-run=${verdict##*/}" >> "$GITHUB_OUTPUT"
+            elif [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+              printf '%s\n' go=true web=true suite=true core=true full=false >> "$GITHUB_OUTPUT"
+            else
+              printf '%s\n' go=true web=true suite=true core=true full=true >> "$GITHUB_OUTPUT"
+            fi
             # A group's parent is the group ahead of it, whose entries this
             # group also carries to main, so a queue run compares with main.
             case $GITHUB_EVENT_NAME in
@@ -389,6 +399,9 @@ jobs:
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: ${{ matrix.size }}
+      # No faster on Azure than on a hosted runner: AZURE_HOSTED_GROUPS
+      # keeps them hosted while hosted runners start them at once.
+      group: unit
       # As in build-and-test: internal/scheduler's native status tests skip
       # the harnesses whose runner, node or bun, is not installed.
       node: true
@@ -418,36 +431,19 @@ jobs:
     name: dashboard (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - uses: ./.github/actions/bun-cache
-        with:
-          mode: restore
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        working-directory: web
-      - name: Typecheck
-        if: matrix.shard == 1
-        run: bun run typecheck
-        working-directory: web
-      - name: SPA tests
-        run: bun run test --shard=${{ matrix.shard }}/3
-        working-directory: web
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      timeout: 15
+      node: true
+      run: |
+        cd web
+        bun install --frozen-lockfile
+        if [ "${{ matrix.shard }}" = 1 ]; then bun run typecheck; fi
+        bun run test --shard=${{ matrix.shard }}/3
 
   # Everything else, in a workflow of its own so a run that skips it shows
   # one skipped check.
@@ -456,7 +452,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.suite == 'true') }}
     uses: ./.github/workflows/ci-suite.yml
     with:
-      full: true
+      core: ${{ needs.changes.outputs.core != 'false' }}
+      full: ${{ needs.changes.outputs.full != 'false' }}
       vm: ${{ needs.changes.outputs.vm != 'false' }}
 
   # The one required check on main, for pull requests and merge queue

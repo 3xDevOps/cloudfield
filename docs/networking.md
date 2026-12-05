@@ -80,9 +80,9 @@ part before the `@` becomes the display name.
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
 - Everyone after that joins as a pending collaborator. `cloudfield link` prints
-  `linked to <server> as <name> (collaborator, pending); an admin runs: aether
+  `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
   member approve <member-id>`, and every other command fails with `membership
-  pending admin approval; ask an admin to run: aether member approve
+  pending admin approval; ask an admin to run: cloudfield member approve
   <member-id>` until one does. Roles change with `cloudfield member role`
   ([teams.md](teams.md)).
 - `--tailnet-auto-join` skips approval, for teams whose tailnet already is the
@@ -116,6 +116,20 @@ while tailscaled is down.
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
 --operator=<user>`.
+
+### Hosts on a tailnet
+
+A [host](machines.md), a machine that runs session VMs for this server,
+signs in with its own SSH key, never by its tailnet identity. When the server
+can ask tailscaled about a host's connection, the host's node must be
+tagged, at the join and at every connection; an untagged one is refused with
+`a host on a tailnet must be a tagged node`, so a host cannot be a person's
+device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
+
+The server also gives no tailnet identity to the address a host last
+connected from: a person on that machine gets `tagged tailnet node; key
+authentication required` and must use a key. A server that started without
+tailscaled checks none of this, as for members.
 
 ## Through an edge
 
@@ -155,11 +169,7 @@ requests to each relay's host to time it
 side of a connection at the relay it chose, so it needs outbound TCP 443 to
 each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
 reach is never chosen, and one it cannot attach at is left until its next
-control connection.
-
-When an edge names a regional relay for a connection, the client also needs
-outbound TCP 443 to that relay's host. If it cannot use the relay, the
-connection goes through the edge and the client says why on stderr.
+measurement.
 
 When an edge names a regional relay for a connection, the client also needs
 outbound TCP 443 to that relay's host. If it cannot use the relay, the
@@ -348,7 +358,9 @@ in **Settings → Notifications**: by default what needs you is pushed at once
 and a finished or failed session waits for a digest every 30 minutes. Pushes
 within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
-sent when they end. An [assistant card](watches.md#assistant-cards) is pushed with
+sent when they end. A session's [question to its owner](coordination.md#where-a-person-sees-a-question)
+is pushed, to whoever may answer it, as a need unless it is `fyi` or the session's questions keep
+taking their default, which go to the digest. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
 where the device shows them. Sessions the
 [assistant](assistant.md#notifications) launched for you also notify you when

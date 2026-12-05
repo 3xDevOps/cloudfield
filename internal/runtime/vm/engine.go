@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -35,6 +36,7 @@ type Images interface {
 	LookupBase(ref string) (vmimage.Base, error)
 	NewRootDisk(ctx context.Context, base vmimage.Base, path string) (vmimage.Disk, error)
 	NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (vmimage.Disk, error)
+	BookSave(root vmimage.Disk, base vmimage.Base) (release func(), err error)
 	SaveBase(ctx context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error)
 	Tag(source, target string) error
 	Untag(ref string) error
@@ -60,7 +62,9 @@ const (
 	dataDiskBytes  = 32 << 30
 	stateDiskBytes = 1 << 30
 	minMemoryMiB   = 256
-	bootTimeout    = 90 * time.Second
+	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
+	// kills what is left.
+	unitStopTimeout = 30 * time.Second
 	// helperRedial is how often a wait for a booting or restored guest's
 	// helper ends the client's reconnect backoff.
 	helperRedial = 10 * time.Millisecond
@@ -85,32 +89,57 @@ const (
 	cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 )
 
+// BootTimeout is how long a booting or restored guest's helper has to
+// answer.
+const BootTimeout = 90 * time.Second
+
 type engine struct {
 	cfg   Config
 	root  string
 	units units
 	dial  func(vsockPath string) (helper, error)
-	run   func(ctx context.Context, name string, args ...string) error
+	// dialGit is guest.DialGit on the machine that runs the VM.
+	dialGit func(vsockPath string) (*guest.Git, error)
+	// remoteGuest, when set, is the helper and record of a VM on a host;
+	// ok is false for a VM of this server.
+	remoteGuest func(ctx context.Context, key string) (h helper, rec *record, ok bool, err error)
+	run         func(ctx context.Context, name string, args ...string) error
 
 	cgroupRoot string
+	procRoot   string
 	reportPoll time.Duration
+	hostCPUs   int
 
-	mu      sync.Mutex
-	locks   map[string]*sync.Mutex
+	mu sync.Mutex
+	// locks holds each VM's lock, a channel of one so a wait can end with
+	// its context (lockCtx).
+	locks   map[string]chan struct{}
 	helpers map[string]helper
 	gits    map[string]*guest.Git
 	booting map[string]bool
 	fresh   map[string]bool
 	capture map[string]bool
-	events  map[string]runtime.MemoryEvents
-	relays  map[string]*relay
+	// captured holds each VM from BootForCapture until EndCapture.
+	captured map[string]bool
+	events   map[string]runtime.MemoryEvents
+	relays   map[string]*relay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
+	// startPriority ends the raised CPU weight of each VM this server
+	// started and has not lowered yet.
+	startPriority      map[string]*time.Timer
+	startPriorityLimit time.Duration
+	// controlWait is how long one question to a supervisor's control
+	// socket may take.
+	controlWait time.Duration
 
+	unitIDMu  sync.Mutex
+	hostHasID func(ctx context.Context, id int) (bool, error)
 	netMu     sync.Mutex
 	reserved  map[int]bool
 	dns       *dnsRelay
 	listenDNS func() (*dnsRelay, error)
+	primary   []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup
@@ -118,12 +147,13 @@ type engine struct {
 
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
-		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, run: runCommand,
-		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
-		frozenAt:   map[string]time.Time{},
+		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
+		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
+		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
+		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
-		cgroupRoot: "/sys/fs/cgroup", reportPoll: 4 * time.Second,
+		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
 }
 
@@ -137,16 +167,27 @@ func runCommand(ctx context.Context, name string, args ...string) error {
 
 func (e *engine) lock(key string) func() {
 	l := e.keyLock(key)
-	l.Lock()
-	return l.Unlock
+	l <- struct{}{}
+	return func() { <-l }
 }
 
-func (e *engine) keyLock(key string) *sync.Mutex {
+// lockCtx is lock for a caller that gives up when ctx ends.
+func (e *engine) lockCtx(ctx context.Context, key string) (func(), error) {
+	l := e.keyLock(key)
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("vm runtime: wait for VM %s: %w", key, ctx.Err())
+	}
+}
+
+func (e *engine) keyLock(key string) chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	l := e.locks[key]
 	if l == nil {
-		l = &sync.Mutex{}
+		l = make(chan struct{}, 1)
 		e.locks[key] = l
 	}
 	return l
@@ -176,7 +217,7 @@ func (e *engine) gitClient(key string) (*guest.Git, error) {
 	if g := e.gits[key]; g != nil {
 		return g, nil
 	}
-	g, err := guest.DialGit(e.path(key, vsockSocket))
+	g, err := e.dialGit(e.path(key, vsockSocket))
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: connect to the git service of VM %s: %w", key, err)
 	}
@@ -293,7 +334,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", err
 	}
-	cpus, limit := vcpus(spec.CPULimit)
+	cpus, limit := vcpus(spec.CPULimit, e.hostCPUs)
 	rec := &record{
 		Key: key, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
 		User:       spec.User,
@@ -317,8 +358,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 
 // vcpus rounds a fractional CPU limit up to whole vCPUs and keeps the limit
 // itself as the unit's CPU quota; no limit means every host CPU.
-func vcpus(limit float64) (int, float64) {
-	host := goruntime.NumCPU()
+func vcpus(limit float64, host int) (int, float64) {
 	if limit <= 0 {
 		return host, 0
 	}
@@ -407,12 +447,12 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	} else if st.Active {
 		return e.boot(ctx, rec)
 	}
-	if rec.Saved {
-		if err = os.RemoveAll(e.path(key, snapshotDir)); err != nil {
-			return fmt.Errorf("vm runtime: discard saved state: %w", err)
-		}
-		rec.Saved = false
+	// No monitor is left: whatever the record says, a saved state or the
+	// memory file of a woken guest whose monitor died goes.
+	if err = e.dropSnapshots(key, true); err != nil {
+		return err
 	}
+	rec.Saved = false
 	// A root disk the setup script never finished on, as on every VM made
 	// before setup ran once per VM, starts over from the base.
 	if rec.Booted && rec.SetupScript != "" && !rec.SetupDone {
@@ -640,12 +680,15 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
-	l.MinFreeDisk = e.cfg.MinFreeDisk
+	if err := e.unitID(ctx, rec); err != nil {
+		return err
+	}
+	l.MinFreeDisk, l.UnitID = e.cfg.MinFreeDisk, rec.UnitID
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.path(rec.Key, launchFile), data); err != nil {
+	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -664,7 +707,28 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.Lifetime > 0 {
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
-	properties = append(properties, sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, l)...)
+	// A spare no member has claimed starts beside the launch it follows,
+	// and nobody waits for it.
+	ahead := rec.session() && !rec.CacheUnpublished
+	if ahead {
+		properties = append(properties, fmt.Sprintf("CPUWeight=%d", startCPUWeight))
+	}
+	if err := e.stopUnit(ctx, rec.Key); err != nil {
+		return err
+	}
+	if err := checkReveal(l.Reveal); err != nil {
+		return err
+	}
+	version, versionErr := e.units.ManagerVersion(ctx)
+	if versionErr != nil {
+		return versionErr
+	}
+	dataDir := filepath.Dir(e.root)
+	realDataDir, resolveErr := filepath.EvalSymlinks(dataDir)
+	if resolveErr != nil {
+		return fmt.Errorf("vm runtime: resolve the data directory %s: %w", dataDir, resolveErr)
+	}
+	properties = append(properties, sandbox(dataDir, realDataDir, e.cfg.Monitor[0], rec, l, version >= privatePIDsSince)...)
 	argv := append(append([]string{}, e.cfg.Monitor...), e.dir(rec.Key))
 	if err := os.Rename(logPath, logPath+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: keep the last monitor log of VM %s: %w", rec.Key, err)
@@ -674,8 +738,26 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err := os.Remove(e.path(rec.Key, eventsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: remove the last monitor's events of VM %s: %w", rec.Key, err)
 	}
-	if err := e.units.Start(ctx, unitName(rec.Key), argv, properties); err != nil {
-		return err
+	if ahead {
+		e.limitStartPriority(rec.Key)
+	}
+	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
+}
+
+// stopUnit waits until no process of key's last unit is left: a unit still
+// deactivating reads as inactive.
+func (e *engine) stopUnit(ctx context.Context, key string) error {
+	stopCtx, cancel := context.WithTimeout(ctx, unitStopTimeout)
+	defer cancel()
+	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
+		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
+	}
+	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	switch {
+	case err == nil:
+		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("vm runtime: check that the last unit of VM %s stopped: %w", key, err)
 	}
 	return nil
 }
@@ -698,6 +780,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		return err
 	}
+	setupBegan := time.Now()
 	if runtime.Unprivileged(rec.User) {
 		allow := ""
 		if rec.Sudo {
@@ -715,17 +798,23 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			return fmt.Errorf("vm runtime: prepare user %s exited %d: %s: %w", rec.User, code, strings.TrimSpace(out), runtime.ErrUnstartableImage)
 		}
 	}
+	userDone := time.Now()
 	if len(rec.CheckoutDisks) > 0 {
-		g, gitErr := e.gitClient(rec.Key)
+		checkouts, gitErr := e.checkoutIdentities(rec)
+		var g *guest.Git
 		if gitErr == nil {
-			setupCtx, cancel := context.WithTimeout(ctx, bootTimeout)
-			gitErr = g.Setup(setupCtx, rec.checkoutIdentities())
+			g, gitErr = e.gitClient(rec.Key)
+		}
+		if gitErr == nil {
+			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
+			gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
 		}
 		if gitErr != nil {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)
 		}
 	}
+	gitDone := time.Now()
 	for _, dir := range rec.OwnedDirs {
 		code, out, dirErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `mkdir -p -- "$1" && chown -- "$2" "$1"`, "aether-dir", dir, rec.User})
 		if dirErr != nil || code != 0 {
@@ -754,8 +843,10 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		argv, script = captureMain, ""
 	}
 	runtime.Step(ctx, "guest_setup")
+	runtime.Within(ctx, "setup_user", userDone.Sub(setupBegan))
+	runtime.Within(ctx, "setup_git", gitDone.Sub(userDone))
 	e.setFlag(e.booting, rec.Key, true)
-	err = h.Boot(upCtx, guest.BootSpec{
+	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
 			ID: guest.MainID, Argv: argv, Env: rec.Env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
@@ -774,6 +865,9 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		return stopped(fmt.Errorf("vm runtime: boot VM %s: %w", rec.Key, err))
 	}
 	runtime.Step(ctx, "helper_boot")
+	for _, s := range bootSteps {
+		runtime.Within(ctx, "boot_"+s.Name, s.Took)
+	}
 	return nil
 }
 
@@ -801,7 +895,7 @@ func (e *engine) startKept(ctx context.Context, key string) error {
 // first is not the one awaited, whatever answers after: a restored guest
 // that dies comes back from its disks, with none of its processes.
 func (e *engine) waitHelper(ctx context.Context, key string, h helper) error {
-	ctx, cancel := context.WithTimeout(ctx, bootTimeout)
+	ctx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	answered := make(chan error, 1)
 	var info guest.Info

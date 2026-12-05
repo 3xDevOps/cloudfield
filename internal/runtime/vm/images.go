@@ -58,6 +58,17 @@ func (r *Runtime) ListImageTags(ctx context.Context, repo string) ([]string, err
 	return slices.Compact(tags), nil
 }
 
+// VMImageTags lists the tags under repo in this runtime's own image store,
+// without the Docker daemon's.
+func (r *Runtime) VMImageTags(repo string) ([]string, error) {
+	return r.vms.cfg.Images.Tags(repo)
+}
+
+// UntagVMImage untags ref in this runtime's own image store only.
+func (r *Runtime) UntagVMImage(ref string) error {
+	return r.vms.cfg.Images.Untag(ref)
+}
+
 func (r *Runtime) TagImage(ctx context.Context, source, target string) error {
 	if _, ok, err := r.base(source); err != nil {
 		return err
@@ -128,6 +139,9 @@ func (r *Runtime) CheckImage(ctx context.Context, ref, user string) (err error) 
 }
 
 func (r *Runtime) Commit(ctx context.Context, id runtime.ID, tag string, labels map[string]string) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("commit")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.commit(ctx, key, tag, labels)
 	}

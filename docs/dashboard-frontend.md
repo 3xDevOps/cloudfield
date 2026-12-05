@@ -470,9 +470,22 @@ static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
 not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
-("15m", "3h", "2d") of the time the explorer sorts by: when a Needs you row
-began waiting on the viewer, else the session's last status change (`since` on
-the row, `src/store/selectors.ts`). Only a snapshot without
+("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
+or a teammate's question was sent, once the session's room is loaded in this
+tab, else the session's last status change
+(`since` on the row, `src/store/selectors.ts`). A permission request or
+question can open during a running turn, which changes no status, so a row
+waiting on one counts from the record's `needs_you_since`, the opening of the
+oldest request it lists. The store keeps that time with the requests it was
+read with: a `run.input` event that leaves requests open whose time the store
+does not hold reads the session before it applies them and takes the time only from a read
+of the same requests (`id`, `session_id` and `kind`). A read of other requests
+keeps the held time, and one of the same requests never moves it earlier: an
+id can return for a later dialog. A server that sends no `needs_you_since` leaves the
+status change, and a resume, which brings no `run.input`, reads a session the
+store holds without one. The board card, the row's hover ("Waiting since"),
+the All workspaces list, the session header and its tab show the same time
+(`useRunSince`). Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
@@ -1594,8 +1607,10 @@ Removal also repairs the selection and open route before any refresh awaits.
   recorded the server's owner, and the server has not applied the claim to
   its live connection yet; says to retry), `edge-refused`
   (the edge's other refusals), `signed-out` (no valid device token; gives
-  the `aether login --edge` command), `not-member`, `device-revoked`,
-  `device-pending`, and `server-refused` for the server's other refusals.
+  the `cloudfield login --edge` command), `not-member`, `device-revoked`,
+  `device-pending`, `admit-failed` (the server failed while admitting the
+  device; says to retry), and `server-refused` for the server's other
+  refusals.
   The `device-pending` page says an admin approves the device from Needs
   you, or the member from an approved device, and shows `sudo aether-server
   device approve <code>` only when the refusal carries `approval_code`. A
@@ -2184,6 +2199,8 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
+- **Show finished**: a switch; off, finished sessions draw no lane at all
+  (see Sections). While **Archived** is on, it reads on and is disabled.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at
   now it follows now.
@@ -2198,17 +2215,19 @@ title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, the **Show** checkboxes, **Legend** and **Reset**. The
+only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
 button counts the filters changed from their defaults (this workspace, not
-only mine, not archived, every relationship shown, by status) and turns
+only mine, finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
 **Sections.** By status, sections follow the sidebar: Needs you (oldest wait
 first), Finished: review and Working (newest start first), then Finished
-(failed first, then latest end). Finished starts folded into one summary lane ("37
-finished · 3 failed") whose strip shows each moment's outcome. By owner, there
-is one section per owner, yours first. A section header counts the sessions that
+(failed first, then latest end). Finished starts folded into one summary lane ("34
+finished · 3 failed", failed ones counted apart) whose strip shows each moment's outcome. By owner, there
+is one section per owner, yours first; its finished sessions start folded into
+one such lane after the rest, and a folded owner section still lists the
+sessions that need you. A section header counts the sessions that
 ended before the window and offers the next wider window. The count includes
 the finished sessions the store has not read, which are all older than the
 window; it reads "N+" while finished rows are left whose subsessions the
@@ -2217,19 +2236,41 @@ the window, a line above the lanes says so; the axis stays, so panning and
 zooming still reach older sessions. A session with subsessions lists as a header lane
 (the session's title, "N subsessions" and their counts, with the Network glyph)
 followed by the session and its subsessions, oldest first, in the
-section of its most urgent member. A family starts open while live with eight subsessions or fewer, or when a
+section of its most urgent member. In a live family the finished subsessions
+fold into one summary lane after the others, a failed one counted there too;
+subsessions that work, await review or need you stay listed. A family starts
+open while live with eight unfinished subsessions or fewer, or when a
 subsession needs you; folded, it draws its parent's bar and a strip of its
 subsessions' most urgent state over time, and still lists any subsession that needs
-you. Disclosure choices last until the view unmounts.
+you or awaits review. Every summary lane and header has a chevron and opens and folds like any
+other tree item.
+
+With **Show finished** off there is no Finished section, no finished
+subsession in a family and no summary lane; a live session that has ended
+still heads its family. The "ended before this window" counts then leave out
+finished sessions, which a wider window would not bring back, and when only
+finished sessions reached the window the line above the lanes says so and
+offers **Show finished**.
+
+Fold choices and the switch are kept per scope (a workspace, or All
+workspaces) in `aether.ui` as `laneScopes`, across leaving the view and a
+reload; the newest 200 choices per scope are kept. Needs you is the
+exception: folding it lasts until the view unmounts, so a remembered fold
+never hides a session that newly needs you.
 
 **Bars.** A bar runs from the session's creation to its end or now. A dashed
 outline covers Starting (queued and provisioning); then each span takes the
 state `run.status` history gives it. History knows only the server's
 needs-attention, so a past span reads **Needed attention**; the span since
 the last change shows the viewer's own state (`presentRun`), which alone
-knows Needs you, Paused and Finished: review. Once a session ends, its working
-spans take its outcome's colour, so only live work reads Working. Time
-before the history read is a dotted outline that says "History not loaded";
+knows Needs you, Paused and Finished: review. A request opened in a running
+turn changes no status, so a Needs you dated by its request (a permission,
+a question, a queued message) starts when the request opened, the time the
+card and sidebar show, and runs to now as one segment. Before it, the last
+history point holds until the request; only a session with no history point
+takes the server's state, or Running when that state is the request itself.
+Once a session ends, its working spans take its outcome's colour, so only
+live work reads Working. Time before the history read is a dotted outline that says "History not loaded";
 if the read fails, bars fall back to the current state and a **Session history**
 callout shows the server's error with **Retry**. A working bar has a 2px end
 cap and its activity text shimmers; a Needs you bar ends in a **Needs you**
@@ -2242,8 +2283,8 @@ pair within 24px) draws as marks joined by a hairline: a dot on the
 sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
-and show their message count. Mail into a folded family or Finished marks its header. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine**) keeps its
+and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
+has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
@@ -2297,7 +2338,8 @@ has the colour coding.
 (with one open, one click on another lane, mark or link moves it there,
 clicking its own lane again closes it, and dragging the track or a pinned
 button closes it):
-"agent · state · elapsed", the title, the reason, next step, branch and diff,
+"agent · state", the title, when it was created and its age (or how long it lasted),
+the reason, next step, branch and diff,
 unread mail, pending inputs, overlaps and the state span under the pointer,
 then the card's primary action (Reply opens the same composer as a card),
 **Open session** and, for Enhanced sessions, **Show agents**, then the
@@ -2526,12 +2568,13 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending sudo command of a Default session | owner or an admin | Permission requested |
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
+| Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
 | Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: … |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
-| `state` `needs-you` with a `needs input: <question>` reason | owner | Agent asks: …, with **Reply** |
+| `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
@@ -2680,7 +2723,8 @@ check reports `merged_pull_request` and no pull request of the session is
 still open; the session's own `unmerged_work` is then no warning, a
 subsession's still is. Otherwise it is the `complete` command
 (`run.review {action: "complete"}`). **Close anyway** is whichever of the two
-applies, with warnings listed. A lead button with nothing to warn of carries
+applies, with warnings listed; a merged one made while the session's own
+`cleanup_pending` warning shows its `boot_error` sends that text as `acknowledged`. A lead button with nothing to warn of carries
 the suggested-button accent ([styles.md](styles.md#primitives)). On a
 `completed` session the button is always **Mark complete** and the line reads
 "The session has already ended; Mark complete records that its result is
@@ -2984,8 +3028,13 @@ there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each, cleanup,
 protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary. On a phone they stack in reading order,
-Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
+without one merging is the primary. A choice made while the session's own
+`cleanup_pending` warning shows its `boot_error` (`closeAcknowledges`), never
+after a check that failed, sends `run.close` with that text as `acknowledged`
+and says closing does not capture the VM's work, which stays until a later
+try captures it or the session is deleted; that lets a session whose VM cannot boot close
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box lists the
 warnings itself and runs the command without `closes`)
@@ -3069,13 +3118,25 @@ for any agent whose login file cannot sign it in (`login_blocks_launch`), or
 "Sign-in refused" when `login_problem` is only an agent's own refusal. Such
 an agent stays selectable: the server refuses the launch itself when
 `login_blocks_launch` is set, unless a workspace variable signs the agent in.
+`login_found` and `login_problem` speak of the default login only, so while an
+added login is picked in **Login** the row speaks of that login instead:
+"Ready", or "Signed out" with its `problem` as the tooltip, and then a
+needs-you callout "Your login <name> is signed out" with the problem verbatim
+and **Sign in to <name> again** (where the gateway serves the terminal
+socket; where `agent.login.list` returns `added_refused`, that reason
+verbatim instead).
 For the chosen agent a needs-you callout under the refusal notes says
 "Claude Code is signed out" or "Claude Code's sign-in was refused" (on a
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
 Claude Code sign-in was refused") with `login_problem` verbatim; on the member's own
-account it has **Sign in on Agents**, which closes the dialog and opens
-Agents, and on a shared one it says "<owner> signs in again on their Agents
-page or with `aether agent login <agent>`". While
+account it has **Sign in again**, which opens the sign-in dialog over the
+launch dialog on that agent's default login (where the gateway serves the
+terminal socket), and on a shared one it says "<owner> signs in again on their Agents
+page or with `cloudfield agent login <agent>`". When `login_blocks_launch`
+is set it adds "Until you sign in again, a launch on your default login is
+refused, unless a workspace variable signs the agent in." (on a shared
+account, "Until then a launch here is refused, …"), left out while a healthy
+added login is picked. While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
 that is not installed is not listed. **Install more agents...** below the
@@ -3163,7 +3224,12 @@ installed ("The Enhanced adapter for <agent> is not installed.", with
 **Set up**). A launch never switches mode on its own: the mode sent is the
 one the control shows, and a refusal from `run.launch` appears in the dialog
 verbatim under "Launch failed" while the dialog stays open, until another
-agent or mode is chosen. On a server whose `server.info` lists `launch-wait` the
+agent or mode is chosen. A refusal naming one of the caller's added logins
+as signed out (`scheduler: login is signed out: login <name>: …`) gets
+**Sign in to <name> again** beside it, which opens the sign-in dialog on that
+login, or, where `agent.login.list` returns `added_refused`, that reason
+verbatim. Once a sign-in opened from the dialog closes, the dialog reads the
+agents, the logins and the caller's own account row again. On a server whose `server.info` lists `launch-wait` the
 dialog sends `wait` and an `idempotency_key`, so a launch the server has no
 memory or disk for is not a failure: the server keeps it (unless it is over
 the server's limits for waiting launches, which it refuses), the dialog closes with the toast
@@ -3337,8 +3403,12 @@ says the session uses the owner's login and the caller's installation, or the
 owner's when the caller has none.
 
 **Login** (`login-picker.tsx`) is a select under Account for Claude Code on
-the caller's own account, where `server.info` lists the `logins` feature and
-`agent.login.list` returns more than one login. Its value is short:
+the caller's own account, where `server.info` lists the `logins` feature,
+however many logins `agent.login.list` returns. Where the gateway serves the
+terminal socket, its last entry, under a separator, is **Add a login…**,
+which opens the sign-in dialog to add one over the launch dialog and, once
+one is added, picks it. Where `agent.login.list` returns `added_refused`, the
+entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
 that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
 "Starts on the first automatic login in your order with usage left, and
@@ -3385,8 +3455,9 @@ afresh, and the pick is sent only once that read holds it: while it is read
 the field says "<name>: reading your logins…", a failed read shows "Your
 logins could not be read." with the error verbatim and **Retry login read**
 (only with a login picked, several logins in the last read, or a saved
-"your logins only" below, so a member who has added none sees nothing of
-it),
+"your logins only" below; otherwise, where **Add a login…** would be offered,
+the **Login** field says "Your logins could not be read: <error>" with
+**Retry login read**, and an Automatic launch goes ahead),
 and a login removed meanwhile reads "You have no login <name> any more. Pick
 another to launch."; **Launch** stays off in all three. Without a pick,
 for a member with several logins in the last read or a saved "your logins
@@ -3843,7 +3914,8 @@ not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window.
+those three link shapes out of its window, with the host ending `.aether` or
+`.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
 to Standard…**, shown only for a live session of an agent `agent.list` reports
@@ -4671,12 +4743,24 @@ naming no login: a run does not say whether its login was named at launch or
 chosen by the server, so the replacement is chosen as a launch that names
 none. Another viewer's replacement launches as any launch of theirs does, on
 their own account and settings. On a run on the viewer's own account it adds **Sign in
-on Agents**, and when that agent's `agent.list` row has `login_problem` its
-title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
-was refused"); a login-file problem shows verbatim, while a refusal is
-already the failure quoted below. On a run on another member's account it
+again** as its primary action (the terminal buttons turn secondary), where the
+gateway serves the terminal socket, which opens the
+sign-in dialog in place on the run's login (`account_login`: an added one,
+or else the default login). On the default login, when that agent's
+`agent.list` row has `login_problem` its title is the alert's ("Claude Code
+is signed out" or "Claude Code's sign-in was refused"); a login-file problem
+shows verbatim, while a refusal is already the failure quoted below. On an
+added login the title is "Claude Code's sign-in to <name> was refused", the
+button reads **Sign in to <name> again**, and the text says the session keeps
+its old sign-in until it ends, so the fix is that sign-in and then a new
+session on the login, or a login from a terminal in this session. Where
+`agent.login.list` returns `added_refused` (the card reads it once), there is
+no such button: the text says to log in from a terminal in this session, with
+that reason verbatim under it. On a run on another member's default login it
 says that member signs in again on their Agents page or with
-`aether agent login <agent>`.
+`cloudfield agent login <agent>`; on another member's added login it says
+the owner uses Sign in again on that login's row on their Agents page and
+then a new session is needed, since this one keeps the old sign-in.
 
 ### Dictation
 
@@ -5239,7 +5323,11 @@ and the Environment keep native xterm scrollback.
   An interactive attach remains open as a read-only mirror, with no replay or
   reconnect. Input carries the current `control_generation`; stale input is
   fenced. Take and release do not reconnect or replay, and the UI changes its
-  writable state only from acknowledged metadata.
+  writable state only from acknowledged metadata. Closing or reloading the
+  tab sends that release on `pagehide` for a lease the tab holds
+  (`routes/terminal/session.ts`), so a reload's write attach takes it
+  straight back. A tab that never gets `pagehide`, such as one that crashed
+  or a phone discarded, leaves the lease to its reconnect window.
 - **A missing session is not a dead terminal.** `-32004` means the session has
   no PTY, and `internal/sshd/attach.go` refuses rather than waits
   for one, so the client is what has to tell a container that is still
@@ -5859,7 +5947,7 @@ localops: listen on 127.0.0.1:8000: bind: address already in use
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
-`aether forward <session-id> <port>` beside **Copy the command**.
+`cloudfield forward <session-id> <port>` beside **Copy the command**.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the
@@ -6503,12 +6591,23 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short - and a view reads from
-  the cursor again when the stream reconnects. A failed or cut-short read is
-  retried on the next event applied (a failed opening read reopens the
-  window), so one bad response does not pin the error until the user changes a
-  filter. A read that reaches the log head clears the cut-short notice. "Load
-  older" reads the new stretch only, up to where the previous window began,
+  is whole - no read in flight, and no forward read failed or cut short. A
+  view reads again when the stream reconnects, and retries a failed or
+  cut-short forward read on the next event applied, so one bad response does
+  not pin the error until the user changes a filter. Either read goes on from the cursor only once a forward
+  page has landed after the current open's probe found the head, since only
+  then do the rows on screen run up to it; otherwise it probes the head
+  again. "Load older" stays disabled until then, so it never reads under a
+  floor the current filters did not find. A read that reaches the log head
+  clears the forward failure and the cut-short notice; a "Load older" read
+  on a sparse filter can get there too, since its query has no upper bound.
+  Otherwise "Load older" leaves them standing, because the stretch from the
+  cursor to the head is still unread. Its own failure (`feedOlderError`)
+  is kept apart and shows as "Load older failed: <error>" in the same
+  callout. The callout's **Retry** is disabled while a read is in flight and
+  runs one read per click, the forward one first: the same read the next
+  event would run while the forward failure stands, then the failed "Load
+  older" read from its restored floor. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,
@@ -7235,7 +7334,12 @@ server reports one,
 one button by state: **Set up** while not installed, **Log in** while
 installed with no login found or signed out, and **Run** once ready, with **Set up again**
 in the row's **More** menu; closing a setup returns focus to that row's
-button. On the Agents page only, where the gateway serves `agent.remove`, the
+button. On the Agents page, where the gateway serves the terminal socket, an
+installed agent whose `agent.list` row carries `login_command` has **Sign in**
+in place of **Log in** (primary on the first such row while no sign-in runs),
+and a signed-out one **Sign in again**, beside **Run** when another login can
+run it; both open the sign-in dialog on its default
+login. On the Agents page only, where the gateway serves `agent.remove`, the
 **More** menu of a member agent or an installed agent also has **Remove…**.
 It opens `RemoveAgent` (`remove-agent.tsx`), a confirmation that says what is
 deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
@@ -7258,20 +7362,20 @@ signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
 **Several logins.** Where `server.info` lists the `logins` feature, the
-installed Claude Code row adds **Add login**. A member with only the default
+installed Claude Code row adds **Add login** under its logins, which opens the
+sign-in dialog. A member with only the default
 login sees nothing else new, unless a switch of that login is off: the server
 keeps its row then, and the list below shows it with its switches, so they can
 be turned back on. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
-`cloudfield agent logins auto default on`, since the launch dialog offers no
-pick with one login. Turned back on, the server drops the row; the page keeps
+`cloudfield agent logins auto default on`, since the launch dialog's
+**Automatic** names none. Turned back on, the server drops the row; the page keeps
 it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
 logins" ("Installed · 3 logins · default login signed out" while
 `login_problem` names the default one and `login_blocks_launch` is set,
 "… · default login sign-in refused" while it is not), the row offers **Run** while any
-login is found (an added login whose kind the list reads counts as
-`login_found` does; the list does not say whether a login can still sign
-in), and the row lists `agent.login.list` in priority order
+login can sign it in (an added login counts when the list reads its kind
+and names no `problem`), and the row lists `agent.login.list` in priority order
 (`agent-logins.tsx`). Everything owner-only there, the list and its reads,
 whom the account is shared with, **Add login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
@@ -7331,86 +7435,235 @@ above it says "Use for shares is off, so no teammate's session starts or
 moves onto this login now; one already on it holds it until it ends." It links each of the caller's sessions it
 lists after "your sessions", and, when it names `cloudfield account revoke`, links
 Members, where a share is revoked. The default login has neither button and
-says why: it is the one `cloudfield agent login claude` signs in. Below
+says "Your default login, kept in your home. It cannot be renamed or
+removed." A login that cannot sign Claude Code in shows why verbatim (the
+default login's `login_problem` from `agent.list`, an added login's `problem`).
+The default login then has **Sign in again** under it, or **Sign in** with
+none found; signed in with no problem, it has **Switch account** (named
+"Switch the account of default") when `agent.list` gives Claude Code a
+`console_login_command`, as without one the dialog offers no choice of kind.
+While the list is hidden, a Claude Code default login that `agent.list`
+reads as found with no `login_problem`, with a `console_login_command`, puts
+**Switch account** ("Switch the account of Claude Code") beside **Run** on the
+agent's row (`agent-list.tsx` `switchAccount`). Both open
+`{ agent: 'claude', mode: 'again', switching: true }`. Every added login has **Sign in again** under its facts,
+whether or not it shows a problem, as the vendor can reject a login whose
+files look fine. Each opens the sign-in dialog on that login. Below
 1024px the switches sit under the facts and above the usage bars, and the
 share line and the Automatic line each sit under the switch they explain.
 
-**Add login** (`add-login.tsx`) asks for a name (placeholder "e.g.
-team-max", which no login can be named), and a line under the field says
-three things on a server with the `logins-per-use-unshared` feature (an
-older one adds every login shared, and the line says both switches start on
-and that a Console account's organisation is charged for those sessions, the
-member's and theirs). Automatic starts on, so Cloudfield may start or move
-the member's sessions onto it. Use for shares lets sessions of the teammates
-`account.list` names ("teammates you share your account with" until it
-answers) run on it, and starts on for a subscription and off for a Console
-account, which charges its organisation per use. The next screen changes
-either. The switches
-cannot sit on this step: `agent.login.add` takes only the name, and the
-login does not exist until its sign-in ends. It calls `agent.login.add`,
-and runs the sign-in under the heading "Sign in to <name>" in the
-assistant's sign-in terminal on `/ws/terminal?agent_login=<id>`, then shows
-how it ended. A login added retitles the panel "Added <name>", drops the
-sign-in instructions, and shows a callout with its kind and plan, email and
-organisation (with the **Billed per use** badge for a login billed per use),
-once the page has read the list again its place, "Added as number <n> in
-your order", adding ", after <name>, billed per use" when an automatic login
-billed per use is above it (the server puts a subscription before the first
-login billed per use, and one billed per use last), and the login's live
-**Automatic** and **Use for shares** switches, the same calls, pending state
-and verbatim refusal as on its row, each with a line on what it does for
-this login: "Sessions can move here when the automatic logins above it run
-out.", adding ", charged per use to <organisation>" for a login billed per
-use, and "Sessions of <teammates> can run here too", with the same addition
-("No new teammate session starts or moves onto it while Automatic is off;
-one already on it keeps running." once Automatic is off). A login billed
-per use arrives with **Use for shares** off, and while it is off its line
-reads "Off, because sessions of <teammates> here would be charged per use
-to <organisation>. Turn it on to let them run here."
-The callout is as wide as the form.
-The switches show the login as the page's read of the list holds it, which
-each change reads again. A refused sign-in shows the refusal with **Start
-again**. The
-running sign-in is kept in `store/login-sign-in.ts` while the member moves
-between pages, and the Agents page holds the one `agent.login.result` wait
-for it, which the panel reads; an answer the server did not give (the
-gateway's `server did not answer`, `server unreachable`, a failed fetch) is
-no outcome, and the page waits again. The panel's one way to end the
-sign-in is **Cancel sign-in**, which sends Ctrl-C; pressed while the
-terminal is still starting, the panel says it is cancelling and sends it as
-soon as the terminal is up, also when the member has left the panel by then. A dropped socket reconnects to the same sign-in
-("Reconnecting to the sign-in…") instead of ending it. A line under the
-buttons says how long the sign-in keeps running if the member leaves the
-page: "for about <n> more minutes" when this tab opened its terminal,
-else "until about 15 minutes after it started"; the server's 15 minutes run
-from the sign-in's container start, a little before its terminal opens. It
-says Add login offers **Return to the sign-in** for it, and after a reload
-only once **Start sign-in** is refused because it is still running: the
-page keeps the running sign-in in memory alone, and the server's refusal
-names it again. While a sign-in runs, the Claude Code row
-says "Sign-in for <name> is still running." with **Return to the sign-in**, which reattaches its terminal, and
-Add login leads with the same callout, its primary button and **Close**,
-which leaves the sign-in running, and hides the form until that sign-in ends. The server refuses another add
-while one runs, naming it; the refusal shows the same way, with the server's
-words verbatim, until that sign-in ends. Every other refusal shows verbatim under
-"Sign-in not started". Once the server has ended a sign-in the panel shows
-that outcome alone: a refused attach of its terminal adds no **Try again**.
-The terminal opens only the links the sign-in button would, https pages on
-the vendor's hosts; any other prints "Not opened, as it is not a <vendor>
-sign-in page:" and the link as text. A server that stops listing `logins`
-closes the panel and stops the wait and every `agent.login.*` call.
+**Sign-in dialog.** `SignInDialog` (`components/agents/sign-in-dialog.tsx`), mounted once by
+`AppShell`, is the one place a sign-in runs. A surface opens it with
+`openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
+signs a default login in, `add` adds a Claude Code login (with `login`, it
+returns to that running sign-in), `again` signs a login in again (with
+`login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
+the launch dialog picks. The store holds only that, never anything typed, and
+is not persisted. Surfaces open it only where the gateway serves the terminal
+socket (`useCanSignIn`). It is a portal over the page, so the signed-out
+band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
+actions stay at its bottom, above the keyboard, while the step's body
+scrolls; wider, it is 576px, and 768px on the Sign in step. A
+`StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
+`add`, Sign in and Done otherwise, each step checked once done; a sign-in
+that added nothing crosses out the last step and names it "Not added".
+
+When `agent.list` gives the agent a `console_login_command` (Claude Code on a
+current server), every path but one asks **Sign in with** before anything
+runs; **Sign in again** of an added login of known kind runs that kind
+(below):
+`SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
+two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
+signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
+`add`, and, for a default login, on a step of its own before the terminal
+opens. While `agent.login.add` is pending the options are disabled. Each option is a bordered card with a radio dot; the checked one has
+the accent border and dot over a faint accent fill (`bg-accent-soft`). "Anthropic Console" adds a line on what Claude
+Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
+sign in": "Sign in with your Console account" creates no API key, and a
+sign-in that saves one adds nothing for an added login, replaces nothing
+when it signs an added login in again, and for the default login keeps it in
+Claude Code's configuration, billed per use. The
+default login's dialog shows "Reading your logins…" with **Start sign-in**
+disabled until `agent.login.list` answers, then starts at "Anthropic Console"
+when the default login's `kind` is `console` or `api_key`, else at "Claude
+subscription". A failed read shows its error verbatim under "Your logins
+were not read" with **Retry**, and neither option checked: **Start
+sign-in** waits for a pick or a read. **Start sign-in** fixes the command,
+so a later read changes neither the choice nor what the terminal types.
+**Sign in again** of an added login of kind `subscription` or `console`
+asks nothing and says, in body text, "Signs in with Anthropic Console, as
+this login does; to sign in with a Claude subscription, add a new login."
+(the two kinds swapped for a subscription login), since the server refuses
+a sign-in again of another kind, with `ConsoleDetail` under it in the muted
+helper style for a Console login; one of an unknown kind keeps
+the choice. A Console login on a server whose `agent.list` gives no
+`console_login_command`, as an older server served by a newer `cloudfield
+gui` does, is not signed in again: the dialog says the server cannot run an
+Anthropic Console sign-in and must be updated, with **Close**. The
+choice sends `console: true` to `agent.login.add`, or makes the default login
+type `console_login_command`. **Start again** and **Return to the sign-in**
+keep the kind the sign-in ran as; a listed sign-in without `console` ran as
+a subscription. **Return to the sign-in** on the Agents row passes the
+listed sign-in's name, `replaces` and `console` into the dialog's target, so
+a sign-in that ends before the dialog reads the list still offers **Start
+again** as the same Sign in again or add, of the same kind. Until `agent.list` answers, the `add` and `again` dialog
+shows "Reading your agents…", and its failure verbatim under "Your agents
+were not read" with **Retry**: only an answer without a
+`console_login_command` asks nothing, sends nothing, and drops "or Anthropic
+Console account" from the Name step's description.
+
+Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
+are disabled; a failed read, a later one too, shows the error verbatim
+with **Retry** and **Cancel**. A refused **Start sign-in** shows the
+server's words verbatim whatever else the step shows.
+
+**Name** checks the name as it is typed against the server's rule
+(`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
+member has), showing the rule under the field and the server's words in its
+place once the name breaks it, the field bordered in the failed colour.
+**Use for shares** starts from `share_new` in `agent.login.list` and says
+"Sessions of the teammates you share your account with (<names from
+`account.list`>) can run on this login too.", the words its row and Done
+use; with nobody it is disabled, saying "Your account is not shared with
+anyone, so this has no effect until you share it.", and its value is still
+sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
+without the `logins-share-choice` feature adds a subscription login shared
+whatever it is sent: there the switch shows on and disabled, saying "This
+server always adds a subscription login for shares; turn sharing off on the
+last step.", and no `shared` is sent. A server without
+`logins-per-use-unshared` adds every login shared, a Console one too: there
+it says "This server adds every login, a Console one too, on for shares,
+and a teammate's session on a Console login is charged per use; turn
+sharing off on the last step." A line says Automatic is on and what it
+does.
+
+**Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
+`SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
+shown, under "Runs `<command>` in a sandbox of its own." naming the command
+the sign-in runs, from `sign_in.console` when it is returned to. Above it, the link the terminal printed, when it is an https page on
+the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
+**Paste code** field that types the code and Enter into the terminal and
+clears itself; the code stays in that field's state alone. Until the
+sign-in prints something, a spinner says "Starting the sign-in…" and the
+field is disabled. Once a code is sent, the panel keeps its height and
+shows "Finishing the sign-in…" with **Send another code**, and the footer
+drops the countdown and disables **Cancel sign-in** until the outcome. While
+the field has focus, a touch screen's terminal key
+bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
+last rows in view. A device code is
+read in the terminal, never picked out of its words. The terminal opens only
+the links the button would; any other prints "Not opened, as it is not a
+<vendor> sign-in page:" and the link as text. For an agent whose sign-in
+hosts Cloudfield does not know, every link prints "Not opened: Cloudfield
+opens only the sign-in pages it knows, and it knows none for <agent>. Copy
+the link from the terminal:" and the link. A link printed before the
+dialog attached arrives in the replayed screen, which drops terminal link
+targets: it is read from the drawn rows, joining the rows the terminal
+wrapped, and one ending at the right edge is left to the terminal, as the
+agent may have broken it across lines. From 768px the terminal starts at 12
+rows and grows with what it printed. The footer reads "Close keeps it
+running. If you do not finish, it stops in about <n> minutes and adds
+nothing.", <n>
+from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
+`agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
+sign-in running. The dialog waits on `agent.login.result`, waiting again on
+an answer the server did not give, such as a proxy's 502 or 504 without a
+protocol error code.
+
+**Done** shows the login's kind and plan, email and organisation, its place
+("Added second in your Claude Code login order") and its live **Automatic** and **Use
+for shares** switches, the same calls as on its row; a login billed per use
+says why it is off for shares. A sign-in that added nothing shows the
+server's words verbatim at once. **Start again** waits for an
+`agent.login.list` read made after the sign-in ended; a failed read shows
+its error verbatim under the refusal, which then carries the heading
+"Sign-in result", with **Read logins again** instead.
+A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
+to that guide on GitHub (`ui/server-text.tsx`).
+
+A running sign-in comes from `sign_in` in `agent.login.list`, so a reload or
+another device finds it: the Claude Code row and every dialog entry show
+"Sign-in for <name> is still running", the same "If you do not finish" line,
+**Return to the sign-in** and **Cancel sign-in**. While the page shows a
+filled Sign in or Return to the sign-in, it holds the header primary, so the
+phone tab bar's **New** is drawn unfilled. The page and the dialog's card
+wait on its result and read the list again when it ends, so one finished
+or cancelled on another device disappears; the dialog drops its card on
+the result itself, before that read; the page reads it again when
+the dialog closes. **Return to the sign-in** takes the listed sign-in as
+it is: an add ends as "Added", one with `sign_in.replaces` as "Signed in
+again", and **Start again** repeats that same kind. **Sign in again** of an
+added login sends `replace` with the login's id; a running sign-in whose
+`sign_in.replaces` names a login is one too, so returning to it from Agents
+titles it "Sign in to <name> again" and the card "Sign-in again for
+<name>". It ends as "Signed in again: <name>", the login kept in its place,
+or as "Not signed in again: <name>" with the server's words. **Sign in
+again** of a login the list no longer has, as one removed on another
+device, says "Login <name> is no longer in your logins." with **Close**.
+
+When `agent.login.list` carries `added_refused`, the server starts no
+added login of this agent (on a server whose `--agent-definitions` entry
+gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
+disabled, and one line under **Add login**, "Added logins cannot run on
+this server:" and the reason verbatim, describes them all
+(`aria-describedby`). The dialog opened in add or again mode shows the
+title "Added logins cannot run on this server", the reason verbatim and
+**Close**, with no steps, and a sign-in that ended refused offers no
+**Start again**. The default login's
+**Sign in** stays. **Start again** of a **Sign in again** shows only while
+that read still lists the login.
+
+A default login signs in as `cloudfield agent login` does: the agent's
+`login_command`, or `console_login_command` when "Anthropic Console" is
+chosen, runs in a fresh Environment terminal tab
+(`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
+after the agent exits reaches a shell. The description above names the
+command. Opened with `switching`, it first calls `agent.login.check`:
+"Checking the sessions on your default login…", then the refusal verbatim
+with **Retry** and **Cancel**, or the choice; method not found (an older
+server) passes. **Start sign-in** checks again, showing a refusal the same
+way, and types the command only once the check passes; **Start again**
+checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
+only. **Cancel sign-in** is enabled once the terminal attached, as the
+command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
+later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
+shows the login it found, or why the agent is still signed out. For
+Claude Code, **Done** shows the default login's facts and switches only
+from the `agent.login.list` read after the exit: "Reading your logins…"
+until it lands, and a failed read verbatim with **Retry**. When the kind
+read back is not the one chosen (a subscription after "Anthropic Console",
+or a Console profile or API key after "Claude subscription"), the callout
+turns needs-you, its heading shows the kind and plan without the email or
+organization (those come from Claude Code's configuration, which the new
+sign-in may have written), and an alert says what Cloudfield found in which file
+(`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
+`primaryApiKey`), then what Anthropic documents Claude Code uses;
+for a subscription read after the Console it also says Cloudfield cannot
+tell which of a subscription and a saved API key Claude Code uses. After a
+switch, a default login read back with the kind it had in the list at
+**Start sign-in**, and the same organization id and email, at least one of them recorded, turns the callout needs-you with
+"Your default login did not change: …", after the kind alert when the kind
+is not the one chosen, and puts **Start again** beside
+**Done**, since the terminal's exit carries no result. A default
+Console or API-key login's **Use for shares** says "A share cannot use this
+kind of login.", as on its row. A dropped
+connection leaves the tab running and says so.
 
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),
 mounted by `AppShell` under `StaleBanner`, shows while any installed agent in
 the member's own `agent.list` has `login_problem`: a needs-you band with one
 line per agent, "Claude Code is signed out" when the login file cannot sign
 it in (`login_blocks_launch`) or "Claude Code's sign-in was refused" when an
-agent refused, then the problem verbatim, **Sign in on Agents** and a dismiss
-button at the right. On narrow screens each agent's label and problem stack;
+agent refused, then the problem verbatim, **Sign in again** and a dismiss
+button at the right. **Sign in again** opens the sign-in dialog in place on
+that agent's default login; with several agents signed out there is one per
+agent, at the end of its line (under it on narrow screens), named and hinted
+"Sign in to <agent> again", and where the gateway serves no terminal
+socket there is none. On narrow screens each agent's label and problem stack;
 the actions stay beside them. Dismissal hides the alert for the current app
 launch; it appears again next launch. Otherwise it leaves out what already
 sits beside its own sign-in action: everything on the Agents page, and, in
-the Chat view of a session on the member's own account whose reason is a
+the Chat view of a session on the member's own account and default login whose reason is a
 refused turn or open, that session's agent. If not dismissed, it goes when a
 read no longer reports the problem. `agent.list`
 has no event, so it reads again every 60 seconds while the page is visible,
@@ -7452,7 +7705,7 @@ install command appears above the dock. Use **Copy login command** or
 **Copy install command**, paste at a shell prompt, review the command, then
 press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
 both stop at the space available to the dock. A gateway without a terminal
-socket prints the `aether terminal` commands.
+socket prints the `cloudfield terminal` commands.
 **Check** re-reads `agent.list` and lists
 **Installed**, **Enhanced installed** and **Login found** or **No login
 found**, or **Signed out:** or **Sign-in refused:** with `login_problem` when
@@ -7509,7 +7762,7 @@ There are three shapes. A gh the member installed into their own home
 directory - which the probe reports as `path`, and which comes first on PATH
 and survives every image - is named as the file it is, with no image command
 at all. A member on their own saved image is offered the install-and-save that
-keeps it first, and told that `aether env reset` removes it. A member on the
+keeps it first, and told that `cloudfield env reset` removes it. A member on the
 server's standard image is told an admin runs the command, or just to reopen
 the terminal when the image has already moved without them. Every remedy the
 copy names is reachable from the dock right below: **Save environment**, or
@@ -7531,13 +7784,13 @@ rest on the server; success names the account and the signing key's
 fingerprint, and **Close** returns to the page, whose **GitHub** disclosure
 then opens on "Connected in this session as `<login>`" - the connection is
 React state that a reload loses. Server refusals - most often `github: not
-logged in to github.com in the environment terminal; run aether github
+logged in to github.com in the environment terminal; run cloudfield github
 connect` - render verbatim in the same
 monospace pane the Repository step gives git's output, because gh's answer
 runs to several lines, and leave the screen open to retry.
 
 Where the gateway serves no terminal socket the screen gives the CLI path
-and nothing else: `aether terminal`, the same `gh auth login`, then `aether
+and nothing else: `cloudfield terminal`, the same `gh auth login`, then `cloudfield
 github connect`. There is no **I've logged in** button there - with no
 terminal to log in through, the whole flow is the CLI's. The login command
 itself lives in `src/lib/github.ts`, so the screen and the Playwright spec
@@ -7815,7 +8068,7 @@ link '<link>'`, then approve that device. **Merge with another member**
 opens a dialog with two tabs:
 
 - **Get a merge code** sends `member.merge.start` and shows the code, a
-  per-second expiry countdown and `aether member merge <code>`. Proposing
+  per-second expiry countdown and `cloudfield member merge <code>`. Proposing
   and cancelling publish no event, so `connect` re-reads
   `member.merge.pending` every 5 seconds while that code is valid or a
   proposal is open, dialog closed or not, and when the tab wakes. Only the
@@ -7976,7 +8229,9 @@ server-fetched source with its mirror status and deploy key, the checkout
 Origin) with its Advanced part open; **Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
-sessions with **Change…** (`workspace.settings`), and, where the server offers
+sessions with **Change…** (`workspace.settings`), whose dialog also has a
+**Questions** switch, shown only when the workspace carries `questions` and
+sent only when changed, and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**
@@ -7991,7 +8246,7 @@ read with `workspace.environment.get` when the page opens. A link that opens
 the page with `section: 'environment'` scrolls that section into view once it
 has loaded.
 
-- An admin edits the **Setup script** in a monospace field and each variable
+- The workspace's owner or a super admin edits the **Setup script** in a monospace field and each variable
   as a row: name, value, a **Secret** checkbox and **Remove**. A saved secret
   shows a fixed row of dots, since the page never holds its value: its name is
   read-only, **Replace** swaps the dots for an empty field and **Keep
@@ -8000,7 +8255,8 @@ has loaded.
   A value with line breaks, whether loaded, imported or pasted into the
   one-line field, is edited in a multi-line field that does not wrap. As a
   secret it shows the dots and **Replace** instead, since that field cannot
-  mask.
+  mask. A saved variable the server gives a `note` (a name Cloudfield sets
+  inside sessions) shows that note under its row until the name is changed.
 - **Import .env…** (`components/workspace-environment-import.tsx`) takes
   pasted `NAME=VALUE` lines or a chosen file, parsed by `lib/dotenv.ts`, the
   format `cloudfield workspace env import` reads. It lists each name as **New** or
@@ -8023,7 +8279,7 @@ has loaded.
   sends nothing. The server's refusal shows verbatim under **Not saved**, and
   the edits stay. A result's `warning` shows under **Saved**.
 - Any other member reads the script, each name and each plain value, with
-  **Secret** in place of a secret's value, whether egress is limited and to
+  **Secret** in place of a secret's value and a variable's `note` under it, whether egress is limited and to
   which hosts, and **Only an admin can change this.** A failed read shows the server's error with **Retry**.
 
 When the setup script fails a launch, the New session and template launch
@@ -8032,7 +8288,7 @@ the script printed (`components/launch/setup-output.tsx`, from the error's
 `setup_output`).
 When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
-its closing `aether workspace mirror adopt` command moved into a code block
+its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review source mirror → Adopt candidate**; other members read where an admin
 adopts it.
@@ -8070,13 +8326,86 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
+| You | Memory (`memory`) | Assistant: Use my preferences in the assistant (`preferences-enabled`); Preferences (`preference-list`); Export and import (`export-import`) |
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
+
+**Export and import** (`memory-portable.tsx`), at the end of Memory, has
+two buttons. **Export…** opens a dialog with a box for each section,
+preferences, notes and the environment recipe, all ticked. Each choice
+calls `member.export` with `dry_run`, `only` naming exactly the ticked
+sections and `recipe: true` when the recipe is one of them. Rows show
+only the answer to the request the boxes make now: a count for preferences
+and notes, and for the recipe its size, **None** with `cloudfield env
+draft` to write one, or **Left out** with the reason from `left_out`, such
+as a control character or a viewer's missing launch right. An answer to an
+earlier choice is never shown, and **Download** stays off until the
+current one arrives. A server older than the recipe section refuses
+`only` with `unknown section "recipe"`; the dialog shows that error and a
+line saying this server does not carry the recipe and to untick it, and
+unticks nothing itself. The dialog also shows what was left
+out and why, what is never included and the secret scan; **Download** sends
+the request of the dry run shown, without `dry_run`. If its answer
+differs from the dry run shown in size, sections, counts, the recipe's size
+or `left_out`, it saves nothing, shows the new answer and says the export
+changed since it was shown, or that it now holds nothing to export; otherwise it checks the file's SHA-256 in the browser and saves
+`cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
+mismatch; closing the dialog first discards the download. With nothing to
+export it reads **Nothing to export yet**.
+**Import…** takes a file and shows `member.import`'s dry run item by item,
+each group in the file's order, a **Left out** row in warning text with
+its reason; each group shows 20 rows and **Show N more**
+the next 20, and its tally counts them all. A workspace name in the file
+that matched none, or several, of the member's workspaces in any dry run,
+as the server reports it, gets a select (20, then **Show N more**) that
+maps it, by id, to one of them (`workspaces`) or leaves its items out
+(`leave_out`); a name several workspaces share is told apart by base
+branch, owner, origin and id. Rows of a name the latest dry run could not
+resolve, and no choice covers, read **Needs a workspace**, and a line beside
+**Import** counts them, such as `7 items need a workspace`; left out, they
+read **Left out**, muted, with the server's reason. A row mapped to a
+workspace of another name shows both, such as `"old-project" → "project"`.
+Each choice runs the dry
+run again, and **Import** waits for it and sends the same `workspaces` and
+`leave_out`; the plan digest covers every planned item, with its workspace,
+and the `leave_out` names. Text from the file
+or the server shows as the CLI's `visible()` shows it: control characters as
+spaces, format characters as `\u` escapes. **Import** sends the same call
+without `dry_run` and with the preview's `plan`, and locks the selects and
+**Cancel** until it answers; a `-32003` refusal shows the server's message
+and **Preview again**, and **Import** stays off until the new dry run
+answers. A dry run the server answers with a 5xx, such as `member import
+capacity is busy; retry later`, with a 408 because the upload timed out,
+or that loses its connection offers **Preview again** too; a failed write
+shows its error as it is, and **Import** sends the same `plan` again, which
+the server refuses if the first write landed. A 408 on the write leaves
+**Import** on for the same `plan`: the gateway answers 408 only while it
+reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
+**Close**.
+Every import call sends `recipe: true`. A file's recipe is its own group,
+**Environment recipe**: `~/.aether/environment.sh` and its size, and, while
+it would be written, a line that import does not run it and that it runs
+as you, with sudo, when you run it. **Import** sends the previewed recipe's
+SHA-256 as `recipe_sha256`, and the server writes no other recipe. A
+recipe left out shows the server's reason, such as a control character;
+one the secret scanner flags shows only `recipe, text not shown` and its
+reason, without path or size. The dialog has no replace choice: a
+different text recipe already there stays left out with a line naming
+`cloudfield import` with `--overwrite`, which shows only for that reason,
+not for a binary file already there, which import never replaces. While
+the plan writes a recipe, a line beside the sticky **Import** says
+`Writes ~/.aether/environment.sh without running it. When you run it, it
+runs as you, with sudo.` A file with no items reads `The file holds no
+preferences or notes.` when the server left its recipe alone.
+After the write the dialog lists what was added, with **Pin for me** on an
+added note the file had pinned for its exporter, and the preferences
+reload. The file stays in the dialog's own state: never in the store, local
+storage or a log. An imported preference reads **Imported** in the list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
@@ -8237,7 +8566,9 @@ Categories:
   `workspace.child_limits`, a read-only row gives the active workspace's limit.
 - **Usage**: the subscription usage of your account, or of an account
   shared with you. A provider that reports `unauthenticated` keeps the
-  server's error and adds **Sign in on Agents**.
+  server's error and adds **Sign in again** at the row's end, which opens the sign-in dialog
+  in place, where the gateway serves the terminal socket. Once that dialog
+  closes the section reads the usage again with `refresh`.
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
@@ -8275,9 +8606,15 @@ Categories:
     memory stall could not be read, and why: what could not be
     measured, memory or a disk under its launch line (what the server keeps
     free plus the least a launch needs), or the server's memory stall at
-    its limit.
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
   - **Memory** and each **Disk** show free against total as a meter marked
-    at the launch line. **Memory stall** shows the server's figure over 60
+    at the launch line. A disk's line counts what is booked by the server's writes
+    under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -8324,11 +8661,69 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
+- **Live sessions per member**, a row in **Server › Admin**, for super admins
+  when the server answers `server.live_session_limit`: a text field with a
+  numeric keyboard, empty for no limit, digits for a limit, and anything else
+  refused with Save disabled, **Save**, and **Use <n>** that fills in the suggested
+  value, the most live sessions any member owns now. The help line says the
+  saved limit and the suggestion. A failed read shows the error and **Try
+  again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
-  meaning the flag or automatic value shown in grey, and **Save**. The launch
+  meaning the flag or automatic value shown in grey, and **Save**. Memory is
+  shown to two decimals (two significant digits under 1 GiB): 12000000000
+  bytes reads `11.18`. Memory typed is the number typed times 2^30,
+  rounded to whole bytes. Saving another field while the memory field has not
+  been edited since it loaded sends the limit's exact bytes, so memory stays as it
+  was; an edit typed back to the same text counts as typed. The launch
   dialog reads the same method for the grey values and sends a
   session's own `limits` under **Resource limits**. A server whose
   `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
@@ -8359,7 +8754,7 @@ Categories:
   after an install the admin started from it; it never shows for a plain
   `on` or `unsupported`. Dismissal is persisted as `sysboxNudgeDismissed`.
   Non-admins and older servers see neither. An `off` reason is shown
-  verbatim; the not-root reason, which contains `sudo aether-server sysbox
+  verbatim; the not-root reason, which contains `sudo cloudfield-server sysbox
   install`, hides **Install** and offers that command with a copy button.
 - **Remote access**, when the server answers `server.edge` (the `edge`
   store slice, read at hydration): the **Edge** URL or `Off`, the copyable
@@ -8376,7 +8771,7 @@ Categories:
   another server than the one shown (`The gateway now reaches another
   server; reload and try again.`), and reads `server.edge` again. A
   `token-revoked` or `not-signed-in` refusal from the claim signs in again
-  and repeats it once. Without those verbs it shows `aether edge connect` to
+  and repeats it once. Without those verbs it shows `cloudfield edge connect` to
   copy ([edge.md](edge.md#server-id-and-claiming)).
 
 Repository settings, base freshness and the source mirror live on the
@@ -8461,7 +8856,7 @@ first two:
 | off | no subscription, or one the server has dropped | unchecked |
 | blocked | `Notification.permission` is `denied` | how to allow notifications in the browser |
 | unsupported, `desktop` | the Electron shell | that the desktop app notifies by itself |
-| unsupported, `gateway` | any gateway but the server's own | that `aether gui` cannot be opened by a notification later |
+| unsupported, `gateway` | any gateway but the server's own | that `cloudfield gui` cannot be opened by a notification later |
 | unsupported, `home-screen` | no Web Push, on an iPhone or iPad outside a home-screen app | install steps in a dismissible callout (kept in `localStorage`) in place of the switch, and a link to [Add it to your home screen](networking.md#add-it-to-your-home-screen) |
 | unsupported, `browser` | no Web Push anywhere else, the Android app's WebView included | the same link |
 
@@ -8745,7 +9140,7 @@ code, and **Open link** opens it as a handed-over link, so a join or claim
 link can be given before signing in; anything else answers
 `That is not an invitation or claim link.` A join or claim link entered in
 the Tailscale or SSH address field opens the same way. A link whose member
-is pending says **Waiting for an admin to approve you** with the `aether
+is pending says **Waiting for an admin to approve you** with the `cloudfield
 member approve` command instead of **Connected**, and reconnects only on
 **Continue**, because a pending member's hydration fails. The relay panel
 stays mounted, hidden, while another card is shown, so a link in flight
@@ -8785,7 +9180,7 @@ else the first agent is the filled button, with **Skip for now** beside Back. A 
 a dash in the step list instead of a check. On a phone the setup
 sub-screen's Back row scrolls with the page rather than sticking over the
 cards. A gateway that cannot
-install agents says to run `aether agent add` from a terminal instead.
+install agents says to run `cloudfield agent add` from a terminal instead.
 
 First session is the launch form, not a copy of it: `RunFields` and
 `useAgentChoice` from `src/components/launch/run-fields.tsx` are what the
@@ -8868,7 +9263,8 @@ from a nightly is not older than that nightly.
   (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
   carries `auto_update`: **Off**, **When idle** and **As soon as released**
   pills for a super admin, the current value as a badge for everyone else,
-  and under it what the current value does
+  and under it what the current value does, including how often the server
+  looks for a release: every 6 hours under Off, every 5 minutes otherwise
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
@@ -8890,8 +9286,12 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  *up to 6 scheduled releases a day, each a restart* on nightly, more if
-  one is rolled back or an admin cuts builds by hand. Once saved,
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,
@@ -9035,8 +9435,11 @@ that runs a newer release than a client refuses that client
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
-      and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). Who
+      and names only the sessions still starting. After the server took
+      an attempt back, for a session that was starting or for room that
+      writes under way have booked, a scheduled row under either rule
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the
@@ -9051,12 +9454,12 @@ that runs a newer release than a client refuses that client
     While the server is behind (its row says *available*, or
     `update.check` reports `server_behind` because the server's own
     release check failed), the client row adds *Update the server first,
-    from its row above or with aether server update; this client updates
+    from its row above or with cloudfield server update; this client updates
     after it.* When `update.check` reports `server_first`, `update.apply`
     would refuse, so the client row drops **Update now**; a member is told
-    to ask an admin to run `aether server update`.
+    to ask an admin to run `cloudfield server update`.
   - **Members** see *Server X is available.* and *Ask an admin to run
-    `aether server update`; this client updates after it.*, with no
+    `cloudfield server update`; this client updates after it.*, with no
     buttons. A failed update shows the server's error and says to ask an
     admin.
 - **Server phases.** `server.update` events land on the `server` slice
@@ -9121,12 +9524,12 @@ that runs a newer release than a client refuses that client
     password: {cli_path} is in a directory this account cannot write to.
     The dialog is labelled osascript, the tool Cloudfield asks
     through. Cloudfield never sees your password.*
-  - *manual*: no button. The row shows `sudo aether update` with a copy
-    button.
+  - *manual*: no button. The row shows `sudo` and the `update_command` the
+    gateway reports (`aether update` when it reports none), with a copy button.
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
-  `aether update`. One line names `target_version`, such as *This aether cannot
+  `cloudfield update`. One line names `target_version`, such as *This cloudfield cannot
   update itself. Install vX from its release page.*, followed by a link to
   that tag's GitHub release page. The link appears only when the tag has
   the `vMAJOR.MINOR.PATCH[-PRERELEASE]` form.
@@ -9145,7 +9548,7 @@ that runs a newer release than a client refuses that client
   after the re-checks report this machine as current:
   - the paths replaced;
   - the `restart_command` for a co-located `cloudfield-server`;
-  - a rebuild still running, or its real error with `aether gui build`.
+  - a rebuild still running, or its real error with `cloudfield gui build`.
 
   A `403` answer means the macOS dialog was cancelled or the password
   refused: *Update cancelled, nothing was changed.*, muted, with the
@@ -9175,7 +9578,7 @@ that runs a newer release than a client refuses that client
   The reverse direction is `ServerTooOldBanner`: when the server release
   is older than this client's (release cores compared, so a source build of
   the same release does not count), `App` floats *This server is older than
-  this app*, the versions and `aether server update` over the mounted
+  this app*, the versions and `cloudfield server update` over the mounted
   shell. The check can answer while a form is half filled, so the warning
   never replaces the shell or takes focus. The server version is whichever
   was read last: `server.info` on a hydration, or the live server half of
@@ -9197,10 +9600,11 @@ that runs a newer release than a client refuses that client
   published release matches the server; the click then installs nothing
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
-  (`aether update`, or `sudo aether update` for a *manual* install) is
+  (the gateway's `update_command`, with `sudo` before it for a *manual* install;
+  `aether update` when the gateway reports none) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
-  followed by what makes it take effect: *Then restart `aether gui` and
+  followed by what makes it take effect: *Then restart `cloudfield gui` and
   reload this page.*, or in the desktop shell *Then quit and reopen the
   desktop app.*, because the running gateway keeps the binary it started
   with. A client that cannot update itself gets neither button nor
@@ -9211,7 +9615,7 @@ that runs a newer release than a client refuses that client
   - under the desktop shell, the gateway relaunches and the page comes
     back on the new version;
   - in a browser tab, the gate says *Cloudfield X is installed.*, says to
-    restart `aether gui`, and offers **Reload**.
+    restart `cloudfield gui`, and offers **Reload**.
 
   A later `update.check` that reached the server (`server_version` set, no
   `server_error`) and reports `client_update_required: false` ends the

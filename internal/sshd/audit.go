@@ -3,6 +3,8 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -37,6 +40,12 @@ const (
 	MethodConnectorCreate  = "connector.create"
 	MethodConnectorReused  = "connector.reused"
 	MethodConnectorRemoved = store.AuditConnectorRemoved
+	// MethodAgentLoginAdded is a sign-in adding the login it names, after
+	// the agent.login.add that started it returned.
+	MethodAgentLoginAdded = "agent.login.added"
+	// MethodAgentLoginReplaced is a sign-in signing the login it names in
+	// again, after the agent.login.add that started it returned.
+	MethodAgentLoginReplaced = "agent.login.replaced"
 )
 
 const (
@@ -52,6 +61,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberApprove:        true,
 	protocol.MethodMemberRemove:         true,
+	protocol.MethodMemberDeviceApprove:  true,
 	protocol.MethodMemberDeviceRevoke:   true,
 	protocol.MethodMemberIdentityRemove: true,
 	protocol.MethodMemberMergeAccept:    true,
@@ -63,6 +73,21 @@ var auditedMethods = map[string]bool{
 	protocol.MethodWorkspaceOwnerSet:     true,
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodPermissionPromptsSet:  true,
+	protocol.MethodMemberExport:          true,
+	protocol.MethodMemberImport:          true,
+	protocol.MethodMemberSignInsExport:   true,
+	protocol.MethodMemberSignInsImport:   true,
+
+	protocol.MethodHostSet:          true,
+	protocol.MethodHostRemove:       true,
+	protocol.MethodHostWorkspaceSet: true,
+	protocol.MethodHostMemberSet:    true,
+
+	protocol.MethodAgentLoginRename: true,
+	protocol.MethodAgentLoginRemove: true,
+
+	protocol.MethodQuestionAnswer:  true,
+	protocol.MethodQuestionDismiss: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -70,16 +95,19 @@ var auditedMethods = map[string]bool{
 var assistantReads = map[string]bool{
 	protocol.MethodMemberList:     true,
 	protocol.MethodTerminalStatus: true,
+	protocol.MethodGrantGet:       true,
+	protocol.MethodCeilingGet:     true,
 }
 
 type auditNoteKey struct{}
 
 // auditNote is what the call behind a dispatch learns for its audit entry:
-// whether it changed something, and the first workspace the server
-// resolved for it.
+// whether it changed something, the first workspace the server resolved
+// for it, and the device it found.
 type auditNote struct {
 	changed   bool
 	workspace domain.WorkspaceID
+	device    domain.DeviceID
 	// always marks an answer that also turned auto-allow on, or a launch
 	// that chose it, which is audited whoever made it.
 	always bool
@@ -91,6 +119,13 @@ type auditNote struct {
 func noteChange(ctx context.Context) {
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
 		note.changed = true
+	}
+}
+
+// noteDevice records dev as the device the call behind ctx found.
+func noteDevice(ctx context.Context, dev domain.DeviceID) {
+	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
+		note.device = dev
 	}
 }
 
@@ -120,17 +155,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 			return
 		}
 	}
-	var via, connector, client string
-	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
-	case ok && id.connector != "":
-		via, connector, client = ViaConnector, id.connector, id.connectorClient
-	case ok:
-		via = ViaCLI
-	case fromAssistant(ctx):
-		via = ViaAssistant
-	default:
-		via = ViaDashboard
-	}
+	via, connector, client := auditVia(ctx)
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
@@ -145,6 +170,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		DeviceID    string `json:"device_id"`
 		ProposalID  string `json:"proposal_id"`
 		State       string `json:"state"`
+		HostID      string `json:"host_id"`
+		LoginID     string `json:"login_id"`
+		QuestionID  string `json:"question_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -152,9 +180,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		WorkspaceID string `json:"workspace_id"`
 	}
 	var res struct {
-		Run   made `json:"run"`
-		Item  made `json:"item"`
-		Merge struct {
+		SHA256 string `json:"sha256"`
+		Run    made   `json:"run"`
+		Item   made   `json:"item"`
+		Merge  struct {
 			AbsorbedID string `json:"absorbed_id"`
 		} `json:"merge"`
 		Link struct {
@@ -162,7 +191,11 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
-	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID)
+	// A sign-ins file that was returned had its entry written first.
+	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
+		return
+	}
+	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
@@ -173,16 +206,48 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole, protocol.MethodMemberApprove,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke, protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID
+	case protocol.MethodMemberDeviceApprove:
+		// Never the caller's text, which can hold a live approval code.
+		target = ""
+		if note != nil {
+			target = string(note.device)
+		}
 	case protocol.MethodMemberDeviceRevoke:
 		target = ids.DeviceID
+		// A refused call may carry a live approval code as its device id.
+		if store.IsApprovalCode(target) {
+			target = ""
+		}
 	case protocol.MethodMemberMergeAccept:
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
 	case protocol.MethodSlackUnlink:
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
+	case protocol.MethodMemberExport, protocol.MethodMemberSignInsExport:
+		target = res.SHA256
+	case protocol.MethodMemberImport, protocol.MethodMemberSignInsImport:
+		// The file arrived even when the import refused it.
+		var in struct {
+			Content []byte `json:"content_base64"`
+			DryRun  bool   `json:"dry_run"`
+		}
+		if json.Unmarshal(params, &in) == nil {
+			// A sign-ins import that went ahead had its entry written first.
+			if method == protocol.MethodMemberSignInsImport && !in.DryRun && perr == nil {
+				return
+			}
+			sum := sha256.Sum256(in.Content)
+			target = hex.EncodeToString(sum[:])
+		}
+	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
+		target = ids.HostID
+	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss:
+		target = ids.QuestionID
 	}
-	if workspace == "" && ids.RunID != "" {
+	// A device approval acts on no run; a run_id beside it would show the
+	// entry to that run's workspace admins.
+	if workspace == "" && ids.RunID != "" && method != protocol.MethodMemberDeviceApprove {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {
 			workspace = string(r.WorkspaceID)
 		}
@@ -197,7 +262,24 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	if perr != nil {
 		e.Code = perr.Code
 	}
+	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
+		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
+	}
 	s.recordAudit(ctx, e)
+}
+
+// auditVia is how the call behind ctx arrived, and the connector and its
+// client when one made it.
+func auditVia(ctx context.Context) (via, connector, client string) {
+	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
+	case ok && id.connector != "":
+		return ViaConnector, id.connector, id.connectorClient
+	case ok:
+		return ViaCLI, "", ""
+	case fromAssistant(ctx):
+		return ViaAssistant, "", ""
+	}
+	return ViaDashboard, "", ""
 }
 
 // RecordConnectorEvent records method, such as MethodConnectorCreate,

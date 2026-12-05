@@ -76,6 +76,9 @@ func deviceChange(method string, params any, verb string) error {
 			return err
 		}
 		fmt.Printf("%s device %s %q of member %s\n", verb, res.Device.ID, res.Device.Label, res.Device.MemberID)
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
+		}
 		return nil
 	})
 }
@@ -98,7 +101,7 @@ func deviceApprove(codeOrID string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("device approve: not approved; a person must check the device shown above and confirm with y in their own terminal: aether device approve %s, or approve it from the dashboard's Needs you card", codeOrID)
+			return fmt.Errorf("device approve: not approved; a person must check the device shown above and confirm with y in their own terminal: cloudfield device approve %s, or approve it from the dashboard's Needs you card", codeOrID)
 		}
 		var res protocol.MemberDeviceResult
 		params := protocol.MemberDeviceApproveParams{Code: lookup.Code, DeviceID: found.Device.ID}

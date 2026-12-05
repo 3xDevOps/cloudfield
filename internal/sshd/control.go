@@ -316,10 +316,14 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	if m.Pending && method != protocol.MethodServerInfo {
 		return nil, &protocol.Error{
 			Code:    protocol.CodeDenied,
-			Message: "membership pending admin approval; ask an admin to run: aether member approve " + string(member),
+			Message: "membership pending admin approval; ask an admin to run: cloudfield member approve " + string(member),
 		}
 	}
 	if perr := connectorScopeRefusal(ctx, method); perr != nil {
+		s.auditCall(ctx, member, method, params, nil, perr, false)
+		return nil, perr
+	}
+	if perr := s.grantBackstop(ctx, member, method, params); perr != nil {
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}

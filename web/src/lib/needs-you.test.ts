@@ -79,6 +79,13 @@ const rows: {
     reason: 'Question: answer in the terminal',
   },
   {
+    // The server's question stands in for the needs-input row it replaces.
+    id: 'ask',
+    run: record({ state: 'needs-you', reason: 'needs input: which database?' }),
+    ctx: { askItems: { run_1: { reason: 'Waits on your answer', question: 'q-1' } } },
+    reason: 'Waits on your answer',
+  },
+  {
     id: 'queued-message',
     run: record({ member_id: bob.id }),
     ctx: {
@@ -342,6 +349,22 @@ describe('needs you conditions', () => {
     const ctx = stateContext({ viewerID: bob.id, viewerRole: bob.role })
     expect(needsYou(asking, ctx)).toBeUndefined()
     expect(presentRun(asking, ctx)).toEqual({ state: 'waiting', reason: 'Waiting for Alice' })
+  })
+
+  it('waits on the member in control for a needs-input question in a workspace with questions on', () => {
+    const on = { workspaces: { [workspace.id]: { ...workspace, questions: true } } }
+    const asking = record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' })
+    // Nobody controls it: the owner gets the row and Reply from the run alone, though the list was last
+    // read on the question's run.question event, before the session turned needs-you.
+    expect(needsYou(asking, stateContext({ ...on, askItems: {} }))?.action(asking)).toEqual({ kind: 'reply', label: 'Reply' })
+    expect(presentRun(asking, stateContext({ ...on, viewerID: bob.id, viewerRole: bob.role }))).toEqual({ state: 'waiting', reason: 'Waiting for Alice' })
+    // Bob controls it: the question is his, and the owner waits on him.
+    const held = { ...asking, controller_member_id: bob.id }
+    expect(needsYou(held, stateContext({ ...on, viewerID: bob.id, viewerRole: bob.role }))?.action(held)).toEqual({ kind: 'reply', label: 'Reply' })
+    expect(needsYou(held, stateContext(on))).toBeUndefined()
+    expect(presentRun(held, stateContext(on))).toEqual({ state: 'waiting', reason: 'Waiting for Bob' })
+    // Questions off: the owner's, as before.
+    expect(needsYou(held, stateContext())?.id).toBe('needs-input')
   })
 
   it("shows a paused run as Paused, not the agent's question", () => {

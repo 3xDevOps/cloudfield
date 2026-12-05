@@ -288,7 +288,7 @@ describe('onboarding wizard', () => {
 
     const callout = (await screen.findByText('Waiting for an admin to approve you')).closest('[data-tone]')
     expect(callout?.textContent).toContain('Linked to box:2222 as Sam (collaborator, pending).')
-    expect(callout?.textContent).toContain('aether member approve mem_sam')
+    expect(callout?.textContent).toContain('cloudfield member approve mem_sam')
     expect(useStore.getState().connectionEpoch).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(useStore.getState().connectionEpoch).toBe(1)
@@ -707,6 +707,20 @@ describe('onboarding wizard', () => {
     expect(cmd.value).toContain('git push -u aether')
     // This clone had no pushable origin to record, so the step claims none.
     expect(screen.queryByText(/Runs push to/)).toBeNull()
+  })
+
+  it('names the remote the gateway linked in the push command', async () => {
+    const client = fakeApi({
+      localLinkRepo: vi.fn(async () => ({ repo: '/src/repo', remote: 'cloudfield', url: 'ssh://alice@host:2222/wsp_1' })),
+    })
+    seed()
+    render(<OnboardingRoute params={{}} client={client} />)
+    await toRepoStep()
+    fireEvent.change(await screen.findByLabelText('Repository path'), {
+      target: { value: '/home/alice/code/myproject' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
+    expect((await screen.findByLabelText<HTMLInputElement>('Push command')).value).toBe('git push -u cloudfield main')
   })
 
   it('offers the folders the gateway already knows as suggestions', async () => {

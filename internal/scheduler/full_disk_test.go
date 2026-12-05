@@ -376,7 +376,7 @@ func (r *diskVMs) Destroy(ctx context.Context, id runtime.ID) error {
 	return r.disk.unlink(vmFile(id, ""))
 }
 
-func (r *diskVMs) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *diskVMs) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
 	return r.disk.size(vmFile(id, "memory")), nil
 }
 
@@ -620,7 +620,7 @@ func (h *fullDiskHost) releasable() (closed, memory, finished uint64) {
 		if e == nil || sess == h.stuck {
 			continue
 		}
-		saved, _ := h.vms.SavedMemory(sess.cid)
+		saved, _ := h.vms.SavedMemory(context.Background(), sess.cid)
 		memory += saved
 		switch {
 		case e.retained && e.status.Terminal():
@@ -711,7 +711,7 @@ func (h *fullDiskHost) sleepsSettled(since time.Time) bool {
 		if e.status.Terminal() || e.paused {
 			continue
 		}
-		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) {
+		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) && e.saveRefusedAt.Before(since) {
 			return false
 		}
 	}

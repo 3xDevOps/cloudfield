@@ -54,3 +54,27 @@ func (d *Docker) UsesSessionSlice(ctx context.Context) (bool, error) {
 	parent, err := d.cgroupParent(ctx)
 	return parent == SessionSlice, err
 }
+
+// Cgroups names a container's cgroup under the parent its cgroup driver
+// gives it. The namer reads the driver on its first call only, whether or
+// not that read succeeds.
+func (d *Docker) Cgroups(ctx context.Context) func(ID) (string, error) {
+	var parent string
+	var err error
+	asked := false
+	return func(id ID) (string, error) {
+		if !asked {
+			parent, err = d.cgroupParent(ctx)
+			asked = true
+		}
+		switch {
+		case err != nil:
+			return "", err
+		case parent == SessionSlice:
+			return "/" + SessionSlice + "/docker-" + string(id) + ".scope", nil
+		case parent == "/aether":
+			return "/aether/" + string(id), nil
+		}
+		return "", fmt.Errorf("runtime: the cgroup of container %s: the Docker daemon's cgroup driver is neither systemd nor cgroupfs", id)
+	}
+}

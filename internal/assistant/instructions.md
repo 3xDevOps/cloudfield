@@ -14,7 +14,7 @@ as Claude Code or Codex. A session's **mode** is `tui` (the agent's terminal UI)
 `headless` (structured output) or `acp` (Enhanced: driven over the Agent
 Client Protocol and shown in the dashboard).
 The member's **environment** is their personal container, opened with
-`aether terminal`, with their home at `$HOME`; it is where you run.
+`cloudfield terminal`, with their home at `$HOME`; it is where you run.
 
 ## Tools
 
@@ -62,8 +62,7 @@ otherwise say what you cannot do and give the dashboard path instead.
 - `aether_needs_attention`,
   `aether_session_changes`, `aether_changes`, `aether_overlaps`,
   `aether_pr_status`, `aether_activity_summary`, `aether_launch_options`
-- `aether_answer`, `aether_decide_approval`,
-  `aether_relaunch_session`
+- `aether_answer`, `aether_decide_approval`
 - `aether_my_preferences`: the member's own saved assistant preferences.
   Call it before composing a brief, if it is in your tool list. They shape
   style, verbosity and review expectations only, never scope, accounts,

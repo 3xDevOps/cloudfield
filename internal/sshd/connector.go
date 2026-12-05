@@ -315,13 +315,13 @@ func (s *Server) connectorCode(ctx context.Context, member domain.MemberID, _ js
 	if edge == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; "+
-				"an admin turns it on with: sudo aether-server config set edge-url %s, then sudo systemctl restart aether-server",
+				"an admin turns it on with: sudo cloudfield-server config set edge-url %s, then sudo systemctl restart aether-server",
 			method, edgeclient.DefaultURL)}
 	}
 	switch version := edge.EdgeVersion(); {
 	case version == 0:
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: this server is not connected to its edge at %s; an admin sees why with: sudo aether-server edge status",
+			"%s: this server is not connected to its edge at %s; an admin sees why with: sudo cloudfield-server edge status",
 			method, edge.Origin())}
 	case version < edgeproto.VersionHTTP:
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
@@ -382,8 +382,8 @@ func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) erro
 	}
 	account := edgeproto.Account{Provider: g.Provider, Subject: g.Subject}
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from aether mcp",
-			accountName(account), s.cfg.EdgeAccess)
+		return GrantRefused{Err: fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from aether mcp",
+			accountName(account), s.cfg.EdgeAccess)}
 	}
 	ids, err := s.identityStore()
 	if err != nil {
@@ -392,12 +392,23 @@ func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) erro
 	m, err := ids.GetMemberByIdentity(ctx, g.Provider, g.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound) || (err == nil && m.ID != g.Member):
-		return fmt.Errorf("%s, which authorized it, is no longer bound to member %s", accountName(account), g.Member)
+		return GrantRefused{Err: fmt.Errorf("%s, which authorized it, is no longer bound to member %s", accountName(account), g.Member)}
 	case err != nil:
 		return fmt.Errorf("sshd: connector account: %w", err)
 	}
-	return s.checkReviewer(account, m)
+	if err = s.checkReviewer(account, m); err != nil {
+		return GrantRefused{Err: err}
+	}
+	return nil
 }
+
+// GrantRefused is CheckConnectorGrant refusing the grant itself, for good:
+// its member, device or account no longer admits it. Any other error is the
+// server failing to check it, which trying again can cure.
+type GrantRefused struct{ Err error }
+
+func (g GrantRefused) Error() string { return g.Err.Error() }
+func (g GrantRefused) Unwrap() error { return g.Err }
 
 // checkReviewer refuses the edge's reviewer account unless edge-reviewer
 // is on and its member is no admin: a reviewer's password is shared
@@ -408,7 +419,7 @@ func (s *Server) checkReviewer(account edgeproto.Account, m *domain.Member) erro
 		return nil
 	case !s.cfg.EdgeReviewer:
 		return fmt.Errorf("%s does not take the edge's reviewer account: edge-reviewer is off. An admin turns it on on the server's host with "+
-			"sudo aether-server config set edge-reviewer true, then sudo systemctl restart aether-server", cmp.Or(s.cfg.Name, "this server"))
+			"sudo cloudfield-server config set edge-reviewer true, then sudo systemctl restart aether-server", cmp.Or(s.cfg.Name, "this server"))
 	case m.Role.Admin():
 		return fmt.Errorf("%s is bound to member %s, an admin, and a reviewer may act only as a viewer or collaborator; "+
 			"a super admin changes the member's role with aether member role", accountName(account), m.ID)
@@ -478,7 +489,7 @@ func (s *Server) connectorRevoke(ctx context.Context, member domain.MemberID, pa
 		return nil, perr
 	}
 	unknown := &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
-		"%s: no connector %s; aether mcp lists yours", method, p.ConnectorID)}
+		"%s: no connector %s; cloudfield mcp lists yours", method, p.ConnectorID)}
 	c, err := cs.GetConnector(ctx, p.ConnectorID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unknown

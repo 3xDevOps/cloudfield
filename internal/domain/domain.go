@@ -221,6 +221,15 @@ const ReportedFailureReason = "agent reported failure"
 // runs keep a container is the scheduler's record (Scheduler.Owned).
 const RetainedReasonSuffix = "; retained container"
 
+// WorkNotCapturedPrefix starts the error of a session whose stopped VM did
+// not boot to commit its work, followed by the boot's own error.
+const WorkNotCapturedPrefix = "work in the VM was not captured: "
+
+// CaptureBootFailed is in the error of a close whose boot of the stopped VM
+// to commit its work failed, before the session records it as its boot
+// error.
+const CaptureBootFailed = "boot the stopped VM to commit its work: "
+
 // NeedsAttention is the one rule for whether a run needs a member, which
 // push notifications, assistant follow notices, aether sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human
@@ -456,7 +465,13 @@ type Workspace struct {
 	Origin string
 	// OwnerID is the admin or super admin who owns the workspace and
 	// administers it.
-	OwnerID   MemberID
+	OwnerID MemberID
+	// Questions lets its sessions ask their owners questions that wait
+	// in a list instead of stopping them; off by default.
+	Questions bool
+	// Knowledge lets its sessions reach the knowledge methods; off, the
+	// old brief, by default (docs/knowledge.md).
+	Knowledge bool
 	CreatedAt time.Time
 }
 
@@ -609,7 +624,7 @@ func ValidMirrorBranch(branch string) bool {
 // MirrorAdoptCommand is the CLI step an admin runs to adopt a pending
 // mirror revision after checking it against the upstream.
 func MirrorAdoptCommand(workspace WorkspaceID, generation int64, commit string) string {
-	return fmt.Sprintf("aether workspace mirror adopt --workspace %s --generation %d --commit %s --yes", workspace, generation, commit)
+	return fmt.Sprintf("cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes", workspace, generation, commit)
 }
 
 // ValidMirrorSHA accepts empty or a full SHA-1 or SHA-256 object ID.
@@ -957,6 +972,11 @@ type Run struct {
 	ArchivedAt *time.Time
 	// Spare is a session made ahead of a launch, hidden from every member until a launch claims it.
 	Spare bool
+	// Machine names the machine the session's VM is on; empty is this
+	// server. It is written when the session is created and never changed.
+	Machine string
+	// VMGeneration grows each time the session's VM is created anew.
+	VMGeneration int64
 	// OutcomeUnseen is true while a run an agent's report finished
 	// (completed or failed) has not been opened by its owner. Any later
 	// status change clears it.

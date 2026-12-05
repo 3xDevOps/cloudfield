@@ -19,6 +19,11 @@ type RetentionInfo struct {
 	RetainedUntil  *time.Time
 	CleanupPending bool
 	CleanupError   string
+	// BootError is CleanupError when it names a failed boot of the VM to
+	// commit its work and a close acknowledging it gives the capture up,
+	// or a sleeping session's error of a saved memory a wake could not
+	// load, which a close acknowledging it discards.
+	BootError string
 }
 
 // Retention uses the live owner first, because its latest sidecar write may
@@ -105,6 +110,16 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 		CleanupPending: finalizing || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
 		CleanupError:   publicCleanupError(sc.CleanupError),
 	}
+	if live && entry.closesOverBootError() {
+		info.BootError = info.CleanupError
+	}
+	switch {
+	case live && entry.loadErr != "" && !entry.asleepSince.IsZero() && !entry.retained:
+		info.BootError = entry.loadErr
+	// A sleeping session recovery has yet to adopt: a close adopts it.
+	case !live && !run.Status.Terminal() && sc.AsleepSince != nil:
+		info.BootError = sc.LoadError
+	}
 	// A reopened row can precede clearing its old sidecar. Its stale deadline
 	// must not appear as an expiry of active work.
 	if run.Status.Terminal() {
@@ -118,7 +133,7 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	case sc.DestroyPending:
 		return info, "Execution cleanup pending; files protected", nil
 	case !run.Status.Terminal():
-		return RetentionInfo{}, "Active session", nil
+		return RetentionInfo{BootError: info.BootError}, "Active session", nil
 	case sc.ContainerID != "":
 		if sc.RetainedUntil != nil && !time.Now().Before(*sc.RetainedUntil) {
 			info.CleanupPending = true

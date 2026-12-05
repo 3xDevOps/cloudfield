@@ -124,6 +124,7 @@ WIN_PATCH   = $(word 3,$(subst ., ,$(WIN_VERSION)))
 ANDROID_IMAGE       := ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31
 ANDROID_GRADLE_HOME ?= $(HOME)/.cache/aether/android-gradle
 ANDROID_APKSIGNER   := /opt/android-sdk-linux/build-tools/36.0.0/apksigner
+ANDROID_AAPT2       := /opt/android-sdk-linux/build-tools/36.0.0/aapt2
 
 # The container runs as the invoking user so build outputs are not root-owned,
 # which leaves HOME unwritable - Gradle needs both HOME and GRADLE_USER_HOME
@@ -190,13 +191,15 @@ ANDROID_SIGNING := -v '$(ANDROID_KEYSTORE_FILE)':/keystore:ro \
 	-e ANDROID_KEYSTORE_FILE=/keystore \
 	-e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD
 ANDROID_APK   := aether-android.apk
+ANDROID_APK_NEW := cloudfield-android.apk
 ANDROID_AAB   := aether-android.aab
-ANDROID_BUILT := app-release.apk
+ANDROID_BUILT := release.apk
 else
 ANDROID_SIGNING :=
 ANDROID_APK   := aether-android-unsigned.apk
+ANDROID_APK_NEW := cloudfield-android-unsigned.apk
 ANDROID_AAB   := aether-android-unsigned.aab
-ANDROID_BUILT := app-release-unsigned.apk
+ANDROID_BUILT := release-unsigned.apk
 endif
 
 .PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
@@ -287,7 +290,7 @@ agents-image:
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
 	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage)$$' -v ./internal/server
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on
@@ -313,6 +316,7 @@ test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
 	sh scripts/go-test-apart-test.sh
+	sh scripts/kvm-shards-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
@@ -370,14 +374,13 @@ lint:
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
 	$(MAKE) vet-client
 
-# The client ships for Windows and macOS too. Before the merge queue, whose
+# The client ships for Windows and macOS too. Before the push to main, whose
 # Windows job vets and tests it there and whose release build compiles it
 # for both, nothing type-checks it or its tests for either: a test that
-# builds on Linux alone fails the Windows job for every entry queued behind
-# it. The packages are listed for the system they are vetted for, under the
+# builds on Linux alone fails the Windows job after it has merged. The packages are listed for the system they are vetted for, under the
 # toolchain go.mod pins, as the linter runs, and without cgo, as the release
 # is built. Only the system changes: a file for one of the arm64 builds alone
-# is first compiled by the queue's release build.
+# is first compiled by that push's release build.
 vet-client:
 	set -e; for os in windows darwin; do \
 		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
@@ -397,13 +400,16 @@ lint-workflows:
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-# The VM helper's API code (internal/guest/guestpb). buf compiles the .proto
-# in Go, so this needs no protoc; every tool is pinned here.
-BUF_TEMPLATE = {"version":"v2","plugins":[ \
-  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}, \
-  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}]}
+# The generated API code of the VM helper (internal/guest/guestpb) and of
+# the link between a host and its primary (internal/hostproto/hostpb). buf
+# compiles the .proto in Go, so this needs no protoc; every tool is pinned
+# here.
+buf_template = {"version":"v2","plugins":[ \
+  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"$(1)","opt":"paths=source_relative"}, \
+  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"$(1)","opt":"paths=source_relative"}]}
 proto:
-	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(BUF_TEMPLATE)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/guest/guestpb)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/hostproto/hostpb)' internal/hostproto/hostpb
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
@@ -414,10 +420,13 @@ public-audit:
 # The server binary embeds web/dist (web/embed.go), so the static dashboard
 # export is built before Go compiles. Bun installs dependencies; Node runs the
 # Next build.
-# The Android shell's unit tests, release APK and app bundle, built in the
-# pinned SDK container around the CLI that android-cli builds first. The APK
-# is for direct installs; the bundle is what Google Play takes
-# (docs/install.md). Both are signed with the same key.
+# The Android shell's unit tests, two release APKs and an app bundle, built in
+# the pinned SDK container around the CLI that android-cli builds first. The
+# APKs are for direct installs: cloudfield-android.apk is ai.cloudfield.android
+# and aether-android.apk is the same source as io.aether.android, the id the
+# app had before the rename. The bundle is what Google Play takes
+# (docs/install.md) and is ai.cloudfield.android only. All are signed with the
+# same key.
 # scripts/android-verify-signature.sh runs in the same container, which is
 # where apksigner, jarsigner and keytool live, and is given the keystore the
 # build was handed so it can check who actually signed the two artifacts.
@@ -429,20 +438,30 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain test assembleRelease bundleRelease \
+		./gradlew --console=plain test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
 			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)
-	cp android/app/build/outputs/apk/release/$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
-	cp android/app/build/outputs/bundle/release/app-release.aab $(DIST)/$(ANDROID_AAB)
-	@for pair in $(ANDROID_CLI_ABIS); do \
-		lib=lib/$${pair%%:*}/libaether.so; \
-		unzip -l $(DIST)/$(ANDROID_APK) | grep -q " $$lib$$" || { \
-			echo "make android: $(DIST)/$(ANDROID_APK) does not contain $$lib" >&2; exit 1; }; \
+	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
+	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
+	cp android/app/build/outputs/bundle/cloudfieldRelease/app-cloudfield-release.aab $(DIST)/$(ANDROID_AAB)
+	@for apk in $(ANDROID_APK_NEW) $(ANDROID_APK); do \
+		for pair in $(ANDROID_CLI_ABIS); do \
+			lib=lib/$${pair%%:*}/libaether.so; \
+			unzip -l $(DIST)/$$apk | grep -q " $$lib$$" || { \
+				echo "make android: $(DIST)/$$apk does not contain $$lib" >&2; exit 1; }; \
+		done; \
+	done
+	@for pair in $(ANDROID_APK_NEW):ai.cloudfield.android $(ANDROID_APK):io.aether.android; do \
+		got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
+			$(ANDROID_AAPT2) dump packagename /dist/$${pair%%:*}) || exit 1; \
+		[ "$$got" = "$${pair#*:}" ] || { \
+			echo "make android: $(DIST)/$${pair%%:*} is package $$got, not $${pair#*:}" >&2; exit 1; }; \
 	done
 	@if [ -n '$(ANDROID_SIGNING)' ]; then \
-		docker run --rm -v '$(CURDIR)/$(DIST)':/dist:ro \
+		docker run --rm -v '$(abspath $(DIST))':/dist:ro \
 			-v '$(CURDIR)/scripts':/scripts:ro $(ANDROID_SIGNING) \
 			-e APKSIGNER=$(ANDROID_APKSIGNER) $(ANDROID_IMAGE) \
-			sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB) || exit 1; \
+			sh -c 'sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK_NEW) /dist/$(ANDROID_AAB) && \
+				sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB)' || exit 1; \
 	else \
 		echo 'make android: no ANDROID_KEYSTORE_FILE in the environment, so $(DIST)/$(ANDROID_APK) and $(DIST)/$(ANDROID_AAB) are unsigned and cannot be installed or released'; \
 	fi
@@ -454,8 +473,8 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleDebug
-	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/aether-android-debug.apk
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleAetherDebug
+	cp android/app/build/outputs/apk/aether/debug/app-aether-debug.apk $(DIST)/aether-android-debug.apk
 	@echo 'built $(DIST)/aether-android-debug.apk; install it with: adb install -r $(DIST)/aether-android-debug.apk'
 
 android-cli:

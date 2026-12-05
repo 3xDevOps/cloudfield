@@ -118,7 +118,7 @@ func (s *Server) workspaceAccessGrant(ctx context.Context, member domain.MemberI
 		}
 		if m.Pending {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"%s: member %s is pending; approve them first: aether member approve %s", method, m.ID, m.ID)}
+				"%s: member %s is pending; approve them first: cloudfield member approve %s", method, m.ID, m.ID)}
 		}
 		if m.ID != w.OwnerID && m.Role != domain.RoleSuperAdmin && !slices.Contains(grant, m.ID) {
 			grant = append(grant, m.ID)
@@ -209,11 +209,11 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 	if len(sessions) > 0 || len(schedules) > 0 {
 		var uses []string
 		if len(sessions) > 0 {
-			uses = append(uses, "sessions "+strings.Join(sessions, ", ")+" (aether kill <session-id>, or aether close <session-id>)")
+			uses = append(uses, "sessions "+strings.Join(sessions, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
 		}
 		if len(schedules) > 0 {
 			uses = append(uses, "schedules of templates "+strings.Join(schedules, ", ")+
-				" (aether schedule delete <template> --workspace "+string(ws)+")")
+				" (cloudfield schedule delete <template> --workspace "+string(ws)+")")
 		}
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: in use: member %s still has %s in workspace %s; stop them first", method, id, strings.Join(uses, " and "), ws)}
@@ -284,11 +284,11 @@ func (s *Server) workspaceOwnerSet(ctx context.Context, member domain.MemberID, 
 	switch {
 	case !owner.Role.Admin():
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: a workspace's owner is an admin or a super admin, and %s is %s; change their role first: aether member role %s admin",
+			"%s: a workspace's owner is an admin or a super admin, and %s is %s; change their role first: cloudfield member role %s admin",
 			method, owner.ID, owner.Role, owner.ID)}
 	case owner.Pending:
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: member %s is pending; approve them first: aether member approve %s", method, owner.ID, owner.ID)}
+			"%s: member %s is pending; approve them first: cloudfield member approve %s", method, owner.ID, owner.ID)}
 	case owner.ID == w.OwnerID:
 		return s.workspaceAccess(ctx, ws)
 	}

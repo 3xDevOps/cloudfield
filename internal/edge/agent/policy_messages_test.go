@@ -27,6 +27,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		"ready":                    edgeproto.Ready{ServerID: edgeproto.ServerID(newHostKey(t).PublicKey()), State: edgeproto.StateClaimed, EdgeKey: make([]byte, ed25519.PublicKeySize)},
 		"open":                     edgeproto.Open{ConnID: edgeproto.NewConnID(), Ticket: edgeproto.NewToken(), Kind: edgeproto.KindSSH, Grant: "x.y"},
 		"open_result":              edgeproto.OpenResult{ConnID: edgeproto.NewConnID()},
+		"claim_result":             edgeproto.ClaimResult{ConnID: edgeproto.NewConnID(), Owner: principal},
 		"claimed":                  edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: principal},
 		"owner_transferred":        edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: principal},
 		"owner_transfer_result":    edgeproto.OwnerTransferResult{ID: edgeproto.NewConnID(), Owner: principal},
@@ -41,6 +42,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		"conn_closed":              edgeproto.ConnClosed{ConnID: edgeproto.NewConnID()},
 		"close_conn":               edgeproto.CloseConn{ConnID: edgeproto.NewConnID()},
 		"carried":                  edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: edgeproto.NewConnID()}}},
+		"signing":                  edgeproto.Signing{},
 		"ping":                     edgeproto.Ping{},
 		"pong":                     edgeproto.Pong{},
 	}

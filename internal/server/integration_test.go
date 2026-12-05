@@ -180,7 +180,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// A clean TUI harness exit leaves the supervisor's login shell alive;
 	// it does not complete the run automatically. Prove the shell is usable
 	// before asking the scheduler to close the run.
-	att.waitOutput(t, "[aether] harness exited with code 0")
+	att.waitOutput(t, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "printf 'e2e-login-shell-ready\\n'", IdempotencyKey: "integration-login",
 	}, nil); err != nil {
@@ -223,7 +223,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if got := runGit(t, seedDir, gitEnv, "show", "FETCH_HEAD:result.txt"); got != "hello-from-agent\n" {
 		t.Fatalf("result.txt at branch tip = %q", got)
 	}
-	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "aether: integration e2e" {
+	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "cloudfield: integration e2e" {
 		t.Fatalf("branch tip subject = %q", got)
 	}
 

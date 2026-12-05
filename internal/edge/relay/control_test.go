@@ -212,7 +212,10 @@ func TestOpenFollowsARegistrationReplacedBeforeTheSend(t *testing.T) {
 func unready(e *env, serverID string) chan struct{} {
 	e.r.mu.Lock()
 	defer e.r.mu.Unlock()
-	twin := *e.r.servers[serverID]
+	g := e.r.servers[serverID]
+	g.writing <- struct{}{}
+	twin := *g
+	<-g.writing
 	twin.ready = make(chan struct{})
 	e.r.servers[serverID] = &twin
 	return twin.ready
@@ -227,7 +230,7 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		e.r.Unenroll(a.id)
+		e.r.unenroll(t.Context(), a.id)
 		close(done)
 	}()
 	select {
@@ -240,6 +243,36 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 	close(ready)
 	next[edgeproto.Unenroll](t, a)
 	<-done
+}
+
+// TestRemoveEndsWithinItsContext has the owner remove a server the relay
+// published but has not sent Ready to yet, and the removal's context end
+// once the server is removed: the removal returns without waiting for
+// Ready and still ends the registration and its control channel.
+func TestRemoveEndsWithinItsContext(t *testing.T) {
+	e := newEnv(t)
+	a := claimedAgent(t, e)
+	ready := unready(e, a.id)
+	defer close(ready)
+	e.r.mu.Lock()
+	reg := e.r.servers[a.id]
+	e.r.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	e.dir.mu.Lock()
+	e.dir.removedHook = cancel
+	e.dir.mu.Unlock()
+
+	removed := make(chan error, 1)
+	go func() { removed <- e.r.Remove(ctx, a.id, account("owner")) }()
+	if err := removalResult(t, removed); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if cause := context.Cause(reg.ctx); !errors.Is(cause, errUnenrolled) {
+		t.Fatalf("registration after the removal: %v, want %v", cause, errUnenrolled)
+	}
+	if err := a.closedWith(t); !strings.Contains(err.Error(), errUnenrolled.Error()) {
+		t.Fatalf("control channel closed with %v, want %v", err, errUnenrolled)
+	}
 }
 
 // TestOpenWaitsForReady opens a connection on a registration the relay
@@ -459,7 +492,7 @@ func TestClaimReportNotRecorded(t *testing.T) {
 		want string
 	}{
 		{"refused", edgeproto.RefusalAccountBlocked, "ownership report refused: " + string(edgeproto.RefusalAccountBlocked)},
-		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: internal error"},
+		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)

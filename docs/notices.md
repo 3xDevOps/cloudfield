@@ -1,15 +1,15 @@
 # Open source notices
 
-Cloudfield, including the Android app (package `io.aether.android`) and the
+Cloudfield, including the Android app (packages `ai.cloudfield.android` and `io.aether.android`) and the
 dashboard it shows, is licensed under the GNU General Public License version
 3. The full text is [LICENSE](../LICENSE) in this repository, which the app's
 first screen links to. The source for the exact build a release ships is the
 tag that release was cut from.
 
 These notices cover the Android APK, dashboard assets, the edge binary
-(`aether-edge`), and the separately distributed standard-environment and
-browser-companion images. The APK does not
-contain the server or these container images. Each bundled dependency keeps its
+(`aether-edge`), the separately distributed standard-environment and
+browser-companion images, and the agent skills in the repository. The APK
+does not contain the server or these container images. Each bundled dependency keeps its
 own license; Cloudfield's GPL-3.0 license does not replace those terms.
 
 ## In the APK
@@ -94,13 +94,6 @@ The dashboard bundles these fonts under the SIL Open Font License 1.1:
     --unicodes=U+25A0-25FF,U+2800-28FF --flavor=woff2 \
     --output-file=web/src/fonts/noto-sans-symbols-2-spinners.woff2
   ```
-
-`scripts/make-icons.py` uses VT323 to draw the wordmark on the Play
-listing's feature graphic, `android/listing/feature-graphic.png`, whose
-tagline is JetBrainsMono NFM. The dashboard does not bundle VT323: the
-repository carries `web/src/fonts/vt323-latin.woff2`, the Latin subset at
-weight 400, under the SIL Open Font License 1.1
-([`web/public/fonts/LICENSE-vt323.txt`](../web/public/fonts/LICENSE-vt323.txt)).
 
 Agent glyphs are their vendors' marks, used only to identify each agent; each
 mark is its owner's trademark. The paths in `web/src/components/icons.ts` come
@@ -207,6 +200,23 @@ copyright records. Consult those records and Chromium's third-party notices
 when redistributing an image. This inventory does not assert that every
 transitive component has been independently license-audited.
 
+## In the repository's agent skills
+
+Two skills under `.agents/skills/` are adapted from
+[pstack](https://github.com/cursor/plugins/tree/ee0b0d82edfc0b352f78943a4703b7866d0f98e6/pstack)
+in `cursor/plugins`, read at commit
+`ee0b0d82edfc0b352f78943a4703b7866d0f98e6`, under the
+[MIT licence](https://github.com/cursor/plugins/blob/ee0b0d82edfc0b352f78943a4703b7866d0f98e6/pstack/LICENSE),
+Copyright (c) 2026 Lauren Tan:
+
+| Skill | Source | What changed |
+| --- | --- | --- |
+| [`create-verification-skill`](../.agents/skills/create-verification-skill/SKILL.md), with `references/feature-map-example/` | `pstack/skills/create-verification-skill/` | `.cursor/skills/` paths name `.agents/skills/`; the pointer to the maintenance skill names its file instead of a slash command. The example is unchanged. |
+| [`maintain-verification-skill`](../.agents/skills/maintain-verification-skill/SKILL.md) | `pstack/skills/maintain-verification-skill/SKILL.md` | `.cursor/skills/` paths name `.agents/skills/`; the two pointers to the creation skill name the skill instead of a slash command. |
+
+The licence text and copyright notice are the `LICENSE` file in each of the
+two directories.
+
 ## Not distributed by the app
 
 Enhanced-mode adapters are not distributed with Cloudfield. `agent.install` and
@@ -220,7 +230,42 @@ The dashboard's JavaScript dependencies and the server's Go modules run on
 the member's own server, not on the phone: the APK carries none of them.
 They are declared with their versions in
 [`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
-under its own licence.
+under its own licence. The word list the CLI makes sign-ins passphrases
+from, [`internal/signinfile/words.go`](../internal/signinfile/words.go), is the
+BIP39 English list as `filippo.io/age` v1.4.0 carries it in
+`cmd/age/wordlist.go`, under age's BSD 3-Clause licence:
+
+```text
+Copyright 2019 The age Authors
+Copyright 2019 Google LLC
+Copyright 2022 Filippo Valsorda
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of the age project nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Design sources
 

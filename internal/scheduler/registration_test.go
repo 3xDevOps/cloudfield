@@ -280,7 +280,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 	}
 	argv := tuiHarnessCommand(t, e.rt.byName(string(codex.ID)).spec.Command)
 	split := slices.Index(argv, "--")
-	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(nil, nil)[:2]) ||
+	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, nil, nil)[:2]) ||
 		!slices.Equal(argv[split+1:], []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "review the diff"}) ||
 		!slices.ContainsFunc(argv[2:split], func(a string) bool { return strings.HasPrefix(a, "developer_instructions=") }) {
 		t.Fatalf("interactive codex argv = %v, want the terminal attached to an app-server that carries the instructions", argv)

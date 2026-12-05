@@ -27,7 +27,8 @@ const (
 // AuditEntry is one durable record of who changed what and how. Via is
 // how the call arrived (dashboard, cli, connector or assistant);
 // ConnectorID and Client name the connector of a connector call or of
-// an event that befell a connector. Target is the run, connector,
+// an event that befell a connector; a sign-ins export from the CLI keeps
+// the client's release in Client. Target is the run, connector,
 // member, device, Slack user or merge proposal the call acted on. Code
 // is 0 for a call that succeeded and its protocol error code otherwise.
 // Security marks a connector, account-share, member or Slack link change
@@ -45,6 +46,16 @@ type AuditEntry struct {
 	Target      string
 	Code        int
 	Security    bool
+	// Origin, NeedKey and Approval (grant, rule, auto or card) say where a
+	// delegate's call came from, the need it answered and what let it
+	// pass; GrantID and GrantVersion name the grant version it passed
+	// under or a grant change wrote, CardID the card a person decided.
+	Origin       string
+	NeedKey      string
+	Approval     string
+	GrantID      string
+	GrantVersion int
+	CardID       string
 }
 
 // AuditQuery selects audit entries, newest first: Member's alone unless
@@ -87,9 +98,11 @@ func addAudit(ctx context.Context, q execer, e *AuditEntry) error {
 	if err != nil {
 		return fmt.Errorf("store: add audit: %w", err)
 	}
-	res, err := q.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, connector_id, client, method, workspace_id, target, code, security)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		at, e.Member, e.Via, e.ConnectorID, e.Client, e.Method, e.WorkspaceID, e.Target, e.Code, e.Security)
+	res, err := q.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, connector_id, client, method, workspace_id, target, code, security,
+		origin, need_key, approval, grant_id, grant_version, card_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		at, e.Member, e.Via, e.ConnectorID, e.Client, e.Method, e.WorkspaceID, e.Target, e.Code, e.Security,
+		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion, e.CardID)
 	if err != nil {
 		return fmt.Errorf("store: add audit: %w", err)
 	}
@@ -136,7 +149,8 @@ func removeConnectors(ctx context.Context, tx *sql.Tx, where string, args ...any
 }
 
 func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error) {
-	query, args := `SELECT seq, ts, member_id, via, connector_id, client, method, workspace_id, target, code, security FROM audit WHERE 1 = 1`, []any{}
+	query, args := `SELECT seq, ts, member_id, via, connector_id, client, method, workspace_id, target, code, security,
+		origin, need_key, approval, grant_id, grant_version, card_id FROM audit WHERE 1 = 1`, []any{}
 	if q.Member != "" {
 		query += ` AND (member_id = ?` + strings.Repeat(` OR workspace_id = ?`, len(q.Workspaces)) + `)`
 		args = append(args, q.Member)
@@ -163,7 +177,8 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error)
 			e  AuditEntry
 			at int64
 		)
-		if err := rows.Scan(&e.Seq, &at, &e.Member, &e.Via, &e.ConnectorID, &e.Client, &e.Method, &e.WorkspaceID, &e.Target, &e.Code, &e.Security); err != nil {
+		if err := rows.Scan(&e.Seq, &at, &e.Member, &e.Via, &e.ConnectorID, &e.Client, &e.Method, &e.WorkspaceID, &e.Target, &e.Code, &e.Security,
+			&e.Origin, &e.NeedKey, &e.Approval, &e.GrantID, &e.GrantVersion, &e.CardID); err != nil {
 			return nil, fmt.Errorf("store: scan audit: %w", err)
 		}
 		e.At = decodeTime(at)

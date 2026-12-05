@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -76,6 +78,7 @@ type RunController interface {
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus
 	VMs() domain.VMCounts
+	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
 	// CaptureLaunchBase captures a workspace's base now, for a launch that
 	// starts from it once the server has room.
 	CaptureLaunchBase(ctx context.Context, workspace domain.WorkspaceID, cached string) (domain.LaunchBase, error)
@@ -161,6 +164,9 @@ type RunController interface {
 	// PendingInputs returns an independent snapshot of unresolved requests;
 	// unknown or terminated run lifetimes return an empty list.
 	PendingInputs(run domain.RunID) []domain.RunInputRequest
+	// InputState is PendingInputs read with whether the run's needs are
+	// held back, under one lock.
+	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error)
 	ReadImage(ctx context.Context, runID domain.RunID, reference string) ([]byte, string, error)
 	ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACPStream, error)
@@ -199,6 +205,8 @@ type RunController interface {
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
+	// CloseRunAnyway is CloseRun for a person shown bootError.
+	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error
 	Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
 	SetArchived(ctx context.Context, run domain.RunID, actor domain.MemberID, archived bool) (*domain.Run, error)
 	// Seen clears the run's finish_unopened flag, and its outcome_unseen
@@ -231,12 +239,19 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
-	// DropSpares removes the spare session kept ready for member's next
-	// launch, which no member can see or stop; with wait it returns once
-	// the spare's sandbox is gone.
+	// DropSpares removes the spare sessions kept ready for member's next
+	// launches and for their teammates' on member's account, which no
+	// member can see or stop; with wait it returns once their sandboxes
+	// are gone.
 	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
+	// SpareAhead counts member as about to launch in workspace, so the
+	// spare sessions of their launches there are made or kept.
+	SpareAhead(member domain.MemberID, workspace domain.WorkspaceID)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
+	// DraftEnvironment returns a recipe drafted from what member's
+	// environment terminal holds, starting it if needed.
+	DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)

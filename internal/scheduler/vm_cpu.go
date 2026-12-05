@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -228,6 +229,62 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 	return held
 }
 
+// cpuMark is a VM's CPU counters when an agent start or a wake began, zero
+// for a VM that was not running, whose next unit counts from zero, and nil
+// when they could not be read. A frozen VM has none to read, and its unit
+// runs on with the counters of its boot.
+type cpuMark struct {
+	source cpuUseRuntime
+	id     runtime.ID
+	from   *sysstats.CgroupCPUStat
+}
+
+// markCPU reads the VM id's counters for cpuAttrs; nil on a runtime that
+// runs no VMs.
+func (s *Scheduler) markCPU(ctx context.Context, id runtime.ID) *cpuMark {
+	source, ok := s.cfg.Runtime.(cpuUseRuntime)
+	if !ok {
+		return nil
+	}
+	m := &cpuMark{source: source, id: id}
+	if use, err := source.CPUUse(ctx); err == nil {
+		if from, ok := use[id]; ok || !s.vmFrozen(id) {
+			m.from = &from
+		}
+	}
+	return m
+}
+
+// cpuAttrs are the log attributes that tell a slow step's work from its
+// wait: the host's CPU pressure, the VMs running, and the CPU time the VM
+// used and waited for since m. One that cannot be read is left out.
+func cpuAttrs(ctx context.Context, m *cpuMark) []any {
+	var attrs []any
+	if wait, err := sysstats.HostCPUWait(procRoot); err == nil && wait != nil {
+		attrs = append(attrs, "host_cpu_some_avg10", *wait)
+	}
+	if m == nil {
+		return attrs
+	}
+	use, err := m.source.CPUUse(ctx)
+	if err == nil {
+		attrs = append(attrs, "running_vms", len(use))
+	}
+	to, ok := use[m.id]
+	if !ok || m.from == nil || cpuFell(*m.from, to) {
+		return attrs
+	}
+	attrs = append(attrs, "vm_cpu_ms", (to.UsageUsec-m.from.UsageUsec)/1000)
+	if to.PressureSomeUsec != nil {
+		var from float64
+		if m.from.PressureSomeUsec != nil {
+			from = *m.from.PressureSomeUsec
+		}
+		attrs = append(attrs, "vm_cpu_wait_ms", int64(*to.PressureSomeUsec-from)/1000)
+	}
+	return attrs
+}
+
 func cpuFell(from, to sysstats.CgroupCPUStat) bool {
 	return to.UsageUsec < from.UsageUsec || to.Periods < from.Periods || to.Throttled < from.Throttled ||
 		from.PressureSomeUsec != nil && to.PressureSomeUsec != nil && *to.PressureSomeUsec < *from.PressureSomeUsec
@@ -238,4 +295,46 @@ func counterDelta(from, to uint64) uint64 {
 		return 0
 	}
 	return to - from
+}
+
+// startOutputWait is how long a launch watches a terminal for its first
+// output; the runtime ends the start priority of a slower one by itself.
+const (
+	startOutputPoll = 50 * time.Millisecond
+	startOutputWait = time.Minute
+)
+
+// endStartPriority is called once cid's session has its agent, after a
+// launch, a wake or a relaunch.
+func (s *Scheduler) endStartPriority(cid runtime.ID) {
+	if vms, ok := s.cfg.Runtime.(runtime.StartPriorityRuntime); ok {
+		vms.EndStartPriority(cid)
+	}
+}
+
+// endStartPriorityAtOutput ends it once run's terminal has printed, the
+// only sign an agent that runs in the terminal gives of having started.
+func (s *Scheduler) endStartPriorityAtOutput(run domain.RunID, cid runtime.ID) {
+	if _, ok := s.cfg.Runtime.(runtime.StartPriorityRuntime); !ok {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(s.superCtx, startOutputWait)
+		defer cancel()
+		tick := time.NewTicker(startOutputPoll)
+		defer tick.Stop()
+		for {
+			if out, ok := s.cfg.PTY.LastOutput(ptyhost.RunSession(run)); !ok || !out.IsZero() {
+				s.endStartPriority(cid)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 }

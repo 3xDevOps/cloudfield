@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -34,9 +35,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	if err := carriesAddedLogin(profile); err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
-	if s.sessionVMs() {
-		return nil, errors.New("scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on your default login")
-	}
+	defer s.LockLogins(run.AccountMemberID)()
 	dir, err := s.cfg.Logins.Path(run.AccountMemberID, profile.Name, run.AccountLogin)
 	if err != nil {
 		return nil, err
@@ -63,7 +62,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		case "":
 			return nil, fmt.Errorf("scheduler: %w: login %s: %s", ErrSignedOut, run.AccountLogin, noSignInNow)
 		default:
-			return nil, fmt.Errorf("scheduler: login %s no longer holds the %s sign-in it was added with; its owner removes it and adds it again", run.AccountLogin, recorded.Kind)
+			return nil, fmt.Errorf("scheduler: login %s no longer holds the %s sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again", run.AccountLogin, recorded.Kind)
 		}
 		// Checked again on the variables this plan sets and the home's
 		// settings: one added after the launch was admitted would pay instead
@@ -181,10 +180,11 @@ func loginsRoot(l *memberhome.Logins) string {
 	return l.Root()
 }
 
-// addedLoginProblem is why an added login cannot sign its agent in, read
-// from its own files; empty when it can.
-func (s *Scheduler) addedLoginProblem(account domain.Account, agent string) (string, error) {
-	identity, err := s.cfg.Logins.Inspect(account.Member, agent, account.Login)
+// AddedLoginProblem is why an added login cannot sign its agent in, read
+// from its own files; empty when it can. It is one of a fixed set of
+// sentences and never carries what the files hold.
+func AddedLoginProblem(logins *memberhome.Logins, account domain.Account, agent string) (string, error) {
+	identity, err := logins.Inspect(account.Member, agent, account.Login)
 	if err != nil {
 		return "", err
 	}
@@ -192,7 +192,7 @@ func (s *Scheduler) addedLoginProblem(account domain.Account, agent string) (str
 	case memberhome.LoginConsole:
 		return "", nil
 	case memberhome.LoginSubscription:
-		data, err := s.cfg.Logins.ReadCredential(account.Member, agent, account.Login, 1<<20)
+		data, err := logins.ReadCredential(account.Member, agent, account.Login, 1<<20)
 		if err != nil {
 			return "", err
 		}
@@ -302,9 +302,6 @@ func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberI
 	if _, err := s.addedLoginProfile(ctx, member, account.Member, agent); err != nil {
 		return err.Error(), nil
 	}
-	if s.sessionVMs() {
-		return "session VMs cannot verify an added login's mounts yet", nil
-	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account.Member, agent)
 	if err != nil {
 		return "", err
@@ -316,7 +313,7 @@ func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberI
 	if refusal, err := s.addedLoginUnmountable(account, agent, isolated); err != nil || refusal != "" {
 		return refusal, err
 	}
-	return s.addedLoginProblem(account, agent)
+	return AddedLoginProblem(s.cfg.Logins, account, agent)
 }
 
 // addedLoginUnmountable is why a session, Isolated or not, cannot mount
@@ -334,7 +331,7 @@ func (s *Scheduler) addedLoginUnmountable(account domain.Account, agent string, 
 	}
 	switch {
 	case shape.Kind != "" && shape.Kind != recorded.Kind:
-		return fmt.Sprintf("it no longer holds the %s sign-in it was added with; its owner removes it and adds it again", recorded.Kind), nil
+		return fmt.Sprintf("it no longer holds the %s sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again", recorded.Kind), nil
 	case isolated && shape.Kind == memberhome.LoginConsole:
 		return "an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login", nil
 	}
@@ -347,9 +344,6 @@ func (s *Scheduler) addedLoginUnmountable(account domain.Account, agent string, 
 func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID, account domain.Account, agent string, isolated bool) error {
 	if _, err := s.addedLoginProfile(ctx, member, account.Member, agent); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
-	}
-	if s.sessionVMs() {
-		return errors.New("scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on the default login")
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account.Member, agent)
 	if err != nil {
@@ -366,12 +360,12 @@ func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID,
 	if refusal != "" {
 		return fmt.Errorf("scheduler: login %s: %s", account.Login, refusal)
 	}
-	problem, err := s.addedLoginProblem(account, agent)
+	problem, err := AddedLoginProblem(s.cfg.Logins, account, agent)
 	if err != nil {
 		return err
 	}
 	if problem != "" {
-		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, readdSteps(agent, logins[i].Name))
+		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, s.readdSteps(account, agent, logins[i].Name))
 	}
 	return nil
 }
@@ -552,12 +546,19 @@ func loginOf(id domain.LoginID) domain.LoginID {
 	return ""
 }
 
-// LoginInUse lists, with the member who owns each, the sessions a removal
-// of an added login must wait for: those on it that have not ended, those a
-// move is taking to it, and the subsessions queued or launching on it.
+// LoginInUse lists, with the member who owns each, the sessions of agent a
+// removal of an added login or a sign-in again of the default login must
+// wait for: those on it that have not ended, those a move is taking to it,
+// and the subsessions queued or launching with it recorded as their login.
+// A queued subsession that inherits a default login records it as
+// domain.DefaultLogin, not the "" a default-login account holds, so it is
+// not listed for the default login. Another agent's sessions on the
+// member's default login read other files, so they are not listed. A spare
+// is not listed: nobody can see or end one, so listing it would refuse with
+// nothing to act on.
 // Callers hold the launch authorization mutex, under which launches and
 // moves choose their login.
-func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error) {
+func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
 	// Before recovery has rebuilt the live sessions and read every retained
 	// container's record, a retained container on the login could go unseen.
 	select {
@@ -567,7 +568,10 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	}
 	if !s.retainedListed.Load() {
 		if unread, _ := s.retainedUnread.Load().(string); unread != "" {
-			return nil, fmt.Errorf("the server could not read the record of a kept session container, so that container may still mount this login: %s; the server reads its records again every hour, and the server's operator repairs or removes that file if this persists", unread)
+			// The record's path names a session, perhaps a teammate's: the
+			// operator reads it in the log, the caller only the reason.
+			slog.Warn("scheduler: login in use refused on an unread kept session record", "record", unread)
+			return nil, errors.New("the server could not read the record of a kept session container, so that container may still mount this login; the server reads its records again every hour, and the server's operator, whose log names the file, repairs or removes it if this persists")
 		}
 		return nil, errors.New("the server has not yet read the record of every kept session container, so one may still mount this login; try again in a moment")
 	}
@@ -577,7 +581,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if r.Account() == account && !r.Spare {
+		if r.Account() == account && r.Harness == agent && !r.Spare {
 			inUse[r.ID] = r.MemberID
 		}
 	}
@@ -595,9 +599,12 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 	for _, id := range moving {
 		r, getErr := s.cfg.Store.GetRun(ctx, id)
 		if getErr != nil {
-			return nil, fmt.Errorf("session %s moving to the login: %w", id, getErr)
+			slog.Warn("scheduler: login in use refused on an unread moving session", "run", id, "err", getErr)
+			return nil, errors.New("the server could not read a session moving to this login, so it may soon mount it; try again in a moment, and the server's operator, whose log names the session, looks into it if this persists")
 		}
-		inUse[id] = r.MemberID
+		if r.Harness == agent {
+			inUse[id] = r.MemberID
+		}
 	}
 	// A session that ended keeps its container while it may be reopened,
 	// still mounting the login.
@@ -607,7 +614,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 			// Not named: it may be a teammate's session.
 			return nil, fmt.Errorf("a kept session container's session could not be read, so it may still mount this login: %w", getErr)
 		}
-		if r.Account() == account {
+		if r.Account() == account && r.Harness == agent && !r.Spare {
 			inUse[id] = r.MemberID
 		}
 	}
@@ -620,7 +627,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 				return nil, listErr
 			}
 			for _, c := range reserved {
-				if (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account {
+				if (domain.Account{Member: c.AccountID, Login: c.AccountLogin}) == account && c.Harness == agent {
 					inUse[c.RunID] = c.OwnerID
 				}
 			}

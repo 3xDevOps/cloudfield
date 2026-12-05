@@ -9,12 +9,9 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
-/**
- * An added login the list found, by the kind it read at sign-in. agent.login.list does not say whether a login can still
- * sign in, so a found one counts as agent.list's login_found does for the default login.
- */
+/** An added login that can sign its agent in: one with the kind it read at sign-in and no signed-out problem. */
 function addedLoginFound(logins: AgentLogin[] | undefined): boolean {
-  return logins?.some((login) => login.id !== 'default' && login.kind !== undefined) ?? false
+  return logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem) ?? false
 }
 
 function facts(agent: AgentInfo, logins: AgentLogin[] | undefined): string {
@@ -31,6 +28,8 @@ export function AgentList({
   onSetUp,
   onRun,
   onRemove,
+  onSignIn,
+  switchAccount,
   extra,
   below,
   logins,
@@ -42,6 +41,10 @@ export function AgentList({
   onSetUp?: (agent: AgentInfo) => void
   onRun?: (agent: AgentInfo) => void
   onRemove?: (agent: AgentInfo) => void
+  /** Signs the agent's default login in, where it has a login command. */
+  onSignIn?: (agent: AgentInfo) => void
+  /** Signs a signed-in default login in again to change its account, for the agents that offer it here. */
+  switchAccount?: (agent: AgentInfo) => (() => void) | undefined
   extra?: (agent: AgentInfo) => ReactNode
   /** Full-width content under the row, such as Claude Code's logins. */
   below?: (agent: AgentInfo) => ReactNode
@@ -65,7 +68,10 @@ export function AgentList({
         const usable = ready(agent) || (agent.installed === true && addedLoginFound(shown))
         const runnable = usable && onRun
         const removable = onRemove && (agent.source === 'member' || agent.installed === true)
-        const action = runnable ? 'Run' : agent.installed === true ? 'Log in' : 'Set up'
+        const signIn = onSignIn && agent.installed === true && agent.login_command ? onSignIn : undefined
+        const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
+        const switching = runnable ? switchAccount?.(agent) : undefined
+        const action = runnable ? 'Run' : signIn ? signInWords : agent.installed === true ? 'Log in' : 'Set up'
         return (
           <InsetListItem key={agent.name} className="flex-wrap gap-y-2">
             <IconTile className="size-8">
@@ -83,13 +89,17 @@ export function AgentList({
             </span>
             <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1">
               {extra?.(agent)}
-              {(runnable || onSetUp) && (
+              {runnable && signIn && agent.login_problem && (
+                <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
+              )}
+              {switching && <Button size="sm" variant="secondary" aria-label={`Switch the account of ${name}`} onClick={switching}>Switch account</Button>}
+              {(runnable || signIn || onSetUp) && (
                 <Button
                   size="sm"
                   variant={agent.name === primary ? 'primary' : 'secondary'}
                   data-agent-action={agent.name}
-                  aria-label={`${action} ${name}`}
-                  onClick={() => (runnable ? onRun(agent) : onSetUp?.(agent))}
+                  aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
+                  onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : onSetUp?.(agent))}
                 >
                   {action}
                 </Button>

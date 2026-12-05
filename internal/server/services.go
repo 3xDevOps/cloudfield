@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -35,10 +36,12 @@ type Deps struct {
 	// Spares is Store reading spare sessions too, which no member can
 	// see: for a session's lookups of itself, and for the operator's
 	// pages, which account for every sandbox and file.
-	Spares  store.Store
-	Bus     events.Bus
-	Events  events.EventLog
-	Runs    *scheduler.Scheduler
+	Spares store.Store
+	Bus    events.Bus
+	Events events.EventLog
+	Runs   *scheduler.Scheduler
+	// Ledger is the data filesystem's ledger.
+	Ledger  *disk.Ledger
 	Runtime runtime.Runtime
 	Git     *gitengine.Engine
 	PTY     *ptyhost.Host
@@ -109,14 +112,4 @@ func (s *Server) startServices(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// closeServices returns each service's Close in registration order, for
-// the server's ordered shutdown list.
-func (s *Server) closeServices() []func() error {
-	closers := make([]func() error, 0, len(s.services))
-	for _, n := range s.services {
-		closers = append(closers, n.svc.Close)
-	}
-	return closers
 }

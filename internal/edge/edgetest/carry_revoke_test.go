@@ -89,34 +89,40 @@ func TestRevocationsEndRelayedSessions(t *testing.T) {
 }
 
 // carriedTo is the Carried the edge sent on the nth control channel that
-// enrolled as s after from. Channels count by their Hello, which the
-// proxy records before the edge reads it: a channel that leaves at Ready,
-// as edge move's probe does, can be gone before its Carried crosses the
-// proxy.
+// enrolled as s after from.
 func (h *harness) carriedTo(s *serverNode, from, nth int) edgeproto.Carried {
 	h.t.Helper()
 	var got edgeproto.Carried
-	eventually(h.t, fmt.Sprintf("carried on control channel %d of %s", nth, s.id), func() error {
-		h.proxy.mu.Lock()
-		defer h.proxy.mu.Unlock()
-		var links []*controlLink
-		for _, e := range h.proxy.log[from:] {
-			if e.serverID != s.id {
-				continue
-			}
-			switch m := e.msg.(type) {
-			case edgeproto.Hello:
-				links = append(links, e.link)
-			case edgeproto.Carried:
-				if e.fromEdge && len(links) >= nth && e.link == links[nth-1] {
-					got = m
-					return nil
-				}
-			}
-		}
-		return fmt.Errorf("%d channels and no Carried on that one so far", len(links))
+	eventually(h.t, fmt.Sprintf("carried on control channel %d of %s", nth, s.id), func() (err error) {
+		got, err = h.carriedOn(s, from, nth)
+		return err
 	})
 	return got
+}
+
+// carriedOn is the Carried the edge has sent on the nth control channel
+// that enrolled as s after from, or an error while it has sent none.
+// Channels count by their Hello, which the proxy records before the edge
+// reads it: a channel that leaves at Ready, as edge move's probe does, can
+// be gone before its Carried crosses the proxy.
+func (h *harness) carriedOn(s *serverNode, from, nth int) (edgeproto.Carried, error) {
+	h.proxy.mu.Lock()
+	defer h.proxy.mu.Unlock()
+	var links []*controlLink
+	for _, e := range h.proxy.log[from:] {
+		if e.serverID != s.id {
+			continue
+		}
+		switch m := e.msg.(type) {
+		case edgeproto.Hello:
+			links = append(links, e.link)
+		case edgeproto.Carried:
+			if e.fromEdge && len(links) >= nth && e.link == links[nth-1] {
+				return m, nil
+			}
+		}
+	}
+	return edgeproto.Carried{}, fmt.Errorf("%d channels and no Carried on that one so far", len(links))
 }
 
 // TestRelayedSessionsAcrossControlChannels follows two connections
@@ -147,14 +153,15 @@ func TestRelayedSessionsAcrossControlChannels(t *testing.T) {
 	alive(t, "bob after the control channel was replaced", sb)
 
 	// The probe enrolls from another process, which holds no connection,
-	// reads Ready and leaves: the first control channel is the probe's, the
-	// second the server's own.
+	// reads Ready and leaves before any message of its own. The edge
+	// records the server as signing, so the probe's channel never counts
+	// and the server's own stays.
 	from = h.proxy.mark()
 	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
 		t.Fatal("the move to an address the edge does not serve went through")
 	}
-	if c := h.carriedTo(s, from, 2); len(c.Conns) < 2 {
-		t.Fatalf("after the probe the server was told %+v", c)
+	if c, err := h.carriedOn(s, from, 1); err == nil {
+		t.Fatalf("the probe's channel was told %+v", c)
 	}
 	backOnline(t, h, s)
 	alive(t, "alice after the probe", sa)
@@ -202,4 +209,39 @@ func TestRelayedSessionEndsWhenItsServerStaysAway(t *testing.T) {
 		t.Fatalf("the connection closed %s after the server lost the edge, before the grace of %s", took, edgeproto.CarriedGrace)
 	}
 	h.carriedBy(g.origin, 0)
+}
+
+// TestRelayedSessionOutlivesAFlappingControlChannel drops a server's
+// control channel nine times in a row under a connection through a
+// regional relay, each drop as soon as the edge listed the connection on
+// the channel before. However far the server's reconnect backoff has
+// grown, it dials again within the grace, so the connection stays open.
+func TestRelayedSessionOutlivesAFlappingControlChannel(t *testing.T) {
+	t.Parallel()
+	h, g := carrying(t)
+	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	al := h.login(alice)[0]
+	h.claimServer(al, s)
+	sc := h.dialThrough(al, s, g)
+	closed := make(chan struct{})
+	go func() {
+		_ = sc.Wait()
+		close(closed)
+	}()
+
+	for drop := 1; drop <= 9; drop++ {
+		from, start := h.proxy.mark(), time.Now()
+		h.proxy.closeLinks()
+		for listed := false; !listed; {
+			select {
+			case <-closed:
+				t.Fatalf("drop %d: the connection closed %s after it, with the server still away", drop, time.Since(start).Round(time.Millisecond))
+			case <-time.After(25 * time.Millisecond):
+				_, err := h.carriedOn(s, from, 1)
+				listed = err == nil
+			}
+		}
+		alive(t, fmt.Sprintf("the connection after drop %d", drop), sc)
+		t.Logf("drop %d: the server was back in %s", drop, time.Since(start).Round(time.Millisecond))
+	}
 }

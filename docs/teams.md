@@ -33,9 +33,9 @@ cloudfield link my-server
 
 Tailscale proves who they are, and the server adds them as a pending
 collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
-pending); an admin runs: aether member approve <member-id>`. Until an admin
+pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
-to run: aether member approve <member-id>`.
+to run: cloudfield member approve <member-id>`.
 
 ```sh
 cloudfield member list              # the PENDING column marks who waits
@@ -89,6 +89,7 @@ revoke <invitation-id>`.
 | --- | --- |
 | `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cloudfield link <server id>` instead of using the link |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
+| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cloudfield link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
 Joining creates the member and their grants together. A member who joins with no
 workspaces sees none until someone grants them one.
@@ -111,7 +112,7 @@ sudo cloudfield-server device review           # on the server
 device gets that member's access. There is no flag that skips the question.
 Any answer other than `y`, or no answer on stdin, fails with `device approve:
 not approved; a person must check the device shown above and confirm with y in
-their own terminal: aether device approve <code or device-id>, or approve it
+their own terminal: cloudfield device approve <code or device-id>, or approve it
 from the dashboard's Needs you card`. If the only super admin has no approved device,
 the refusal includes a code, and they run `sudo cloudfield-server device
 approve <code>` on the server. At most 10 devices wait per account.
@@ -149,7 +150,10 @@ member's home moves to `<data-dir>/merged/<merge id>/home` and their private
 signing key to `signing-key` beside it. Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
 survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
-check `cloudfield agent logins` afterwards. A name the survivor already uses
+check `cloudfield agent logins` afterwards. A login signed in again on a
+server that runs sessions as VMs is listed for the survivor but its files
+stay with the absorbed member, so launches on it fail until it is removed
+and added again ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)). A name the survivor already uses
 gets the first free suffix, `-2`, `-3` and so on, the name cut to fit 32
 characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is
@@ -247,7 +251,7 @@ already open: a demoted member's live attach drops with `detached: you can no
 longer control this session`. An approval, removal, role or owner change,
 grant, revocation or session limit change that was already running re-reads
 its caller's role as it writes, so a demotion landing first refuses it with
-`aether: rpc error -32003: store: conflict: member <id> is no longer a super
+`cloudfield: rpc error -32003: store: conflict: member <id> is no longer a super
 admin` (or `... no longer an admin`, `... no longer administers workspace
 <id>`). Member approvals, removals and role changes,
 account shares and connector writes are kept in the audit history; `cloudfield
@@ -258,7 +262,7 @@ The last super admin cannot be removed or demoted. A member who owns workspaces
 cannot be removed or demoted below admin until a super admin reassigns the
 workspaces. Commands your role may not run in a workspace fail the way an
 unknown workspace does ([below](#what-an-unreachable-workspace-looks-like)); a
-command no workspace can allow fails with `aether: rpc error -32001: <method>
+command no workspace can allow fails with `cloudfield: rpc error -32001: <method>
 requires the admin role`.
 
 ### After an upgrade
@@ -300,6 +304,14 @@ A refused member sees `workspace restricts steer of others' sessions to their ow
 and admins`. `cloudfield unprotect <session>` lifts a protection. A lock marks a
 protected session in the sidebar, on the board and in the lanes, and closing
 one lists the protection among its close warnings.
+
+A workspace admin decides whether sessions may ask their owner a question and
+keep working, with a default taken at a deadline
+([coordination.md](coordination.md#ask-the-owner-and-keep-working)):
+
+```sh
+cloudfield workspace settings --questions off   # on is the default
+```
 
 ## Workspaces
 
@@ -359,6 +371,107 @@ cloudfield workspace origin --workspace myproject --clear
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
 
+### Push and publish bounds
+
+Each workspace's repository on the server is
+`<data-dir>/repos/<workspace-id>.git`. Branches in it are never deleted, so
+two bounds cap the compressed pack one write sends it. Both are set with
+git's `receive.maxInputSize` and limit the bytes one write sends, not how
+much the repository grows, which can be more, as when git completes a thin
+pack with objects the repository already holds.
+
+| Write | Default bound |
+| --- | --- |
+| A member's `git push` over SSH | 2 GiB |
+| A session publishing its branch, which happens each time its HEAD moves and when it ends | 512 MiB |
+
+A VM session (`session-runtime vm`) is not bound by the workspace: one copy
+of its new commits, for a publish or the server's final commit, takes at
+most 4 GiB and must leave 128 MiB of the server's disk free.
+
+Over its bound, a push prints git's refusal, then the pack's size, the bound
+and the command that raises it. git's own lines name no size for a push of
+fewer than `receive.unpackLimit` objects (100 by default), as below, which it
+unpacks; a larger push, which it indexes, can show one there. The server
+reads the rest of the refused pack to count it, for at most 30 seconds; a
+count cut short reads `at least <size> bytes`:
+
+```
+remote: fatal: pack exceeds maximum allowed size
+error: remote unpack failed: unpack-objects abnormal exit
+To <remote>
+ ! [remote rejected] HEAD -> main (unpacker error)
+error: failed to push some refs to '<remote>'
+cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push sends to this workspace. To raise it, an operator runs on the server:
+  sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+A refused publish leaves the branch where it was and the commits in the
+session. The agent gets the refusal in its inbox, and the session's page
+shows it in Chat and under Details' **Agent messages**, once per published
+tip and bound, and once more after a server restart if the size changed.
+The size is counted as for a push, and counted again only for a new HEAD or
+bound:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+With `--conflict-coordination=false` the server writes to no session's
+inbox: the agent cannot be told, and while the session runs the refusal is
+only in the server log. While the session runs, its next check after the
+bound is raised publishes the branch.
+
+A publish's pack carries only objects the workspace repository lacks, so
+moving a file the branch already holds costs only the move. A publish whose
+pack stops arriving for 2 minutes fails and is tried again. Once the whole
+pack has arrived, indexing it has 10 minutes; past that the publish fails
+too, and an ended session's cleanup keeps its checkout and tries again on a
+later pass. Neither limit has a setting. When the
+workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
+on, a publish checks the session's objects as a fetch would, with the
+repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
+session's repositories does not stop the others.
+
+After a session ends, its refused commits stay with its checkout on the
+server's disk; nothing publishes them until the checkout is due
+for cleanup, `--checkout-ttl` (72 hours) after the session ended, except
+for an ended subsession: its parent's `aether-internal subsession fetch`
+publishes the checkout of the branch it fetches as cleanup does, so after
+the bound is raised the parent can fetch again at once. While that publish
+fails, the fetch fails with its error. Cleanup
+removes a checkout only once the session's branch holds its HEAD. When the
+branch is behind the HEAD, or still at the last tip the session's own
+publish moved it to, as after the session amended a published commit,
+cleanup publishes it once. If that publish fails
+for any reason, the bound or another, or the branch cannot be read, cleanup
+keeps the checkout and tries again on a later pass. When a member pushed to
+the branch commits that do not hold the HEAD, cleanup writes nothing and
+keeps the checkout until the branch holds it or the session is deleted.
+When a member deleted the branch, cleanup does not bring it back and keeps
+the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
+live again with **Relaunch** or `cloudfield reopen <session-id>`
+([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
+while it runs, it publishes as above.
+A follow-up change retries an ended session's refused publish without
+waiting for cleanup. Both commands name the repository as one shell
+argument, quoted when the data directory's path needs it, and use `sudo`
+because the default install runs the server as root and keeps the data
+directory private to it; on an install that runs the server as another
+user, run them as that user. To set the bound for every write to one workspace, run that
+command on the server with a byte count (git's `k`, `m` and `g` suffixes
+work; `0` removes the bound):
+
+```sh
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 1g
+```
+
+Only the workspace repository's own config, with the files it includes,
+counts: the server's git reads no
+system or global config, and nothing in a session's checkout changes the
+bound.
+
 Do not put a credential in the address (`https://user:token@host/...`);
 git credentials belong in your environment home
 ([environment-home.md](environment-home.md)). The
@@ -388,7 +501,7 @@ cloudfield workspace mirror refresh --workspace myproject
 is enough) or `deploy-key` (Cloudfield prints a public key to add as a read-only
 deploy key). A new mirror starts pending: verify it and adopt its first revision
 before the first session. While it is pending, `refresh`, `status` and every
-refused launch print the exact `aether workspace mirror adopt` command for the
+refused launch print the exact `cloudfield workspace mirror adopt` command for the
 observed revision. Fast-forward updates apply on their own. If upstream
 rewrote history, the base stays put until an admin reviews the candidate and runs
 `cloudfield workspace mirror adopt --workspace myproject --generation <n> --commit
@@ -397,7 +510,7 @@ rewrote history, the base stays put until an admin reviews the candidate and run
 Pushing a mirrored base branch is rejected. Update the upstream and refresh:
 
 ```
-aether: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
+cloudfield: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
 ```
 
 A scheduled session refreshes the mirror first and creates no session if that fails. See
@@ -433,7 +546,7 @@ a schedule in the workspace, counting a session handed off from them that still
 runs on their home or agent account. A live session whose home member loses the
 workspace another way, such as a role change, is stopped; one on a shared account
 whose owner loses it moves off that account. A `git fetch` or `git push` over
-SSH in progress stops when its member loses the workspace, with `aether: git
+SSH in progress stops when its member loses the workspace, with `cloudfield: git
 receive-pack: stopped: access ended: ...` on stderr.
 
 Invitations and invite codes carry `--workspace` grants
@@ -460,7 +573,7 @@ the event feed. A command that names it, by id, fails exactly as for an id that
 never existed:
 
 ```
-aether: rpc error -32000: store: not found
+cloudfield: rpc error -32000: store: not found
 ```
 
 The same holds for `git fetch` and `git push` to its remote. This is on purpose:
@@ -522,14 +635,20 @@ Answer an agent's plan or permission prompt in the session's Chat view
 
 `cloudfield handoff <session> <member>` changes the session's owner and notifications at
 once, with no acceptance step. The agent account, cost attribution and the
-container's home stay the launcher's.
+container's home stay the launcher's. A session whose limits are above the
+server's [session limits](environments.md#resource-limits-and-launch-admission) goes only to a super admin.
 
 When a session is handed off or finishes, Cloudfield saves an **evidence packet**: the
 objective, base and final git revisions, changed files and a transcript copy. It
 records what Cloudfield observed and does not prove a command succeeded or that
-anyone reviewed the result. Packets expire after 30 days, and a session whose
-checkout exceeds 64 MiB gets no finish packet. If saving fails, Cloudfield keeps
-the checkout and transcript instead of deleting them.
+anyone reviewed the result. Packets expire after 30 days. A packet may add at
+most 64 MiB of file content the workspace repository does not already hold;
+content already there, such as the base branch or anything pushed to the
+workspace, counts nothing; in a VM session every file counts. A session over
+that limit gets no packet, and the
+refusal names the bytes, the limit and the largest new files (see
+[failure handling](failure-handling.md#what-stays-after-a-session-ends)). If saving
+fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 
 ```sh
 cloudfield close <session> --outcome merged|abandoned   # close a finished session after reviewing it
@@ -581,8 +700,10 @@ off, change settings) is recorded in the timeline with who did it.
 Set your git identity under **Profile → Git identity**, or `cloudfield member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as
 the member who launched it, fixed when the container starts. Cloudfield's own
-commits (when a session finishes, is stopped or is recovered) use the session's
-current owner. With no identity set, commits use your display name and
+commits (when a session finishes, is stopped or is recovered) have the session's
+current owner as author and `Cloudfield <cloudfield@localhost>` as committer.
+Commits from earlier releases carry `aether@localhost`; a
+`.mailmap`, ruleset or bot that matches the committer address needs both. With no identity set, commits use your display name and
 `<member-id>@aether.local`, which matches no GitHub account. Signed commits show
 **Verified** on GitHub only if the commit email is verified there
 ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -635,8 +756,8 @@ See [memory.md](memory.md).
 
 ## Agent accounts
 
-Each member signs in to each agent once, in their own environment (`cloudfield agent
-add <name>`, then `cloudfield terminal`). That home is mounted into every session they
+Each member signs in to each agent once, in their own environment (**Agents** >
+**Sign in** in the dashboard for an agent with a login command, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
 launch. A member's **agent account** is that vendor login, their **default login**,
 and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
@@ -686,6 +807,9 @@ lists exactly what is shared.
   picks one. A session that cannot move fails with `account share revoked:
   <owner> revoked access to their account; no other account can run <agent>`, or
   another reason [security.md](security.md#account-sharing) lists.
+  Revoking does not sign the login out: a session on the share could read it,
+  and a copy taken then may keep working until the agent's vendor ends that
+  sign-in.
 - An agent you defined with `cloudfield agent add` runs only on your own account. A
   shared account shows it disabled as **Your account only**.
 - An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace
@@ -724,11 +848,13 @@ lists exactly what is shared.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off. A
-login billed per use is added off for shares, so a share reaches it only once
-its owner turns it on; one added by a server without the
-`logins-per-use-unshared` feature keeps the setting it has, on unless its
-owner turned it off:
+owner left on for shares and automatic, until the owner turns one off. The
+owner chooses Use for shares as they add a login, on until they first turn
+it off, and Cloudfield keeps their last choice for their next add
+([agents.md](agents.md#add-a-login)). A login billed per use is added off
+for shares whatever they chose, so a share reaches it only once its owner
+turns it on; one added by a server without the `logins-per-use-unshared`
+feature keeps the setting it has, on unless its owner turned it off:
 
 ```sh
 cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it

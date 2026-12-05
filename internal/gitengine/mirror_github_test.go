@@ -24,11 +24,15 @@ func TestGitHubFetchCredentialEnvironmentAndRedactedErrors(t *testing.T) {
 	// fixture artifact. Its deliberately hostile error output exercises redaction.
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$@\" > " + shellQuoteMirror(record) + "\n" +
-		"[ \"$GIT_CONFIG_COUNT\" = 3 ] || exit 20\n" +
+		"[ \"$GIT_CONFIG_COUNT\" = 7 ] || exit 20\n" +
 		"[ \"$GIT_CONFIG_KEY_0\" = http.extraHeader ] && [ -z \"$GIT_CONFIG_VALUE_0\" ] || exit 21\n" +
 		"[ \"$GIT_CONFIG_KEY_1\" = http." + source + ".extraHeader ] || exit 22\n" +
 		"[ \"$GIT_CONFIG_VALUE_1\" = " + shellQuoteMirror("Authorization: Basic "+encoded) + " ] || exit 23\n" +
 		"[ \"$GIT_CONFIG_KEY_2\" = credential.helper ] && [ -z \"$GIT_CONFIG_VALUE_2\" ] || exit 24\n" +
+		"[ \"$GIT_CONFIG_KEY_3\" = maintenance.auto ] && [ \"$GIT_CONFIG_VALUE_3\" = false ] || exit 26\n" +
+		"[ \"$GIT_CONFIG_KEY_4\" = receive.autoGC ] && [ \"$GIT_CONFIG_VALUE_4\" = false ] || exit 27\n" +
+		"[ \"$GIT_CONFIG_KEY_5\" = core.attributesFile ] && [ \"$GIT_CONFIG_VALUE_5\" = /dev/null ] || exit 28\n" +
+		"[ \"$GIT_CONFIG_KEY_6\" = core.excludesFile ] && [ \"$GIT_CONFIG_VALUE_6\" = /dev/null ] || exit 29\n" +
 		"[ -z \"$GH_TOKEN$GITHUB_TOKEN$GIT_TRACE$GIT_CONFIG_PARAMETERS\" ] || exit 25\n" +
 		"printf '%s\\n' 'authentication failed' \"$GIT_CONFIG_VALUE_1\" " + shellQuoteMirror(token) + " >&2\nexit 1\n"
 	if err := os.WriteFile(git, []byte(script), 0o700); err != nil {

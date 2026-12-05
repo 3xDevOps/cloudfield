@@ -12,10 +12,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// The server names the new command only in a container whose mounts
-// include its path: one an older server created gets the old name, and so
-// do a container it cannot inspect and a VM session, whose mounts are its
-// spec rather than what its guest bound.
+// The server names the new command only in a container or session VM whose
+// mounts include its path: one an older server created gets the old name,
+// and so does one it cannot inspect.
 func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	t.Parallel()
 	rt := newFakeRuntime()
@@ -31,18 +30,44 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 		return id
 	}
 	both, old := created(coordtransport.CLIPath, coordtransport.CloudfieldCLIPath), created(coordtransport.CLIPath)
-	s := &Scheduler{cfg: Config{Runtime: rt}}
-	for cid, want := range map[runtime.ID]string{both: coordhooks.NewCLI, old: coordhooks.OldCLI, "": coordhooks.OldCLI, "gone": coordhooks.OldCLI} {
-		if got := s.containerCLI(t.Context(), cid); got != want {
-			t.Errorf("containerCLI(%q) = %s, want %s", cid, got, want)
+	for name, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
+		for cid, want := range map[runtime.ID]string{both: coordhooks.NewCLI, old: coordhooks.OldCLI, "": coordhooks.OldCLI, "gone": coordhooks.OldCLI} {
+			if got := s.containerCLI(t.Context(), cid); got != want {
+				t.Errorf("%s: containerCLI(%q) = %s, want %s", name, cid, got, want)
+			}
+		}
+		if s.createdCLI() != coordhooks.NewCLI {
+			t.Errorf("a %s this server creates is not told the new name", name)
 		}
 	}
-	if s.createdCLI() != coordhooks.NewCLI {
-		t.Error("a container this server creates is not told the new name")
+}
+
+// The server runs its binary from the new path only in a container or
+// session VM whose mounts include it: one an older server created, which
+// has only the old path, gets the old one, and so does one it cannot
+// inspect.
+func TestContainerServerFollowsTheContainersMounts(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime()
+	created := func(name string, paths ...string) runtime.ID {
+		var mounts []runtime.Mount
+		for _, p := range paths {
+			mounts = append(mounts, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary})
+		}
+		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	vm := &Scheduler{cfg: Config{Runtime: vmFakeRuntime{rt}}}
-	if got := vm.containerCLI(t.Context(), both); got != coordhooks.OldCLI || vm.createdCLI() != coordhooks.OldCLI {
-		t.Errorf("a VM session is told %s", got)
+	both := created("both", coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath)
+	old := created("old", coordtransport.BinaryPath, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
+	for name, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
+		for cid, want := range map[runtime.ID]string{both: coordtransport.CloudfieldBinaryPath, old: coordtransport.BinaryPath, "": coordtransport.BinaryPath, "gone": coordtransport.BinaryPath} {
+			if got := s.containerServer(t.Context(), cid); got != want {
+				t.Errorf("%s: containerServer(%q) = %s, want %s", name, cid, got, want)
+			}
+		}
 	}
 }
 
@@ -57,7 +82,7 @@ func TestWakePromptNamesTheContainersCommand(t *testing.T) {
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	inbox := protocol.CoordInboxContext(1)
-	reminder := coordhooks.ReportReminder(coordhooks.Guide{Role: coordhooks.RoleInteractive, Wake: true})
+	reminder := coordhooks.ReportReminder(coordhooks.Guide{Role: coordhooks.RoleInteractive, Wake: true, Questions: true})
 	wake := func(prompt, want string) {
 		t.Helper()
 		if err := e.sched.Wake(t.Context(), run.ID, prompt); err != nil {

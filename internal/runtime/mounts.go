@@ -12,8 +12,9 @@ import (
 // Reserved container path prefixes: Aether-owned runtime surfaces that
 // caller-controlled mounts must never shadow.
 const (
-	reservedRunPath = "/run/aether"
-	reservedOptPath = "/opt/aether"
+	reservedRunPath           = "/run/aether"
+	reservedOptPath           = "/opt/aether"
+	reservedCloudfieldOptPath = "/opt/cloudfield"
 	// reservedCLIPath, reservedCloudfieldCLIPath and reservedSudoPath are
 	// file targets rather than prefixes: only the server-staged executable
 	// owns these locations.
@@ -21,6 +22,10 @@ const (
 	reservedCloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	reservedSudoPath          = "/usr/local/bin/sudo"
 )
+
+// ReservedPaths are the container paths whose files Cloudfield provides at
+// run time; no image or member puts them there.
+var ReservedPaths = []string{reservedRunPath, reservedOptPath, reservedCloudfieldOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath}
 
 // dockerSocketPaths are the host spellings of the Docker control socket.
 // A mount source must never be the socket or a directory containing it.
@@ -52,7 +57,7 @@ type MountPolicy struct {
 // socket under any alias, sources that are neither directories nor regular
 // files, subpath mounts whose subpath is not a clean local path or whose
 // base is not a directory, duplicate targets, nested targets except the
-// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/aether, /opt/aether,
+// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/aether, /opt/aether, /opt/cloudfield,
 // /usr/local/bin/aether-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo surfaces, root targets, collisions with the
 // worktree bind on either side, and read-only sources containing another
 // mount's source (Docker's per-bind read-only flag is not recursive and no
@@ -98,9 +103,9 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 		if target == "/" {
 			return fmt.Errorf("runtime: mount %d: target must not be the container root", i)
 		}
-		for _, reserved := range []string{reservedRunPath, reservedOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath} {
+		for _, reserved := range ReservedPaths {
 			if target == reserved || underSlash(target, reserved) {
-				return fmt.Errorf("runtime: mount %d: target %q is reserved for aether", i, target)
+				return fmt.Errorf("runtime: mount %d: target %q is reserved for Cloudfield", i, target)
 			}
 		}
 		if worktreeTarget != "" && (target == worktreeTarget ||

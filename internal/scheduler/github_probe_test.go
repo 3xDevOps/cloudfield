@@ -77,7 +77,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:   127,
 			out:    ghNotFound,
 			status: domain.GitHubCLIMissing,
-			remedy: "aether terminal stop",
+			remedy: "cloudfield terminal stop",
 			admin:  "docker pull ",
 		},
 		{
@@ -86,14 +86,14 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:   127,
 			out:    ghNotFound,
 			status: domain.GitHubCLIMissing,
-			remedy: "aether env reset",
+			remedy: "cloudfield env reset",
 		},
 		{
 			name:    "gh too old for the login check",
 			out:     ghVersionUbuntu,
 			status:  domain.GitHubCLIOutdated,
 			version: "2.45.0",
-			remedy:  "aether terminal stop",
+			remedy:  "cloudfield terminal stop",
 			admin:   "docker pull ",
 		},
 		{
@@ -104,7 +104,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 			out:    "gh: error while loading shared libraries",
 			status: domain.GitHubCLIBroken,
 			detail: "gh --version exited 1",
-			remedy: "aether terminal stop",
+			remedy: "cloudfield terminal stop",
 			admin:  "docker pull ",
 		},
 		{
@@ -115,7 +115,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 			out:    `OCI runtime exec failed: exec: "gh": permission denied`,
 			status: domain.GitHubCLIBroken,
 			detail: "gh --version exited 126",
-			remedy: "aether terminal stop",
+			remedy: "cloudfield terminal stop",
 			admin:  "docker pull ",
 		},
 		{
@@ -124,8 +124,8 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
-			admin:    "aether server update",
+			remedy:   "cloudfield terminal stop",
+			admin:    "cloudfield server update",
 		},
 		{
 			// An operator who pinned --standard-image keeps that value
@@ -136,8 +136,8 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
-			admin:    "sudo aether-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			remedy:   "cloudfield terminal stop",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
 		},
 		{
 			// A release tag on somebody else's registry is not moved by
@@ -148,8 +148,8 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
-			admin:    "sudo aether-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			remedy:   "cloudfield terminal stop",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
 		},
 		{
 			// A tag an operator rebuilds in place is repulled where the
@@ -160,7 +160,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
+			remedy:   "cloudfield terminal stop",
 			admin:    "docker pull acme/dev-environment:latest",
 		},
 		{
@@ -173,8 +173,8 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
-			admin:    "sudo aether-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			remedy:   "cloudfield terminal stop",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
 		},
 		{
 			name:     "digest-pinned standard image",
@@ -182,8 +182,8 @@ func TestProbeGitHubCLI(t *testing.T) {
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
-			remedy:   "aether terminal stop",
-			admin:    "sudo aether-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			remedy:   "cloudfield terminal stop",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -308,7 +308,7 @@ func TestProbeGitHubCLIKeepsASavedEnvironmentOnItsOwnRemedy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProbeGitHubCLI: %v", err)
 	}
-	if cli.Remedy != "aether env reset" || cli.AdminRemedy != "" {
+	if cli.Remedy != "cloudfield env reset" || cli.AdminRemedy != "" {
 		t.Errorf("remedy = (%q, %q), want the member's own way out", cli.Remedy, cli.AdminRemedy)
 	}
 }
@@ -334,7 +334,7 @@ func TestProbeGitHubCLISendsAStaleContainerToReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProbeGitHubCLI: %v", err)
 	}
-	if cli.Remedy != "aether terminal stop" || cli.AdminRemedy != "" {
+	if cli.Remedy != "cloudfield terminal stop" || cli.AdminRemedy != "" {
 		t.Errorf("remedy = (%q, %q), want the member to reopen the terminal", cli.Remedy, cli.AdminRemedy)
 	}
 	// The field names the container's image, which is the whole point

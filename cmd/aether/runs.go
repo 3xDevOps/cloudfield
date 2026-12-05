@@ -38,7 +38,7 @@ func init() {
 func runNotFound(runID string, err error) error {
 	var perr *protocol.Error
 	if errors.As(err, &perr) && perr.Code == protocol.CodeNotFound {
-		return fmt.Errorf("session %s not found; aether sessions lists sessions", runID)
+		return fmt.Errorf("session %s not found; cloudfield sessions lists sessions", runID)
 	}
 	return err
 }
@@ -73,10 +73,12 @@ type runView struct {
 	Branch            string     `json:"branch"`
 	Report            *runReport `json:"report,omitempty"`
 	// AsleepSince is when idleness stopped the session's container or
-	// saved its VM; AsleepSaved while the saved VM keeps every process.
-	AsleepSince *string `json:"asleep_since,omitempty"`
-	AsleepSaved bool    `json:"asleep_saved,omitempty"`
-	WakeError   string  `json:"wake_error,omitempty"`
+	// saved its VM; AsleepSaved while the VM keeps every process, and
+	// AsleepInMemory while it keeps them paused in memory, not on disk.
+	AsleepSince    *string `json:"asleep_since,omitempty"`
+	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
+	WakeError      string  `json:"wake_error,omitempty"`
 	// WakeErrorSince is when the wakes that failed without a break began.
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Agent and Mode are the values --agent and --mode take, not the wire's
@@ -119,7 +121,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
 		Reason: r.Reason, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
-		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
+		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
@@ -256,12 +258,15 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 		_, _ = fmt.Fprintf(tw, "wait\t%s\n", printable(v.WaitText))
 	}
 	if v.AsleepSince != nil {
-		wakes := "a message, a typed terminal, aether ssh or aether resume wakes it"
+		wakes := "a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it"
 		if domain.RunStatus(v.State).Terminal() {
-			wakes = "aether reopen " + v.ID + " wakes it"
+			wakes = "cloudfield reopen " + v.ID + " wakes it"
 		}
 		held := "its container is stopped"
-		if v.AsleepSaved {
+		switch {
+		case v.AsleepInMemory:
+			held = "it is kept in memory with every process"
+		case v.AsleepSaved:
 			held = "it is saved to disk with every process"
 		}
 		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, wakes)
@@ -475,7 +480,7 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 			return err
 		}
 		if waitsOnAnother(r, items) {
-			_, _ = fmt.Fprintf(&needs, "%s waits on another member; aether sessions %s shows its state\n", r.ID, r.ID)
+			_, _ = fmt.Fprintf(&needs, "%s waits on another member; cloudfield sessions %s shows its state\n", r.ID, r.ID)
 		}
 	}
 	if err := tw.Flush(); err != nil {
@@ -562,11 +567,11 @@ func runRuns(args []string) error {
 		return fmt.Errorf("usage: cloudfield sessions [--needs-you|--archived] [--all] [--json]\n   or: cloudfield sessions <session-id> [--json]")
 	}
 	if *onlyNeedsYou && *archived {
-		return fmt.Errorf("aether sessions: --needs-you and --archived cannot be used together")
+		return fmt.Errorf("cloudfield sessions: --needs-you and --archived cannot be used together")
 	}
 	if runID != "" {
 		if *onlyNeedsYou || *archived || *all {
-			return fmt.Errorf("aether sessions <session-id> shows one session: drop --needs-you, --archived and --all")
+			return fmt.Errorf("cloudfield sessions <session-id> shows one session: drop --needs-you, --archived and --all")
 		}
 		return withControl(func(c *protocol.Client) error { return runShow(c, os.Stdout, runID, *asJSON) })
 	}
@@ -697,7 +702,7 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 	// The notice goes to stderr so it never lands in a pipeline reading
 	// the table, and it is skipped when the table already is the answer.
 	if waiting > 0 && !onlyNeedsYou && !archived {
-		_, _ = fmt.Fprintf(stderr, "\n%s waiting for a member: aether sessions --needs-you\n",
+		_, _ = fmt.Fprintf(stderr, "\n%s waiting for a member: cloudfield sessions --needs-you\n",
 			plural(waiting, "session"))
 	}
 	noteOlder()

@@ -1,0 +1,94 @@
+#!/bin/sh
+# Stand-in for `claude auth login [--console]` in a verify-cloudfield instance. Test values only.
+# It prints how it was started and appends that line to $HOME/.claude-stand-in-args.
+# The code pasted at the prompt picks the ending; what follows its prefix names the account:
+#   sub-<name>     a subscription login; only without --console
+#   console-<name> a Console login with no API key, leaving an earlier .credentials.json; only with --console
+#   consoleclear-<name> the same, emptying an earlier .credentials.json in place; only with --console
+#   apikey-<name>  a Console login that saved an API key; only with --console
+#   none-<name>    nothing saved
+set -u
+
+case "${1:-}" in
+--version)
+	echo "0.0.0-stand-in (Claude Code stand-in)"
+	exit 0
+	;;
+auth)
+	[ "${2:-}" = login ] && [ $# -le 3 ] && { [ $# -eq 2 ] || [ "$3" = --console ]; } ||
+		{ echo "stand-in claude: only 'auth login', 'auth login --console' and '--version' exist" >&2; exit 2; }
+	;;
+*)
+	echo "stand-in claude: only 'auth login', 'auth login --console' and '--version' exist" >&2
+	exit 2
+	;;
+esac
+console=${3:-}
+started="stand-in claude: started as: claude $*"
+echo "$started"
+echo "$started" >>"$HOME/.claude-stand-in-args"
+
+config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+# An added login's sign-in container sets CLAUDE_CONFIG_DIR and mounts that login's .claude.json in it.
+# The default login's account record is ~/.claude.json, which the server reads for the default login.
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+	account_file=$CLAUDE_CONFIG_DIR/.claude.json
+else
+	account_file=$HOME/.claude.json
+fi
+anthropic_dir=${ANTHROPIC_CONFIG_DIR:-$HOME/.config/anthropic}
+
+echo "Opening browser to sign in..."
+echo "If the browser does not open, visit: https://claude.ai/oauth/authorize?code=true&client_id=00000000-0000-0000-0000-000000000000&response_type=code&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback&state=test-state"
+printf 'Paste code here if prompted > '
+read -r code || code=
+
+case "$console:$code" in
+:sub-* | --console:console-* | --console:consoleclear-* | --console:apikey-* | *:none-*) ;;
+--console:*)
+	echo "Login failed: claude auth login --console takes a console-, consoleclear-, apikey- or none- code; a sub- code needs claude auth login." >&2
+	exit 1
+	;;
+*)
+	echo "Login failed: claude auth login takes a sub- or none- code; a console-, consoleclear- or apikey- code needs claude auth login --console." >&2
+	exit 1
+	;;
+esac
+
+name=$(printf '%s' "${code#*-}" | tr -c 'a-z0-9\n' '-')
+[ -n "$name" ] || name=test
+expires_ms=$((($(date +%s) + 31536000) * 1000))
+expires_s=$(($(date +%s) + 31536000))
+
+# The files are written in place: a login's files are bind-mounted, and a rename over one fails.
+account() {
+	printf '{"oauthAccount":{"emailAddress":"%s@example.com","organizationUuid":"00000000-0000-0000-0000-%s","organizationName":"Test Org"}%s}\n' "$name" "$name" "$1" >"$account_file"
+}
+
+case "$code" in
+sub-*)
+	mkdir -p "$config_dir"
+	printf '{"claudeAiOauth":{"accessToken":"test-access","refreshToken":"test-refresh","expiresAt":%s,"scopes":["user:inference"],"subscriptionType":"max"}}\n' "$expires_ms" >"$config_dir/.credentials.json"
+	account ''
+	echo "Login successful."
+	;;
+console-* | consoleclear-*)
+	case "$code" in
+	consoleclear-*) [ ! -f "$config_dir/.credentials.json" ] || : >"$config_dir/.credentials.json" ;;
+	esac
+	mkdir -p "$anthropic_dir/configs" "$anthropic_dir/credentials"
+	echo default >"$anthropic_dir/active_config"
+	echo '{"authentication":{"type":"user_oauth"}}' >"$anthropic_dir/configs/default.json"
+	printf '{"access_token":"test-access","refresh_token":"test-refresh","expires_at":%s}\n' "$expires_s" >"$anthropic_dir/credentials/default.json"
+	account ''
+	echo "Login successful."
+	;;
+apikey-*)
+	account ',"primaryApiKey":"test-not-a-real-key"'
+	echo "Login successful. Saved an API key."
+	;;
+*)
+	echo "Login failed: that code was not accepted." >&2
+	exit 1
+	;;
+esac

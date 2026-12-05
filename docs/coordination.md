@@ -49,8 +49,8 @@ card, brief, skill, hook context, MCP instructions and the mail and overlap
 prompts, including their closing line that asks for a report. Text the
 CLI or MCP bridge prints inside the container checks for an executable file
 at `/usr/local/bin/cloudfield-internal`. Text the server sends checks the
-container's mounts, or the mounts it is about to create. In micro VM sessions
-the server's text keeps `aether-internal`. Usage text shows the name the
+mounts of the container or micro VM, or the mounts it is about to create; a
+micro VM's come from its stored record. Usage text shows the name the
 command was run by. Hook and plugin files, the reminder sent when a turn ends
 without a report (it starts `Report your state with aether_report or
 aether-internal report`), the team memory brief and messages the server
@@ -88,9 +88,9 @@ line. The base coordination method set is:
 | `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
-| `coord.ask` | `to_run_id`, `body`, `idempotency_key` | `question_id`, `recipient_status` |
+| `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency` and `in_person`, `idempotency_key` | `question_id`; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
-| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until` and `evidence_refs`, `idempotency_key` | outcome, summary and next action; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
+| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged. Native hooks use
 `coord.hook.status`, an internal endpoint with a separate request budget, not
@@ -127,7 +127,7 @@ permission, re-read on every call. They serve the workspace's
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, and up to 3 `similar` live notes |
+| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, up to 3 `similar` live notes, and `warnings` naming what failed after the note was stored ([memory.md](memory.md#limits)) |
 | `memory.search` | optional `words`, `kind`, `file`, `all`, `limit` (default 10, at most 100) | `items`, best first |
 | `memory.show` | `id` | `item`, and the `chain` of notes it replaced or was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | none | `text`, empty when there is nothing to brief |
@@ -663,7 +663,7 @@ $ cloudfield changes --since 1 --kinds pr,reports
 SEQ  TIME                 RUN       KIND     DETAIL
 3    2026-10-26 20:08:20  run-demo  reports  waiting for ci: pushed fix ...
 4    2026-10-26 20:08:20  run-demo  pr       #42 OPEN
-next: aether changes --since=4 --kinds=pr,reports
+next: cloudfield changes --since=4 --kinds=pr,reports
 ```
 
 ## `cloudfield-internal` CLI
@@ -749,7 +749,16 @@ mail arrives: Enhanced sessions and Standard sessions that load a native Claude
 Code, pi, omp or OpenCode integration, attach Codex to its app-server, or are
 woken by a typed line (Copilot CLI, Gemini CLI and Cursor CLI). A
 protected session is never woken, so its line tells it
-to wait in its turn while `coord.status` returns `protected: true`. Any other
+to wait in its turn while `coord.status` returns `protected: true`. Where
+the workspace has [questions](#ask-the-owner-and-keep-working) on, the same
+sessions read `Never ask in prose; ask --owner and keep working.` in place of
+the needs-input line, and the card adds:
+
+```
+Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `cloudfield-internal ask --owner`. The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. Never ask in prose and stop; use needs-input only when nothing can proceed.
+```
+
+Any other
 launch is told instead to wait for subsessions,
 peers or mail inside its turn with `cloudfield-internal inbox --wait 30` and never to report
 waiting, and its report line drops `[--for agents|ci|process]`. A Background
@@ -1155,7 +1164,7 @@ to avoid duplicate or wrong-base PRs. Follow the assignment's approval
 boundaries; discovery does not authorize PR merging,
 automatic screenshot publication, or disabling commit signing.
 
-Every pull request description ends with `Opened from Aether session <session id>`;
+Every pull request description ends with `Opened from Cloudfield session <session id>`;
 `skill git` prints that line with the session's `run_id` from `status` filled in.
 [Success rate](insights.md#success-rate) counts pull requests opened through Cloudfield, not this line.
 
@@ -1251,8 +1260,8 @@ message and code on stderr and exits with that code's status from
 subcommand's usage. For example:
 
 ```
-memory.add: rejected, gitleaks rule generic-api-key at 0:21; remove the secret and retry [aether error -32001]
-memory.add: note-ab12cd34ef is pinned by dana; ask a member to replace it (aether memory add --supersedes note-ab12cd34ef) [aether error -32001]
+memory.add: rejected, gitleaks rule generic-api-key at 0:21; remove the secret and retry [cloudfield error -32001]
+memory.add: note-ab12cd34ef is pinned by dana; ask a member to replace it (cloudfield memory add --supersedes note-ab12cd34ef) [cloudfield error -32001]
 ```
 
 The secret's location is gitleaks' `line:col`, lines from 0 and columns
@@ -1328,6 +1337,263 @@ with the same delivery and denial behavior as `send`. Use that value with
 and `reply` accept the same `--body-file` and standard-input forms as `send`.
 The example IDs are ordinary non-secret values. Replace them with the peer
 session ID and question ID returned by the session's own status and inbox results.
+
+### Ask the owner and keep working
+
+A question for the session's owner is a record of its own, kept until it is
+answered, not a stop. Questions are on in every new workspace. On upgrade, a
+workspace keeps its value only if a person ever set it (the server finds the
+timeline note `workspace settings: questions set to on|off` that
+`workspace.settings` writes); every other existing workspace gets questions on.
+The server log of that upgrade says how many, and names each one (up to 20):
+`store: migration 138 turned questions on in 2 workspaces where no person had set it`,
+then `store: questions turned on in workspace "web" (ws-…)` per workspace.
+The dashboard's workspace settings dialog shows a **Questions** switch with the
+line "Questions is on. Turn it off here or with
+`cloudfield workspace settings --questions off`." A workspace admin turns them
+off, or on again, with:
+
+```sh
+cloudfield workspace settings --questions off
+```
+
+Each change, from the CLI or the dialog, records when and by which member it
+was set (`questions_set_at`, `questions_set_by`).
+
+With them off, `coord.ask` to owner is refused with `CodeUnavailable` naming
+the setting, `coord.status` lists neither the `coord.ask.owner` nor the
+`coord.report.questions` capability, `coord.report` ignores `questions` and
+files nothing, `aether_ask` and `aether_report` do not offer the fields,
+`cloudfield-internal ask --help` and `report --help` print today's text, the
+role card has no line on asking the owner, and no deadline is taken. `question.answer` and `question.dismiss` are
+refused with `CodeUnavailable` naming the setting, for questions asked while it
+was on too; a session's next report still supersedes its earlier needs-input
+question, so turning the setting on again brings no stale one back. A session
+reads the setting when it asks or reports; its role card and MCP tools follow
+it only when Cloudfield starts the agent process again (a launch, a restart, a
+move, or a wake or server restart after which Cloudfield could not reattach to
+the agent, noted as "Agent restarted") or, where a hook carries the role card,
+after compaction; never mid-turn. A wake that resumes a sleeping VM, or that
+reattaches to or prompts the agent still running, keeps the card the agent
+has. `cloudfield workspace settings --questions`
+sends no `steer_others` unless `--message-others` is given, so who may steer
+stays as the server holds it, and refuses, changing nothing, when the
+server's workspaces carry no `questions` field:
+`this server does not support the questions setting`.
+With them on:
+
+```sh
+/usr/local/bin/aether-internal ask --owner \
+  --option wait='Wait for the review' --option merge='Merge now' \
+  --pick wait --reason 'the review is the gate' \
+  --default wait --deadline 30m \
+  --body 'Merge #12 before its review finishes?' \
+  --idempotency-key ask-owner-example-1
+```
+
+`ask --owner` (`aether_ask` with `to: "owner"`) returns the `q-` prefixed
+`question_id` at once and the session keeps working. `--default` names the
+option taken when nobody answers by the deadline: 5 minutes to 24 hours,
+2 hours when `--deadline` is left out. Make it the option cheapest to undo;
+skipping a gate, such as merging without a review or without pictures, is
+never a default. `--urgency` is `blocking`, `soon` (the default) or `fyi`.
+`--in-person` marks a question only a person in the Cloudfield app or the
+`cloudfield` CLI may answer: releases, tags, credentials, repository settings
+and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
+`_`, at most 8 of them; `-` alone is refused, as `cloudfield answer` reads
+an answer in words from stdin for it.
+
+The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
+question id, and wakes the session as other mail does:
+`Your question q-… ("…") was answered by <member>: <text>` for an answer in
+words, and `Your question q-… ("…") was answered: <member> chose option
+<id>: "<label>"` for an option, its label on one line with control
+characters removed, so a label the session wrote cannot pass for the
+person's words. `<member>` ends with `through <connector>` when a connector
+answered. At the deadline the mail says
+`… by its deadline, so your default stands: <label> (<id>)`. A person may
+still answer after that while the session is live; the mail then says
+`<member> answered your question q-… ("…") after your default was taken:
+<text>`, or for an option `Your question q-… ("…") was answered after your
+default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal or supersession changes
+an open question, and only that change writes mail. The server takes due
+defaults when it starts and every minute after, so a restart misses none. A
+question whose session ended is never defaulted; the default is taken only
+while the session is live and the setting on, both checked when it is
+written. An answer to an ended session's question goes, as its reports do, to
+its parent while that is live and the session is still its attached
+subsession (a handoff detaches it), else nowhere yet; the recipient is picked
+in the transaction that records the answer.
+
+A text answer arrives as written, line breaks and spaces kept, after the
+attribution. The mail holds 4 KiB, so an answer that would not fit with its
+attribution is refused with `CodeInvalidParams`, naming the most this question
+takes, and nothing changes.
+
+`ask --owner` is refused with `CodeInvalidParams` without a default, and
+where mail does not wake the session: a protected session, a Background
+session, or a Standard launch without a mail wake (see
+[Agent instructions](#agent-instructions)); their `coord.status` lists
+`coord.report.questions` but not `coord.ask.owner`, so they file questions
+with a report and do not ask on their own. Those sessions report
+`needs-input`, which suits only a question without which nothing can proceed.
+A session holds at most 3 open questions; a live subsession's count against
+its lead, and those of sessions that ended count against nobody. A fourth is
+refused with `CodeConflict`. A question with the text of one the session holds
+open, from the same kind of ask and with the same `urgency` and `in_person`,
+returns that question's id. A retry under an earlier ask's `idempotency_key`
+returns that question only when its text, kind of ask, `urgency` and
+`in_person` match, and is refused with `CodeConflict` otherwise.
+
+Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
+each `{"text", "options", "pick", "reason", "default", "deadline_minutes",
+"urgency", "in_person"}`; the CLI reads them as a JSON list from
+`--questions-file <path>`. They are filed once the report takes effect, listed
+in the result's `question_ids`, and stay open after a Background session
+ends. A question past the cap is not filed and the result's `hint` says so. A
+report with no `questions` whose summary contains `?` or `ASK` gets a `hint`
+to use the field: a question written only in a summary reaches nobody, and
+nothing is filed or routed from summary text.
+
+A `needs-input` report also files its summary as a `blocking` question with no
+default and no deadline, first in `question_ids`. Its answer is the session's
+next prompt, as before. It is `in_person` when any of the report's
+`questions` is, or while the session has any other open `in_person`
+question, so a connector cannot answer it with `question.answer` either.
+`in_person` governs `question.answer` only: anyone who may steer the
+session can still send it a prompt with `run.inject`, as today, and the
+agent cannot tell that prompt from an answer. The session's next report of
+any outcome marks it `superseded`, and so does a `run.inject` prompt whose
+receipt is `sent` (only a question filed before the prompt was posted: one
+the agent files while the prompt is delivered stays open), or an answer typed into a Standard session's terminal,
+once the agent's working report clears the question the session showed. An
+answer from a page that still shows the question is then
+refused with `question q-… is already superseded … : the session reported
+again, or a prompt sent to it took its place`.
+
+Members answer with `question.answer` (`question_id` and `option_id`, or
+`text` in words). A question is its recipient's: the member in control of the
+session while one is (`control_held` for anyone else), else the session's
+current owner (`CodeDenied` for anyone else), who must still have Steer; this
+is checked under the locks a handoff and a control change take, as the answer
+is recorded. A needs-input question's answer is then, with those locks
+released, posted as `run.inject` posts a prompt. If the post is refused or
+its receipt is `not_sent`, the answer is undone against what happened meanwhile:
+the question is `superseded` if the session filed a newer needs-input
+question, `dismissed` if it was archived, else open again; the error gives
+the delivery's failure and that state. An internal error during the post, or
+a receipt of `uncertain`, may come after the agent took the prompt, so the
+question stays answered and the error says to check the session before
+sending it again; for `uncertain` it names the room message and its failure. A server restart after the answer is
+recorded and before the prompt is posted leaves it answered with no prompt,
+so type the prompt instead. A connector needs `write` for a needs-input
+question and `control` for any other `blocking` one, and is refused every
+`in_person` question; the Assistant cannot answer questions. An answer that
+loses returns `CodeConflict`: `question q-… is already answered since <time>
+by <member>`. One that lost to the default while the session is live says
+`question q-… took its default at <time>; answering again sends your answer to
+the session as a late answer`. `question.dismiss` closes an open question of a
+session that ended (`dismissed`), with the same recipient rule, and archiving
+a session dismisses its open questions. The question records the member who
+answered or dismissed it and the device the call came from, when the
+connection names one; both methods are in the
+[audit history](connectors.md#audit-history) with the question id.
+
+#### Where a person sees a question
+
+With the setting on, `attention.list` lists each open question as an item of
+kind `ask` of its own, keyed by its question id under `question`, beside the
+session's own row: a permission request on the same session hides none of its
+questions. A needs-input question replaces the session's needs-input row, so
+it is listed once, to its recipient alone, while the session still waits on
+input or after the session ended while it still waited: answered in the
+session itself, it is `superseded` and drops off the list. A question is listed only to
+the member who may answer it, as `question.answer` admits them: the member in
+control of the session while one is, else its owner, with Steer on it.
+Anyone else, the owner included while a teammate controls the session, lists
+none and is refused by `question.answer`. A handoff moves open questions to
+the new owner, who lists and answers them; the old owner can do neither. The
+list reads them in at most four queries per workspace and none per item: the
+owner's open questions on `idx_questions_open`, the open questions and the
+defaults of the live sessions the member controls and does not own on
+`idx_questions_run`,
+the owner's defaulted questions on `idx_questions_defaulted`, and the
+sessions not listed as current.
+
+**Needs you** shows each one with the question, the session's pick and its
+reason, the default and when it is taken, the urgency, one button per option
+reading `Answer: <label>` (the pick first), **Answer in words** and **Open
+session**. An `in_person` question says `Only you can answer: no connector or
+assistant may.` A refusal from the server stays on the page after its
+question leaves the list, as an answer whose delivery is uncertain does.
+
+A question of a session that ended takes an answer only while it reaches the
+session's live parent as mail: the session was an attached subsession and the
+question is not a needs-input one. Otherwise `question.answer` refuses it
+(`session <id> ended and no session it reports to is live, so nothing would
+read an answer to question <id>; launch a follow-up session with your answer,
+or dismiss the question`), and the card offers **Dismiss** and, per option and
+in words, **Follow up**, which opens the launch dialog in the question's
+workspace with a task to read before launching: the question, quoted on one
+line as the session wrote it, and under `My answer:` the chosen option's id
+and quoted label, or the words typed. A launch draft already open is kept,
+with **Use the follow-up instead** and **Keep the draft**. Once the launch
+starts a session the question is dismissed; a cancelled, failed or waiting
+launch leaves it in Needs you.
+
+`attention.list` also returns `defaulted`: the questions the caller answers
+by the same rule, of their sessions and of the live sessions they control,
+live or ended, that took
+their default after `defaulted_since` (RFC 3339), or in the last 24 hours
+without it, and `read_at`, the server's time when the read began, while any
+workspace it read has the setting on. Each ask item's `answers` says whether
+`question.answer` would take the caller's answer now: an ended session's
+question takes one only when it reaches the parent, and a default a late
+answer only from its recipient while the session is live. **Needs you**
+sends the `read_at` of the last read it showed on this device, empty or
+not, and lists the defaults after it under **Went ahead on their default**,
+with the default taken; one with `answers` also offers **Send a different
+answer**, which sends a late answer. A failed read moves nothing. A
+`run.question` event, carrying the question id and state and
+never its text, tells dashboards to read the list again; a needs-input
+question's answer is announced once its delivery settled.
+
+The board's **Answer** on a session with a question, the session's header and
+a tapped question push open Needs you at the question
+(`/?page=needs-you&id=<question-id>`).
+
+`cloudfield sessions <session-id>` prints a question's pick, default and
+deadline and the commands that answer it:
+
+```sh
+cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 merge
+cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
+```
+
+An argument that is one of the question's option ids answers with that
+option; anything else, or `-` to read stdin, answers in words. The same
+command sends a late answer to a question that took its default while its
+session is live, however long ago. Connectors answer with `aether_answer`:
+`answer_id` is the question id, with `option_id` or `answer`, and the scopes
+above apply. `aether_get_session` keeps the session's own most urgent need
+under `needs_you` and lists its questions apart under `questions`, each with
+the `answer_with` that answers it. The Assistant's
+`aether_answer` refuses a session's question before calling the server.
+
+A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
+oldest first) is pushed to the member who may answer it as a need is, `Asks
+you: <question>`, and opens Needs you at it. It never stands in for the
+session's own requests or status: it is pushed only while the session needs
+nothing else, or has only a finished result to review. An `fyi` question goes
+to the [digest](networking.md#notifications). Once two of a session's questions took
+their default within an hour, its later questions go to the digest too, so a
+session that keeps asking while nobody answers cannot keep waking a phone. A
+queued one is sent while its question is open and its member's to answer,
+whatever else the session pushed meanwhile. A needs-input question is
+pushed as the needs-input report always was, to the question's recipient,
+and to nobody when no member may answer it. With the
+setting off, none of this is listed, pushed or answerable, and
+`attention.list`, the CLI and the connector tools are as before.
 
 ### Subsessions
 
@@ -1405,8 +1671,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   them for, is not refused. It
   returns to `queued` with the refusal in `error`, such as `scheduler:
   insufficient host memory headroom: ...` or `scheduler: host capacity
-  unavailable: ...`, and its parent's inbox says once
-  that it is waiting. `cloudfield subsessions` prints the refusal after
+  unavailable: ...`. So does one whose owner is at their
+  [live session limit](environments.md#live-sessions-per-member), with
+  `<member> has 8 live sessions, the limit; close one or ask a super admin` in
+  `error`. Its parent's inbox says once that it is waiting. `cloudfield subsessions` prints the refusal after
   `waiting to start:`. Every 30 seconds the server tries the oldest waiting
   subsession that has a free slot; when one starts, the next is tried at
   once. A younger subsession of the same parent does not start ahead of a
@@ -1602,7 +1870,7 @@ What a report does depends on the session:
   after its turn ends, or on process exit. For an agent without a status
   reporter, the first `--poll-interval` check two minutes after the report
   finishes it; outstanding input requests prevent that finish. Cloudfield
-  commits the work (`aether:` for success, `wip:` for failure), publishes the
+  commits the work (`cloudfield:` for success, `wip:` for failure), publishes the
   session branch, records `completed` or `failed`, and cleans up its container.
   A Close or Kill that lands first wins. A session completed by its success
   report shows **Finished: review** until the owner marks it complete or
@@ -1845,7 +2113,9 @@ The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the
 container; a negative TTL requests immediate cleanup. Recovery rebinds
-`coord3.sock` for retained sessions. When a session's sandbox is destroyed,
+`coord3.sock` for retained sessions, and for a
+[spare session](enhanced-sessions.md#spare-sessions) the last server left
+waiting. When a session's sandbox is destroyed,
 Cloudfield releases the coordination directory and retires the session's unread
 mail after any required evidence capture has completed; the messages stay listed
 until the session is deleted. With `--conflict-coordination=false`, sessions

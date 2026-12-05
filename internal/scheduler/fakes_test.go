@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -76,6 +77,7 @@ type fakeRuntime struct {
 	// what an answer built from both streams looks like.
 	execStderr   string
 	execRunCalls []fakeExecCall
+	signals      []syscall.Signal
 	attaches     int
 	images       map[string]string
 	// untagged are the images no tag names, by ID, each with the creation
@@ -342,6 +344,31 @@ func (r *fakeRuntime) Destroy(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
+// Signal ends a container as the run supervisor does: 0 on SIGUSR1, 1 on
+// SIGUSR2.
+func (r *fakeRuntime) Signal(_ context.Context, id runtime.ID, sig syscall.Signal) error {
+	c, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.signals = append(r.signals, sig)
+	r.mu.Unlock()
+	switch sig {
+	case syscall.SIGUSR1:
+		c.exitNow(0)
+	case syscall.SIGUSR2:
+		c.exitNow(1)
+	}
+	return nil
+}
+
+func (r *fakeRuntime) sent() []syscall.Signal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.signals)
+}
+
 func (r *fakeRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
 	r.mu.Lock()
 	r.attaches++
@@ -508,9 +535,10 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 		env = append(env, key+"="+value)
 	}
 	info := runtime.ContainerInfo{
-		Image: c.spec.Image,
-		User:  c.spec.User,
-		Env:   env,
+		Image:   c.spec.Image,
+		ImageID: "id-of-" + c.spec.Image,
+		User:    c.spec.User,
+		Env:     env,
 
 		Fingerprint: c.spec.Fingerprint,
 	}
@@ -553,7 +581,14 @@ func (r *fakeRuntime) Commit(_ context.Context, id runtime.ID, tag string, label
 	if r.imageLabels == nil {
 		r.imageLabels = make(map[string]map[string]string)
 	}
-	r.imageLabels[tag] = maps.Clone(labels)
+	// Like both runtimes, the image keeps the labels of the one the
+	// container started from, labels replacing those of the same keys.
+	inherited := map[string]string{}
+	if c, ok := r.containers[id]; ok {
+		maps.Copy(inherited, r.imageLabels[c.spec.Image])
+	}
+	maps.Copy(inherited, labels)
+	r.imageLabels[tag] = inherited
 	return nil
 }
 
@@ -725,7 +760,13 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
-	root string
+	// switched is the spare checkouts moved to another base, and
+	// switchErr what that answers instead.
+	switched  []string
+	switchErr error
+	// onSwitch runs as a spare checkout is moved.
+	onSwitch func()
+	root     string
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -737,11 +778,13 @@ type fakeGit struct {
 	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
+	kept          map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
 	lastFile      map[domain.RunID]time.Time
 	baseCommits   map[domain.RunID]string
 	bases         map[domain.RunID]string
 	origins       map[domain.RunID]string
+	copied        map[domain.RunID]bool
 	createErr     error
 	publishErr    error
 	removeErr     error
@@ -751,6 +794,9 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
+	// commitBudget is the time the last CommitAll had left before its
+	// deadline.
+	commitBudget time.Duration
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -758,11 +804,13 @@ func newFakeGit(root string) *fakeGit {
 		root:        root,
 		commits:     make(map[domain.RunID][]string),
 		published:   make(map[domain.RunID]int),
+		kept:        make(map[domain.RunID]int),
 		watching:    make(map[domain.RunID]domain.WorkspaceID),
 		lastFile:    make(map[domain.RunID]time.Time),
 		baseCommits: make(map[domain.RunID]string),
 		bases:       make(map[domain.RunID]string),
 		origins:     make(map[domain.RunID]string),
+		copied:      make(map[domain.RunID]bool),
 		authors:     make(map[domain.RunID][]domain.GitIdentity),
 		signed:      make(map[domain.RunID][]bool),
 	}
@@ -772,11 +820,11 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 }
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin, false)
 }
 
-func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
 }
 
 func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
@@ -794,6 +842,19 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 
 // NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
+func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.switchErr != nil {
+		return g.switchErr
+	}
+	if g.onSwitch != nil {
+		g.onSwitch()
+	}
+	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
+	return nil
+}
+
 func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -812,7 +873,7 @@ func (g *fakeGit) releasedSpares() []domain.RunID {
 	return slices.Clone(g.released)
 }
 
-func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
+func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string, copyObjects bool) (string, string, error) {
 	hook := g.createHook
 	if hook != nil {
 		hook(run)
@@ -828,6 +889,7 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	}
 	branch := "aether/run-" + string(run)
 	g.baseCommits[run] = baseCommit
+	g.copied[run] = copyObjects
 	g.bases[run] = baseBranch
 	g.origins[run] = origin
 	return path, branch, nil
@@ -855,12 +917,15 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
-func (g *fakeGit) CommitAll(_ context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if g.commitHook != nil {
 		g.commitHook(run, message)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.commitBudget = time.Until(deadline)
+	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
 	g.signed[run] = append(g.signed[run], len(signingKey) > 0)
@@ -881,6 +946,16 @@ func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string,
 	}
 	g.published[run]++
 	return "tip", nil
+}
+
+func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.publishErr != nil {
+		return g.publishErr
+	}
+	g.kept[run]++
+	return nil
 }
 
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
@@ -975,9 +1050,13 @@ type fakePTY struct {
 	logDir         string
 	// removedTranscripts are the session keys whose transcripts were removed.
 	removedTranscripts []ptyhost.SessionKey
+	// removeTranscriptErr fails every RemoveSessionTranscript.
+	removeTranscriptErr error
 	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
 	// has not turned bracketed paste mode on.
 	pasteOff bool
+	// onAnnotate runs on every Annotate, before it records the annotation.
+	onAnnotate func(run domain.RunID, message string)
 }
 
 type fakePTYSession struct {
@@ -1058,6 +1137,9 @@ func (p *fakePTY) StopSession(_ context.Context, key ptyhost.SessionKey) error {
 func (p *fakePTY) RemoveSessionTranscript(_ context.Context, key ptyhost.SessionKey) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.removeTranscriptErr != nil {
+		return p.removeTranscriptErr
+	}
 	p.removedTranscripts = append(p.removedTranscripts, key)
 	return nil
 }
@@ -1171,6 +1253,12 @@ func (p *fakePTY) LastLine(ctx context.Context, run domain.RunID, wait time.Dura
 func (p *fakePTY) Annotate(_ context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error {
 	run, _ := key.Run()
 	p.mu.Lock()
+	hook := p.onAnnotate
+	p.mu.Unlock()
+	if hook != nil {
+		hook(run, message)
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.annotations = append(p.annotations, fakeInject{run: run, name: actorName, color: actorColor, message: message})
 	return nil
@@ -1225,4 +1313,16 @@ func (s *fakePTYSession) output() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.String()
+}
+
+func (g *fakeGit) keptCount(run domain.RunID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kept[run]
+}
+
+func (g *fakeGit) lastCommitBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.commitBudget
 }

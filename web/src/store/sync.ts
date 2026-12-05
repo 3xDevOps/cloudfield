@@ -53,6 +53,7 @@ import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
 import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
+import { sameRequests } from '@/store/runs'
 import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
@@ -110,6 +111,7 @@ const refusalHop: Record<EdgeRefusal['kind'], UnreachableKind> = {
   'claim-failed': 'server-refused',
   'join-wrong': 'server-refused',
   'invitation-needs-link': 'server-refused',
+  'admit-failed': 'admit-failed',
 }
 
 /** Null when nothing on the edge path refused and the edge was reachable. */
@@ -608,7 +610,23 @@ export async function applyEvent(
     case 'run.input': {
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
-      store.getState().applyRunInput(ev.run_id, p.pending_inputs)
+      const held = store.getState().runs[ev.run_id]
+      let since = held?.pending_inputs && sameRequests(held.pending_inputs, p.pending_inputs) ? held.needs_you_since : undefined
+      // No event carries when a request opened; the session's record does. Read before applying, so the
+      // requests never show without their time, and take it only from a read of these same requests.
+      if (held && p.pending_inputs.length > 0 && !since) {
+        try {
+          const fresh = await client.runGet(ev.run_id)
+          if (sameRequests(p.pending_inputs, fresh.pending_inputs)) since = fresh.needs_you_since
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 404)) {
+            noteUnreachable(store, client, err, signal)
+            return false
+          }
+        }
+        if (signal?.aborted) return false
+      }
+      store.getState().applyRunInput(ev.run_id, p.pending_inputs, since)
       break
     }
     case 'run.title': {
@@ -632,7 +650,7 @@ export async function applyEvent(
     case 'run.sleep': {
       // A run this client has not loaded arrives with its sleep in its snapshot.
       const p = ev.payload as RunSleepPayload
-      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, waking: p.waking, wake_error: p.wake_error, wake_error_since: p.wake_error_since })
+      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, asleep_in_memory: p.asleep_in_memory, waking: p.waking, wake_error: p.wake_error, wake_error_since: p.wake_error_since })
       break
     }
     case 'run.protected': {
@@ -740,6 +758,9 @@ export async function applyEvent(
       // from the pause and resume steering entries.
       const paused = pausedFromTimeline(ev.payload)
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
+      // A paused session's record has no needs_you_since, and a resume brings no run.input.
+      const resumed = paused === false && ev.run_id ? store.getState().runs[ev.run_id] : undefined
+      if (resumed?.pending_inputs?.length && !resumed.needs_you_since && !(await readRun(store, client, resumed.id, signal, { gone: true, held: true }))) return false
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
@@ -753,12 +774,14 @@ export async function applyEvent(
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.
-      if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')) {
+      // A questions change, from the CLI too, is likewise only its note.
+      const steering = !!message?.startsWith('workspace settings: steer_others set to')
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && (steering || message?.startsWith('workspace settings: questions set to'))) {
         const { identityKey } = store.getState()
         const list = await client.workspaceListFull().catch(() => undefined)
         if (signal?.aborted || store.getState().identityKey !== identityKey) return false
         if (list) store.getState().setWorkspaces(list)
-        if (!(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
+        if (steering && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       }
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
       if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
@@ -775,6 +798,10 @@ export async function applyEvent(
       }
       break
     }
+    case 'run.question':
+      // Needs you reads questions on the server; the event carries no text.
+      store.getState().noteQuestionEvent()
+      break
     case 'workspace.room_message': {
       // Payloads carry no message body, yet a question or reply changes the
       // server-computed attention count even for a room never opened.

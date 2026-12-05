@@ -440,7 +440,12 @@ function Wait-Retired([string]$App, [int]$TimeoutSec) {
     $retired = Join-Path (Split-Path -Parent $App) ('.aether-retired-' + (Split-Path -Leaf $App))
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     while ($true) {
-        $left = @($App, $retired, $legacyShortcut | Where-Object { Test-Path -LiteralPath $_ })
+        # Test-Path throws access denied on a file whose delete is still
+        # pending; that file is still there.
+        $left = @(foreach ($path in $App, $retired, $legacyShortcut) {
+            try { if (Test-Path -LiteralPath $path) { $path } }
+            catch { "$path ($($_.Exception.Message))" }
+        })
         if ($left.Count -eq 0) { return $true }
         if ([DateTime]::UtcNow -gt $deadline) { break }
         Start-Sleep -Milliseconds 500
@@ -765,7 +770,7 @@ exit 1
     $terminal = Invoke-Native $installed @('update') 600
     Assert ((Get-Hash $installed) -eq $newHash) 'the terminal update replaced aether.exe while the app ran from it'
     Assert (Test-Path -LiteralPath "$installed.old") 'the running sidecar image was renamed to aether.exe.old'
-    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match 'aether is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
+    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match '(aether|cloudfield) is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
     Write-Host "The terminal update's message about the running app: $(($terminal.Err + $terminal.Out).Trim())"
     $app.Refresh()
     Assert (-not $app.HasExited -and (Get-Process -Id $sidecarId -ErrorAction SilentlyContinue)) 'the app and its old sidecar kept running'

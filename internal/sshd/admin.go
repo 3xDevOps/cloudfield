@@ -256,7 +256,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// recreate an owner between stopping the terminal and deleting its home.
 	// Lock order is terminal lifecycle -> cache; never call StopTerminal while
 	// holding the cache lock.
-	var keyErr, linearErr error
+	var keyErr, linearErr, slackErr error
 	remove := func() error {
 		stopped := false
 		err := s.cfg.Runs.WithStoppedTerminal(ctx, id, func() error {
@@ -273,6 +273,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			}
 			// The cascade alone would leave preferences in a restored copy of
 			// the database.
+			slackErr = s.endSlackLink(ctx, id, nil, "your Cloudfield member was removed", s.callerText(ctx))
 			deleteMember := s.cfg.Store.DeleteMember
 			if prefs := s.cfg.Services.Preferences; prefs != nil {
 				deleteMember = prefs.DeleteMember
@@ -357,14 +358,15 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	s.closeMemberConns(id)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
-	if err := s.endLostAutoAllow(ctx, protocol.MethodMemberRemove); err != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", errors.Join(err, keyErr, linearErr)))
-	}
+	errs := []error{s.endLostAutoAllow(ctx, protocol.MethodMemberRemove), slackErr}
 	if keyErr != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its signing key is not: %w", keyErr))
+		errs = append(errs, fmt.Errorf("its signing key is not: %w", keyErr))
 	}
 	if linearErr != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its Linear key is not: %w", linearErr))
+		errs = append(errs, fmt.Errorf("its Linear key is not: %w", linearErr))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", err))
 	}
 	return struct{}{}, nil
 }
@@ -408,7 +410,7 @@ func (s *Server) refuseOwner(ctx context.Context, m *domain.Member, action strin
 
 func ownerRefusal(action string, id domain.MemberID, owned []string) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s %s is refused while they own workspaces %s; give each a new owner first: aether workspace owner <workspace> <member-id>",
+		"%s %s is refused while they own workspaces %s; give each a new owner first: cloudfield workspace owner <workspace> <member-id>",
 		action, id, strings.Join(owned, ", "))}
 }
 

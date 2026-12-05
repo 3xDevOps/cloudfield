@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -73,6 +74,14 @@ type InitPIDRuntime interface {
 	InitPID(context.Context, ID) (int, error)
 }
 
+// CgroupRuntime optionally names the cgroup v2 path of a container's own
+// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// container runs in it or below it. The namer Cgroups returns asks a
+// daemon at most once, its failure included.
+type CgroupRuntime interface {
+	Cgroups(context.Context) func(ID) (string, error)
+}
+
 // MemoryEventsRuntime optionally reports out-of-memory kills inside a
 // container whose own kernel does the killing, where its host cgroup cannot
 // see them. ok is false for a container its host cgroup accounts for.
@@ -101,8 +110,11 @@ type MemoryUseRuntime interface {
 // Inspect reports it exited and Wait returns; Stop or Start discards the
 // saved state. Saves reports whether a container can be saved at all, and
 // SavedMemory the memory a Restore loads back, 0 for one not saved, once a
-// save or restore under way has finished; with an error, the most it may.
-// Restore of a container that holds no saved state fails with ErrNotSaved.
+// save or restore under way has finished, or an error once ctx ends first;
+// with an error, the most it may.
+// Restore of a container that holds no saved state fails with ErrNotSaved,
+// and one that failed before it loaded the saved state, which it keeps,
+// with ErrNotLoaded.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
 // launch command, with the task, again.
@@ -110,7 +122,7 @@ type SaveRuntime interface {
 	Saves(ID) bool
 	Save(context.Context, ID) error
 	Restore(context.Context, ID) error
-	SavedMemory(ID) (uint64, error)
+	SavedMemory(context.Context, ID) (uint64, error)
 	SetCommand(context.Context, ID, []string) error
 }
 
@@ -128,21 +140,74 @@ type FreezeRuntime interface {
 	Thaw(ID) error
 }
 
-// CacheRuntime optionally starts a container whose cache disk is never
-// published to its member's pool of caches (Spec.CacheUnpublished), which
-// PublishCache lifts for a container some member now owns.
-type CacheRuntime interface {
-	PublishCache(context.Context, ID) error
+// StartPriorityRuntime optionally runs a session's container ahead of the
+// others for the host's CPUs from the moment a Start or Restore runs it, so
+// the session is not slow to start on a busy host. EndStartPriority says
+// whoever waited for the session has it; the runtime ends the priority by
+// itself for a start nobody reports, and for one a server that stopped left.
+type StartPriorityRuntime interface {
+	EndStartPriority(ID)
 }
 
-var ErrNotSaved = errors.New("it has no saved state")
+// HaltRuntime optionally stops a running container's CPUs and lets them run
+// on later. A halted container keeps its memory, its processes and every
+// connection the server holds into it, and answers nothing until Unhalt,
+// which also sets its clock. Halted reports one whose CPUs are stopped.
+// Save writes a halted container as it stands.
+type HaltRuntime interface {
+	Halt(context.Context, ID) error
+	Unhalt(context.Context, ID) error
+	Halted(context.Context, ID) bool
+}
+
+// EndRuntime optionally ends a container at once, asking nothing of what
+// runs in it, so it waits for no guest and keeps nothing the guest had not
+// written out: for a container removed with everything it holds. Stop and
+// Destroy then find it ended.
+type EndRuntime interface {
+	End(context.Context, ID) error
+}
+
+// CacheRuntime optionally starts a container whose cache disk is never
+// published to its member's pool of caches (Spec.CacheUnpublished), which
+// PublishCache lifts for a container some member now owns. SetCacheMount sets a
+// stopped container's cache mount, which names the pool its next start builds
+// and promotes a disk over, so a resume uses the mount the scheduler derives
+// rather than the one stored at creation; it adds the mount when the record has
+// none and overwrites one already present.
+type CacheRuntime interface {
+	PublishCache(context.Context, ID) error
+	SetCacheMount(context.Context, ID, Mount) error
+}
+
+var (
+	ErrNotSaved  = errors.New("it has no saved state")
+	ErrNotLoaded = errors.New("its saved state was not loaded")
+)
 
 // CaptureRuntime optionally starts a stopped session container with a main
 // process that does nothing in place of its command, and without its setup
 // script, so the server can make the session's final commit before the
-// container is removed. Stop ends it as any start.
+// container is removed. Stop ends it as any start. From BootForCapture
+// until EndCapture the container serves only a caller whose context
+// ForCapture marked, and is never frozen.
 type CaptureRuntime interface {
 	BootForCapture(context.Context, ID) error
+	EndCapture(ID)
+}
+
+type captureKey struct{}
+
+// ForCapture marks ctx as the capture's own, which a container booted for
+// capture serves.
+func ForCapture(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureKey{}, true)
+}
+
+// IsForCapture reports whether ForCapture marked ctx.
+func IsForCapture(ctx context.Context) bool {
+	marked, _ := ctx.Value(captureKey{}).(bool)
+	return marked
 }
 
 // Mount is one additional mount into a run container. Host paths are
@@ -196,11 +261,18 @@ const (
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,
-// which the session sees at Target.
+// which the session sees at Target. A session that runs another home's
+// program instead names that home in Owner, and in Dirs the directories of
+// it the session sees, each relative to Owner, with the path it sees it at;
+// a program in none of them gets no disk. Home and Target stay the
+// session's own even then: a server from before Owner boots the session's
+// VM with what they name.
 type Program struct {
 	Home       string
 	Target     string
 	Executable string
+	Owner      string            `json:",omitempty"`
+	Dirs       map[string]string `json:",omitempty"`
 }
 
 // ContainerInfo is immutable metadata captured from a live or stopped
@@ -210,6 +282,9 @@ type Program struct {
 type ContainerInfo struct {
 	// Image is the image reference captured when the container was created.
 	Image string
+	// ImageID is the id the runtime reports for that image: Docker's image
+	// ID, or the VM image store's base id. The two are not comparable.
+	ImageID string
 	// User is the configured uid:gid (empty means the image default).
 	User string
 	// Env is the configured environment, including values such as HOME.
@@ -500,6 +575,9 @@ type Runtime interface {
 	// all - including a command whose output passes the 1 MiB the two
 	// streams share, which is refused rather than buffered.
 	Exec(ctx context.Context, id ID, argv []string, workDir string) (exitCode int, stdout, stderr string, err error)
+	// Signal sends sig to the main process from outside the container, as
+	// a process Exec starts runs as the configured user and may not.
+	Signal(ctx context.Context, id ID, sig syscall.Signal) error
 	// Wait blocks until the main process exits and reports its exit code.
 	Wait(ctx context.Context, id ID) (ExitStatus, error)
 	// Inspect returns immutable container configuration metadata without

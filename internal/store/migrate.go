@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	sqlite "modernc.org/sqlite"
@@ -2842,6 +2843,446 @@ UPDATE server_update_state SET
 	`
 ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
 `,
+	// v126: the machine a session's VM is on, '' for this server, and how
+	// many times that VM has been created anew.
+	`
+ALTER TABLE runs ADD COLUMN machine TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN vm_generation INTEGER NOT NULL DEFAULT 0;
+`,
+	// v127: the machines that run session VMs for this server (hosts), the
+	// one code a new host joins with, and who lets each host serve what. A
+	// removed host keeps its row so that its key stays refused. Times are
+	// nanoseconds.
+	`
+CREATE TABLE hosts (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	public_key TEXT NOT NULL UNIQUE,
+	mode TEXT NOT NULL DEFAULT 'joined' CHECK (mode IN ('joined', 'named', 'on', 'off')),
+	session_cap INTEGER NOT NULL DEFAULT 0,
+	joined_at INTEGER NOT NULL,
+	joined_addr TEXT NOT NULL DEFAULT '',
+	enabled_by TEXT NOT NULL DEFAULT '',
+	enabled_at INTEGER,
+	release TEXT NOT NULL DEFAULT '',
+	protocol INTEGER NOT NULL DEFAULT 0,
+	last_seen_at INTEGER,
+	last_addr TEXT NOT NULL DEFAULT '',
+	removed_at INTEGER,
+	lost_at INTEGER
+);
+CREATE TABLE host_join_codes (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	hash TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	attempts_left INTEGER NOT NULL
+);
+CREATE TABLE host_workspaces (
+	host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	allowed_by TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (host_id, workspace_id)
+);
+CREATE INDEX idx_host_workspaces_workspace ON host_workspaces(workspace_id);
+CREATE TABLE host_members (
+	host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (host_id, member_id)
+);
+CREATE INDEX idx_host_members_member ON host_members(member_id);
+`,
+	// v128: every call this server made to a host, written before the call
+	// leaves and updated with its answer. seq counts the calls on one
+	// session's VM at one generation; a call about the host has run_id ''
+	// and seq 0. Times are nanoseconds.
+	`
+CREATE TABLE host_ops (
+	id TEXT PRIMARY KEY,
+	host_id TEXT NOT NULL REFERENCES hosts(id),
+	run_id TEXT NOT NULL DEFAULT '',
+	generation INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	op TEXT NOT NULL CHECK (op IN ('admit', 'create', 'boot', 'stop', 'save', 'restore', 'pause', 'resume', 'destroy', 'end', 'hold', 'release', 'egress', 'thaw', 'freeze', 'list', 'state')),
+	state TEXT NOT NULL CHECK (state IN ('sent', 'done', 'failed', 'refused', 'interrupted', 'unknown')),
+	error TEXT NOT NULL DEFAULT '',
+	sent_at INTEGER NOT NULL,
+	answered_at INTEGER
+);
+CREATE INDEX idx_host_ops_run ON host_ops(run_id, generation, seq);
+CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unknown');
+`,
+	// v129: the runs a Needs you or active list reads, each kind on its own
+	// partial index, so those lists do not read every run that ended. The
+	// queries repeat each WHERE word for word, or SQLite cannot use it.
+	`
+CREATE INDEX idx_runs_live ON runs(workspace_id) WHERE status NOT IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted');
+CREATE INDEX idx_runs_review ON runs(workspace_id) WHERE status = 'completed' AND review IN ('ready', 'later');
+CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, member_id, finished_at)
+	WHERE finish_unopened = 1 AND status IN ('failed', 'interrupted') AND (status = 'interrupted' OR outcome_unseen = 0);
+`,
+	// v130: whether a member's next added login starts on for shares, the
+	// choice of their last add that made one; on until they choose.
+	`
+ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
+`,
+	// v131: the knowledge store. An item keeps its current state and every
+	// version of its text; knowledge_fts indexes each item's latest version
+	// under the item's rowid. reach is the JSON array of workspaces the
+	// authoring session reached at write time: [] when no session wrote it,
+	// NULL when that session was already gone. Every memory note is copied
+	// with its id, and the memory triggers keep each copy in step while
+	// memory is the store sessions and members write. A copy is at trust
+	// agent whatever its source: a connector's memory.add is stored as
+	// source member, so the source cannot prove a person wrote it.
+	// knowledge_purges keeps each erased item's id, workspace, reach,
+	// session, reason and time, never its text.
+	// cite_blobs is the JSON array of the blob each cited file had at the
+	// version's commit, "" for a citation not resolved, NULL until the
+	// server has looked them up.
+	`
+CREATE TABLE knowledge_items (
+	rowid           INTEGER PRIMARY KEY,
+	id              TEXT NOT NULL UNIQUE,
+	type            TEXT NOT NULL CHECK (type IN ('rule', 'knowledge', 'lesson', 'decision')),
+	directive       INTEGER NOT NULL DEFAULT 0 CHECK (directive = 0 OR (directive = 1 AND type = 'rule' AND expires_at IS NOT NULL)),
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	scope_kind      TEXT NOT NULL CHECK (scope_kind IN ('member', 'run', 'workspace', 'repository', 'path')),
+	scope_ref       TEXT NOT NULL DEFAULT '',
+	state           TEXT NOT NULL CHECK (state IN ('proposed', 'active', 'superseded', 'invalidated', 'expired')),
+	trust           TEXT NOT NULL CHECK (trust IN ('agent', 'validated', 'confirmed', 'authority')),
+	version         INTEGER NOT NULL DEFAULT 1,
+	superseded_by   TEXT NOT NULL DEFAULT '',
+	owner_member_id TEXT NOT NULL DEFAULT '',
+	pinned_by       TEXT NOT NULL DEFAULT '',
+	pinned_at       INTEGER,
+	expires_at      INTEGER,
+	note_kind       TEXT NOT NULL DEFAULT '' CHECK (note_kind IN ('', 'decision', 'convention', 'gotcha', 'preference', 'outcome')),
+	reach           TEXT,
+	created_at      INTEGER NOT NULL,
+	updated_at      INTEGER NOT NULL
+);
+CREATE INDEX idx_knowledge_items_workspace ON knowledge_items(workspace_id, state, type);
+CREATE TABLE knowledge_versions (
+	item_id          TEXT NOT NULL REFERENCES knowledge_items(id) ON DELETE CASCADE,
+	version          INTEGER NOT NULL,
+	title            TEXT NOT NULL,
+	body             TEXT NOT NULL,
+	files            TEXT NOT NULL DEFAULT '',
+	source           TEXT NOT NULL CHECK (source IN ('agent', 'member', 'report', 'answer')),
+	source_ref       TEXT NOT NULL DEFAULT '',
+	hash             TEXT NOT NULL,
+	author_member_id TEXT NOT NULL DEFAULT '',
+	run_id           TEXT NOT NULL DEFAULT '',
+	harness          TEXT NOT NULL DEFAULT '',
+	model            TEXT NOT NULL DEFAULT '',
+	commit_sha       TEXT NOT NULL DEFAULT '',
+	approved_by      TEXT NOT NULL DEFAULT '',
+	approved_at      INTEGER,
+	cite_blobs       TEXT,
+	created_at       INTEGER NOT NULL,
+	PRIMARY KEY (item_id, version)
+);
+CREATE INDEX idx_knowledge_versions_run ON knowledge_versions(run_id, version);
+CREATE INDEX idx_knowledge_versions_cites ON knowledge_versions(item_id) WHERE files <> '' AND cite_blobs IS NULL;
+CREATE TABLE knowledge_purges (
+	item_id      TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	reason       TEXT NOT NULL,
+	reach        TEXT,
+	run_id       TEXT NOT NULL DEFAULT '',
+	purged_at    INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE knowledge_fts USING fts5(title, body, files, tokenize = 'porter unicode61');
+INSERT INTO knowledge_fts (knowledge_fts, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER knowledge_fts_delete AFTER DELETE ON knowledge_items BEGIN
+	DELETE FROM knowledge_fts WHERE rowid = old.rowid;
+END;
+INSERT INTO knowledge_items (id, type, workspace_id, scope_kind, scope_ref, state, trust, superseded_by, owner_member_id,
+	pinned_by, pinned_at, note_kind, reach, created_at, updated_at)
+SELECT m.id, CASE m.kind WHEN 'decision' THEN 'decision' ELSE 'knowledge' END, m.workspace_id,
+	CASE m.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+	CASE m.scope WHEN 'member' THEN COALESCE(NULLIF(m.pinned_by, ''), NULLIF(author.merged_into, ''), m.author_member_id) ELSE '' END,
+	CASE WHEN m.invalid_at IS NULL AND m.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+	'agent',
+	m.superseded_by, COALESCE(NULLIF(author.merged_into, ''), m.author_member_id), m.pinned_by, m.pinned_at, m.kind,
+	CASE WHEN m.run_id = '' THEN '[]'
+		WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = m.run_id) THEN (SELECT json_group_array(w) FROM (
+			SELECT workspace_id AS w FROM visible_runs WHERE id = m.run_id UNION SELECT workspace_id FROM run_repos WHERE run_id = m.run_id)) END,
+	m.created_at, m.updated_at
+FROM memory m LEFT JOIN members author ON author.id = m.author_member_id
+ORDER BY m.rowid;
+INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+	harness, commit_sha, created_at)
+SELECT id, 1, title, body, files, source, source_ref, hash, author_member_id, run_id, harness, commit_sha, created_at
+FROM memory ORDER BY rowid;
+INSERT INTO knowledge_fts (rowid, title, body, files)
+SELECT i.rowid, v.title, v.body, v.files FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version;
+CREATE TRIGGER knowledge_fts_version AFTER INSERT ON knowledge_versions BEGIN
+	DELETE FROM knowledge_fts WHERE rowid = (SELECT rowid FROM knowledge_items WHERE id = new.item_id);
+	INSERT INTO knowledge_fts (rowid, title, body, files)
+		SELECT rowid, new.title, new.body, new.files FROM knowledge_items WHERE id = new.item_id;
+END;
+CREATE TRIGGER knowledge_memory_insert AFTER INSERT ON memory BEGIN
+	INSERT INTO knowledge_items (id, type, workspace_id, scope_kind, scope_ref, state, trust, superseded_by, owner_member_id,
+		pinned_by, pinned_at, note_kind, reach, created_at, updated_at)
+	VALUES (new.id, CASE new.kind WHEN 'decision' THEN 'decision' ELSE 'knowledge' END, new.workspace_id,
+		CASE new.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+		CASE new.scope WHEN 'member' THEN COALESCE(NULLIF(new.pinned_by, ''),
+			(SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id) ELSE '' END,
+		CASE WHEN new.invalid_at IS NULL AND new.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+		'agent',
+		new.superseded_by, COALESCE((SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id),
+		new.pinned_by, new.pinned_at, new.kind,
+		CASE WHEN new.run_id = '' THEN '[]'
+			WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = new.run_id) THEN (SELECT json_group_array(w) FROM (
+				SELECT workspace_id AS w FROM visible_runs WHERE id = new.run_id UNION SELECT workspace_id FROM run_repos WHERE run_id = new.run_id)) END,
+		new.created_at, new.updated_at);
+	INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+		harness, commit_sha, created_at)
+	VALUES (new.id, 1, new.title, new.body, new.files, new.source, new.source_ref, new.hash, new.author_member_id, new.run_id,
+		new.harness, new.commit_sha, new.created_at);
+END;
+CREATE TRIGGER knowledge_memory_update AFTER UPDATE ON memory BEGIN
+	UPDATE knowledge_items SET
+		scope_kind = CASE new.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+		scope_ref = CASE new.scope WHEN 'member' THEN COALESCE(NULLIF(new.pinned_by, ''),
+			(SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id) ELSE '' END,
+		state = CASE WHEN new.invalid_at IS NULL AND new.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+		superseded_by = new.superseded_by, pinned_by = new.pinned_by, pinned_at = new.pinned_at, updated_at = new.updated_at
+	WHERE id = new.id;
+END;
+CREATE TRIGGER knowledge_memory_rewrite AFTER UPDATE OF title, body, files, source_ref, author_member_id, harness, commit_sha ON memory
+WHEN new.title IS NOT old.title OR new.body IS NOT old.body OR new.files IS NOT old.files OR new.source_ref IS NOT old.source_ref
+	OR new.author_member_id IS NOT old.author_member_id OR new.harness IS NOT old.harness OR new.commit_sha IS NOT old.commit_sha
+BEGIN
+	INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+		harness, commit_sha, created_at)
+	SELECT new.id, version + 1, new.title, new.body, new.files, new.source, new.source_ref, new.hash, new.author_member_id,
+		new.run_id, new.harness, new.commit_sha, new.updated_at
+	FROM knowledge_items WHERE id = new.id;
+	UPDATE knowledge_items SET version = version + 1,
+		owner_member_id = COALESCE((SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id)
+	WHERE id = new.id;
+END;
+CREATE TRIGGER knowledge_memory_delete AFTER DELETE ON memory BEGIN
+	DELETE FROM knowledge_items WHERE id = old.id;
+END;
+`,
+	// v132: questions a session asks its owner, kept only in workspaces
+	// with questions on. source is ask, report or needs-input; options is
+	// a JSON list of {id, label}; times are nanoseconds, deadline only with
+	// a default. The deadline sweep reads idx_questions_due, Needs you
+	// idx_questions_open.
+	`
+ALTER TABLE workspaces ADD COLUMN questions INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE questions (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	owner_member_id TEXT NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('ask', 'report', 'needs-input')),
+	idempotency_key TEXT NOT NULL,
+	text TEXT NOT NULL,
+	options TEXT NOT NULL DEFAULT '[]',
+	asker_pick TEXT NOT NULL DEFAULT '',
+	asker_reason TEXT NOT NULL DEFAULT '',
+	default_option TEXT NOT NULL DEFAULT '',
+	deadline INTEGER,
+	urgency TEXT NOT NULL CHECK (urgency IN ('blocking', 'soon', 'fyi')),
+	in_person INTEGER NOT NULL DEFAULT 0,
+	state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'defaulted', 'answered_late', 'withdrawn',
+		'answered_by_standing', 'overruled', 'superseded', 'dismissed')),
+	answer TEXT NOT NULL DEFAULT '',
+	answered_by TEXT NOT NULL DEFAULT '',
+	answered_through TEXT NOT NULL DEFAULT '',
+	answered_device TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	closed_at INTEGER,
+	UNIQUE (run_id, idempotency_key)
+);
+CREATE INDEX idx_questions_open ON questions(workspace_id, owner_member_id) WHERE state = 'open';
+CREATE INDEX idx_questions_due ON questions(deadline) WHERE state = 'open' AND deadline IS NOT NULL;
+CREATE INDEX idx_questions_run ON questions(run_id, state);
+`,
+	// v133: who last moved an item out of active or proposed, and why, and
+	// the expiries the sweep has yet to mark. A purge tombstone keeps the
+	// item's stored reach, the hash of its normalized text, never the text,
+	// and the member who removed it, so an import can tell a removed note.
+	`
+ALTER TABLE knowledge_items ADD COLUMN state_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_items ADD COLUMN state_reason TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE expires_at IS NOT NULL AND state IN ('active', 'proposed');
+ALTER TABLE knowledge_purges ADD COLUMN hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
+`,
+	// v134: Needs you lists the questions of a member's sessions that took
+	// their default since the member last looked, live or ended.
+	`
+CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id, closed_at) WHERE state = 'defaulted';
+`,
+	// v135: the most live sessions, subsessions included, one member may
+	// own; 0 is no limit.
+	`
+ALTER TABLE server_run_limits ADD COLUMN max_live_sessions_per_member INTEGER NOT NULL DEFAULT 0 CHECK (max_live_sessions_per_member >= 0);
+`,
+	// v136: what a member lets their delegate do per workspace without
+	// asking, the most a workspace's admins let any grant in it reach, and
+	// a member's Pause (store/delegate_grant.go). Every change is a new
+	// version row; capabilities sit in their own tables so a new name
+	// rebuilds only those. A workspace with no ceiling row has the default
+	// ceiling. The audit columns say under which authority a call passed.
+	`
+CREATE TABLE delegate_grants (
+	id            TEXT PRIMARY KEY,
+	member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id  TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	delegate_kind TEXT NOT NULL,
+	version       INTEGER NOT NULL CHECK (version >= 1),
+	created_at    INTEGER NOT NULL,
+	UNIQUE (member_id, workspace_id, delegate_kind)
+);
+CREATE TABLE delegate_grant_versions (
+	grant_id       TEXT NOT NULL REFERENCES delegate_grants(id) ON DELETE CASCADE,
+	version        INTEGER NOT NULL,
+	revoked        INTEGER NOT NULL CHECK (revoked IN (0, 1)),
+	expires_at     INTEGER,
+	written_by     TEXT NOT NULL,
+	written_via    TEXT NOT NULL,
+	written_device TEXT NOT NULL DEFAULT '',
+	from_card      TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	PRIMARY KEY (grant_id, version)
+);
+CREATE TABLE delegate_grant_capabilities (
+	grant_id   TEXT NOT NULL,
+	version    INTEGER NOT NULL,
+	capability TEXT NOT NULL CHECK (capability IN ('observe', 'answer.questions', 'answer.permissions',
+		'act.message', 'act.launch', 'act.steer', 'act.close', 'act.pr_create', 'merge.when', 'directive.broadcast')),
+	PRIMARY KEY (grant_id, version, capability),
+	FOREIGN KEY (grant_id, version) REFERENCES delegate_grant_versions(grant_id, version) ON DELETE CASCADE
+);
+CREATE TABLE delegate_ceilings (
+	workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	version        INTEGER NOT NULL CHECK (version >= 1),
+	written_by     TEXT NOT NULL,
+	written_via    TEXT NOT NULL,
+	written_device TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	PRIMARY KEY (workspace_id, version)
+);
+CREATE TABLE delegate_ceiling_capabilities (
+	workspace_id TEXT NOT NULL,
+	version      INTEGER NOT NULL,
+	capability   TEXT NOT NULL CHECK (capability IN ('observe', 'answer.questions', 'answer.permissions',
+		'act.message', 'act.launch', 'act.steer', 'act.close', 'act.pr_create', 'merge.when', 'directive.broadcast')),
+	PRIMARY KEY (workspace_id, version, capability),
+	FOREIGN KEY (workspace_id, version) REFERENCES delegate_ceilings(workspace_id, version) ON DELETE CASCADE
+);
+CREATE TABLE delegate_pauses (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	paused_at INTEGER NOT NULL,
+	paused_by TEXT NOT NULL,
+	via       TEXT NOT NULL,
+	device    TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE audit ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN need_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN approval TEXT NOT NULL DEFAULT '' CHECK (approval IN ('', 'grant', 'rule', 'auto', 'card'));
+ALTER TABLE audit ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN grant_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
+`,
+	// v137: the per-workspace knowledge switch, off (the old brief) for
+	// every workspace until an admin turns it on.
+	`
+ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
+`,
+	// v138: when and by whom a person last set a workspace's questions,
+	// read back from the timeline note the setting writes. A workspace
+	// nobody set it in gets questions on, as a new workspace does.
+	`
+ALTER TABLE workspaces ADD COLUMN questions_set_at INTEGER;
+ALTER TABLE workspaces ADD COLUMN questions_set_by TEXT;
+WITH notes AS (
+	SELECT workspace_id, ts, actor_id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY seq DESC) AS latest
+	FROM events WHERE type = 'workspace.timeline' AND json_extract(payload, '$.kind') = 'note'
+		AND json_extract(payload, '$.message') IN ('workspace settings: questions set to on', 'workspace settings: questions set to off')
+)
+UPDATE workspaces SET (questions_set_at, questions_set_by) =
+	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
+UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
+`,
+	// v139: context packs and their deliveries. A delivery is one pack
+	// given to a session, in id order per session; seq is the session's
+	// context version. Its lines name every item version and session the
+	// pack shows, in order, and outlive the pack: deleting a version, or a
+	// session, deletes every pack that names it, since its text is in the
+	// pack, and keeps the text-free delivery and lines. AUTOINCREMENT keeps
+	// a deleted session's delivery id from naming another's. attempt names
+	// the launch or open that gave the pack, so its retries find it.
+	// knowledge_resolves marks a session whose context must be resolved
+	// again: generation counts marks, resolved is the newest one a recorded
+	// pack covers, recorded the newest generation that recorded a pack,
+	// error the last failed resolve's. A purged line names a version or
+	// session already gone when the pack was rendered, and shows no text.
+	`
+CREATE TABLE knowledge_deliveries (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	seq          INTEGER NOT NULL CHECK (seq > 0),
+	hash         TEXT NOT NULL,
+	event        TEXT NOT NULL CHECK (event IN ('launch', 'open', 'update')),
+	channel      TEXT NOT NULL,
+	attempt      TEXT NOT NULL DEFAULT '',
+	file_state   TEXT NOT NULL CHECK (file_state IN ('pending', 'written', 'failed', 'superseded')),
+	file_error   TEXT NOT NULL DEFAULT '',
+	notice_state TEXT NOT NULL CHECK (notice_state IN ('none', 'owed', 'sent', 'retired')),
+	notice_key   TEXT NOT NULL DEFAULT '',
+	notice_error TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL,
+	written_at   INTEGER,
+	noticed_at   INTEGER
+);
+CREATE INDEX idx_knowledge_deliveries_run ON knowledge_deliveries(run_id, id);
+CREATE INDEX idx_knowledge_deliveries_attempt ON knowledge_deliveries(run_id, attempt) WHERE attempt <> '';
+CREATE TABLE knowledge_resolves (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	resolved   INTEGER NOT NULL DEFAULT 0,
+	recorded   INTEGER NOT NULL DEFAULT 0,
+	cause      TEXT NOT NULL,
+	error      TEXT NOT NULL DEFAULT '',
+	marked_at  INTEGER NOT NULL
+);
+CREATE TABLE knowledge_packs (
+	delivery_id INTEGER PRIMARY KEY REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	body        TEXT NOT NULL
+);
+CREATE TABLE knowledge_delivery_items (
+	delivery_id INTEGER NOT NULL REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	position    INTEGER NOT NULL,
+	item_id     TEXT NOT NULL DEFAULT '',
+	version     INTEGER NOT NULL DEFAULT 0,
+	run_id      TEXT NOT NULL DEFAULT '',
+	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
+	why         TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (delivery_id, position),
+	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
+);
+CREATE INDEX idx_knowledge_delivery_items_version ON knowledge_delivery_items(item_id, version);
+CREATE INDEX idx_knowledge_delivery_items_run ON knowledge_delivery_items(run_id);
+CREATE TRIGGER knowledge_packs_version_purge AFTER DELETE ON knowledge_versions BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = old.item_id AND version = old.version);
+END;
+CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -3030,8 +3471,28 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 		}
 		return current, nil
 	}
+	var questionsOff, questionsAlreadyOn []namedWorkspace
+	if version == questionsOnMigration {
+		off, offErr := workspacesWithQuestions(tx, false)
+		if offErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, offErr)
+		}
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsOff, questionsAlreadyOn = off, on
+	}
 	if _, err := tx.Exec(migrations[version-1]); err != nil {
 		return 0, fmt.Errorf("store: apply migration %d: %w", version, err)
+	}
+	var questionsTurnedOn []namedWorkspace
+	if version == questionsOnMigration {
+		on, onErr := workspacesWithQuestions(tx, true)
+		if onErr != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
+		}
+		questionsTurnedOn = intersectWorkspaces(questionsOff, on)
 	}
 	if version == 1 {
 		if _, err := tx.Exec(newDatabaseMarker); err != nil {
@@ -3051,7 +3512,61 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: commit migration %d: %w", version, err)
 	}
+	if version == questionsOnMigration && len(questionsOff)+len(questionsAlreadyOn) > 0 {
+		reportQuestionsTurnedOn(questionsTurnedOn)
+	}
 	return version, nil
+}
+
+// questionsOnMigration is the migration that turns questions on in every
+// workspace where no person set it.
+const questionsOnMigration = 138
+
+// questionsOnListed is the most workspaces reportQuestionsTurnedOn names
+// one per line; above it, the count line alone.
+const questionsOnListed = 20
+
+type namedWorkspace struct{ id, name string }
+
+func workspacesWithQuestions(tx *sql.Tx, on bool) ([]namedWorkspace, error) {
+	rows, err := tx.Query(`SELECT id, name FROM workspaces WHERE questions = ? ORDER BY name, id`, on)
+	if err != nil {
+		return nil, fmt.Errorf("read workspaces' questions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []namedWorkspace
+	for rows.Next() {
+		var w namedWorkspace
+		if err := rows.Scan(&w.id, &w.name); err != nil {
+			return nil, fmt.Errorf("read workspaces' questions: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+func intersectWorkspaces(before, after []namedWorkspace) []namedWorkspace {
+	was := make(map[string]bool, len(before))
+	for _, w := range before {
+		was[w.id] = true
+	}
+	var both []namedWorkspace
+	for _, w := range after {
+		if was[w.id] {
+			both = append(both, w)
+		}
+	}
+	return both
+}
+
+func reportQuestionsTurnedOn(turned []namedWorkspace) {
+	slog.Info(fmt.Sprintf("store: migration %d turned questions on in %d workspaces where no person had set it", questionsOnMigration, len(turned)))
+	if len(turned) > questionsOnListed {
+		return
+	}
+	for _, w := range turned {
+		slog.Info(fmt.Sprintf("store: questions turned on in workspace %q (%s)", w.name, w.id))
+	}
 }
 
 func checkForeignKeys(tx *sql.Tx) error {

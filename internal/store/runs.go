@@ -115,19 +115,24 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		return fmt.Errorf("store: create session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !r.Spare && !r.Status.Terminal() {
+		if err := liveSessionLimit(ctx, tx, r.MemberID); err != nil {
+			return fmt.Errorf("store: create session: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status,
 		                   reason, branch, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
 		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.Via,
-		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare,
+		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare, r.Machine, r.VMGeneration,
 	); err != nil {
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -167,7 +172,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -197,7 +202,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
@@ -412,6 +417,11 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: update session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !r.Status.Terminal() {
+		if err = reopenWithinLimit(ctx, tx, r.ID); err != nil {
+			return fmt.Errorf("store: update session: %w", err)
+		}
+	}
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
 	}
@@ -722,6 +732,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
+	if _, err = tx.ExecContext(ctx, `UPDATE questions SET owner_member_id = ? WHERE run_id = ?`, to, id); err != nil {
+		return fmt.Errorf("store: transfer session questions: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
@@ -804,35 +817,42 @@ func (d *DB) SetRunProtected(ctx context.Context, id domain.RunID, protected boo
 // reported bool is whether this call changed the column; false with a
 // nil error also covers a run that does not exist.
 func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time) (bool, error) {
-	var (
-		result sql.Result
-		err    error
-	)
-	if at != nil {
-		ts, encErr := encodeTime(*at)
-		if encErr != nil {
-			return false, fmt.Errorf("store: set session archived: %w", encErr)
-		}
-		var placeholders []string
-		args := []any{ts, id}
-		for _, s := range domain.AllRunStatuses {
-			if s.Archivable() {
-				placeholders = append(placeholders, "?")
-				args = append(args, s)
+	var affected int64
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var (
+			result sql.Result
+			err    error
+			ts     int64
+		)
+		if at != nil {
+			if ts, err = encodeTime(*at); err != nil {
+				return err
 			}
+			var placeholders []string
+			args := []any{ts, id}
+			for _, s := range domain.AllRunStatuses {
+				if s.Archivable() {
+					placeholders = append(placeholders, "?")
+					args = append(args, s)
+				}
+			}
+			// A member who archives a run has dealt with it.
+			query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
+				strings.Join(placeholders, ", ") + `)`
+			result, err = tx.ExecContext(ctx, query, args...)
+		} else {
+			result, err = tx.ExecContext(ctx,
+				`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
 		}
-		// A member who archives a run has dealt with it.
-		query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
-			strings.Join(placeholders, ", ") + `)`
-		result, err = d.db.ExecContext(ctx, query, args...)
-	} else {
-		result, err = d.db.ExecContext(ctx,
-			`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
-	}
-	if err != nil {
-		return false, fmt.Errorf("store: set session archived: %w", err)
-	}
-	affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected, err = result.RowsAffected(); err != nil || affected == 0 || at == nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, dismissQuestions, ts, id)
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: set session archived: %w", err)
 	}
@@ -904,8 +924,8 @@ func deleteRunRows(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
 			return fmt.Errorf("store: delete session: %w", mapConstraint(execErr, ErrInUse))
 		}
 	}
-	if _, err := deleteMemory(ctx, tx, `run_id = ? AND pinned_at IS NULL`, id); err != nil {
-		return fmt.Errorf("store: delete session: memory: %w", err)
+	if err := purgeRunKnowledge(ctx, tx, id); err != nil {
+		return fmt.Errorf("store: delete session: %w", err)
 	}
 
 	result, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)

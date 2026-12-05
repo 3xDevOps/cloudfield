@@ -14,7 +14,7 @@ import { PermissionControl, permissionFeature } from '@/components/launch/permis
 import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
-import { LinkedIssue, OfferedIssue } from '@/components/launch/linked-issue'
+import { LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -31,7 +31,7 @@ import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
-import type { Member, Permission, Run } from '@/lib/types'
+import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
@@ -39,8 +39,12 @@ import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
+
+// A launch refused because an added login is signed out names it (internal/scheduler/agent_logins_launch.go).
+const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
 /** A collapsed draft stays mounted; `visible` keeps its surface only through the closing slide. */
 export function LaunchDialog({ open = true, visible = true }: { open?: boolean; visible?: boolean }) {
@@ -58,7 +62,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const outsideClick = useRef(false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
-  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(restored?.workspace ?? null)
+  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(() => (restored ? restored.workspace ?? null : useStore.getState().paletteLaunchFollowUp?.workspace ?? null))
   const [last] = useState(() => (window.matchMedia(mobileScreen).matches ? lastSession(useStore.getState()) : undefined))
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore((s) => s.workspaces)
@@ -92,7 +96,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const accountPicked = useRef(false)
   const fallbackPicked = useRef(false)
   const [fallback, setFallback] = useState(restored?.fallback ?? automaticFallback)
-  const accountStatus = useAccountStatus(accounts, ownAccountID)
+  const [signInsClosed, setSignInsClosed] = useState(0)
+  const accountStatus = useAccountStatus(accounts, ownAccountID, api, signInsClosed)
   const [savedAttempt, setSavedAttempt] = useState(0)
   const savedRead = useLaunchDefaultsRead(api, savedAttempt)
   const saved = savedRead.result
@@ -126,15 +131,34 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [taken, setTaken] = useState(() => (restored && restored.linear?.url !== offered?.url ? null : offered))
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
+  const [task, setTask] = useState(restored?.task ?? prefill)
+  const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
+  // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
+  const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
+  const [answeredOffer, setAnsweredOffer] = useState(() => (restored ? null : offeredFollowUp))
+  const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && (offeredFollowUp.question !== followUp?.question || offeredTask !== task) ? offeredFollowUp : null
   // Text from the Linear page is the member's own pick, not text shared from another app.
-  const [shared] = useState(() => (offered ? '' : prefill))
+  const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
+  const shared = handed && task === handed.text ? handed.title : undefined
   const linked = (
     <>
       {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
-      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending) }} />}
+      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
+      {pendingFollowUp && (
+        <OfferedFollowUp
+          onUse={() => {
+            setTask(offeredTask)
+            setHanded({ text: offeredTask, title: followUpNotice })
+            setPickedWorkspace(pendingFollowUp.workspace)
+            setLink(null)
+            setFollowUp(pendingFollowUp)
+            setAnsweredOffer(pendingFollowUp)
+          }}
+          onKeep={() => setAnsweredOffer(pendingFollowUp)}
+        />
+      )}
     </>
   )
-  const [task, setTask] = useState(restored?.task ?? prefill)
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
@@ -150,13 +174,31 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [loginAttempt, setLoginAttempt] = useState(0)
   const ownRead = useOwnLogins(api, loginsOffered, loginAttempt)
   const ownLogins = ownRead?.logins ?? null
+  const addedRefused = ownRead?.addedRefused ?? undefined
   const severalLogins = !!ownLogins && ownLogins.length > 1
   // A failed read matters only with a login picked or several known from the last read.
   const [knewSeveral, setKnewSeveral] = useState(false)
   if (ownLogins && knewSeveral !== severalLogins) setKnewSeveral(severalLogins)
   const [login, setLogin] = useState(restored?.login ?? null)
+  const canSignIn = useCanSignIn()
+  const pickAdded = (added: AgentLogin) => {
+    setLogin({ id: added.id, name: added.name })
+    setLoginAttempt((n) => n + 1)
+  }
+  // A sign-in opened from here shows what it changed once its dialog closes.
+  const signingIn = useSignInDialog((s) => s.target !== null)
+  const [wasSigningIn, setWasSigningIn] = useState(signingIn)
+  if (signingIn !== wasSigningIn) {
+    setWasSigningIn(signingIn)
+    if (!signingIn) {
+      choice.reload()
+      setLoginAttempt((n) => n + 1)
+      setSignInsClosed((n) => n + 1)
+    }
+  }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
   const pickedLogin = loginsOffered && picked ? picked.id : ''
+  const pickedAdded = pickedLogin && pickedLogin !== 'default' ? picked : undefined
   // A picked login is sent only once a fresh read of the list holds it; until then the launch waits.
   const loginWait = loginsOffered && login && !picked ? (ownRead === null ? 'reading' : ownRead.error !== null ? 'unread' : 'gone') : null
   // For a member who saved "your logins only", read several logins before or picked one, the list decides what is sent:
@@ -230,11 +272,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       permission, childRuns, limits, harness, mode, model, effort, task,
       ...(link ? { linear: link } : {}),
       ...(login ? { login } : {}),
+      ...(followUp ? { followUp } : {}),
     }
     const failure = state.setLaunchDraft(draft, !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, launchDraftError, linkStatus])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -348,6 +391,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
     else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
     else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
+    // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
+    if (run && followUp) {
+      api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
+    }
   }
 
   const submit = async () => {
@@ -428,7 +475,19 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} onSignIn={setUp} />}
+      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
+      {pickedAdded?.problem && (
+        <Callout
+          tone="needs-you"
+          role="status"
+          title={`Your login ${pickedAdded.name} is signed out`}
+          actions={addedRefused
+            ? <span className="font-code text-ui-sm break-words">{addedRefused}</span>
+            : canSignIn && <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
+        >
+          <p className="font-code text-ui-sm">{pickedAdded.problem}</p>
+        </Callout>
+      )}
       {savedRead.error && (
         <Callout
           tone="failed"
@@ -452,18 +511,26 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveSwitch = severalLogins && <MoveSwitch accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const loginChoice = loginsOffered && (ownLogins
-    ? (severalLogins || login) && (
+    ? (
       <div className="flex flex-col gap-1">
-        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
+        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </div>
     )
-    : listMatters && (login || ownRead === null) && (
-      <p className="flex flex-col gap-1 text-ui-sm text-muted">
-        <span className="text-ui font-medium text-text">Login</span>
-        {login ? `${login.name}: ${ownRead === null ? 'reading your logins…' : 'your logins could not be read.'}` : 'Reading your logins…'}
-      </p>
-    ))
+    : listMatters
+      ? (login || ownRead === null) && (
+        <p className="flex flex-col gap-1 text-ui-sm text-muted">
+          <span className="text-ui font-medium text-text">Login</span>
+          {login ? `${login.name}: ${ownRead === null ? 'reading your logins…' : 'your logins could not be read.'}` : 'Reading your logins…'}
+        </p>
+      )
+      : canSignIn && ownRead?.error && (
+        <div className="flex flex-col items-start gap-1">
+          <span className="text-ui font-medium text-text">Login</span>
+          <p role="alert" className="text-ui-sm text-state-failed">Your logins could not be read: {ownRead.error}</p>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>
+        </div>
+      ))
   const fallbackOffered = accounts.length > 1 || severalLogins
   const saves = severalLogins
     ? accounts.length > 1
@@ -484,13 +551,17 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </div>
   )
 
+  const signedOutName = canSignIn && loginsOffered ? error?.match(signedOutLogin)?.[1] : undefined
+  const signedOut = signedOutName ? ownLogins?.find((item) => item.name === signedOutName || item.id === signedOutName) : undefined
   const failure = error && (
     <Callout
       ref={errorCallout}
       tone="failed"
       role="alert"
       title="Launch failed"
-      actions={unadopted && (isAdmin
+      actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
+        <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
+      )) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
         : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
     >
@@ -517,7 +588,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onSubmit={() => { if (!dictating) void submit() }}
         task={task}
         onTask={setTask}
-        shared={shared !== '' && task === shared}
+        shared={shared}
         linked={linked}
         choice={choice}
         onAgent={(name) => { setError(null); choice.choose(name) }}
@@ -587,7 +658,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
@@ -624,6 +695,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </Dialog>
   )
 }
+
+const sharedNotice = 'Shared from another app: review it before launching'
+const followUpNotice = 'Your answer from Needs you: review it before launching'
 
 /** Your newest session you started yourself, in a workspace that still exists; subsessions and connector launches do not count. */
 function lastSession(s: RootState): Run | undefined {

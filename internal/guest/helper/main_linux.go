@@ -35,10 +35,11 @@ var forwarded = []os.Signal{
 // process. Go's ForkExec keeps one of the helper's Ps until the child's
 // exec, and a VM may have only one: a child that entered a directory or
 // executed a program on the file service, which the helper serves, would
-// hang the VM. The child starts in / with an empty environment, so its Go
-// runtime ignores the program's GOMEMLIMIT or GODEBUG. It sets no_new_privs
-// on itself when asked, since Go cannot set it between fork and exec, then
-// enters its working directory and executes the program.
+// hang the VM. The child starts in / with only its own GODEBUG in its
+// environment, so its Go runtime ignores the program's GOMEMLIMIT or
+// GODEBUG. It sets no_new_privs on itself when asked, since Go cannot set it
+// between fork and exec, then enters its working directory and executes the
+// program.
 const startArg = "start"
 
 // enterRootArg runs the helper binary as the first step of a process
@@ -196,26 +197,32 @@ func serve() error {
 			failures = append(failures, fmt.Errorf("%s: %w", step, err))
 		}
 	}
+	boot := &bootSteps{}
+	at := boot.begin()
 	record(guest.RootStep, switchRoot())
+	at = boot.end("root", at)
 	record("mount system filesystems", mountSystem())
+	record("check the guest kernel", checkSaveKernel())
 	record("write the boot sysctls", writeBootSysctls())
 	record("raise the open-file limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: openFileLimit, Max: openFileLimit}))
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	record("read the kernel command line", err)
 	cfg, err := guest.ParseCmdline(string(cmdline))
 	record("read the configuration", err)
+	at = boot.end("system", at)
 	record("mount volumes", mountVolumes(cfg.Mounts))
+	at = boot.end("volumes", at)
 	if programsErr := bindPrograms(cfg.Mounts); programsErr != nil {
 		slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)
 	}
+	at = boot.end("programs", at)
 	record("mount checkouts", mountCheckouts(cfg.Checkouts))
-	record("configure the network", configureNetwork(cfg))
-	// A session runs without swap, as a container on a host without it,
-	// rather than not at all.
-	swapErr := enableSwap(cfg.Swap)
-	if swapErr != nil {
-		slog.Warn("guest: turn on swap", "error", swapErr)
+	if len(cfg.Checkouts) > 0 {
+		record("start git", checkGitView(gitDir))
 	}
+	at = boot.end("checkouts", at)
+	record("configure the network", configureNetwork(cfg))
+	at = boot.end("network", at)
 	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit)
 	record("create the session cgroup", err)
 	var procsDir *os.File
@@ -236,10 +243,10 @@ func serve() error {
 		}
 	}
 	go forwardSignals(procs)
+	at = boot.end("cgroups", at)
 	record("forward sockets", forwardSockets(cfg.Sockets))
 	record("serve sockets", serveSockets(cfg.Serves))
 	record("listen on loopback ports", listenLoopbacks(cfg.Loopbacks))
-	record("start DAMON_RECLAIM", startDAMONReclaim(cfg.Swap > 0 && swapErr == nil))
 	go trimPageCache("/sys/fs/cgroup")
 	if slices.ContainsFunc(cfg.Mounts, func(m guest.Mount) bool { return m.Volume == guest.VolumeCache }) {
 		go trimCacheDisk(cacheRoot)
@@ -250,8 +257,15 @@ func serve() error {
 		bootError = failures[0].Error()
 	}
 	svc := newService(procs, cgroup, rand.Text(), bootError)
+	svc.mounts = cfg.Mounts
+	svc.steps = boot
+	// Nothing the host does before Boot needs swap, so the swap file is
+	// made beside that, and Boot waits for it.
+	swapped := make(chan error, 1)
+	svc.swapped = func() error { return <-swapped }
 	svc.powerOff = func() error { return unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF) }
 	svc.reclaim = dropCaches
+	svc.freeFrames = func() ([]byte, error) { return freeFrames("/proc/iomem", "/proc/kpageflags") }
 	svc.setClock = func(t time.Time) error {
 		ts := unix.NsecToTimespec(t.UnixNano())
 		return unix.ClockSettime(unix.CLOCK_REALTIME, &ts)
@@ -262,6 +276,8 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("listen on vsock port %d: %w", guest.APIPort, err)
 	}
+	boot.end("sockets", at)
+	go func() { swapped <- swapAndReclaim(cfg.Swap, boot) }()
 	slog.Info("guest: serving", "port", guest.APIPort, "boot_error", bootError)
 	return newServer(svc).Serve(hostOnly{listener})
 }

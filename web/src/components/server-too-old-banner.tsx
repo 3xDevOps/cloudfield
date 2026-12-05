@@ -34,7 +34,7 @@ export function ServerTooOldBanner({
         <p className="max-w-[68ch] text-ui leading-5 text-muted">
           Newer screens may fail against it. A server admin updates it with:
         </p>
-        <CopyableCommand command="aether server update" />
+        <CopyableCommand command="cloudfield server update" />
         <Button size="sm" variant="secondary" onClick={onContinue}>
           Continue anyway
         </Button>

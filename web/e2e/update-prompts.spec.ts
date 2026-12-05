@@ -29,6 +29,7 @@ function clientStatus(latest: string, cli: Partial<UpdateStatus['cli']> = {}, ex
     server_behind: false,
     supervised: false,
     install_method: 'direct',
+    update_command: 'cloudfield update',
     cli_path: '/x/aether',
     client_update_required: false,
     can_self_update: true,
@@ -181,7 +182,7 @@ test('a server that refuses this client gates the dashboard until it updates', a
   const gate = page.getByRole('region', { name: 'Update Cloudfield to keep using this server' })
   await expect(gate.getByRole('heading', { name: 'Update Cloudfield to keep using this server' })).toBeFocused()
   await expect(gate).toContainText(`The server said: ${refusal}. It accepts clients from v0.8.0.`)
-  await expect(gate.getByText('aether update', { exact: true })).toBeVisible()
+  await expect(gate.getByText('cloudfield update', { exact: true })).toBeVisible()
   await expect(gate.getByText(/curl/)).toHaveCount(0)
   await expect(gate.getByRole('button', { name: 'Copy details' })).toBeVisible()
   await expect(gate.getByRole('button', { name: 'Reload' })).toBeVisible()
@@ -225,7 +226,7 @@ test('the server updates before its clients, and only an admin can start it', as
   const clientRow = dialog.getByRole('status').filter({ hasText: 'Cloudfield v0.8.0 is available.' })
   await expect(serverRow.getByRole('button', { name: 'Update now' })).toBeVisible()
   await expect(serverRow.getByRole('button', { name: 'Update when idle' })).toBeVisible()
-  await expect(clientRow).toContainText('Update the server first, from its row above or with aether server update; this client updates after it.')
+  await expect(clientRow).toContainText('Update the server first, from its row above or with cloudfield server update; this client updates after it.')
   await expect(clientRow.getByRole('button', { name: 'Update now' })).toHaveCount(0)
   const serverFirst = await serverRow.evaluate(
     (server, client) => (server.compareDocumentPosition(client as Node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
@@ -243,7 +244,7 @@ test('the server updates before its clients, and only an admin can start it', as
     await memberNotice.getByRole('button', { name: 'Update' }).click()
 
     const memberRow = updates(bobPage).getByRole('status').filter({ hasText: 'Server v0.8.0 is available.' })
-    await expect(memberRow).toContainText('Ask an admin to run aether server update')
+    await expect(memberRow).toContainText('Ask an admin to run cloudfield server update')
     await expect(memberRow.getByRole('button', { name: 'Update when idle' })).toHaveCount(0)
     await expect(memberRow.getByRole('button', { name: 'Update now' })).toHaveCount(0)
   } finally {

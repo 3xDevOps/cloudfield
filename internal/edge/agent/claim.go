@@ -54,7 +54,7 @@ func (a *Agent) liveSession() (*session, uint64, error) {
 	s, reports := a.live, a.edgeReports
 	a.mu.Unlock()
 	if s == nil {
-		return nil, 0, fmt.Errorf("the server is not connected to %s; retry once `aether-server edge status` shows it connected", a.origin)
+		return nil, 0, fmt.Errorf("the server is not connected to %s; retry once `cloudfield-server edge status` shows it connected", a.origin)
 	}
 	return s, reports, nil
 }
@@ -64,7 +64,8 @@ func (a *Agent) liveSession() (*session, uint64, error) {
 // server that has no owner, which only a claim code from this host gives
 // one, and keeps the previous owner unless the edge answers that it
 // recorded the new one.
-func (a *Agent) TransferOwner(owner edgeproto.Account) error {
+func (a *Agent) TransferOwner(owner edgeproto.Account) (err error) {
+	defer cleanErr(&err)
 	s, _, err := a.liveSession()
 	if err != nil {
 		return err
@@ -167,7 +168,7 @@ func (a *Agent) disown(s *session, owner edgeproto.Account) error {
 	if err != nil || !cleared {
 		return err
 	}
-	slog.Warn("edge: the owner's identity is no longer a member here; the server is ownerless until a code from `aether-server edge claim-code` claims it",
+	slog.Warn("edge: the owner's identity is no longer a member here; the server is ownerless until a code from `cloudfield-server edge claim-code` claims it",
 		"edge", a.origin, "owner_provider", owner.Provider, "owner_subject", owner.Subject)
 	return s.send(edgeproto.Ownerless{})
 }

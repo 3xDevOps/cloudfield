@@ -9,10 +9,12 @@ import type {
   AgentRemoveResult,
   AgentInfo,
   AgentLogin,
+  AgentLoginListResult,
   LinearIssue,
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  QuestionAnswerResult,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -62,7 +64,7 @@ import type {
   MemoryAddParams,
   MemoryAddResult,
   MemoryBriefResult,
-  MemoryItem,
+  MemoryPinResult,
   MemoryRmResult,
   MemoryScope,
   MemorySearchParams,
@@ -99,6 +101,10 @@ import type {
   WatchCreateParams,
   WatchGetResult,
   WatchListParams,
+  MemberExportResult,
+  MemberImportParams,
+  MemberImportResult,
+  MemberExportParams,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -135,6 +141,9 @@ import type {
   ServerUpdateStatus,
   RunLimits,
   ServerCapacity,
+  Host,
+  HostMode,
+  ServerLiveSessionLimit,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -568,9 +577,9 @@ export const api = {
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
   /** Without a scope the note keeps its own, as `aether memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
-    call<{ item: MemoryItem }>('memory.pin', { workspace_id: workspaceID, id, scope }),
+    call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
-    call<{ item: MemoryItem }>('memory.unpin', { workspace_id: workspaceID, id }),
+    call<MemoryPinResult>('memory.unpin', { workspace_id: workspaceID, id }),
   memoryRm: (workspaceID: string, id: string) => call<MemoryRmResult>('memory.rm', { workspace_id: workspaceID, id }),
   accountShare: (memberID: string) =>
     call<unknown>('account.share', { member_id: memberID }),
@@ -732,7 +741,10 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
@@ -769,8 +781,9 @@ export const api = {
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
-  runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
-    call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
+  /** acknowledged: the boot_error of the run.close_check warning the person was shown. */
+  runClose: (runID: string, outcome: 'merged' | 'abandoned', acknowledged = '') =>
+    call<{ run: Run }>('run.close', { run_id: runID, outcome, ...(acknowledged && { acknowledged }) }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   runHandoff: (runID: string, toMemberID: string) =>
@@ -869,10 +882,26 @@ export const api = {
   /** What the server measures before it starts or wakes a session, its
    * session VMs and what it did for want of memory or disk. */
   serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
+  /** Every host not removed. A super admin also gets each host's allowed workspaces. */
+  hostList: (signal?: AbortSignal) => call<{ hosts: Host[] }>('host.list', undefined, signal),
+  /** Super admin: a host's mode or session cap. */
+  hostSet: (hostID: string, change: { mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
+    call<Host>('host.set', { host_id: hostID, ...change }),
+  /** Super admin: revokes a host's key and closes its connections. */
+  hostRemove: (hostID: string) => call<unknown>('host.remove', { host_id: hostID }),
+  /** Super admin: lets a host run one workspace's sessions, or stops that. */
+  hostWorkspaceSet: (hostID: string, workspaceID: string, allowed: boolean) =>
+    call<unknown>('host.workspace.set', { host_id: hostID, workspace_id: workspaceID, allowed }),
+  /** Lets a host serve the caller's own home, or stops that. */
+  hostMemberSet: (hostID: string, allowed: boolean) =>
+    call<unknown>('host.member.set', { host_id: hostID, allowed }),
   /** Reads the server-wide run limits; with a field set, an admin changes
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
     call<ServerRunLimits>('server.run_limits', params),
+  /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
+  serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
+    call<ServerLiveSessionLimit>('server.live_session_limit', params),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -964,10 +993,11 @@ export const api = {
     call<unknown>('workspace.owner.set', { workspace_id: workspaceID, member_id: memberID }),
   workspaceDelete: (workspaceID: string) =>
     call<{ ok: true }>('workspace.delete', { workspace_id: workspaceID }),
-  workspaceSettings: (params: { workspace_id: string; steer_others?: string }) =>
+  workspaceSettings: (params: { workspace_id: string; steer_others?: string; questions?: boolean }) =>
     call<{ workspace: Workspace }>('workspace.settings', {
       workspace_id: params.workspace_id,
-      steer_others: params.steer_others ?? '',
+      ...(params.steer_others === undefined ? {} : { steer_others: params.steer_others }),
+      ...(params.questions === undefined ? {} : { questions: params.questions }),
     }).then((r) => r.workspace),
   workspaceEnvironment: (workspaceID: string) =>
     call<WorkspaceEnvironment>('workspace.environment.get', { workspace_id: workspaceID }),
@@ -1059,11 +1089,21 @@ export const api = {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
   agentLoginList: (agent: string) =>
-    call<{ agent: string; logins: AgentLogin[] }>('agent.login.list', { agent }).then((r) => r.logins),
-  /** Reserves the sign-in that agentLoginSocket then runs. */
-  agentLoginAdd: (agent: string, name: string) => call<{ login_id: string }>('agent.login.add', { agent, name }),
+    call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
+  /** The logins with the running sign-in and the remembered share choice. */
+  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /**
+   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
+   */
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
+    call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
+  /** Ends the sign-in and waits until what it made is removed. */
+  agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
+  /** Refuses, in the server's words, while sessions use the default login; an older server answers method not found. */
+  agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */
@@ -1110,6 +1150,8 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
+  memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),
   watchUpdate: (params: WatchUpdateParams) => call<WatchResult>('watch.update', params),

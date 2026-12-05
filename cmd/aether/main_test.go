@@ -27,6 +27,9 @@ func TestDispatchHelp(t *testing.T) {
 			t.Errorf("help missing %q:\n%s", name, out)
 		}
 	}
+	if strings.Contains(out, "knowledge") {
+		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
+	}
 	if !strings.Contains(out, "reopen a finished session that still keeps its sandbox") {
 		t.Errorf("relaunch help = %q, want the kept-container wording", out)
 	}
@@ -159,8 +162,12 @@ func TestDispatchUnknownCommand(t *testing.T) {
 }
 
 func TestDispatchVersion(t *testing.T) {
-	if err := dispatch([]string{"version"}); err != nil {
+	out, err := captureStdout(t, func() error { return dispatch([]string{"version"}) })
+	if err != nil {
 		t.Fatalf("version: %v", err)
+	}
+	if !strings.HasPrefix(out, "cloudfield ") {
+		t.Fatalf("version printed %q, want it to start with cloudfield", out)
 	}
 }
 func TestParseLeadingArgSupportsBothFlagOrders(t *testing.T) {
@@ -233,6 +240,7 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"env"}, "usage: cloudfield env save|reset"},
 		{[]string{"env", "save", "extra"}, "usage: cloudfield env save|reset"},
 		{[]string{"env", "reset", "extra"}, "usage: cloudfield env save|reset"},
+		{[]string{"env", "draft", "--force"}, "usage: cloudfield env save|reset [--yes]|draft [--overwrite]"},
 	}
 	for _, tc := range cases {
 		err := dispatch(tc.args)

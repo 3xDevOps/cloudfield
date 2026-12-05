@@ -208,7 +208,7 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 
 // newScheduler builds a "rebooted server" over the same store, state dir
 // and bus, with fresh PTY state.
-func (e *testEnv) newScheduler(t *testing.T, rt *fakeRuntime, pty *fakePTY) *Scheduler {
+func (e *testEnv) newScheduler(t *testing.T, rt runtime.Runtime, pty *fakePTY) *Scheduler {
 	t.Helper()
 	cfg := e.cfg
 	cfg.Runtime = rt
@@ -474,7 +474,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("completed StatusChangedAt = %v, want the finish at %v", fresh.StatusChangedAt, fresh.FinishedAt)
 	}
 	completedAt := *fresh.FinishedAt
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: fix the auth bug" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: fix the auth bug" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -649,7 +649,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 		t.Fatalf("write harness input: %v", err)
 	}
 	p.waitForOutput(t, "harness-input:from-harness")
-	p.waitForOutput(t, "[aether] harness exited with code 0")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 0")
 	if _, err := p.master.Write([]byte("case $- in *i*) printf 'shell-%s\\n' interactive;; *) printf 'shell-%s\\n' noninteractive;; esac\nexit\n")); err != nil {
 		t.Fatalf("write first shell input: %v", err)
 	}
@@ -681,7 +681,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 	if got := strings.Count(p.output.String(), "shell-hup"); got != 1 {
 		t.Fatalf("login shell HUP observations = %d, output = %q", got, p.output.String())
 	}
-	if got := strings.Count(p.output.String(), "[aether] harness exited with code"); got != 1 {
+	if got := strings.Count(p.output.String(), "[cloudfield] harness exited with code"); got != 1 {
 		t.Fatalf("harness status count = %d, output = %q", got, p.output.String())
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -723,7 +723,7 @@ func TestTUIWrapperForwardsTERMToHarness(t *testing.T) {
 	if got := strings.Count(p.output.String(), "harness-term"); got != 1 {
 		t.Fatalf("harness TERM observations = %d, output = %q", got, p.output.String())
 	}
-	if strings.Contains(p.output.String(), "[aether] harness exited with code") {
+	if strings.Contains(p.output.String(), "[cloudfield] harness exited with code") {
 		t.Fatalf("signal shutdown printed normal harness status: output = %q", p.output.String())
 	}
 	_, _ = p.master.Write([]byte("printf 'after-%s\\n' signal\n"))
@@ -1593,7 +1593,7 @@ func TestValidateLaunchResolvesTheHarnessForTheAccount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "legacy", domain.LaunchTUI, "", "")
-	if want := `scheduler: unknown harness "legacy"; register it with: aether agent add legacy`; err == nil || err.Error() != want {
+	if want := `scheduler: unknown harness "legacy"; register it with: cloudfield agent add legacy`; err == nil || err.Error() != want {
 		t.Fatalf("validate an unknown harness = %v, want %q", err, want)
 	}
 	if err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "claude", domain.LaunchTUI, "", ""); err != nil {
@@ -1655,10 +1655,12 @@ func TestContainerAddrRequiresSupervisedRun(t *testing.T) {
 
 func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	sub := e.subscribe(t)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
 	run, c := e.launchFake(t, "wait transport retry")
 
 	if got := waitScriptedWaitCall(t, rt); got != c.id {
@@ -1680,16 +1682,18 @@ func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	})
 	c.exitNow(0)
 	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: wait transport retry" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: wait transport retry" {
 		t.Fatalf("commits after eventual exit = %v", got)
 	}
 }
 
 func TestSuperviseWaitCancellationDuringRetryLeavesRunLive(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	run, c := e.launchFake(t, "wait cancellation")
 	waitScriptedWaitCall(t, rt)
 	sendScriptedWaitOutcome(t, rt, scriptedWaitOutcome{err: errors.New("test: daemon unavailable")})

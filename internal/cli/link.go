@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,11 +16,68 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
+
+// SelfCommand is the name a message gives for the command that runs this
+// binary on this machine: selfupdate.CommandName of the running file.
+func SelfCommand() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "aether"
+	}
+	return selfupdate.CommandName(self)
+}
+
+// LinkCommand is the `<name> link` command that links cfg's server
+// again: with --name for a named profile, whose key the link then uses
+// and which it saves into, with --edge for an edge link whenever a link
+// by server id alone would pick another edge, and with --addr for an edge
+// link that also has a direct address. With no server it names a
+// placeholder for one.
+func LinkCommand(name string, cfg Config) string {
+	target := "<server-address-or-id>"
+	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
+		target = shellquote.Quote(server)
+	}
+	command := name + " link " + target
+	if cfg.Active != "" {
+		command += " --name " + shellquote.Quote(cfg.Active)
+	}
+	if cfg.ServerID != "" && !SameEdge(defaultEdge(), cfg.EdgeURL) {
+		command += " --edge " + shellquote.Quote(cfg.EdgeURL)
+	}
+	if cfg.ServerID != "" && cfg.Addr != "" {
+		command += " --addr " + shellquote.Quote(cfg.Addr)
+	}
+	return command
+}
+
+// defaultEdge is the edge `cloudfield link <server-id>` picks without
+// --edge, "" when it cannot be told.
+func defaultEdge() string {
+	dir, err := Dir()
+	if err != nil {
+		return ""
+	}
+	linked, err := LinkedEdges()
+	if err != nil {
+		return ""
+	}
+	client, err := edgeclient.Choose(dir, "", linked)
+	if err != nil {
+		return ""
+	}
+	return client.URL()
+}
 
 // LinkOptions controls one server link operation.
 type LinkOptions struct {
@@ -212,7 +270,7 @@ func UpgradeRequired(info protocol.ServerInfoResult) *protocol.Error {
 	if !selfupdate.Ahead(floor, selfupdate.Running()) {
 		return nil
 	}
-	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion)
+	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion, protocol.UpdateCommand)
 }
 
 // serverInfoTimeout bounds the server.info call that ends a link. Past

@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,8 +27,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // loginsRuntime runs the sign-in of an added login as a stand-in for
@@ -45,7 +49,7 @@ func (r *loginsRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []strin
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(c.spec.Name, "aether-login-") {
+	if !strings.HasPrefix(c.spec.Name, "login-") {
 		return r.e2eRuntime.ExecTTY(ctx, id, argv, dir, cols, rows)
 	}
 	if strings.Join(argv, " ") != "claude auth login" {
@@ -224,11 +228,18 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 	select {
 	case waitErr = <-done:
 	case <-time.After(time.Minute):
+		goroutines := make([]byte, 8<<20)
+		goroutines = goroutines[:goruntime.Stack(goroutines, true)]
+		_ = cmd.Process.Signal(syscall.SIGQUIT)
+		select {
+		case <-read:
+		case <-time.After(10 * time.Second):
+		}
 		_ = cmd.Process.Kill()
 		mu.Lock()
 		shown := seen.String()
 		mu.Unlock()
-		t.Fatalf("aether %v on a terminal did not end; it showed:\n%s", args, shown)
+		t.Fatalf("aether %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
 	}
 	<-read
 	code := 0
@@ -329,7 +340,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("agent logins claude --json = %d %q %q (%v); want one document: the default login, 12%% used, no sessions", code, out, stderr, err)
 	}
 	_, stderr, code = ada.cli("agent", "login", "claude")
-	if code == 0 || !strings.Contains(stderr, "claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  aether agent login claude\n") {
+	if code == 0 || !strings.Contains(stderr, "claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude\n") {
 		t.Fatalf("agent login claude without a terminal = %d %q; want today's instruction", code, stderr)
 	}
 	_, stderr, code = ada.cli("agent", "login", "claude", "--as", "work")
@@ -344,18 +355,18 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
 	t.Logf("$ cloudfield agent login claude --as=\n%s", shown)
-	if code == 0 || shown != "aether: --as needs a name: cloudfield agent login claude --as <name>\n" {
+	if code == 0 || shown != "cloudfield: --as needs a name: cloudfield agent login claude --as <name>\n" {
 		t.Fatalf("agent login claude --as= on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "codex", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login codex --attach lgn-test1\n%s", shown)
-	if code == 0 || shown != "aether: only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
+	if code == 0 || shown != "cloudfield: only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
 		t.Fatalf("agent login codex --attach on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login claude --attach lgn-test1\n%s", shown)
-	if code != 1 || shown != "returning to the sign-in of login lgn-test1: claude auth login runs in a container of its own; follow its prompts\n"+
-		"aether: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
+	if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
+		"cloudfield: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
 		t.Fatalf("agent login claude --attach with an unknown id = %d:\n%s", code, shown)
 	}
 	if got := rows(); len(got) != 0 {
@@ -503,7 +514,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	rt.mu.Unlock()
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", attach[2])
 	t.Logf("$ %s   (again, after it ended)\n%s", attach[1], shown)
-	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+": claude auth login runs in a container of its own; follow its prompts\n"+
+	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+", which runs in a sandbox of its own; follow its prompts\n"+
 		"added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
 		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n"+
 		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n" {
@@ -597,5 +608,260 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	if lines := strings.Split(out, "\n"); code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], "session run-") ||
 		lines[1] != "started on your login default, not second" || lines[2] != "" {
 		t.Fatalf("session --login second at its usage limit = %d %q %q; want where it started", code, out, stderr)
+	}
+}
+
+// tabsRuntime runs the Environment terminal's main tab as cat, which takes
+// whatever is typed for its input, and each further tab as a stand-in
+// shell that runs "exec env <command>" by printing a sign-in's last line
+// and exiting, and "sh -c <script> && exit" by printing an install's and
+// exiting, or, for a codex script, by printing the error of an environment
+// without npm and staying at its prompt until exit. Nothing typed runs.
+type tabsRuntime struct {
+	*e2eRuntime
+	mu     sync.Mutex
+	main   strings.Builder
+	shells int
+	lines  []string
+}
+
+func (r *tabsRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+	c, err := r.get(id)
+	if err != nil || !strings.HasPrefix(c.spec.Name, "terminal-") {
+		return r.e2eRuntime.Attach(ctx, id)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	att := &standInTerminal{in: inW, inR: inR, out: outR, outW: outW}
+	go func() {
+		<-c.done
+		_ = att.Close()
+	}()
+	go func() {
+		b := make([]byte, 1)
+		for {
+			if _, err := inR.Read(b); err != nil {
+				return
+			}
+			r.mu.Lock()
+			r.main.WriteByte(b[0])
+			r.mu.Unlock()
+			_, _ = outW.Write(b)
+		}
+	}()
+	return att, nil
+}
+
+func (r *tabsRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, dir string, cols, rows uint) (runtime.Attachment, error) {
+	c, err := r.get(id)
+	if err != nil || !strings.HasPrefix(c.spec.Name, "terminal-") {
+		return r.e2eRuntime.ExecTTY(ctx, id, argv, dir, cols, rows)
+	}
+	r.mu.Lock()
+	r.shells++
+	r.mu.Unlock()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		defer func() { _ = outW.Close() }()
+		_, _ = io.WriteString(outW, "$ ")
+		var line []byte
+		b := make([]byte, 1)
+		for {
+			if _, err := inR.Read(b); err != nil {
+				return
+			}
+			if b[0] != '\r' && b[0] != '\n' {
+				line = append(line, b[0])
+				continue
+			}
+			r.mu.Lock()
+			r.lines = append(r.lines, string(line))
+			r.mu.Unlock()
+			if strings.HasPrefix(string(line), "exec env ") {
+				_, _ = io.WriteString(outW, "\r\nLogin successful.\r\n")
+				return
+			}
+			typed := string(line)
+			line = line[:0]
+			switch {
+			case typed == "exit":
+				return
+			case strings.HasPrefix(typed, "sh -c ") && strings.HasSuffix(typed, " && exit") && strings.Contains(typed, "codex"):
+				_, _ = io.WriteString(outW, "\r\nnpm is not in this environment's PATH, and codex installs through npm\r\n$ ")
+				continue
+			case strings.HasPrefix(typed, "sh -c ") && strings.HasSuffix(typed, " && exit"):
+				_, _ = io.WriteString(outW, "\r\nInstalled.\r\n")
+				return
+			}
+			_, _ = io.WriteString(outW, "\r\n$ ")
+		}
+	}()
+	return &standInTerminal{in: inW, inR: inR, out: outR, outW: outW}, nil
+}
+
+// startTabsServer starts a server on rt, stopped when the test ends, and
+// links the CLI as its member Ada. It returns her home on the server.
+func startTabsServer(ctx context.Context, t *testing.T, rt *tabsRuntime) (*cliUser, string) {
+	t.Helper()
+	data := filepath.Join(t.TempDir(), "d")
+	srv, err := New(ctx, Config{DataDir: data, Addr: "127.0.0.1:0", Runtime: rt, StandardImage: "e2e/fake"})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- srv.Run(runCtx) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case err := <-ran:
+			if err != nil {
+				t.Errorf("server.Run: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("server did not shut down")
+		}
+	})
+	addr := waitSSHAddr(t, srv)
+	keyPath, signer := writeClientKey(t)
+	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#4363d8", Role: domain.RoleSuperAdmin}
+	if err = srv.Store().CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	return newCLIUser(t, buildCLIBinary(t), addr, keyPath), filepath.Join(data, "homes", string(member.ID))
+}
+
+// typed returns what reached the main tab, how many further tabs opened
+// and the lines typed into them.
+func (r *tabsRuntime) typed() (main string, shells int, lines []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.main.String(), r.shells, slices.Clone(r.lines)
+}
+
+// TestIntegrationAgentLoginDefaultOwnTab signs the default login in from a
+// terminal while the main tab runs a program: the sign-in runs in a new
+// tab of its own and nothing is typed into the main tab, and at the tab
+// limit the CLI refuses with the server's error instead.
+func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt := &tabsRuntime{e2eRuntime: newE2ERuntime()}
+	ada, home := startTabsServer(ctx, t, rt)
+	installed := filepath.Join(home, ".local", "bin", "claude")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, installed, "#!/bin/sh\n")
+	if err := os.Chmod(installed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	shown, code := ada.onTerminal(nil, "agent", "login", "claude")
+	t.Logf("$ cloudfield agent login claude\n%s", shown)
+	if code != 0 || !regexp.MustCompile(`(?m)^running claude auth login in terminal tab login-claude-[a-z0-9]{6}; follow its prompts, and the tab closes when it ends\n`).MatchString(shown) ||
+		!strings.Contains(shown, "Login successful.\n") {
+		t.Fatalf("agent login claude on a terminal = %d:\n%s", code, shown)
+	}
+	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--console")
+	t.Logf("$ cloudfield agent login claude --console\n%s", shown)
+	if code != 0 || !regexp.MustCompile(`(?m)^running claude auth login --console in terminal tab login-claude-[a-z0-9]{6}; `).MatchString(shown) {
+		t.Fatalf("agent login claude --console on a terminal = %d:\n%s", code, shown)
+	}
+	if main, shells, lines := rt.typed(); main != "" || shells != 2 || !reflect.DeepEqual(lines, []string{"exec env claude auth login", "exec env claude auth login --console"}) {
+		t.Fatalf("typed into the main tab %q; %d tabs opened, typed %q; want nothing in the main tab and a tab of its own for each sign-in", main, shells, lines)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, stderr, code := ada.cli("terminal", "status")
+		if code == 0 && strings.Contains(out, "tabs\tmain\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal status after the sign-in ended = %d %q %q; want only the main tab", code, out, stderr)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	for i := 1; i <= 5; i++ {
+		ada.closedAt("$ ", "terminal", "--tab", fmt.Sprintf("t%d", i))
+	}
+	shown, code = ada.onTerminal(nil, "agent", "login", "claude")
+	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
+	if code == 0 || !strings.HasSuffix(shown, "cloudfield: cli: terminal: terminal: at most 6 tabs\n"+
+		"the sign-in runs in a terminal tab of its own, never in one already open. "+
+		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
+		"Then run cloudfield agent login claude again\n") {
+		t.Fatalf("agent login claude at the tab limit = %d:\n%s", code, shown)
+	}
+	if main, shells, _ := rt.typed(); main != "" || shells != 7 {
+		t.Fatalf("at the tab limit: typed into the main tab %q, %d tabs opened; want nothing typed and the five tabs t1 to t5 after the two sign-ins'", main, shells)
+	}
+}
+
+// TestIntegrationAgentAddOwnTab installs a shipped agent from a terminal
+// while the main tab runs a program: the install script runs in a new tab
+// of its own and nothing is typed into the main tab, a failed install
+// leaves its tab at the shell with the error, and at the tab limit the CLI
+// refuses with the server's error instead. The stand-in shell runs no
+// script.
+func TestIntegrationAgentAddOwnTab(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt := &tabsRuntime{e2eRuntime: newE2ERuntime()}
+	ada, _ := startTabsServer(ctx, t, rt)
+	claude, _ := harness.Lookup("claude")
+	script, enhanced := claude.InstallCommand(false), claude.InstallCommand(true)
+	codex, _ := harness.Lookup("codex")
+	const ends = "; follow its prompts. The tab closes when the install succeeds; if it fails, the tab stays open at its shell with the error, and exit closes it\n"
+
+	shown, code := ada.onTerminal(nil, "agent", "add", "claude")
+	t.Logf("$ cloudfield agent add claude\n%s", shown)
+	if code != 0 || !regexp.MustCompile(`(?m)^running `+regexp.QuoteMeta(script)+` in terminal tab install-claude-[a-z0-9]{6}`+regexp.QuoteMeta(ends)).MatchString(shown) ||
+		!strings.Contains(shown, "Installed.\n") {
+		t.Fatalf("agent add claude on a terminal = %d:\n%s", code, shown)
+	}
+	shown, code = ada.onTerminal(nil, "agent", "add", "claude", "--enhanced")
+	t.Logf("$ cloudfield agent add claude --enhanced\n%s", shown)
+	if code != 0 || !regexp.MustCompile(`(?m)^running `+regexp.QuoteMeta(enhanced)+` in terminal tab install-claude-[a-z0-9]{6}; `).MatchString(shown) {
+		t.Fatalf("agent add claude --enhanced on a terminal = %d:\n%s", code, shown)
+	}
+	shown, code = ada.onTerminal(map[string]string{"codex installs through npm\r\n$ ": "exit\r"}, "agent", "add", "codex")
+	t.Logf("$ cloudfield agent add codex   (no npm in the environment)\n%s", shown)
+	if code != 0 || !strings.Contains(shown, "\nnpm is not in this environment's PATH, and codex installs through npm\n$ ") {
+		t.Fatalf("agent add codex failing on a terminal = %d:\n%s", code, shown)
+	}
+	if main, shells, lines := rt.typed(); main != "" || shells != 3 || !reflect.DeepEqual(lines, []string{
+		"sh -c " + shellquote.Quote(script) + " && exit", "sh -c " + shellquote.Quote(enhanced) + " && exit",
+		"sh -c " + shellquote.Quote(codex.InstallCommand(false)) + " && exit", "exit",
+	}) {
+		t.Fatalf("typed into the main tab %q; %d tabs opened, typed %q; want nothing in the main tab, a tab of its own for each install and the failed one left at its shell", main, shells, lines)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, stderr, status := ada.cli("terminal", "status")
+		if status == 0 && strings.Contains(out, "tabs\tmain\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal status after the install ended = %d %q %q; want only the main tab", status, out, stderr)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	for i := 1; i <= 5; i++ {
+		ada.closedAt("$ ", "terminal", "--tab", fmt.Sprintf("t%d", i))
+	}
+	shown, code = ada.onTerminal(nil, "agent", "add", "claude", "--enhanced")
+	t.Logf("$ cloudfield agent add claude --enhanced   (six tabs open)\n%s", shown)
+	if code == 0 || !strings.HasSuffix(shown, "cloudfield: cli: terminal: terminal: at most 6 tabs\n"+
+		"the install runs in a terminal tab of its own, never in one already open. "+
+		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
+		"Then run cloudfield agent add claude --enhanced again\n") {
+		t.Fatalf("agent add claude --enhanced at the tab limit = %d:\n%s", code, shown)
+	}
+	if main, shells, _ := rt.typed(); main != "" || shells != 8 {
+		t.Fatalf("at the tab limit: typed into the main tab %q, %d tabs opened; want nothing typed and the five tabs t1 to t5 after the three installs'", main, shells)
 	}
 }

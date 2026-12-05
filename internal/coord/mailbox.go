@@ -25,11 +25,13 @@ import (
 const (
 	sendBurst  = 5
 	sendRefill = 5 * time.Second
-
-	// Evidence capture may perform bounded Git and transcript I/O. Keep the
-	// request finite even when the connection remains open.
-	reportCaptureTimeout = 2 * time.Minute
 )
+
+// Evidence capture may perform bounded Git and transcript I/O. Keep the
+// request finite even when the connection remains open.
+var reportCaptureTimeout = 2 * time.Minute
+
+var errReportCaptureTimeout = errors.New("evidence capture time limit")
 
 const (
 	inboxBurst  = 10
@@ -129,6 +131,16 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	task, taskBytes, taskTruncated := boundStatusText(self.Task)
 	for _, capability := range coordinationCapabilities {
 		capabilities = appendCapability(capabilities, capability)
+	}
+	on, err := s.questionsOn(ctx, self)
+	if err != nil {
+		return protocol.CoordStatusResult{}, internalError(method, err)
+	}
+	if on {
+		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.mailWakes(self) {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
+		}
 	}
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
@@ -310,6 +322,16 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 		return protocol.CoordAskResult{}, runClosing(method)
 	}
 	defer s.leaveRun(from)
+	switch p.To {
+	case protocol.CoordAskOwner:
+		return s.askOwner(ctx, from, p)
+	case "":
+	default:
+		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf("to must be %q or left out", protocol.CoordAskOwner))
+	}
+	if !p.Empty() {
+		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency and in_person are only for to owner")
+	}
 	to := domain.RunID(p.ToRunID)
 	if err := validateMessageParams(method, from, to, p.Body, p.IdempotencyKey); err != nil {
 		return protocol.CoordAskResult{}, err
@@ -608,6 +630,21 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if problem != "" {
 		return protocol.CoordReportResult{}, invalidParams(method, problem)
 	}
+	if len(p.Questions) > 0 {
+		self, rpcErr := s.resolveRun(ctx, method, run)
+		if rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		on, err := s.questionsOn(ctx, self)
+		if err != nil {
+			return protocol.CoordReportResult{}, internalError(method, err)
+		}
+		if !on {
+			p.Questions = nil
+		} else if problem := validateReportQuestions(p.Questions); problem != "" {
+			return protocol.CoordReportResult{}, invalidParams(method, problem)
+		}
+	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput || p.Outcome == protocol.CoordOutcomeWaiting || p.Outcome == protocol.CoordOutcomeAnswered {
 		s.forgetMailRefusal(run)
 		return s.reportState(ctx, run, p, summary, specs)
@@ -699,7 +736,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)
 		}
-		return coordReportResult(report), nil
+		result := coordReportResult(report)
+		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		return result, nil
 	}
 
 	var packet protocol.EvidencePacket
@@ -710,14 +751,19 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			return protocol.CoordReportResult{}, internalError(method, loadErr)
 		}
 	} else {
-		captureCtx, cancel := context.WithTimeout(ctx, reportCaptureTimeout)
+		captureCtx, cancel := context.WithTimeoutCause(ctx, reportCaptureTimeout, errReportCaptureTimeout)
 		packet, err = s.cfg.Evidence.Capture(captureCtx, evidence.Request{
 			RunID: run, Origin: store.EvidenceOrigin{Kind: store.EvidenceOriginRun, ID: string(run)},
 			PublicationOwner: store.EvidencePublicationOwnerCoordReport,
 			Trigger:          store.EvidenceReport, Objective: self.Task, IdempotencyKey: report.IdempotencyKey,
 			NextAction: report.NextAction, Provenance: "coord.report",
 		})
+		timedOut := errors.Is(context.Cause(captureCtx), errReportCaptureTimeout)
 		cancel()
+		if err != nil && timedOut {
+			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf(
+				"capture evidence: ran out of time (the limit is %s); the work is not lost, report again: %w", reportCaptureTimeout, err))
+		}
 		if err != nil {
 			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("capture evidence: %w", err))
 		}
@@ -759,7 +805,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			slog.Warn("coord: report publication deferred", "report_id", report.ID, "error", rpcErr)
 		}
 	}
-	return coordReportResult(report), nil
+	result := coordReportResult(report)
+	if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+		return protocol.CoordReportResult{}, rpcErr
+	}
+	return result, nil
 }
 
 // publishOutcomeNote records the outcome note a finalized report wrote or

@@ -12,6 +12,24 @@ import (
 	"strings"
 )
 
+// The guest sends these with every call, as gRPC metadata. The operation's
+// id is the mount's boot id and the operation's number, "<boot>-<n>"; the
+// attempt counts from 1; every operation numbered below done-below has
+// finished in the guest, so its result is never asked for again.
+const (
+	OpIDKey      = "cloudfield-op-id"
+	AttemptKey   = "cloudfield-attempt"
+	DoneBelowKey = "cloudfield-op-done-below"
+	// ServiceKey names one run of the service: it sends its id in the
+	// header of every reply, and the guest sends with every attempt of an
+	// operation the id it last heard before the first attempt.
+	ServiceKey = "cloudfield-service"
+	// LocksKey is sent by a guest that holds locks: "<service>.<lock_gen>",
+	// the run of the service and the generation it took them under. A call
+	// that changes a file is refused when its stamp is not the current one.
+	LocksKey = "cloudfield-locks"
+)
+
 // Port is the vsock port the helper reaches the service on; Cloud
 // Hypervisor relays it to the host socket <vsock socket>_1023.
 const Port = 1023

@@ -258,7 +258,9 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	}
 	waiting := map[string]string{}
 	for _, it := range items {
-		if it.Kind != protocol.AttentionKindReady {
+		// A session's own row is its priority need; its questions only
+		// stand for it when it has none.
+		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
 			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
@@ -428,6 +430,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	out := map[string]any{"run": row, "launch": receipt, "branch": r.Branch,
 		"paused": r.Paused, "pending_inputs": len(r.PendingInputs), "finished_at": r.FinishedAt, "review": r.Review, "untrusted": untrusted}
 	summary := fmt.Sprintf("Session %s is %s on %s.", r.ID, r.Status, accountName(receipt))
+	if r.AsleepSince != nil {
+		out["asleep_since"] = *r.AsleepSince
+		summary += " It is asleep since " + *r.AsleepSince + "."
+		if r.WakingSince != nil {
+			out["waking_since"] = *r.WakingSince
+			summary += " Cloudfield has been waking it since " + *r.WakingSince + "."
+		}
+	}
 	if len(r.WaitConditions) > 0 {
 		waits := make([]protocol.WaitCondition, len(r.WaitConditions))
 		var texts []waitText
@@ -447,7 +457,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
 	}
+	var questions []attentionRow
 	for _, it := range items {
+		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {
+			questions = append(questions, attentionRowOf(it, l))
+			continue
+		}
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
 				row := attentionRowOf(it, l)
@@ -458,6 +473,10 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			}
 			summary += " " + attentionLabel(it.Kind) + "."
 		}
+	}
+	if len(questions) > 0 {
+		out["questions"] = questions
+		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))
 	}
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]

@@ -22,7 +22,7 @@ import (
 
 // ErrGitHubNotLoggedIn reports that gh in the member's environment
 // terminal is not logged in to github.com yet.
-var ErrGitHubNotLoggedIn = errors.New("github: not logged in to github.com in the environment terminal; run aether github connect")
+var ErrGitHubNotLoggedIn = errors.New("github: not logged in to github.com in the environment terminal; run cloudfield github connect")
 
 // ErrGitHubScopeMissing reports that the login is good but was granted
 // without the scope the last step of the connect needs.
@@ -206,7 +206,7 @@ func (s *Scheduler) connectGitHubLocked(ctx context.Context, member domain.Membe
 		return domain.GitHubConnection{}, fmt.Errorf("scheduler: prepare commit signing: %w", err)
 	}
 
-	title := "aether " + string(member)
+	title := "cloudfield " + string(member)
 	// gh ssh-key add takes no --hostname: the key goes to gh's default
 	// host, which is github.com unless the home sets GH_HOST.
 	code, _, said, err = gh("gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", title)
@@ -414,15 +414,15 @@ func (s *Scheduler) githubCLIRemedy(m *domain.Member, running, path string) (mem
 		// A saved image is a commit of this member's own container, so a
 		// newer standard image cannot reach it and reopening the terminal
 		// gives them the same filesystem back.
-		return "aether env reset", "",
-			"install a current gh there and save the environment again, or run aether env reset to remove the saved image and return to the standard one"
+		return "cloudfield env reset", "",
+			"install a current gh there and save the environment again, or run cloudfield env reset to remove the saved image and return to the standard one"
 	case running != s.cfg.StandardImage:
-		return "aether terminal stop", "",
-			"run aether terminal stop and open the terminal again: it is still running the image it started from"
+		return "cloudfield terminal stop", "",
+			"run cloudfield terminal stop and open the terminal again: it is still running the image it started from"
 	default:
 		admin = s.standardImageRemedy()
-		return "aether terminal stop", admin,
-			fmt.Sprintf("ask a server admin to run %s, then run aether terminal stop and open the terminal again", admin)
+		return "cloudfield terminal stop", admin,
+			fmt.Sprintf("ask a server admin to run %s, then run cloudfield terminal stop and open the terminal again", admin)
 	}
 }
 
@@ -439,11 +439,11 @@ func (s *Scheduler) standardImageRemedy() string {
 	ref := s.cfg.StandardImage
 	switch {
 	case ref == s.cfg.DefaultStandardImage && releaseTagged(ref):
-		return "aether server update"
+		return "cloudfield server update"
 	case releaseTagged(ref) || strings.Contains(ref, "@") || s.sessionVMs():
 		// config set rewrites the options file; the running server keeps
 		// the old flag until it is restarted.
-		return "sudo aether-server config set standard-image <a newer image> && sudo systemctl restart aether-server"
+		return "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server"
 	default:
 		return "docker pull " + ref
 	}

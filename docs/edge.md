@@ -118,7 +118,7 @@ join links. To move it, at a quiet time:
    apply it with:
      sudo systemctl restart aether-server
    to move back:
-     sudo aether-server edge move https://edge.onaether.dev
+     sudo cloudfield-server edge move https://edge.onaether.dev
    ```
 
    A refusal prints one line from the table below, exits 1 and writes
@@ -126,8 +126,13 @@ join links. To move it, at a quiet time:
    control connection at the edge; the server dials again within 1 to 3
    seconds. Relayed connections already open stay open; a new one in that
    gap can fail with `server is not connected to the edge`. A status run in
-   those seconds can say `disconnected since <time>: ... reason = "replaced by
-   a newer connection of this server"`.
+   those seconds can say `disconnected since <time>: the edge closed the
+   control connection (status 1000): replaced by a newer connection of this
+   server`. For a claimed server the edge records
+   as signing ([Checking the connection](#checking-the-connection)), each
+   enrollment instead closes at the `ready`, before the edge counts it: the
+   running server's connection stays, and new relayed connections fail only
+   during the restart in step 3.
 3. Apply it. The restart ends every relayed connection, and new ones fail
    until the server is back:
 
@@ -159,16 +164,21 @@ the request came in on, which the edge still announces. Device tokens are
 stored per address, though, and join links, claim codes and connector URLs
 the server issues after the move name the new address. A member whose
 machine holds a token only for the old address gets `not signed in to
-edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` from
+edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` from
 such a link, and runs that once.
 
 `edge move <address>` works for any edge that serves
 [more than one address pair](#more-than-one-address-pair). It enrolls at the
 current address, then at the new one, and writes `edge-url` only when every
-check passes; otherwise it prints the refusal and writes nothing on the
-server. Each enrollment replaces the running server's control connection at
+check passes; otherwise it prints the refusal and leaves `edge-url` unchanged.
+An enrollment that proves the edge key can still record the first such proof,
+`signs.json` ([Checking the connection](#checking-the-connection)). Each enrollment replaces the running server's control connection at
 the edge, which the server dials again within seconds, and states the
 server's `edge-access`, so the edge's record of the server stays as it was.
+For a claimed server the edge records as signing, an enrollment closes at the
+`ready` and the edge does not count it, so the running server's connection
+stays. Either way, only the restart that applies the move ends relayed
+connections.
 
 | Check | Refusal |
 | --- | --- |
@@ -177,9 +187,9 @@ server's `edge-access`, so the edge's record of the server stays as it was.
 | The edge speaks edge protocol 6 or later | `<url> speaks edge protocol <n>; a server moved to <address> would accept connector tokens only for that address, so connectors registered at <url> would stop working. Moving needs edge protocol 6 or later: the edge's operator upgrades it` |
 | The edge announces both addresses | `the edge at <url> announces the relay addresses <list>; moving needs both <url> and <address> among them: the edge's operator adds the address first` |
 | The new address presents the pinned key | `<address> presents edge key <fingerprint>, but this server pinned <fingerprint> for its edge at <url>, which announced it: another edge answers there. edge move only changes the address of one edge; changing edges is in docs/edge.md#turning-it-on` |
-| Neither enrollment's notices name the new address retiring or retired | `the edge says, signed with the pinned key, that <address> is retiring on <date>; move there instead: sudo cloudfield-server edge move <replacement>`, or `... that <address> is retired; ...`, or, when the replacement is `<url>`, `the edge says, signed with the pinned key, that <address> is retiring on <date> and names <url>, where this server already is; nothing changed` |
-| The pinned key stays the same while it runs | `the pinned edge key changed from <fingerprint> while this ran; nothing changed, run it again` |
-| After a `410` at `<url>`: the new address signs that `<url>` is retired | `dial <url>/v1/server/control: 410 Gone: <text>; the edge at <address> sends no notice signed with the pinned key that <url> is retired, and a refusal alone does not show it, so nothing changed. If <url> no longer answers for this edge: ...` and the manual steps below |
+| Neither enrollment's notices name the new address retiring or retired | `the edge says, signed with the pinned key, that <address> is retiring on <date>; move there instead: sudo cloudfield-server edge move <replacement>`, or `... that <address> is retired; ...`, or, when the replacement is `<url>`, `the edge says, signed with the pinned key, that <address> is retiring on <date> and names <url>, where this server already is; edge-url was not changed` |
+| The pinned key stays the same while it runs | `the pinned edge key changed from <fingerprint> while this ran; edge-url was not changed, run it again` |
+| After a `410` at `<url>`: the new address signs that `<url>` is retired | `dial <url>/v1/server/control: 410 Gone: <text>; the edge at <address> sends no notice signed with the pinned key that <url> is retired, and a refusal alone does not show it, so edge-url was not changed. If <url> no longer answers for this edge: ...` and the manual steps below |
 | After a `410`: the notice names the new address | `the edge at <address> says, signed with the pinned key, that <url> is retired in favour of <replacement>; move there instead: sudo cloudfield-server edge move <replacement>` |
 | After a `410`: the new address speaks edge protocol 6 or later | `<address> speaks edge protocol <n>; moving needs edge protocol 6 or later: the edge's operator upgrades it` |
 | After a `410`: the new address announces itself | `the edge at <address> announces the relay addresses <list>; moving needs <address> among them: the edge's operator adds the address first` |
@@ -298,7 +308,9 @@ and the write is outside this guarantee.
 With no key pinned, after a `410` without a signed `retired` notice, or when
 no connection to the old address could be made (an unknown host name, a host
 that cannot be reached, a refused connection, or no handshake within 10
-seconds), it changes nothing and its refusal ends with the manual steps: `If
+seconds), it leaves `edge-url` unchanged and its refusal ends with the manual
+steps. After a `410` the new address's enrollment can still record the first
+key proof, as above. The steps: `If
 <old> no longer answers for this edge: confirm <new> and the edge key's
 fingerprint with whoever runs the edge, then run sudo cloudfield-server config
 set edge-url <new> and sudo systemctl restart aether-server`, with `--config
@@ -351,7 +363,7 @@ This binds your GitHub account to your own member, changes no role, and adds the
 edge to the current link. If the server already has an owner it prints `this
 server is already connected to <edge url> as github <login>` and changes
 nothing. Any other claim on a server with members is refused with `server is
-already claimed`. `cloudfield link --claim` adds `; link it with: aether link
+already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield link
 <server id>`, which is also the answer when you run a claim again after it
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
@@ -363,8 +375,8 @@ shows `ownership report refused: <reason>`.
 
 `sudo cloudfield-server edge status` prints the edge, policy, server id, the
 [connector](#mcp-connectors) URL (the universal one while the server is connected
-at edge protocol 3), the pinned edge key, the owner and the
-connection. `connection` reads `connected since <time>`, `stale: ...` when the
+at edge protocol 3), the pinned edge key, whether its edge has proved it holds that key, the
+owner and the connection. `connection` reads `connected since <time>`, `stale: ...` when the
 server process is gone or the edge has not answered for 40 seconds, or `never
 connected: ...` when the service has not started since `edge-url` was set. Then
 run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server -n
@@ -384,19 +396,187 @@ unreadable because it ran without `sudo`:
 
 ```
 the edge is off: edge-url is empty in /etc/aether/server.conf; turn it on with:
-  sudo aether-server config set edge-url https://edge.cloudfield.ai
+  sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 ```
 
 When the edge's key changed, the server keeps retrying and logs this. Run `edge
 trust` only after the edge's operator confirms the new fingerprint:
 
 ```
-edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`
+edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`
 ```
 
 The server has no owner under a key it was not claimed with, so it reports itself
 ownerless as it reconnects. A super admin's **Connect my GitHub account**, or `edge
 claim-code --admin <member id>`, gives it an owner again.
+
+On each connection the edge proves it holds the pinned key: its `ready`, which
+answers the server's `hello` after the edge's `challenge`, carries [notices](#retiring-an-address-pair) signed with that key for
+this server, the address the server dialed and a fresh nonce the server drew.
+The signature covers the notices and those three values. The server records the
+first connection with that proof per pinned key in
+`<data-dir>/edge/keys/sha256-<fingerprint>/signs.json`, and from then on refuses
+a connection from that key without it, before it applies anything in the
+`ready`: owner, state, relay addresses, notices. The same applies to `edge move`
+and `edge leave`. `edge status` shows it on the `key proof` line:
+
+```
+key proof    first on 2026-11-30; a connection without it is refused
+key proof    none recorded; a connection without it is accepted
+key proof    unreadable: <error>; the server refuses every connection until edge trust removes it
+```
+
+An edge release that does not sign notices keeps working with servers it never
+proved its key to. When an edge that has proved it stops, the server keeps
+retrying, logs this, and `edge status` prints it after `disconnected since
+<time>:`
+
+```
+the edge at https://<edge-host> presented the pinned key SHA256:<key> but did not prove on this connection that it holds it (edgeproto: the notices are not signed); it first proved it on <date>, and since then this server refuses a connection without the proof. Ask the edge's operator; if they rolled the edge back to a release that does not prove it, accept it with `sudo cloudfield-server edge trust` (with the service's --config <file>, if it has one)
+```
+
+A signature that does not verify reads `(edgeproto: the notices are not signed by
+the edge key for this server, address and nonce)` instead. Run `edge trust` only
+after the edge's operator confirms the rollback. For the key already pinned it
+shows the date, or the error when `signs.json` cannot be read, asks for `yes`,
+and removes `signs.json`. Pinning a key with `edge trust` removes that key's
+record too, and the prompt says so when there is one. When the pin or the
+record changes while it waits for `yes`, as when the running server pins the key
+first, it refuses with `the pinned edge key or the record of its proof changed
+since edge trust showed them; nothing changed, run it again`. A `signs.json`
+without a time counts as unreadable. The next connection with the proof records
+it again.
+
+A backup of the data directory taken after the key was pinned but before the
+first connection with the proof holds no `signs.json`. After restoring it, the
+server accepts connections without the proof until the next one with it; check
+the `key proof` line of `edge status`.
+
+The server's `hello` also asks the edge to sign its control messages
+(`sign_frames`). An edge that does sends its `ready` and every later message in
+a signed envelope, numbered from 0, signed with its key for this server, the
+address the server dialed, the nonce and the protocol of this connection. The
+server verifies the `ready` under the key it names before it accepts or pins
+that key, refuses one that does not verify, and records the first connection
+with a signed `ready` in `signs.json` too. From then on it refuses a `ready`
+from that key that is not signed, on the running connection, `edge move` and
+`edge leave`, before it applies anything in it, and the `key proof` line reads:
+
+```
+key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused
+```
+
+The refusal, in the log and after `disconnected since <time>:`, names both ways
+back:
+
+```
+the edge at https://<edge-host> presented the pinned key SHA256:<key> but did not sign its control messages on this connection (the ready is not signed); it has signed them since <date>, and since then this server refuses a connection without them. Ask the edge's operator; if they rolled the edge back, update it again or accept it with `sudo cloudfield-server edge trust` (with the service's --config <file>, if it has one)
+```
+
+A later message that is not signed, does not verify, or is not the next number
+closes the control connection without applying it, and the server reconnects:
+`closed the control connection: frame <n>: <reason>`. An edge that never signs
+its control messages keeps working as before, and `edge trust` removes this
+record with the rest of `signs.json`.
+
+In the other direction, the edge's `ready` asks the server to sign its own
+control messages (`sign_frames`). This release does: it signs every message
+after the `ready` with its host key, the key its SSH server presents, numbered
+from 0, for the address it dialed, the `challenge`'s nonce, the protocol and a
+hash of the `challenge`, `hello` and `ready` of this connection. Its first
+message goes right after the `ready`: `signing` once the server's start has
+committed (below), else a `ping`. To an edge that does not ask, it sends every
+message plain, as before. A server whose host key is DSA never signs: an
+ssh-dss signature hashes with SHA-1, and the edge refuses a message signed with
+one with `frame <n>: edgeproto: server messages are not signed with DSA host
+keys ...`. Such a server sends every message plain, the edge never records it,
+and `edge status` says so in one line; Cloudfield does not replace the key:
+
+```
+signing      this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change <data-dir>/ssh/host_ed25519_key
+```
+
+Once a connection's first message comes signed, a later message that
+is not signed, does not verify, or is not the next number closes the control
+connection without applying it, with status 1008 (policy violation) and the
+close reason `frame <n>: <reason>`. A connection whose first message is plain
+stays plain, as before.
+
+The edge records the first signed `signing` message from a claimed server, by
+which the server states that the start of its release has committed, as
+`servers.signs_since` in `edge.db`; `servers list` shows `since <time>` or `no`
+in its `SIGNS` column. A server that sends it while unclaimed is recorded with
+its claim, and so is one that finds the server removed at the edge while the
+connection lives, when it is claimed again on that connection. Each `signing`
+checks the record as stored, so one that arrives after `servers
+accept-unsigned` on a connection enrolled before it records again. A record
+the edge cannot write, alone or with the claim, closes the control connection
+with the close reason `<cause> (signing not recorded)`, where the cause is the
+store's error without the context that names the server; the edge logs the
+whole error. A claim the edge cannot write without a record closes it with
+`ownership report refused: <cause>`. The server sends `signing` again on its
+next connection. A claim writes the record only for a `signing` not recorded
+yet on that connection.
+
+From then on a connection from that server counts only once its first message
+verifies, within the 10 seconds the edge gives an enrollment. Until then the edge
+records nothing from its `hello` (name, access policy, address, release), keeps
+the server's current connection, and sends nothing after the `ready`. A
+connection whose first message is not signed is refused, and none of its
+messages is applied: owner, ownerless, directory, claim or leave. The edge
+logs:
+
+```
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
+```
+
+and the server, in its log and after `disconnected since <time>:`, from a
+release below the one that signs:
+
+```
+control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+```
+
+This release signs, so it is not refused this way; it shows any close reason
+the edge gives as:
+
+```
+the edge closed the control connection (status 1008): unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again
+```
+
+Three ways back, for a server rolled back below the release that signs:
+
+1. Update the server again.
+2. The edge's operator runs `aether-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
+   ([Operator commands](#operator-commands)); the next connection is accepted.
+3. The owner removes the server at the edge (**Remove** on the edge's Servers
+   page, or the edge's operator runs `servers remove`), and claims it again
+   with a new code from `sudo cloudfield-server edge claim-code`.
+
+On the project's edge at `https://edge.cloudfield.ai` a server's operator
+cannot clear the record: only the edge's operator can. Without them, update the
+server again, or remove it and claim it again. `sudo cloudfield-server edge
+leave` on a refused server reports success, and the server forgets its owner,
+but the edge refuses the leave and keeps the server; remove it at the edge too.
+
+The edge holds no record until the `signing` message arrives, so that a server
+whose update rolls back is not locked out. The server sends it once its start
+has committed: at once on a start that is not an update's trial, and for a
+trial when the new release has bound its SSH listener and recovered its runs,
+the moment it would no longer roll back. It goes out as the first message of
+every connection after that, and on the connection already open with the next
+ping, at most 20 seconds after the commit. A trial that fails rolls back
+without having sent it; the trial, up to three starts and the rollback, takes
+at most 8 minutes, not counting time spent migrating the database. A start
+whose swap record cannot be read is treated as a possible trial and sends no
+`signing`. Until the record exists, and for a server that never sends
+`signing`, the edge accepts a connection whose messages are not signed, as
+before.
+
+The server's update checks do not cover this: `cloudfield server update
+--allow-downgrade` checks the release and the database schema, not whether the
+release signs, so it installs a release below this one without a warning, and
+the edge then refuses the server as above.
 
 ### Signing in and linking
 
@@ -447,8 +627,11 @@ falls back to the edge. The direct path admits approved devices only, so under
 
 `cloudfield link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
-edge-ssh`, so `git push aether` goes through the edge. If the repository already
-sets a different `core.sshCommand`, it prints the line to add instead.
+edge-ssh`, so `git push aether` goes through the edge. It names the binary by
+the same path as `cloudfield ssh-config` ([terminal.md](terminal.md)). A
+value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
+repository already sets a different `core.sshCommand`, it prints the line to
+add instead.
 
 A pending device, or one registered under `account` when the server now
 requires approval, fails with:
@@ -914,6 +1097,22 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 - 1000 members and open invitations per server.
 - Login and email invitations match only within 24 hours of the account's last
   GitHub sign-in.
+- `edge.db` syncs to disk only the writes that take access away or change who
+  owns or may reach a server: sign-outs and device revocations, blocks and
+  unblocks, account and server removal, claims and owner changes, a change of a
+  server's access policy, retired sign-ins, the servers an account reached and
+  the account deletions owed to them, a sign-in, which can take a GitHub login
+  from another account, a device sign-in code's denial and its use, and the month's egress count,
+  so a spent budget stays spent. A
+  killed edge loses no committed write. A power loss or kernel crash can roll
+  back every other write since the last sync to disk, at one of those or at a
+  checkpoint of the write-ahead log, never one of them, and the database stays
+  consistent: a browser signs in again, a device sign-in code approved just
+  before is pending again until it is approved again or expires (if its
+  creation rolled back too, the CLI reports it expired and
+  `cloudfield login` starts again), and a
+  server's directory goes back to the one it pushed before until it
+  reconnects and pushes again; the server refuses a removed member itself.
 
 ## Running your own edge
 
@@ -1140,6 +1339,19 @@ cosign verify-attestation --new-bundle-format \
   ghcr.io/3xdevops/aether-edge@sha256:<digest>
 ```
 
+Each architecture's image of a release also carries an SPDX SBOM of what it
+contains, attested by `release-build.yml`. Releases built before
+`release-build.yml` attested it have none. Take a `linux/amd64` or
+`linux/arm64` digest from `docker buildx imagetools inspect
+ghcr.io/3xdevops/aether-edge:<release-tag>`; this verifies the SBOM and
+prints it:
+
+```sh
+gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest> \
+  --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
+  --format json --jq '.[0].verificationResult.statement.predicate'
+```
+
 ### Configuration
 
 Every option is a flag whose default comes from the environment variable beside
@@ -1285,7 +1497,9 @@ fix, when:
 
 Origins are compared in canonical form: case and a default `:443` do not
 matter. Remove the entry and restart the edge to undo it. An older edge image
-ignores the option and loses only the notices below.
+ignores the option and loses only the notices below; an image too old to sign
+them is refused by every server it has proved its key to, until `edge trust`
+there ([Checking the connection](#checking-the-connection)).
 
 Notices reach servers whether or not a pair is retiring, and this is the one
 addition to the wire with the option unset. A server's `hello` carries
@@ -1303,14 +1517,21 @@ an empty list included, so that a missing or unsigned list can never stand for
 The edge key signs `aether-edge-notices-v1`, the server id, the relay origin the
 server dialed, its nonce and every entry's state, origins and date, so the list
 is good for one server and one connection and never verifies as a grant or a
-connector assertion. The server keeps the list only when the signature verifies
-against the edge key it pinned, and otherwise keeps none; neither refuses the
-`ready`. It stores the list with the time it came beside the owner, in
-`<data dir>/edge/keys/sha256-<fingerprint>/notices.json`, and each `ready`
-replaces it, so a notice the edge stops sending is gone at the next connection.
-A missing or bad signature and a signed empty list both clear the stored
-notices: whoever answers for a relay host can suppress a warning until the next
-real connection, but cannot add a notice or change a replacement.
+connector assertion. The server checks the signature over the list as sent,
+entries it does not know included, against the edge key it pinned, and keeps
+the entries it knows only when it verifies. A `notices` member that is not an
+array or appears more than once, a list of more than 16 entries, or an entry
+that is not a notice object never verifies. Until one list has verified under that key, it
+otherwise keeps none and still accepts the `ready`; after that it refuses a
+`ready` whose list does not verify and keeps the stored notices
+([Checking the connection](#checking-the-connection)). It stores the list with
+the time it came beside the owner, in
+`<data dir>/edge/keys/sha256-<fingerprint>/notices.json`, and each accepted
+`ready` replaces it, so a notice the edge stops sending is gone at the next
+connection. A signed empty list clears the stored notices, and so, before the
+first verified list, does a missing or bad signature: whoever answers for a
+relay host can then suppress a warning until the next real connection, but
+cannot add a notice or change a replacement.
 Pinning a key, by the first connection or `edge trust`, deletes the
 `notices.json` of the key it replaces and of the key it pins, and the first
 connection pins only where no pin file is. Stored notices are bound to the pin
@@ -1330,7 +1551,9 @@ stores none either. To restore the data directory, stop the server, restore it
 into a new, empty directory and swap that in: copying a backup over an existing
 tree can keep that tree's `notices.pin` and so bring back its notices, or its
 pin. A restore that does not keep hard links drops the stored notices until the
-next connection. Stored notices also name the server id that verified them and count
+next connection. A backup taken after the pin but before the first verified list
+restores the pin without `signs.json`
+([Checking the connection](#checking-the-connection)). Stored notices also name the server id that verified them and count
 for no other. A list that arrived with the `ready` that pinned the key is
 trusted as that pin is, and only shown. An edge or a server that does not know
 the fields ignores them, and a server that sends no nonce gets the `ready` it
@@ -1537,9 +1760,10 @@ connection ending, or when it enrolls at an edge below protocol 7. So a
 control connection that drops and returns within those 30 seconds ends no
 connection, and neither does the enrollment `cloudfield-server edge move`
 makes from its own process to check an address, when the running server
-dials again in that time. After an edge outage that ended less than a
-minute before, it can wait up to 60 seconds, and its connections at relays
-close. An enrollment below protocol 7, such as `edge move` run from an
+dials again in that time. While a server waits for that list it waits at
+most 15 seconds before it dials the edge again, however far its reconnect
+backoff has grown.
+An enrollment below protocol 7, such as `edge move` run from an
 older binary beside a running server, has the edge drop that server's
 connections at relays.
 
@@ -1574,7 +1798,8 @@ Against an edge without regional relays, these differ:
   signed. A compromised edge can have servers and clients send HTTPS
   requests to an origin it names, with a pass and no device token or key.
 
-It holds the edge's public key and its own TLS certificate: no database, no
+It holds the edge's public key, or two of them
+([Two edge keys](#two-edge-keys)), and its own TLS certificate: no database, no
 signing key and no device token, and it connects to nothing but Let's
 Encrypt. It takes the two sides of a connection at
 `GET /v1/relay/conn/<conn id>`, the client's socket and the server's, each
@@ -1584,9 +1809,9 @@ without decrypting them; SSH runs end to end. Each side waits up to 10
 seconds for the other: a client side alone gets `504 server did not
 attach`, and a server side alone is closed. A refused pass gets `403`, a
 second socket for one side `429`, and any host but its own `421`.
-`GET /v1/relay` answers its release, origin, the fingerprint of the edge key
-it holds, its clock, whether it is draining, and the bytes it copied since
-it started.
+`GET /v1/relay` answers its release, origin, the fingerprints of the edge
+keys it holds (`fingerprints`, and the first of them in `fingerprint`), its
+clock, whether it is draining, and the bytes it copied since it started.
 
 When an edge answers a client's connection with a regional relay instead
 of carrying it, the client connects there with the pass the edge sent,
@@ -1597,8 +1822,8 @@ byte. When the relay fails, the client connects through the edge once more,
 asking for no relay, and prints:
 
 ```
-aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
-aether: reached server <server id> through <edge host> instead
+cloudfield: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+cloudfield: reached server <server id> through <edge host> instead
 ```
 
 For the next 10 minutes it asks that edge for no relay; the time of the
@@ -1640,7 +1865,7 @@ address's limits. Do the same with `curl -4`.
 | Flag | Environment | Default |
 | --- | --- | --- |
 | `--regional-origin` | `AETHER_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
-| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64 |
+| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64, or two separated by a comma ([Two edge keys](#two-edge-keys)) |
 | `--listen` | `AETHER_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
 | `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
 | `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
@@ -1672,6 +1897,72 @@ at each probe and adds it to its own [egress budget](#egress-budget).
 `aether-edge-update` keeps a relay on a release channel as it does the edge
 ([Updating a regional relay](#updating-a-regional-relay)).
 
+#### Two edge keys
+
+So that an edge can change its signing key without a moment in which its
+relays refuse every pass, a relay takes two keys, comma-separated with no
+space, and accepts a pass that verifies under either:
+
+```sh
+AETHER_EDGE_PUBLIC_KEY=<key the edge's /v1/edge answers now>,<the other key>
+```
+
+Each pass is still bound to this relay's origin, one connection and one
+side, under whichever key verifies it. `GET /v1/relay` lists both
+fingerprints, and the log line `aether-edge: serving` names both in
+`edge_key`. The edge and servers of this release accept a relay that holds
+their key in either place. Edges and servers of earlier releases read only
+`fingerprint`, the first key: put the key the edge's `/v1/edge` answers in
+`key` first. Otherwise an earlier edge finds the relay `down` with `other
+edge key: the relay holds "<first fingerprint>", this edge's is
+<fingerprint>`, and an earlier server leaves it out when it picks the
+fastest of the edge and its relays, so it may pick another relay rather
+than the edge.
+
+A second key is for the time of a key change only. While a key is listed,
+whoever holds its private key can sign passes this relay accepts for any
+connection: they can relay their own traffic through it, counted against
+the edge's [egress budget](#egress-budget) where one is set, and take one
+side of a connection whose id they know. Once the edge's `/v1/edge` answers
+the new key in `key`, wait 90 seconds (a pass lives at most 60 seconds, and
+the relay allows 30 seconds of clock skew), then set
+`AETHER_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
+`sudo docker compose up -d --wait` in `/opt/aether-edge`. If the old key
+leaked, remove it at once; connections being set up at that moment fail.
+`curl -fsS https://<regional-relay-host>/v1/relay` then lists one entry in
+`fingerprints`, equal to `fingerprint` and to the edge's.
+
+The relay refuses to start on a value that is not one or two keys, each a
+point of large order, with an error such as:
+
+```
+aether-edge: --public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma
+aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys
+aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
+```
+
+The two keys sit on one line: a line break anywhere in a two-key value is
+refused with `--public-key "<value>" holds a line break`. A single key may
+still carry line breaks, which base64 decoding skips.
+
+A release before two keys reads the whole value as one key and refuses to
+start the same way, naming both keys. The relay reads `--public-key` over
+`CLOUDFIELD_EDGE_PUBLIC_KEY` over `AETHER_EDGE_PUBLIC_KEY`. Before
+`aether-edge-update --rollback` to such a release, set each of them that
+`compose.yaml` sets to the one key the edge's `/v1/edge` answers in `key`
+now. The updater does not check this first: it starts the older release,
+whose relay exits, so `docker compose up --wait` fails, at the latest after
+180 seconds. It then switches back to the current release, checks it with
+`aether-edge healthcheck --ready`, adds the older digest to
+`/var/lib/aether-edge-update/failed` and exits 1 with:
+
+```
+edge-update: rolled back to <current release> after <older release> failed; sha256:<older digest> is in /var/lib/aether-edge-update/failed
+```
+
+The relay is down from the switch until the current release is ready again.
+Fix the setting and run `aether-edge-update --rollback` once more.
+
 #### Adding a relay to the edge
 
 List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
@@ -1699,7 +1990,8 @@ removing a relay restarts the edge, which ends every connection once.
 
 The edge probes each relay at `GET /v1/relay` when it starts and every 20
 seconds, waiting at most 5 seconds. A relay is `up` when it answers 200, is
-not draining, holds this edge's key, serves the origin as listed and has a
+not draining, holds this edge's key, alone or beside another
+([Two edge keys](#two-edge-keys)), serves the origin as listed and has a
 clock within 30 seconds of the edge's. One failed probe marks it `down` and
 one good probe `up`; the edge logs each change once, as `relay: regional
 relay down` with the reason or `relay: regional relay up`. A down relay never
@@ -1711,10 +2003,10 @@ client the edge still sends there gets the relay's refusal, or no answer
 within 3 seconds, connects through the edge instead and says so
 ([Regional relays](#regional-relays)). A server that cannot attach a
 connection at the relay the edge named tells the edge at once that it has no
-relay, so the edge carries its connections from then on
-([How a server chooses](#how-a-server-chooses)); the edge counts each such
-failure in `aether_edge_refusals_total{reason="server did not attach at the
-regional relay"}` and logs it with the server's error.
+relay, so the edge carries its connections until that server's next
+measurement ([How a server chooses](#how-a-server-chooses)); the edge
+counts each such failure in `aether_edge_refusals_total{reason="server did
+not attach at the regional relay"}` and logs it with the server's error.
 
 `aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
 as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
@@ -1765,8 +2057,12 @@ regional relays ignore the list, send nothing, and count as `edge`.
 
 The choice decides who carries the server's next connections; connections
 already open stay where they are. A server that could not attach a
-connection at a relay reports no relay at once, and measures that relay no
-more until its next control connection.
+connection at a relay reports no relay at once, and leaves that relay out
+until its next measurement, which measures it like any other. On a network
+that passes the server's `GET /v1/relay` but not its connection to the
+relay, that relay can win every measurement: the first connection after
+each fails there, and its client connects through the edge instead
+([Regional relays](#regional-relays)), about once every 10 minutes.
 
 `sudo cloudfield-server edge status` shows the latest measurement while the
 server is connected. The server writes it to `edge/status.json` in its data
@@ -1876,7 +2172,7 @@ Check from another machine:
    sudo cloudfield-server edge claim-code
    ```
 
-   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `aether
+   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `cloudfield
    sessions` on the laptop.
 
 ### Monitoring
@@ -1897,8 +2193,8 @@ exported, and the series of each regional relay
 never migrates or writes, and prints who the edge last saw on each origin pair,
 or on the pair of `--origin <relay origin>`. On a database below schema 2 it
 prints that nothing is recorded yet. The edge records only while an option that
-retires a pair is set, then for every pair: each claimed server's relay origin,
-time and build at each enrollment or claim; each pending sign-in's, device
+retires a pair is set, then for every pair: each claimed server's relay origin
+and build at each enrollment or claim, and its time; each pending sign-in's, device
 token's and session's sign-in origin when it is issued; for a device token or
 session issued earlier, the origin it is next used at, on the API or through the
 relay, and for a device sign-in started earlier and completed while recording,
@@ -1926,7 +2222,18 @@ started with last. Tokens and sessions of a sign-in origin no recorded pair
 names any more are listed apart, then what has no origin yet. An empty list is
 not proof that nobody is left: an unclaimed server has no row
 (`aether_edge_servers_by_origin` counts the connected ones), and anything not
-used since recording began has no origin. `--json` prints the same as
+used since recording began has no origin.
+
+A server's time is written at once with an enrollment that changes its
+relay origin, build, name or access policy. An enrollment that changes none
+of them refreshes the stored time only when that time is over an hour old,
+and the edge writes such refreshes together every 10 seconds, so one shows in
+the report within about 10 seconds. A write that fails is retried with the
+next; a crash loses the refreshes not yet written, and a stop whose last write
+of them fails is an unclean stop. Only this report reads the time: which pair
+serves a server and what retiring a pair deletes do not depend on it.
+
+`--json` prints the same as
 `{"at", "status", "recording_since", "recording_started", "recording_stopped",
 "origins": [{"relay_origin", "signin_origin", "signin_counted_under", "servers": [{"id", "name", "owner_login", "build",
 "last_seen_at"}], "device_tokens", "device_tokens_seen", "session_accounts",
@@ -1959,6 +2266,54 @@ restart `systemd-journald`, and state the period in your privacy notice
 ([privacy.md](privacy.md#what-an-edge-stores)). nginx keeps its own access log in
 `/var/log/nginx/access.log`.
 
+When the edge cannot store the directory (members and invitations) a server
+pushed, for example because the database is busy, it logs `relay: directory not
+stored; retrying` with the server id, the `delay` before the next attempt (5 s,
+doubling up to 60 s) and the error, and keeps the server connected. Until a store
+succeeds the edge admits accounts and lists the server by the directory it
+stored before. An account that directory names neither as a member nor by a live
+invitation, and that does not own the server, is refused with `not a member of
+this server` and does not see the server in its list. An account removed since
+is still admitted by the edge and still sees the server listed; the server
+refuses it itself. A newer push on the same connection replaces the one waiting
+and keeps its delay. When the control connection ends the edge drops the waiting
+push without trying it again; the server pushes its directory again when it
+reconnects, and the edge stores that push at its usual pace of one store per
+server every 5 s. Should that store fail too, its delay starts again at 5 s,
+not at the old connection's delay.
+
+A push whose store failed is dropped, not tried again, when an account deletion
+owed to that server was recorded after the server pushed it, as `aether-edge
+accounts delete` records one: storing it would bring back the deleted account's
+memberships. The check and the store are one database transaction, so a
+deletion recorded while the store waits for the database is seen too. The edge
+logs `relay: directory not stored; closing the control channel` with the server
+id and an error ending `relay: an account deletion owed to the server came after
+this push`, and closes the control connection. The server connects again, receives
+the deletion, and pushes its whole directory, which the edge stores. The edge
+stores no member entry from a server's directory for an account while that
+server has a deletion pending for the account. The edge forgets a pending
+deletion when the server reports it applied it, or, as the oldest of more than
+1000 pending for that server, when another is recorded.
+
+A directory that is wrong, rather than unstorable, shows in one of five ways:
+
+- The server finds its own directory over 1000 entries or holding an invalid
+  entry: it sends nothing and logs `edge: push directory` with the error to
+  `journalctl -u aether-server`. The edge keeps the connection and the directory
+  it stored before.
+- The frame is not JSON: it logs `relay: control channel closed` with an
+  `edgeproto: decode control message` error and closes the control connection.
+- The frame is JSON, but a field has the wrong type, for example an invitation
+  whose `expires_at` is not a time: it logs `relay: control channel closed`
+  with an `edgeproto: decode directory` error and closes the control connection.
+- The frame decodes, but has more than 1000 entries or an invalid entry: it
+  logs `relay: control channel closed` with an `edgeproto: invalid directory`
+  error and closes the control connection.
+- The edge refuses to store it, because it no longer has the server claimed,
+  for example after `aether-edge servers remove`: it logs `relay: directory not
+  stored; closing the control channel` and closes the control connection.
+
 ### Egress budget
 
 `--egress-budget` counts the bytes the relay copies, in both directions, per UTC
@@ -1988,7 +2343,8 @@ flat-rate or capped by the provider.
 owners, owed deletions and blocks; secrets only as SHA-256 hashes), `edge_key`
 (the Ed25519 signing key, mode 0600), `backups/`, lock files and, with the
 edge's own certificates, `acme/`. Keep it on a local filesystem: `flock` does not
-lock across NFS.
+lock across NFS. What a power loss can roll back in `edge.db` is under
+[Limits](#limits).
 
 Copy `edge_key` once, offline, right after the first start. It never changes,
 and whoever holds a copy can act as the edge, so encrypt it. If it is lost while
@@ -2012,7 +2368,7 @@ docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
 rotate them and copy them off the machine. A lost `edge.db` forgets every
 account, device token and owner: each client runs `cloudfield login` again, and each
 server drops its owner and logs ``edge: the edge does not know this server's
-owner; claim it again with a code from `aether-server edge claim-code` ``.
+owner; claim it again with a code from `cloudfield-server edge claim-code` ``.
 Members, roles and devices live on the servers and survive. Restoring an older
 backup brings back device tokens revoked since; a device revoked on a server
 stays revoked there.
@@ -2057,6 +2413,26 @@ restore that backup with the new binary or image (older releases have no
 `restore`), then start the older one. Writes made since the upgrade are lost. To
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
+
+#### Rolling back below signed control messages
+
+An edge signs its control messages to every server whose `hello` asks for it
+([Checking the connection](#checking-the-connection)), and such a server records
+that it does. Rolling the edge back to a release that does not sign them is
+refused by every server that has recorded them: each keeps retrying and logs
+`... did not sign its control messages on this connection (the ready is not
+signed) ...`, until the edge is updated again or that server's operator runs
+`sudo cloudfield-server edge trust`, with the service's `--config <file>` if it
+has one. The updater's protocol check on
+`--rollback` does not cover this: signing is a capability the server asks for,
+not an edge protocol number, so `aether-edge-update --rollback` goes to such a
+release without a warning. Roll back below it only when you can update again or
+reach every server's operator.
+
+The updater's protocol check does not cover the edge's record of servers that
+sign their control messages either. An edge rolled back below the release that
+keeps it reads no record and accepts unsigned messages from every server; the
+records stay in `edge.db`, and the edge refuses again once it is updated again.
 
 ### Automatic updates
 
@@ -2169,10 +2545,9 @@ The empty `OnCalendar=` drops the unit's 04:00 time; without it the timer
 fires at both.
 
 A server that could not attach a connection at the relay while it restarted
-measures that relay no more until its next control connection
-([How a server chooses](#how-a-server-chooses)). When the edge updates after
-the relay, its restart gives every server one; otherwise such a server's
-connections go through the edge until its control connection next ends.
+sends its connections through the edge until its next measurement, within
+about 10 minutes, chooses the relay again
+([How a server chooses](#how-a-server-chooses)).
 
 #### First upgrade
 
@@ -2210,7 +2585,7 @@ updater does the rest.
   its line to try it again.
 - `/var/lib/aether-edge-update/releases/<tag>.json` and `.json.sig` are the signed
   manifests `release-check` verified, kept so updates still order after GitHub
-  prunes the release the edge runs (nightlies after 14 days). An update switches
+  prunes the release the edge runs (nightlies after 3 days). An update switches
   only once the new release's copy is kept; otherwise nothing changes and the
   next run retries. A copy that does not verify is
   refused with `saved <file>: ... is not signed by a trusted release key`; delete
@@ -2243,7 +2618,10 @@ since. To roll back anyway, add `--restore-backup`. While the edge's
 edge protocol 6 or later in version --json`. Remove the setting first, or add
 `--drop-origin-pairs` to cut off the servers enrolled at the other pairs. The
 rollback after a failed update returns to the release that ran before and is
-never refused.
+never refused. Neither check covers a rollback below the release that signs
+control messages, which servers refuse until the edge is updated again or each
+runs `edge trust` ([Rolling back below signed control
+messages](#rolling-back-below-signed-control-messages)).
 
 ### Promoting an edge release to stable
 
@@ -2309,6 +2687,7 @@ sudo -u aether-edge aether-edge servers list
 sudo -u aether-edge aether-edge servers remove <server id>
 sudo -u aether-edge aether-edge servers block <server id>
 sudo -u aether-edge aether-edge servers unblock <server id>
+sudo -u aether-edge aether-edge servers accept-unsigned <server id>
 sudo -u aether-edge aether-edge accounts list
 sudo -u aether-edge aether-edge accounts block github:<user id>
 sudo -u aether-edge aether-edge accounts unblock github:<user id>
@@ -2322,6 +2701,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 | --- | --- |
 | `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
+| `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |

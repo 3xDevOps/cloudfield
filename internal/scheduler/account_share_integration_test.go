@@ -111,7 +111,7 @@ func launchShareRun(t *testing.T, e *testEnv, docker *runtime.Docker, cli *clien
 		t.Fatal("no pty session recorded")
 	}
 	waitFor(t, "harness exit", func() bool {
-		return strings.Contains(sess.output(), "[aether] harness exited with code 0")
+		return strings.Contains(sess.output(), "[cloudfield] harness exited with code 0")
 	})
 	if out := sess.output(); !strings.Contains(out, "harness-login:"+wantLogin+"\r") && !strings.Contains(out, "harness-login:"+wantLogin+"\n") {
 		t.Fatalf("harness did not print login %q; pty output = %q", wantLogin, out)
@@ -195,7 +195,7 @@ var printLogin = []string{"sh", "-c", `sleep 1; printf 'harness-login:%s\n' "$(c
 // newShareDockerEnv is a scheduler on the real engine whose "claude" harness
 // runs claude and exits into the supervisor's login shell, with a second
 // member, Grace, beside the test member Ada.
-func newShareDockerEnv(t *testing.T, claude []string) (*testEnv, *runtime.Docker, *client.Client, *domain.Member) {
+func newShareDockerEnv(t *testing.T, claude []string, mutate ...func(*Config)) (*testEnv, *runtime.Docker, *client.Client, *domain.Member) {
 	t.Helper()
 	docker, err := runtime.NewDocker(
 		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
@@ -217,6 +217,9 @@ func newShareDockerEnv(t *testing.T, claude []string) (*testEnv, *runtime.Docker
 		// An argv override keeps the shipped claude profile, whose login
 		// path is .claude/.credentials.json.
 		cfg.Harnesses = map[string]HarnessSpec{"claude": {TUIArgs: claude}}
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
 	owner := &domain.Member{DisplayName: "Grace", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err = e.db.CreateMember(t.Context(), owner); err != nil {

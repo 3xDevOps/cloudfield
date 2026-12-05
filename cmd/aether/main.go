@@ -13,18 +13,24 @@ import (
 	"text/tabwriter"
 
 	"github.com/3xDevOps/cloudfield/docs"
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"golang.org/x/term"
 )
 
 func main() {
 	selfupdate.RemoveOld()
+	if err := cli.AcceptNewRunHosts(); err != nil {
+		fmt.Fprintln(os.Stderr, "cloudfield:", err)
+	}
+	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
-		fmt.Fprintln(os.Stderr, "aether:", err)
+		fmt.Fprintln(os.Stderr, "cloudfield:", err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}
@@ -69,7 +75,7 @@ func init() {
 		usage:   "cloudfield version",
 		example: "cloudfield version",
 		run: func([]string) error {
-			_, err := fmt.Println("aether", version.String())
+			_, err := fmt.Println("cloudfield", version.String())
 			return err
 		},
 	})
@@ -97,10 +103,15 @@ func dispatch(args []string) error {
 	switch {
 	case helpFlags == nil:
 		return err
-	case errors.Is(err, flag.ErrHelp), slices.ContainsFunc(args[1:], isHelpFlag):
+	// A knowledge rule's text after -- may itself contain --help.
+	case errors.Is(err, flag.ErrHelp), c.name != "knowledge" && slices.ContainsFunc(args[1:], isHelpFlag):
 		return writeHelp(os.Stdout, c, helpFlags.Name(), helpFlags)
 	case err != nil:
-		return fmt.Errorf("%w; see cloudfield %s --help", err, helpFlags.Name())
+		sep := "; "
+		if strings.Contains(err.Error(), "\n") {
+			sep = "\n"
+		}
+		return fmt.Errorf("%w%ssee cloudfield %s --help", err, sep, helpFlags.Name())
 	}
 	return nil
 }
@@ -216,6 +227,9 @@ func printHelp(w io.Writer) {
 	sorted := slices.SortedFunc(slices.Values(commands), func(a, b command) int { return strings.Compare(a.name, b.name) })
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, c := range sorted {
+		if c.unlisted {
+			continue
+		}
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.short)
 	}
 	_ = tw.Flush()

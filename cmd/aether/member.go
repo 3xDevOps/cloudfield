@@ -155,7 +155,7 @@ func memberLink(args []string) error {
 			if err := c.Call(protocol.MethodMemberReviewerLink, protocol.MemberReviewerLinkParams{MemberID: member, Login: *reviewer}, &res); err != nil {
 				return err
 			}
-			fmt.Printf("bound %s:%s to member %s; unbind it with aether member unlink %s %s:%s\n",
+			fmt.Printf("bound %s:%s to member %s; unbind it with cloudfield member unlink %s %s:%s\n",
 				res.Provider, res.Subject, member, member, res.Provider, res.Subject)
 			return nil
 		})
@@ -204,7 +204,7 @@ func memberIdentities(id string) error {
 // accounts, SSH key and tailnet identity stay.
 func memberUnlink(args []string) error {
 	const usage = "usage: cloudfield member unlink <member-id> <provider>:<subject>\n" +
-		"the identity as aether member identities prints it; the member or an admin"
+		"the identity as cloudfield member identities prints it; the member or an admin"
 	if len(args) != 2 {
 		return errors.New(usage)
 	}
@@ -221,6 +221,9 @@ func memberUnlink(args []string) error {
 		fmt.Printf("unlinked %s:%s from member %s; revoked %d device(s) that signed in with it\n", provider, subject, args[0], len(res.Revoked))
 		for _, d := range res.Revoked {
 			fmt.Printf("  %s %q %s\n", d.ID, d.Label, d.Fingerprint)
+		}
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
 		}
 		return nil
 	})

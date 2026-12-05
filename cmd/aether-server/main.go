@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +28,10 @@ import (
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -44,6 +48,9 @@ func main() {
 	if filepath.Base(os.Args[0]) == "sudo" {
 		os.Exit(coordcli.Sudo(os.Args[1:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == gitview.Command {
+		os.Exit(gitview.Main(os.Args[2:]))
+	}
 	// The lifecycle helper must precede the aether-internal basename dispatch:
 	// every run receives that read-only, version-matched staged binary.
 	if len(os.Args) > 1 && os.Args[1] == "dev-exec" {
@@ -58,6 +65,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == vm.MonitorCommand {
 		exitOn(vm.Monitor(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == hosthome.Command {
+		exitOn(hosthome.Serve(os.Args[2:]))
 		return
 	}
 	if name := filepath.Base(os.Args[0]); name == "aether-internal" || name == "cloudfield-internal" {
@@ -113,6 +124,8 @@ func main() {
 		exitOn(deviceCmd(args))
 	case "member":
 		exitOn(memberCmd(args))
+	case "host":
+		exitOn(hostCmd(args))
 	case "slack":
 		exitOn(slackCmd(args))
 	case "dictation":
@@ -122,7 +135,7 @@ func main() {
 	case "status":
 		exitOn(statusCmd(args))
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "aether-server: unknown command %q\n", cmd)
+		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n", filepath.Base(os.Args[0]), cmd)
 		usage(os.Stderr)
 		os.Exit(2)
 	}
@@ -200,6 +213,34 @@ a member who owns workspaces stays an admin
 example:
   sudo cloudfield-server member role <member-id> super_admin
 `,
+	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
+       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
+       cloudfield-server host serve [--data-dir <dir>]
+       cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host list [--config <file>]
+       cloudfield-server host remove <host-id> [--config <file>]
+
+a host is a machine that runs session VMs for a Cloudfield server, its
+primary (docs/machines.md)
+
+join-code, on the server, prints a code another machine joins with; it works
+once, for 30 minutes and 5 attempts, and replaces any earlier one. --address
+is the address the host dials; the default is this machine's name and the SSH
+port. It refuses to run while the database is older than this binary
+
+join, on the new machine, reads the code (input hidden, or stdin), checks
+the server's key against it, joins, and installs and starts
+aether-host.service; --no-service leaves running host serve to you
+
+serve keeps the link; status prints it and exits 0 when connected, 3 when not
+
+list, on the server, prints every host and its link; remove refuses a
+host's key from then on and disconnects it
+
+example:
+  sudo cloudfield-server host join-code --address server.example:2222
+  sudo cloudfield-server host join server.example:2222
+`,
 	"slack": `usage: cloudfield-server slack setup [--config <file>]
        cloudfield-server slack remove [--config <file>]
 
@@ -233,11 +274,11 @@ func exitOn(err error) {
 	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "aether-server:", err)
+	_, _ = fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
-	case errors.Is(err, errNotConnected):
+	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked):
 		os.Exit(3)
 	}
 	os.Exit(1)
@@ -256,6 +297,7 @@ commands:
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
   member   role <member-id> <role>: set a member's role
+  host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
@@ -285,6 +327,7 @@ type serveOptions struct {
 	edgeReviewer         *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
+	gitView              *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -292,6 +335,7 @@ type serveOptions struct {
 	checkoutTTL          *time.Duration
 	runContainerTTL      *time.Duration
 	runSleepAfter        *time.Duration
+	vmUnloadAfter        *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
@@ -313,15 +357,15 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
 	o.standardImage = fs.String("standard-image", server.DefaultStandardImage,
-		"published standard environment image recommended at workspace creation")
+		"standard environment image: what environments and sessions start from until a member saves their own")
 	browserImage := envname.Getenv("AETHER_BROWSER_IMAGE")
 	if browserImage == "" {
 		browserImage = server.DefaultBrowserImage
 	}
 	o.browserImage = fs.String("browser-image", browserImage,
-		"versioned browser companion image or digest (AETHER_BROWSER_IMAGE; never untagged or latest)")
+		"versioned browser companion image or digest (CLOUDFIELD_BROWSER_IMAGE; never untagged or latest)")
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
-		`JSON object of administrator-owned agent definitions (AETHER_AGENT_DEFINITIONS)`)
+		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetAutoJoin = fs.Bool("tailnet-auto-join", false, "register unknown tailnet identities as approved members instead of pending")
 	o.tailnetRequireKey = fs.Bool("tailnet-require-key", false, "additionally require pubkey verification on tailnet connections")
 	o.edgeURL = new(edgeURLValue)
@@ -336,6 +380,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"with cloudfield member link --reviewer; needs edge-access account; changed only on this host")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
+	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -349,7 +394,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"how long explicitly closed Standard and Enhanced session containers are retained (0 = 720h, or 168h for a container that stays frozen in memory; negative = no retention)")
 	o.runSleepAfter = fs.Duration("run-sleep-after", scheduler.DefaultRunSleepAfter,
 		"how long an idle Enhanced session of an agent that can resume its conversation keeps its container running before it is stopped until its next use (0 = never); "+
-			"unset, an idle session VM is saved to disk after "+scheduler.DefaultVMSleepAfter.String()+" instead")
+			"unset, an idle session VM falls asleep after "+scheduler.DefaultVMSleepAfter.String()+" instead")
+	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
+		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
+			"the server saves it sooner when the host runs short of memory")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -374,14 +422,26 @@ func serve(args []string) error {
 		lowerOOMScore()
 		linkSecondNames(host)
 	}
+	if envname.Getenv(selfupdate.OptOutEnv) == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := server.UseReleaseImageNames(ctx, selfupdate.DefaultChecker().BaseURL()); err != nil {
+			slog.Warn("serve: session images keep their aether-* names", "error", err)
+		}
+		cancel()
+	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath,
+	configPath := fs.String("config", serversetup.ConfigFile(),
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
+		fs.PrintDefaults()
+		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n", envname.New(selfupdate.OptOutEnv))
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
+	_, from, configErr := applyConfigFile(fs, *configPath, optionalConfig(*configPath))
 	if configErr != nil {
 		return configErr
 	}
@@ -399,6 +459,13 @@ func serve(args []string) error {
 	trial, err := serverupdate.Boot(stateDir, host)
 	if err != nil {
 		return err
+	}
+	if !*o.gitView {
+		slog.Warn("serve: staging git is not confined: git-view is false")
+	} else if mountinfo, mountsErr := os.ReadFile("/proc/self/mountinfo"); mountsErr == nil {
+		if warning := manyMounts(mountinfo); warning != "" {
+			slog.Warn(warning)
+		}
 	}
 	vmSleepAfter := scheduler.DefaultVMSleepAfter
 	fs.Visit(func(f *flag.Flag) {
@@ -439,10 +506,12 @@ func serve(args []string) error {
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
+		GitView: *o.gitView,
+
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate: serverupdate.Config{Host: host, Drain: drain},
+		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
 		StallThreshold:   *o.stallThreshold,
 		FirstEventGrace:  *o.firstEventGrace,
@@ -452,6 +521,7 @@ func serve(args []string) error {
 		RunContainerTTL:  *o.runContainerTTL,
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
+		VMUnloadAfter:    *o.vmUnloadAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),
 		RunMemoryBytes:   int64(*o.runMemory),
@@ -481,12 +551,22 @@ func serve(args []string) error {
 		})
 		defer timer.Stop()
 	}
-	// Under its unit, before any VM starts. Files that cannot be installed
-	// fail an update's trial, which rolls back to the binary whose files
-	// are still in place; on any other start the server keeps serving.
+	// Under its unit, before any VM starts. A data directory session VMs
+	// cannot use, or files that cannot be installed, fail an update's
+	// trial, which rolls back to the binary whose files are still in
+	// place; on any other start the server keeps serving. The runtime
+	// checks the data directory again before each new VM.
 	if *o.sessionRuntime == server.SessionRuntimeVM && os.Getenv("INVOCATION_ID") != "" {
+		if vmHostSupported() == nil {
+			if err = serversetup.CheckReflink(*o.dataDir); err != nil && !deadline.IsZero() {
+				return trial.Fail(errors.Join(err, srv.Close()))
+			}
+			if err != nil {
+				slog.Error("session VMs: no new VM starts while the data directory fails this check", "error", err)
+			}
+		}
 		if _, nerr := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); nerr != nil {
-			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo aether-server vm install` retries", "error", nerr)
+			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo cloudfield-server vm install` retries", "error", nerr)
 		}
 		vmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err = ensureVMFiles(vmCtx, *o.vmKernel)
@@ -495,24 +575,58 @@ func serve(args []string) error {
 			return trial.Fail(errors.Join(fmt.Errorf("install this release's files for session VMs: %w", err), srv.Close()))
 		}
 		if err != nil {
-			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo aether-server vm install` retries", "error", err)
+			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo cloudfield-server vm install` retries", "error", err)
 		}
 	}
 	go commitWhenServing(ctx, srv, trial)
 	_, _ = fmt.Fprintf(os.Stderr, "aether-server %s serving SSH on %s (data dir %s)%s\n",
 		version.String(), *o.addr, *o.dataDir, from)
 	go warnIfUnitOutdated()
-	err = srv.Run(ctx)
+	err = runWithStopBound(ctx, srv.Run, stopBound)
 	drainMu.Lock()
 	argv := drained
 	drainMu.Unlock()
 	if argv != nil {
+		if errors.Is(err, errStopCut) {
+			err = nil
+		}
 		return errors.Join(err, serverupdate.ExecAfterDrain(stateDir, host, argv))
 	}
 	if err != nil {
 		return trial.Fail(err)
 	}
 	return nil
+}
+
+// stopBound is how long the server may take to stop once it is told to,
+// by a signal or by its own update. It is below the unit's
+// TimeoutStopSec=90, so the stacks reach the journal before systemd kills
+// the process.
+const stopBound = 75 * time.Second
+
+var errStopCut = errors.New("the stop was cut short and the server exits as if killed")
+
+// runWithStopBound runs the server and returns what run returns, or
+// errStopCut when run is still stopping bound after ctx ended. It then
+// leaves run where it is and writes every goroutine's stack to stderr,
+// which names what the stop waited on. The next start recovers as after a
+// kill.
+func runWithStopBound(ctx context.Context, run func(context.Context) error, bound time.Duration) error {
+	ran := make(chan error, 1)
+	go func() { ran <- run(ctx) }()
+	select {
+	case err := <-ran:
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-ran:
+		return err
+	case <-time.After(bound):
+	}
+	slog.Error("stop: not finished in time; the stacks of what it waits on follow, and the server exits as if killed", "after", bound)
+	_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+	return fmt.Errorf("%w after %s", errStopCut, bound)
 }
 
 // commitWhenServing commits the start once the SSH listener is bound and
@@ -536,6 +650,12 @@ func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupd
 	if err := trial.Commit(ctx, srv.Store(), srv.Bus()); err != nil {
 		slog.Error("serverupdate: record the update outcome", "error", err)
 	}
+}
+
+// optionalConfig reports whether the config file at path may be missing:
+// it is the file read by default, or the one the shipped unit names.
+func optionalConfig(path string) bool {
+	return path == serversetup.ConfigFile() || path == serversetup.DefaultConfigPath
 }
 
 // applyConfigFile loads path and applies it to fs, which must already be
@@ -633,7 +753,7 @@ func warnIfUnitOutdated() {
 	}
 	if outdated {
 		slog.Warn("the installed systemd unit differs from this release's; apply it with: "+
-			"sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serversetup.ServiceName,
+			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serversetup.ServiceName,
 			"unit", serversetup.UnitPath)
 		return
 	}
@@ -658,6 +778,16 @@ func warnIfUnitOutdated() {
 	}
 	if applies {
 		slog.Warn("the systemd slice for session containers is missing or differs from this release's; apply it, without a restart, with: " +
-			"sudo aether-server install --sysbox=false && sudo systemctl daemon-reload")
+			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload")
 	}
+}
+
+// manyMounts is the line serve logs when mountinfo lists more than 3,000
+// mounts, or "": a staging git's view copies every mount as it starts.
+func manyMounts(mountinfo []byte) string {
+	n := bytes.Count(mountinfo, []byte("\n"))
+	if n <= 3000 {
+		return ""
+	}
+	return fmt.Sprintf("serve: this host has %d mounts; each staging git call copies them as it sets up its view, which takes longer with each mount", n)
 }

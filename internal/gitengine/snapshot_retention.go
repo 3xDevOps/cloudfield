@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,6 +23,10 @@ const snapshotInflightParentRef = "refs/aether/inflight/parent"
 const snapshotInflightTreeRef = "refs/aether/inflight/tree"
 const snapshotInflightUpstreamRef = "refs/aether/inflight/upstream"
 
+// snapshotInflightFreshRef names the inflight tree when its staging created
+// the tree's history ref, so a replay after a dropped publish still knows.
+const snapshotInflightFreshRef = "refs/aether/inflight/fresh"
+
 func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checkout, store string) error {
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return err
@@ -31,7 +38,7 @@ func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return err
 	}
-	base, err := e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
+	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", meta.Base+"^{tree}")
 	if err != nil {
 		return err
 	}
@@ -122,16 +129,21 @@ func (e *Engine) retainRecordedSnapshotTrees(ctx context.Context, workspace doma
 // retainSnapshot requires snapshotLock through staging and any object copy.
 // Content-addressed refs retain every captured tree without duplicate refs for
 // unchanged captures or reverts. Older timestamp-named refs remain valid.
-func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) error {
+func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh bool, err error) {
+	had, err := e.refExists(ctx, store, snapshotHistoryRoot+tree)
+	if err != nil {
+		return false, err
+	}
 	transaction := "start\nupdate refs/aether/latest " + tree +
 		"\nupdate " + snapshotHistoryRoot + tree + " " + tree + "\nprepare\ncommit\n"
-	_, err := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin")
-	return err
+	_, err = e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin")
+	return !had, err
 }
 
 // detachSnapshotStore moves the store off the checkout's objects before the
-// checkout goes. The caller stops the watcher and holds repoMaintenanceMu
-// before snapshotLock, matching evidence capture's lock order.
+// checkout goes, or removes it with the checkout (removeUnreadableStore). The
+// caller stops the watcher and holds repoMaintenanceMu before snapshotLock,
+// matching evidence capture's lock order.
 func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, checkout string) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -147,12 +159,22 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	} else if statErr != nil {
 		return statErr
 	}
-	if initErr := e.initSnapshotStore(ctx, run, checkout, store); initErr != nil {
-		return initErr
-	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return err
+	}
+	borrowed, err := e.borrowedRepo(store)
+	if err != nil {
+		return err
+	}
+	if borrowed == "" {
+		removed, removeErr := e.removeUnreadableStore(ctx, run, checkout, store)
+		if removed || removeErr != nil {
+			return removeErr
+		}
+	}
+	if initErr := e.initSnapshotStore(ctx, run, checkout, store); initErr != nil {
+		return initErr
 	}
 	if retainErr := e.retainRecordedSnapshotTrees(ctx, meta.Workspace, run, store); retainErr != nil {
 		return retainErr
@@ -161,7 +183,39 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return err
 	}
-	return e.shareHistory(ctx, run, store, repo)
+	if err = e.shareHistory(ctx, run, store, repo); err != nil {
+		return err
+	}
+	return e.removeIndexCopies(run, store)
+}
+
+// removeUnreadableStore removes a store that still reads the checkout's
+// objects when the checkout's .git fails the check, or when the store has
+// recorded no snapshot (no refs/aether/base), and reports whether it did.
+func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, checkout, store string) (bool, error) {
+	_, err := e.checkoutGitFiles(checkout)
+	if errors.Is(err, ErrInvalidPath) {
+		slog.Debug("gitengine: remove snapshot store with checkout", "run", string(run), "error", err)
+	} else if err != nil {
+		return false, err
+	} else {
+		base, _, baseErr := e.gitBareBounded(ctx, store, 256, "for-each-ref", "--format=%(objectname)", "refs/aether/base")
+		if baseErr != nil || strings.TrimSpace(base) != "" {
+			return false, baseErr
+		}
+		// A store from before refs/aether/base keeps its published tip in
+		// lastTreeFile, which initSnapshotStore imports.
+		if _, statErr := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(statErr, fs.ErrNotExist) {
+			return false, statErr
+		}
+	}
+	unlock := e.holdIndexCopies(run)
+	err = os.RemoveAll(store)
+	unlock()
+	if err != nil {
+		return false, fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, err)
+	}
+	return true, nil
 }
 
 // historyPinRoot holds, in a workspace repository, one ref per snapshot store
@@ -216,8 +270,26 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	if err != nil {
 		return err
 	}
+	lender, err := e.borrowedRepo(store)
+	if err != nil {
+		return err
+	}
 	if err = e.switchAlternates(ctx, store, repo, key); err != nil {
 		return err
+	}
+	if lender != "" {
+		// The store holds its own copy now of all but the fork-point tree,
+		// which the pin above keeps, so nothing it reads needs the held pin.
+		release, fenceErr := e.fenceRepo(ctx, lender)
+		if fenceErr != nil {
+			return fenceErr
+		}
+		_, err = e.git(ctx, lender, "update-ref", "-d", heldPinRoot+string(key))
+		release()
+		if err != nil {
+			return err
+		}
+		e.forgetHeldPin(key)
 	}
 	// The new pack is in place before the old ones go, as in git repack -d.
 	for _, entry := range old {
@@ -242,8 +314,9 @@ func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 // runs between real paths because git resolves it from the store's real
 // objects directory. One that git does not follow leaves the store as it was.
 func (e *Engine) switchAlternates(ctx context.Context, store, repo string, key domain.RunID) error {
-	e.alternatesMu.Lock()
-	defer e.alternatesMu.Unlock()
+	locks := e.storeLocksOf(key)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if repo == "" {
 		if err := os.Remove(alternates); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -392,18 +465,22 @@ func (e *Engine) reserveShare(ctx context.Context, store, borrowed string) (func
 	return func() { e.releaseVMReceive(grant) }, nil
 }
 
-// unpinHistory drops the pin of key in the workspace repository its store
-// borrows from, if it borrows from one.
-func (e *Engine) unpinHistory(ctx context.Context, key domain.RunID, store string) error {
-	repo, err := e.borrowedRepo(store)
-	if err != nil || repo == "" {
-		return err
-	}
-	if _, err = os.Stat(repo); errors.Is(err, fs.ErrNotExist) {
+// unpinHistory drops the pins of key, its fork point's and its held
+// content's, in repo, the workspace repository its store borrows from, if
+// it borrows from one.
+func (e *Engine) unpinHistory(ctx context.Context, key domain.RunID, repo string) error {
+	if repo == "" {
 		return nil
 	}
-	_, err = e.git(ctx, repo, "update-ref", "-d", historyPinRoot+string(key))
-	return err
+	if _, err := os.Stat(repo); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	unpin := "start\ndelete " + historyPinRoot + string(key) + "\ndelete " + heldPinRoot + string(key) + "\nprepare\ncommit\n"
+	if _, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); err != nil {
+		return err
+	}
+	e.forgetHeldPin(key)
+	return nil
 }
 
 // unshareHistory gives every store that borrows repo's objects its own copy
@@ -522,4 +599,168 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 	}
 	defer release()
 	return e.shareHistory(ctx, key, store, repo)
+}
+
+// PinRecordedTrees adds the recorded trees of every diff history that
+// borrows a workspace repository's objects to the session's held pin there,
+// one repository at a time under its fence. Servers before held pins
+// recorded trees the repository already had without pinning them, so its
+// evidence prune could delete them from under the history. It pins each
+// repository once per engine; a prune that reaches one first pins it itself.
+func (e *Engine) PinRecordedTrees(ctx context.Context) error {
+	borrowers, discoverErr := e.borrowers()
+	errs := []error{discoverErr}
+	for _, repo := range slices.Sorted(maps.Keys(borrowers)) {
+		release, fenceErr := e.fenceRepo(ctx, repo)
+		if fenceErr != nil {
+			return fenceErr
+		}
+		err := e.pinRecordedTrees(ctx, repo, borrowers[repo])
+		if err == nil && discoverErr == nil {
+			e.markRecordedPinned(repo)
+		}
+		release()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pinRecordedTreesOnce is PinRecordedTrees for repo alone, for its evidence
+// prune, which holds repo's fence.
+func (e *Engine) pinRecordedTreesOnce(ctx context.Context, repo string) error {
+	e.mu.Lock()
+	done := e.recordedPinned[filepath.Base(filepath.Clean(repo))]
+	e.mu.Unlock()
+	if done {
+		return nil
+	}
+	borrowers, err := e.borrowers()
+	if err != nil {
+		return fmt.Errorf("gitengine: pin recorded snapshot trees before the evidence prune: %w", err)
+	}
+	if err = e.pinRecordedTrees(ctx, repo, borrowers[filepath.Clean(repo)]); err != nil {
+		return fmt.Errorf("gitengine: pin recorded snapshot trees before the evidence prune: %w", err)
+	}
+	e.markRecordedPinned(repo)
+	return nil
+}
+
+// markRecordedPinned records that every history borrowing repo was found and
+// pinned, so later prunes of repo skip the pass. A pass whose discovery
+// failed for any history does not mark: that history may borrow repo.
+func (e *Engine) markRecordedPinned(repo string) {
+	e.mu.Lock()
+	e.recordedPinned[filepath.Base(filepath.Clean(repo))] = true
+	e.mu.Unlock()
+}
+
+// borrowers lists, by workspace repository, the sessions whose diff
+// histories borrow its objects.
+func (e *Engine) borrowers() (map[string][]domain.RunID, error) {
+	entries, err := os.ReadDir(e.cfg.CheckoutsDir)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: list diff history: %w", err)
+	}
+	borrowers := make(map[string][]domain.RunID)
+	var errs []error
+	for _, entry := range entries {
+		key, ok := strings.CutSuffix(entry.Name(), snapshotStoreSuffix)
+		if !ok || !entry.IsDir() {
+			continue
+		}
+		repo, borrowErr := e.borrowedRepo(filepath.Join(e.cfg.CheckoutsDir, entry.Name()))
+		if borrowErr != nil {
+			errs = append(errs, fmt.Errorf("gitengine: diff history of session %s: %w", key, borrowErr))
+		} else if repo != "" {
+			borrowers[repo] = append(borrowers[repo], domain.RunID(key))
+		}
+	}
+	return borrowers, errors.Join(errs...)
+}
+
+// pinRecordedTrees pins in repo, whose fence the caller holds, the trees the
+// refs of each of keys' histories name that repo has, and the fork-point
+// commit of a session in a VM, as a receive pins them since held pins and
+// fork-point pins: a receive before then left out what that commit reaches.
+// A history whose checkout was removed and that holds a fork-point pin in
+// repo has its own copy of everything else (shareHistory) and is left as it
+// is; a detach that failed leaves the pin with the checkout while the store
+// still borrows. A pin cache this pass loads is dropped again, so only
+// sessions that receive keep one.
+func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domain.RunID) error {
+	for _, key := range keys {
+		store, err := e.snapshotStorePath(key)
+		if err != nil {
+			return err
+		}
+		if _, err = os.Stat(filepath.Join(store, "HEAD")); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if lender, borrowErr := e.borrowedRepo(store); borrowErr != nil || lender != filepath.Clean(repo) {
+			if borrowErr != nil {
+				return borrowErr
+			}
+			continue
+		}
+		checkout, err := e.checkoutPath(key)
+		if err != nil {
+			return err
+		}
+		if _, err = os.Stat(checkout); errors.Is(err, fs.ErrNotExist) {
+			shared, refErr := e.refExists(ctx, repo, historyPinRoot+string(key))
+			if refErr != nil {
+				return refErr
+			}
+			if shared {
+				continue
+			}
+		} else if err != nil {
+			return err
+		}
+		recorded, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+		if err != nil {
+			return fmt.Errorf("gitengine: list the recorded trees of session %s: %w", key, err)
+		}
+		meta, err := e.readRunMeta(key)
+		if err != nil && !errors.Is(err, ErrRunMetadataNotFound) {
+			return fmt.Errorf("gitengine: the fork point of session %s: %w", key, err)
+		}
+		base := ""
+		if err == nil && meta.VM && validObjectID(meta.Base) {
+			base = meta.Base
+			recorded += base + "\n"
+		}
+		listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(recorded), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+		if err != nil {
+			return fmt.Errorf("gitengine: look up the recorded trees of session %s: %w", key, err)
+		}
+		borrowed := make(map[string]string)
+		for line := range strings.SplitSeq(listing, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				continue
+			}
+			if fields[1] == "tree" || fields[1] == "commit" && fields[0] == base {
+				borrowed[fields[0]] = fields[1]
+			}
+		}
+		e.mu.Lock()
+		_, cached := e.heldPins[key]
+		e.mu.Unlock()
+		err = e.pinHeld(ctx, repo, key, borrowed)
+		if !cached {
+			e.forgetHeldPin(key)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

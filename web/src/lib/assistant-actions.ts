@@ -55,7 +55,6 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_save_environment: 'env.save',
   aether_pr_merge: 'run.pr.merge',
   aether_pr_create: 'run.pr.create',
-  aether_relaunch_session: 'run.relaunch',
   // The question the answer_id names decides: an agent's or a teammate's.
   aether_answer: ['run.input.respond', 'run.room.post'],
   aether_decide_approval: 'run.input.respond',
@@ -357,19 +356,21 @@ function prKey(pr: string | undefined): string | undefined {
 }
 
 /**
- * A stop or close the tool refused until it is acknowledged never reached its
- * method, so no record is its. The refusal is its text, or with close
- * warnings the warnings alone, since a result's first line is dropped.
+ * A stop or close the tool refused until it is acknowledged, or a close it
+ * refused over a boot error even acknowledged, never reached its method, so
+ * no record is its. The refusal is its text, or with close warnings the
+ * warnings alone, since a result's first line is dropped.
  */
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
-  if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
+  if (d.entry.status !== 'failed' || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
   if (Array.isArray(record(record(result).untrusted).warnings)) return true
   // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
   // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
-  if (result === undefined) return tool === 'aether_stop_session' && text(input.run_id) !== undefined && !text(input.outcome)
+  if (result === undefined) return tool === 'aether_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
   const said = errorText(result)
-  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
+  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended') ||
+    said.includes('so nothing was closed, and acknowledge true is refused the same way')
 }
 
 /**
@@ -634,7 +635,6 @@ function alreadyGone(action: AssistantAction): boolean {
 
 const phrases: Record<string, { verb: Verb | ((action: AssistantAction) => Verb); object: (action: AssistantAction, names: ActionNames) => string }> = {
   aether_launch_session: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') },
-  aether_relaunch_session: runVerb(['Relaunch', 'Relaunched', 'Relaunching']),
   aether_message_session: runVerb(['Message', 'Messaged', 'Messaging']),
   aether_stop_session: {
     verb: (a) => (text(a.input.outcome) ? ['Close', 'Closed', 'Closing'] : ['Stop', 'Stopped', 'Stopping']),

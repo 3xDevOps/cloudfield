@@ -91,7 +91,7 @@ func TestKVMFreezeStopsABurstBeforeTheHostRunsOut(t *testing.T) {
 		t.Fatalf("save a frozen VM: %v", err)
 	}
 	saveTook := time.Since(saving)
-	saved, err := e.savedMemory(keys[0])
+	saved, err := e.savedMemory(context.Background(), keys[0])
 	if err != nil || saved == 0 {
 		t.Fatalf("the saved VM holds %d bytes on disk, %v", saved, err)
 	}

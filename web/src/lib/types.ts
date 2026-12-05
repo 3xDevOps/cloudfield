@@ -106,8 +106,36 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'ask'
 
-/** One session that waits on the caller, under the first Needs you row that holds for it. */
+/**
+ * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
+ * `defaulted`: nobody answered by its deadline and the session went ahead on its default; a different answer still
+ * reaches it, as a late answer. `ended`: the session ended; `to_parent`: an answer then reaches its live parent session.
+ */
+export interface AttentionQuestion {
+  id: string
+  text: string
+  source: 'ask' | 'report' | 'needs-input'
+  options?: { id: string; label: string }[]
+  pick?: string
+  reason?: string
+  default?: string
+  deadline?: string
+  urgency: 'blocking' | 'soon' | 'fyi'
+  in_person?: boolean
+  state: 'open' | 'defaulted'
+  ended?: boolean
+  to_parent?: boolean
+  /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
+  answers?: boolean
+}
+
+export interface QuestionAnswerResult {
+  state: string
+}
+
+/** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
   run_id: string
@@ -120,6 +148,7 @@ export interface AttentionItem {
   stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
+  question?: AttentionQuestion
 }
 
 export interface RunInputRespondResult {
@@ -160,6 +189,8 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
+  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -320,6 +351,8 @@ export interface Run {
   unanswered_questions?: number
   /** Correlated native requests; independent of execution status. */
   pending_inputs?: RunInputRequest[]
+  /** When the oldest of `pending_inputs` a person can answer opened; absent while paused and on older servers. */
+  needs_you_since?: string
   /** The run's latest coord.report until conditions, live or ended. */
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
@@ -328,8 +361,10 @@ export interface Run {
   paused?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
-  /** The sleeping session's VM was saved with every process, which a wake restores. */
+  /** The sleeping session's VM keeps every process, which a wake brings back. */
   asleep_saved?: boolean
+  /** It keeps them paused in memory, not yet saved to disk, and wakes at once. */
+  asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
@@ -391,6 +426,8 @@ export interface Workspace {
   owner_member_id?: string
   /** The caller's role in this workspace; absent from a server older than workspace access. */
   role?: Member['role']
+  /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
+  questions?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */
@@ -411,6 +448,8 @@ export interface WorkspaceVariable {
   name: string
   value?: string
   secret?: boolean
+  /** What to show beside the variable, from the server. */
+  note?: string
 }
 
 export interface WorkspaceEnvironment {
@@ -461,6 +500,31 @@ export interface AgentLogin {
   /** Whether the owner's account shares reach this login. */
   shared: boolean
   position: number
+  /** An added login's signed-out reason, the words a launch on it is refused with. */
+  problem?: string
+}
+
+/** The caller's running sign-in of a login, from agent.login.list. */
+export interface AgentLoginSignIn {
+  /** The id its terminal opens with; the login keeps it once added. */
+  login_id: string
+  name: string
+  /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
+  replaces?: string
+  /** It runs the agent's console_login_command. */
+  console?: boolean
+  /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
+  ends_at: string
+}
+
+export interface AgentLoginListResult {
+  agent: string
+  logins: AgentLogin[]
+  sign_in?: AgentLoginSignIn
+  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
+  share_new?: boolean
+  /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
+  added_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -717,8 +781,16 @@ export interface MemoryBriefResult {
   text: string
 }
 
+/** `warnings` name what failed after the change was stored, such as its Activity entry. */
+export interface MemoryPinResult {
+  item: MemoryItem
+  warnings?: string[]
+}
+
+/** `warnings` name what failed after the notes were deleted. */
 export interface MemoryRmResult {
   ids: string[]
+  warnings?: string[]
 }
 
 export interface ServerInfo {
@@ -759,7 +831,7 @@ export interface DiskUsage {
   snapshot_bytes?: number
   /** Session VM disks and saved states; absent on a server that runs no VMs. */
   vm_bytes?: number
-  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  /** Memory files of sleeping and woken session VMs, included in vm_bytes. */
   vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage
@@ -1099,6 +1171,7 @@ export interface RunEffortPayload {
 export interface RunSleepPayload {
   asleep_since?: string
   asleep_saved?: boolean
+  asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
@@ -1474,6 +1547,10 @@ export interface AgentInfo {
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
   enhanced_install_script?: string
+  /** The vendor's sign-in command for the default login; absent for a member's own agent. */
+  login_command?: string
+  /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
+  console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
@@ -1628,6 +1705,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'
@@ -2146,8 +2224,11 @@ export interface UpdateStatus {
    * gateway could not probe it; install_method is absent with it. */
   cli_path?: string
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
-   * member runs `sudo aether update`. Absent when the probe failed. */
+   * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
+  /** The command that updates this CLI from a terminal: `cloudfield update`
+   * where that name runs this binary, else `aether update`. Absent with cli_path. */
+  update_command?: 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2232,7 +2313,7 @@ export interface ServerUpdateWaiting {
   shells: number
   /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
   starting?: number
-  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  /** RFC3339 time before which the server does not try again after it took an attempt back. */
   retry_at?: string
 }
 
@@ -2363,6 +2444,14 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.live_session_limit, from internal/protocol/run_limits.go: the
+ * most live sessions one member may own, 0 for no limit, and how many the
+ * member with the most owns now. */
+export interface ServerLiveSessionLimit {
+  max_live_sessions_per_member: number
+  most_live: number
+}
+
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */
@@ -2401,7 +2490,12 @@ export interface ServerCapacityDisk {
   name: string
   total_bytes: number
   free_bytes: number
+  /** What a launch leaves free, `save_band_bytes` of it for saving session VM memory. */
   reserve_bytes: number
+  /** Absent from a server older than the save band. */
+  save_band_bytes?: number
+  /** What is booked by the server's writes under way, such as a save of VM memory: each at its full size until it ends. Absent from a server older than the ledger. */
+  booked_bytes?: number
 }
 
 export interface ServerCapacityRefusal {
@@ -2427,6 +2521,57 @@ export interface ServerCapacityCount {
   waited_seconds?: number
   max_waited_seconds?: number
   last_at: string
+}
+
+/** host.list, from internal/protocol/hosts.go: a machine that joined this
+ * server to run its session VMs. */
+export interface Host {
+  id: string
+  name: string
+  /** SHA256 fingerprint of the host's key, as `cloudfield-server host join` printed it. */
+  fingerprint: string
+  mode: HostMode
+  session_cap: number
+  release?: string
+  protocol?: number
+  link: 'connected' | 'unreachable' | 'never'
+  link_since?: string
+  round_trip_ms?: number
+  needs_update?: boolean
+  second_connection_at?: string
+  /** The last reason this server refused a connection made with the host's key, until it next says hello. */
+  refusal?: string
+  refusal_at?: string
+  /** Absent when the last report is older than the grace period. */
+  report?: HostReport
+  report_at?: string
+  joined_at: string
+  /** Whether the caller lets this host serve their home. */
+  home_allowed: boolean
+  /** Super admin only. */
+  workspaces?: string[]
+}
+
+/** `joined` until a super admin compares the fingerprint and picks one of the others. */
+export type HostMode = 'joined' | 'named' | 'on' | 'off'
+
+export interface HostReport {
+  mem_total_bytes: number
+  mem_available_bytes: number
+  mem_floor_bytes: number
+  stall_avg60: number
+  stall_measured: boolean
+  disk_total_bytes: number
+  disk_free_bytes: number
+  disk_floor_bytes: number
+  cpu_count: number
+  load1: number
+  vms_awake: number
+  vms_paused: number
+  vms_frozen: number
+  vms_saved: number
+  kvm: boolean
+  vm_host_error?: string
 }
 
 /** When an update applies: immediately, at the next idle moment, or never
@@ -2788,7 +2933,7 @@ export interface WatchChangedPayload {
 
 // Wire types of preference.* (internal/protocol/preference.go).
 
-export type PreferenceSource = 'assistant' | 'settings'
+export type PreferenceSource = 'assistant' | 'settings' | 'import'
 
 export interface Preference {
   id: string
@@ -2845,6 +2990,84 @@ export interface PreferenceResult {
 
 export interface PreferenceDeleteResult {
   deleted: Preference
+}
+
+// Wire types of member.export and member.import (internal/protocol/export.go).
+
+export type PortableSection = 'preferences' | 'notes' | 'recipe'
+
+/** Every call names its sections, so the dry run shown and the file downloaded hold the same ones. */
+export interface MemberExportParams {
+  only: PortableSection[]
+  /** The client shows the recipe. */
+  recipe?: boolean
+  dry_run?: boolean
+}
+
+export interface MemberExportResult {
+  /** Absent on a dry run. */
+  content_base64?: string
+  size: number
+  sha256?: string
+  sections: PortableSection[]
+  preferences: number
+  notes: number
+  note_workspaces: number
+  /** The environment recipe, absent when the file holds none. */
+  recipe?: { label: string; size: number }
+  scan: { scanner: string; version: string }
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+}
+
+export interface MemberImportParams {
+  content_base64: string
+  /** A workspace name in the file to a workspace name or id here. */
+  workspaces?: Record<string, string>
+  /** Workspace names in the file, as the server reads them, whose items stay out; never also a key of `workspaces`. */
+  leave_out?: string[]
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+  /** The client shows the file's recipe; without it the server lists the recipe as left alone. */
+  recipe?: boolean
+  /** On a write, the SHA-256 of the recipe the preview showed; without it the server leaves the recipe out. */
+  recipe_sha256?: string
+}
+
+export interface MemberImportItem {
+  /** Its place in the file, such as `note 2`. */
+  item: string
+  /** A preference as it would be saved. When the secret scanner flags the item, only item, outcome and reason are set. */
+  text?: string
+  /** The name here, after any mapping, with its id when it matched one. */
+  workspace?: string
+  workspace_id?: string
+  kind?: string
+  scope?: 'workspace' | 'member'
+  files?: string[]
+  enabled?: boolean
+  pinned_for_me?: boolean
+  /** The environment recipe (item `recipe`): where in the home it is written, its size and SHA-256. */
+  path?: string
+  size?: number
+  sha256?: string
+  outcome: 'add' | 'skip' | 'leave'
+  reason?: string
+  id?: string
+}
+
+export interface MemberImportResult {
+  sha256: string
+  /** The digest of the items as planned. */
+  plan: string
+  exported_at: string
+  version: number
+  items: MemberImportItem[]
+  /** The file's sections this server does not know. */
+  left_alone: string[]
+  /** How many more such sections the secret scanner flags by name; never named. */
+  left_alone_flagged?: number
 }
 
 /** The Linear issue a launch links its session to. */

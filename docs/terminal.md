@@ -47,15 +47,15 @@ The arguments are joined with spaces and run by a login shell in your home, so
 `$HOME` and `PATH` match a tab. Quote the command so your local shell does not
 expand it. A stopped environment is started. The command has no terminal and no
 input. When it ends, its output is written to yours and `cloudfield` exits with its
-exit code. If `cloudfield` itself fails it exits 1 and prints `aether: <error>`.
+exit code. If `cloudfield` itself fails it exits 1 and prints `cloudfield: <error>`.
 
 Two limits apply. Passing either fails the call and returns none of the
 output:
 
 | Limit | Error |
 | --- | --- |
-| 10 minutes. The command and its subsessions are killed. | `aether: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
-| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `aether: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
+| 10 minutes. The command and its subsessions are killed. | `cloudfield: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
+| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `cloudfield: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
 
 Output is returned as text. Bytes that are not valid UTF-8 arrive as U+FFFD.
 Interrupting `cloudfield` does not stop the command.
@@ -86,6 +86,8 @@ it, does not give you input.
 
 - On a desktop, the owner's terminal takes control automatically when the
   Terminal view first opens. Opening on Session or Changes keeps it a mirror.
+  If another client holds control then, the terminal watches and asks
+  again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
 - A second tab of your own is a different session, not a second writer. The
@@ -286,16 +288,23 @@ ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and 
 ```
 
 `~/.ssh/aether_config` holds one block that the command rewrites each time. It
-names the `aether` binary by path, so run it again after moving the binary. The
+names the binary by path: the `cloudfield` on your `PATH` when that file is
+this binary or a link to it, else the `aether` on your `PATH` when it is, else
+the path the binary started from. On Windows, where `cloudfield` is a
+`cloudfield.cmd` wrapper, that is `aether.exe`. Run it again after moving the
+binary. The
 only change to `~/.ssh/config` is an `Include` line at the top. The host name
-is the session id plus `.aether`, for example `run-gejd5cbk74.aether`. It reaches
-the server your CLI is linked to. Without the config, `cloudfield ssh [ssh options]
-<session-id> [command]` takes the same options.
+is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
+server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same
+session. Every CLI start adds `*.cloudfield` to a block an older `ssh-config`
+wrote with `*.aether` alone; a file whose first comment line you removed is left
+alone. Without the config, `cloudfield ssh [ssh options] <session-id> [command]`
+takes the same options.
 
 > [!WARNING]
 > Use OpenSSH 9.6 or later, or a build patched for CVE-2023-51385 (`ssh -V`
-> prints the version). Older builds run a crafted `*.aether` host name from a
-> link or submodule URL as a command on your computer. See
+> prints the version). Older builds run a crafted `*.aether` or `*.cloudfield`
+> host name from a link or submodule URL as a command on your computer. See
 > [security.md](security.md#ssh-into-a-session).
 
 | You run | In the session's sandbox |
@@ -350,15 +359,15 @@ by UNKNOWN port 65535`:
 
 | Message | What to do |
 | --- | --- |
-| `aether: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
+| `cloudfield: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
 | `... permission denied: session is protected: only its owner or an admin may steer` | Ask the owner or an admin. |
 | `... permission denied: member <member-id> has not shared their account with you` | The session uses that member's agent account. |
 | `... scheduler: the session has no live environment: the session is paused` | Resume the session. A finished session says its sandbox is gone. |
 | `... you already have 8 SSH connections open to session <session-id>, the most one member takes` | Close one of yours. |
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
-| `aether: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
+| `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
-| `aether: not linked; run aether link <host:port>, or aether login and then aether link --claim <code>` | Link this computer first. |
+| `cloudfield: not linked; run cloudfield link <host:port>, or cloudfield login and then aether link --claim <code>` | Link this computer first. |
 | `ssh: Could not resolve hostname <session-id>.aether` | Run `cloudfield ssh-config`. |
 
 ## Sign in to agents and set up GitHub
@@ -530,8 +539,10 @@ start`, survive a server restart or update too. Each runs under a keeper: an
 `aether-internal acp-keeper term` process in the session sandbox, started as
 root from the staged server binary, that owns the shell's PTY, starts the
 shell as the session's user and keeps the newest 1 MiB of its output. The server
-attaches to it through a short-lived `aether-internal acp-keeper attach` exec
-and a token only the server holds. When the next server process recovers the
+attaches to it with a token only the server holds, as it attaches to an
+agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)):
+through the VM's helper, or in a container through a short-lived
+`aether-internal acp-keeper attach` exec. When the next server process recovers the
 session, or, for a session paused during the restart, when it resumes, it
 reattaches and replays the kept output: the same process keeps
 running, typing, resize and Ctrl-C work, `terminal output` continues from a

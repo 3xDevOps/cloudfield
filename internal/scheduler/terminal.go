@@ -55,7 +55,7 @@ type terminalSupervision struct {
 }
 
 func terminalContainerName(member domain.MemberID) string {
-	return "aether-terminal-" + string(member)
+	return "terminal-" + string(member)
 }
 
 func terminalCreationKey(member domain.MemberID) string {
@@ -304,7 +304,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
+	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User

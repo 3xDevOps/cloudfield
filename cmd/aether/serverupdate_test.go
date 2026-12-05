@@ -291,11 +291,43 @@ func TestParseServerUpdateAllowDowngrade(t *testing.T) {
 }
 
 func TestWaitingLine(t *testing.T) {
+	const retryAt = "2026-11-30T12:05:00Z"
+	tookBack := "the server took the last attempt back and tries again no earlier than " + shortTime(retryAt)
 	for _, tc := range []struct {
 		name string
+		rule string
 		in   *protocol.ServerUpdateWaiting
 		want string
 	}{
+		{
+			name: "a member's update paused after an attempt was taken back",
+			in:   &protocol.ServerUpdateWaiting{RetryAt: retryAt},
+			want: "waiting: " + tookBack,
+		},
+		{
+			name: "paused under the idle rule with a session working",
+			rule: protocol.AutoUpdateIdle,
+			in:   &protocol.ServerUpdateWaiting{Runs: 1, RetryAt: retryAt},
+			want: "waiting: 1 session is still working, " + tookBack,
+		},
+		{
+			name: "paused under the available rule",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{RetryAt: retryAt},
+			want: "waiting: " + tookBack,
+		},
+		{
+			name: "the available rule waits for no working session",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{Runs: 4, Shells: 2, Starting: 1},
+			want: "waiting: 1 session is still starting",
+		},
+		{
+			name: "the available rule with an unknown hold",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{},
+			want: "waiting: the server could not tell whether a session is starting",
+		},
 		{
 			name: "nothing holding it back",
 			in:   nil,
@@ -330,7 +362,7 @@ func TestWaitingLine(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := waitingLine(tc.in, ""); got != tc.want {
+			if got := waitingLine(tc.in, tc.rule); got != tc.want {
 				t.Fatalf("waitingLine = %q, want %q", got, tc.want)
 			}
 		})
@@ -345,7 +377,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 		ServerVersion:  "v0.1.0",
 		Capable:        false,
 		Incapable:      "its binary directory is not writable by the server process",
-		ManualCommands: []string{"sudo aether update", "sudo systemctl restart aether-server"},
+		ManualCommands: []string{"sudo cloudfield update", "sudo systemctl restart aether-server"},
 	})
 	if err != nil {
 		t.Fatalf("print: %v", err)
@@ -353,7 +385,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"its binary directory is not writable by the server process",
-		"sudo aether update",
+		"sudo cloudfield update",
 		"sudo systemctl restart aether-server",
 	} {
 		if !strings.Contains(got, want) {
@@ -397,7 +429,7 @@ func TestParseServerUpdateAuto(t *testing.T) {
 	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("\n"), &out); err != nil || ok {
 		t.Fatalf("an empty answer confirmed: %v, %v", ok, err)
 	}
-	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "6 times a day, more when an admin cuts builds by hand", "continue? [y/N]"} {
+	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "looks for a release every 5 minutes", "so on nightly the server restarts up to about once an hour, more when a nightly is built by hand or a release is rolled back", "continue? [y/N]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the confirmation lacks %q:\n%s", want, out.String())
 		}

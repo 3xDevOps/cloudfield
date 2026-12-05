@@ -154,7 +154,7 @@ export function RepoStep({
   // Every run forks from the workspace's base branch, so that is the branch
   // to seed - not always `main`.
   const branch = workspace?.base_branch ?? 'main'
-  const pushCmd = `git push -u aether ${shellQuote(branch)}`
+  const pushCmd = `git push -u ${shellQuote(connected?.remote.remote || 'aether')} ${shellQuote(branch)}`
   const canWrite = isAdminRole(role) || role === 'collaborator'
   const canPush = caps.hasLocal('repo.push') && canWrite && !mirrored && !sourcePending
   const pushAllowed = useRef(canPush)
@@ -311,10 +311,10 @@ export function RepoStep({
   if (!caps.hasLocal('link.repo')) {
     return <section aria-label="Local repository" className="flex flex-col gap-3 text-ui">
       <h4 className="font-medium">Link from the computer holding your clone</h4>
-      <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>aether gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
+      <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>cloudfield gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
       <p className="text-ui-sm text-muted">Replace <code>&lt;server-address-or-id&gt;</code> with this server's SSH address (including its SSH port) or server ID from your administrator, not this page's HTTP address. This hosted gateway does not expose that connection target. Replace the absolute clone path below.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
-      {workspace && <pre className="overflow-auto whitespace-pre-wrap break-words bg-chrome p-3 text-ui-sm">{`aether link ${shellQuote('<server-address-or-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {workspace && <pre className="overflow-auto whitespace-pre-wrap break-words bg-chrome p-3 text-ui-sm">{`cloudfield link ${shellQuote('<server-address-or-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
       {back}
     </section>
   }

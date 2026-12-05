@@ -136,9 +136,13 @@ const (
 )
 
 func publicCleanupError(cause string) string {
-	switch cause {
-	case "", cleanupEvidenceError, cleanupKeptError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
+	switch {
+	case cause == "", cause == cleanupEvidenceError, cause == cleanupKeptError, cause == cleanupRuntimeError,
+		cause == cleanupStateError, cause == cleanupLookupError, cause == cleanupUnknownError:
 		return cause
+	case strings.HasPrefix(cause, domain.WorkNotCapturedPrefix):
+		// captureCause bounds and redacts the boot's error as a reason.
+		return publicRunStatusReason(cause)
 	default:
 		return cleanupUnknownError
 	}
@@ -407,19 +411,24 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		}
 		if to.Terminal() {
 			e.agentReport = agentstatus.Report{}
-			if len(e.pendingInputs) != 0 || e.inputPublishPending {
-				// The terminal row is the durable invalidation. A stale sidecar
-				// cannot restore this set, including after a retained relaunch.
-				e.pendingInputs = nil
-				e.inputPublishPending = false
-				s.publish(ctx, events.Event{
-					WorkspaceID: workspace,
-					RunID:       run,
-					ActorID:     actor,
-					Payload:     events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}},
-				})
-			}
 		}
+	}
+	// The terminal row is the durable invalidation: the sidecar drops the
+	// set. Memory keeps it for a relaunch that thaws the same frozen agent,
+	// which can still answer it. Every end publishes the empty set, because
+	// after a restart this process cannot know what the last one showed.
+	if to.Terminal() && (!from.Terminal() || e != nil && (len(e.pendingInputs) != 0 || len(e.sudo) != 0 || e.inputPublishPending)) {
+		if e != nil {
+			e.inputPublishPending = false
+		}
+		publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		s.publish(publishCtx, events.Event{
+			WorkspaceID: workspace,
+			RunID:       run,
+			ActorID:     actor,
+			Payload:     events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}},
+		})
+		cancel()
 	}
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
@@ -538,10 +547,14 @@ type sidecar struct {
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
 	// AsleepSince is when idleness stopped the container; WakeError is the
-	// last wake's failure.
+	// last wake's failure, and LoadError the boot error of a saved memory
+	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
+	LoadError   string     `json:"load_error,omitempty"`
+	// Spare is what the next server takes a spare session up by.
+	Spare *spareRecord `json:"spare,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -651,6 +664,8 @@ func (e *supervised) sidecar() sidecar {
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
 		WakeError:           wakeError,
+		LoadError:           e.loadErr,
+		Spare:               e.spare.record(),
 	}
 }
 

@@ -122,6 +122,7 @@ func (launcher) LoginProblem(domain.MemberID, domain.MemberID, string, agentharn
 	return "", false, nil
 }
 func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest           { return nil }
+func (launcher) InputState(domain.RunID) ([]domain.RunInputRequest, bool)      { return nil, false }
 func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
 func (launcher) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
 func (launcher) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
@@ -170,7 +171,7 @@ func (c *connectorClient) consent(ctx context.Context, authURL, code string, sco
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Security-Policy") != connectorCSP ||
-		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here.") {
+		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.") {
 		return nil, fmt.Errorf("wrong code: %s %v\n%s", resp.Status, resp.Header, page)
 	}
 	if resp, page, err = send(http.MethodPost, url.Values{"request": {m[1]}, "code": {code}, "scope": scopes}); err != nil {

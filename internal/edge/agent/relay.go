@@ -89,8 +89,8 @@ func (a *Agent) reply(s *session, m edgeproto.Message) {
 // regional relay the open names, and hands the connection to sshd, or for
 // an http open to Config.HTTP. It holds the slot open took from slots
 // until the connection closes; ending ctx closes it. A regional relay
-// that cannot be attached at is left out of s's measurements, and the
-// edge told at once that this server has no relay.
+// that cannot be attached at is left out of s's choice until its next
+// measurement, and the edge told at once that this server has no relay.
 func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}) {
 	url, bearer := a.origin+edgeproto.DataPath(m.ConnID), m.Ticket
 	if m.RegionalRelay != "" {
@@ -223,20 +223,26 @@ func (a *Agent) sessionEnded() {
 	t = time.AfterFunc(a.carriedGrace, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		// A Carried that arrived as t fired ended this grace.
-		if a.grace != t {
-			return
-		}
-		a.grace = nil
-		if len(a.relayed) == 0 {
-			return
-		}
-		slog.Warn("edge: no list of carried connections from the edge; closing the connections at regional relays", "edge", a.origin, "after", a.carriedGrace)
-		for _, cancel := range a.relayed {
-			cancel()
-		}
+		a.graceEndedLocked(t)
 	})
 	a.grace = t
+}
+
+// graceEndedLocked closes the connections at regional relays when the
+// grace timer t fires. The caller holds a.mu.
+func (a *Agent) graceEndedLocked(t *time.Timer) {
+	// A Carried that arrived as t fired ended this grace.
+	if a.grace != t {
+		return
+	}
+	a.grace = nil
+	if len(a.relayed) == 0 {
+		return
+	}
+	slog.Warn("edge: no list of carried connections from the edge; closing the connections at regional relays", "edge", a.origin, "after", a.carriedGrace)
+	for _, cancel := range a.relayed {
+		cancel()
+	}
 }
 
 // revokeDevice closes the relayed connections of a device whose token the

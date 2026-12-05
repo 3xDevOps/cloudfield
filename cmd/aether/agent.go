@@ -10,8 +10,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"golang.org/x/term"
 )
 
@@ -21,7 +21,8 @@ func init() {
 		short: "manage agents: add, list, models, login, logins, remove",
 		usage: "cloudfield agent list [--json]\n" +
 			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
-			"cloudfield agent login <name> [--as <login> | --attach <login-id>]\n" +
+			"cloudfield agent login <name> [--console] [--as <login>]\n" +
+			"cloudfield agent login <name> --attach <login-id>\n" +
 			"cloudfield agent logins [<agent>] [--json]\n" +
 			"cloudfield agent logins rename <login> <new-name>\n" +
 			"cloudfield agent logins remove <login> [--yes]\n" +
@@ -34,6 +35,7 @@ func init() {
 			"cloudfield agent models claude --refresh\n" +
 			"cloudfield agent login claude\n" +
 			"cloudfield agent login claude --as work\n" +
+			"cloudfield agent login claude --console\n" +
 			"cloudfield agent logins\n" +
 			"cloudfield agent logins order work default\n" +
 			"cloudfield agent add codex --enhanced\n" +
@@ -331,7 +333,7 @@ func agentAdd(args []string) error {
 			return fmt.Errorf("agent %s has no enhanced mode", opts.name)
 		}
 		if interactive {
-			err = typeInTerminal(agentInstallScript(selected, opts.enhanced))
+			err = installInOwnTab(os.Stdout, selected, opts.enhanced)
 		} else {
 			err = installShippedAgent(os.Stdout, selected, opts.enhanced)
 		}
@@ -344,7 +346,7 @@ func agentAdd(args []string) error {
 			}
 		}
 		if !interactive {
-			_, err = fmt.Fprintf(os.Stdout, "sign in with: aether agent login %s\n", selected.Name)
+			_, err = fmt.Fprintf(os.Stdout, "sign in with: cloudfield agent login %s\n", selected.Name)
 		}
 		return err
 	}
@@ -413,35 +415,19 @@ func installShippedAgent(w io.Writer, agent protocol.AgentInfo, enhanced bool) e
 	return err
 }
 
-// typeInTerminal needs a person at this terminal: it leaves them in the
-// Environment's shell.
-func typeInTerminal(command string) error {
-	cfg, err := cli.Load()
-	if err != nil {
-		return terminalGuidanceError("load config", err, command)
+// installInOwnTab runs the install script in a terminal tab of its own and
+// attaches this terminal to it until the tab closes. sh -c runs it as the
+// server's agent.install does. Only a successful install exits the tab: the
+// server reports every closed tab as exit status 0, so a failed one stays at
+// its shell with the error on screen.
+func installInOwnTab(out io.Writer, agent protocol.AgentInfo, enhanced bool) error {
+	script := agentInstallScript(agent, enhanced)
+	again := "cloudfield agent add " + shellquote.Quote(agent.Name)
+	if enhanced {
+		again += " --enhanced"
 	}
-	conn, err := cli.Dial(cfg)
-	if err != nil {
-		return terminalGuidanceError("connect", err, command)
-	}
-	defer func() { _ = conn.Close() }()
-
-	cols, rows := termSize()
-	stream, _, err := conn.TerminalStream(protocol.TerminalRequest{
-		Cols: cols,
-		Rows: rows,
-	})
-	if err != nil {
-		return terminalGuidanceError("open the environment terminal", err, command)
-	}
-	defer func() { _ = stream.Close() }()
-
-	if _, err := io.WriteString(stream, command+"\n"); err != nil {
-		return err
-	}
-	// A member terminal is the member's own and records no steerer, so
-	// there is no replay window to mute.
-	return describeTerminalEnd(copyRaw(stream, 0))
+	return runInOwnTab(out, newAgentTab("install", agent.Name), "install", script, "sh -c "+shellquote.Quote(script)+" && exit",
+		". The tab closes when the install succeeds; if it fails, the tab stays open at its shell with the error, and exit closes it", again)
 }
 
 func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {
@@ -452,8 +438,4 @@ func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {
 		return agent.InstallScript
 	}
 	return fmt.Sprintf("install %s into ~/.local/bin", agent.Name)
-}
-
-func terminalGuidanceError(step string, err error, command string) error {
-	return fmt.Errorf("%s: %w; run `aether terminal`, then paste:\n%s", step, err, command)
 }

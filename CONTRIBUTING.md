@@ -63,7 +63,7 @@ Every build is stamped with `git describe --tags --always --dirty`:
 
 ```console
 $ ./dist/aether version
-aether v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
+cloudfield v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
 ```
 
 That is 12 commits past the release `v0.7.1-beta.1`, at commit `abc1234`,
@@ -92,7 +92,7 @@ and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
 `cloudfield gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
-`aether: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
+`cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
 To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
 `CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every
@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in dashboard copy, edge pages and listings |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -183,9 +183,10 @@ change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 CI on a pull request runs only the fast jobs, and one that changes only
 `docs/` or root-level `*.md` files runs the public audit and nothing else.
 Marking a pull request ready runs the integration and dashboard end-to-end
-suites once. The merge queue runs the full suite on every change before it reaches `main`
+suites once. The merge queue runs those and the pull request jobs on every change before it reaches `main`,
+and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
-Cloudfield session, unset its `AETHER_*` variables before testing, or some
+Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
 tests fail
 ([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
 
@@ -242,8 +243,12 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
+
+A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
+`aether update` if `cloudfield` is not found; an older or unversioned one
+is told `aether update` alone.
 
 A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
@@ -270,9 +275,18 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-No nightly or main-branch release is published: the installer, `cloudfield
-update` and `cloudfield-server update` install only published releases, by
-default the newest that is not a prerelease. Build `main` yourself:
+A nightly release is a `main` commit with green push CI, normally the newest
+one when its run started ([Nightlies](#nightlies)), published and signed
+like any release. A server on the `nightly` channel installs it, and the
+CLI and desktop app follow their default linked server
+([docs/install.md](docs/install.md#release-channel)):
+
+```sh
+sudo cloudfield-server update --channel nightly --yes
+sudo cloudfield-server update
+```
+
+For a `main` commit that is not in a nightly yet, build it yourself:
 
 ```sh
 git fetch --tags origin
@@ -280,13 +294,14 @@ git switch --detach origin/main
 make build                          # or: DEPLOY_HOST=user@host make deploy
 ```
 
-CI also keeps the binaries of each merge queue run for seven days, as
-`binaries-go` (Linux and macOS) and `binaries-go-windows`; the run that
-tested the commit `main` points at has them. They are unsigned, come with no
+CI also keeps the binaries of each push to `main` for seven days, as
+`binaries-go` (Linux and macOS) and `binaries-go-windows`; the push run of
+the commit `main` points at has them once its `release-build` job ends,
+about ten minutes after the merge. They are unsigned, come with no
 checksums, and nothing installs them for you:
 
 ```sh
-gh run list --workflow ci.yml --event merge_group --commit "$(git rev-parse origin/main)" --status success --limit 1
+gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse origin/main)" --limit 1
 gh run download <run-id> --name binaries-go --dir aether-main
 ```
 
@@ -384,9 +399,9 @@ python3 -c 'from PIL import Image; d = "desktop/build/icons/"; f = [Image.open(f
 ```
 
 After the set changes, copy, render and build them again. The Play feature
-graphic still shows the Aether mark and name: `python3 scripts/make-icons.py`
-(needs `pillow` and `fonttools[woff]`) draws it from
-`web/public/aether-mark.png`.
+graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
+[android/listing/README.md](android/listing/README.md#feature-graphic) has
+the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
 copied unchanged from `public/cloudfield/` of `3xDevOps/aether-web`:
@@ -414,15 +429,22 @@ and commit what it writes. The launcher's background colour is
 ## Android shell
 
 `android/` is a Kotlin WebView app that loads a server's dashboard or, in
-Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
+Cloudfield Edge mode, the local gateway of the `cloudfield` CLI it carries
 ([docs/install.md](docs/install.md#android-app)). It builds in containers
 pinned by digest, so it needs Docker and no Android SDK:
 
 ```sh
-make android         # JUnit tests, then dist/aether-android-unsigned.apk and .aab
+make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
+                     # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
 make android-debug   # dist/aether-android-debug.apk, without the tests
 adb install -r dist/aether-android-debug.apk
 ```
+
+One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
+release workflow changes.
 
 `make android` first builds the dashboard and the CLI into
 `android/app/src/main/jniLibs/<abi>/libaether.so`. A debug or unsigned APK
@@ -433,8 +455,10 @@ the Play listing in `android/listing/` and [docs/privacy.md](docs/privacy.md).
 <details>
 <summary>Signing, version codes and pinned dependencies</summary>
 
-With signing variables set, `make android` writes `dist/aether-android.apk`
-and `.aab` and fails unless both carry the keystore's certificate. Keep the
+With signing variables set, `make android` writes `dist/cloudfield-android.apk`,
+`dist/aether-android.apk` and `dist/aether-android.aab` and fails unless each
+APK and the bundle carry the keystore's certificate, and unless each APK has
+the package id above. Keep the
 keystore outside the checkout:
 
 ```sh
@@ -478,7 +502,7 @@ GRADLE=$(mktemp -d) && docker run --rm -u "$(id -u):$(id -g)" \
 ## Edge image
 
 `images/edge/Dockerfile` builds the edge's container image. CI builds and
-smoke-tests it on amd64 and arm64 in the merge queue and on `main`. [docs/testing.md](docs/testing.md#the-edge-image)
+smoke-tests it on amd64 and arm64 on every push to `main`. [docs/testing.md](docs/testing.md#the-edge-image)
 has the local check and how to force the CI jobs on a branch.
 
 ## Commits and pull requests
@@ -486,7 +510,7 @@ has the local check and how to force the CI jobs on a branch.
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
 affects in the same pull request. An agent working inside a Cloudfield session ends
-every pull request description with `Opened from Aether session <session id>`, using
+every pull request description with `Opened from Cloudfield session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports.
 
 A pull request description follows `.github/pull_request_template.md`: the
@@ -536,7 +560,7 @@ Maintainers release by pushing a tag: `vMAJOR.MINOR.0`, or a version with
 ([Hotfixes](#hotfixes)). A `-nightly.N` tag is refused. A `main` tag's
 exact commit needs a successful `CI` run from a push to `main`; a pull
 request run, a merge queue run or another commit's session does not count on
-its own. That push session runs the full suite, except that it may run only `changes` and `CI gate`, linking
+its own. That push session runs the full suite, except that it runs only `audit` and the jobs the merge queue leaves to it, linking
 the queue session, when the newest merge queue session of the same commit
 succeeded ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)).
 If you re-run that queue session after the push, re-run the whole push
@@ -631,8 +655,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until 4
-hours after the last nightly unless an admin ran
+minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
+the newest `main` commit with green push CI, waits until
+50 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -640,18 +665,40 @@ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 with `AETHER_NIGHTLY_SIGNING_KEY` and moves `nightly.json`; `promote-edge.yml`
 then moves `aether-edge:nightly`. A run that finds a nightly tag its failed
 predecessor left without a release builds that tag again, but not
-before 4 hours have passed since the later of the tag and the newest failed
+before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
+
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so a
+nightly starts about once an hour while new green commits arrive, never
+much closer than an hour after the last. GitHub delays and drops
+scheduled runs under load; the start on a passed push CI does not depend
+on the schedule, so a merge still starts a plan, which builds once the
+50-minute wait has passed or leaves the commit to the next start. A
+`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
+job skips every run but a passed `push` run of `CI` on this repository's
+`main`: never a pull request, a fork or the merge queue.
+
+A run, "build now" included, builds nothing while a `promote.yml` run has
+not ended (`reason=a Promote run holds the channels group until it ends:
+<run URL>`): a Promote holds the `channels` group through its approvals,
+and a nightly queued behind it would hold the `nightly` group, stopping
+every later nightly until the Promote is decided. Once it has ended, runs
+plan as usual.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
 anything is built or tagged.
 
 With `NIGHTLY_PRUNE_ENABLED` also `true`, it deletes once a day (04:07 UTC) the release
-and images, never the git tag, of each nightly older than 14 days, except
-the newest, every nightly above `stable.json`'s build, and a nightly whose
-image a channel tag (`nightly`, `beta`, `stable` or `latest`) still carries,
-which keeps its release and images. It prunes nothing while `nightly.json` or
+and images, never the git tag, of each nightly older than 3 days
+(`keep_hours` in `scripts/nightly-prune.sh`), except the newest, every
+nightly above `stable.json`'s build, every nightly a published beta or
+stable was promoted from (the same build and commit in its signed
+manifest), and a nightly whose image a channel tag (`nightly`, `beta`,
+`stable` or `latest`) still carries, which keeps its release and images. A
+beta or stable whose manifest cannot be read and verified keeps every
+nightly published before it. It prunes nothing while `nightly.json` or
 `stable.json` cannot be read and verified. This lists what it would
 delete, and deletes nothing (`gh` needs the `read:packages` scope):
 
@@ -844,11 +891,21 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
      secret `AETHER_NIGHTLY_SIGNING_KEY`. Do not put
      `AETHER_RELEASE_SIGNING_KEY` there, and keep no repository-level secret
      of either name.
-   - For pruning, in each of the packages `aether-browser`, `aether-edge` and
-     `aether-standard`, under **Package settings → Manage Actions access**,
-     give this repository the **Admin** role. Without it a prune fails with
-     403 partway: images go first and the release is kept, so the next prune
-     retries.
+   - For pruning, in each of the packages `aether-browser`, `aether-edge`,
+     `aether-standard`, `cloudfield-browser` and `cloudfield-standard`, under
+     **Package settings → Manage Actions access**, give this repository the
+     **Admin** role. Without it a prune fails with 403 partway: images go
+     first and the release is kept, so the next prune retries. A
+     `cloudfield-*` package exists once a release has pushed to it; until
+     then the prune prints `nightly-prune: <package> does not exist yet`
+     and skips it.
+   - Once `release-build.yml` publishes the `cloudfield-*` names, a release
+     pushes each session image to both `aether-*` and `cloudfield-*` with
+     one index digest, and signs both names in `aether-release.json`. GitHub creates a new package private, and the
+     release stops at its anonymous pull of `cloudfield-browser` or
+     `cloudfield-standard` until you set **Package settings → Change
+     visibility → Public** on it. Nothing is published before that step
+     passes, so set it and rerun the failed job.
 9. **Switch nightlies on** when `stable.json` and `beta.json` exist, with
    `gh variable set NIGHTLY_ENABLED` ([Nightlies](#nightlies)). The first
    nightly is `v0.9.0-nightly.1`, build 2. Run the prune dry run, then set

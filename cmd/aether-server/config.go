@@ -24,7 +24,7 @@ func configCmd(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("config", flag.ExitOnError)
-	path := fs.String("config", serversetup.DefaultConfigPath, "options file to read or write")
+	path := fs.String("config", serversetup.ConfigFile(), "options file to read or write")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func configShow(w io.Writer, path string) error {
 		return err
 	}
 	for _, key := range retired {
-		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored; drop the line with `aether-server config edit`\n", key)
+		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored; drop the line with `cloudfield-server config edit`\n", key)
 	}
 	if len(values) == 0 {
 		_, _ = fmt.Fprintf(w, "%s (no config file; every option is at its default)\n\n", path)
@@ -116,7 +116,7 @@ func configSet(w io.Writer, path, key, value string) error {
 	_, _ = fmt.Fprintf(w, "%s: %s = %s (was %s)\n", path, key, value, was)
 	apply := sudoPrefix() + serversetup.RestartCommand
 	if key == "session-runtime" && value == server.SessionRuntimeVM {
-		apply = sudoPrefix() + "aether-server vm install" + configFlag(path) + " && " + apply
+		apply = sudoPrefix() + "cloudfield-server vm install" + configFlag(path) + " && " + apply
 	}
 	_, _ = fmt.Fprintf(w, "apply it with:\n  %s\n", apply)
 	return nil

@@ -210,7 +210,7 @@ type RefusedError struct {
 func (e *RefusedError) Error() string {
 	msg := fmt.Sprintf("%s: %s refused: %s (HTTP %d)", e.Op, e.Edge, e.Message, e.Status)
 	if e.Status == http.StatusUnauthorized {
-		msg += "; sign in again with: aether login --edge " + e.URL
+		msg += "; sign in again with: cloudfield login --edge " + e.URL
 	}
 	return msg
 }
@@ -246,8 +246,9 @@ func (c *Client) refusal(op, origin string, resp *http.Response, body []byte) *R
 }
 
 // Clean replaces control and format characters, line and paragraph
-// separators and invalid UTF-8 in text the edge sent before it reaches a
-// terminal or a page.
+// separators and invalid UTF-8 in text an edge, a server behind one or a
+// TLS error supplied, before it reaches a terminal or a page. It is the
+// only such cleaner: the server's edge agent uses it too.
 func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	return strings.Map(func(r rune) rune {
@@ -348,7 +349,7 @@ func (c *Client) metadata(ctx context.Context) (edgeproto.EdgeInfo, error) {
 		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s speaks edge protocol %d: %w", op, c.host, info.Version, err)
 	}
 	if edgeproto.Version < info.MinVersion {
-		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this aether speaks %d; upgrade aether",
+		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this cloudfield speaks %d; upgrade cloudfield",
 			op, c.host, info.MinVersion, edgeproto.Version)
 	}
 	return info, nil

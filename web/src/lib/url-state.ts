@@ -9,6 +9,7 @@ const pageIDs: Record<string, string> = {
   insights: 'tab',
   settings: 'section',
   templates: 'template',
+  'needs-you': 'question',
 }
 
 const keys = ['run', 'view', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'assistant', 'card']

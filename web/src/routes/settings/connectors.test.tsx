@@ -24,11 +24,23 @@ function show(over: Partial<Api> = {}, params: Record<string, string> = {}) {
     ...useStore.getInitialState(),
     route: { name: 'settings', params },
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    identityKey: 'alice',
+    hydrated: true,
   }, true)
   const client = fakeApi(over)
   render(<ConnectorsSection client={client} />)
   return client
 }
+
+it('waits for hydration while a saved identity is set, so a refused hydration cannot open Settings under the old key', async () => {
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [claude] }) })
+  act(() => useStore.setState({ hydrated: false, hydrationError: 'device approval required' }))
+  expect(screen.getByText('Loading…')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^(Move|Reconnect) / })).toBeNull()
+  act(() => useStore.setState({ hydrated: true, hydrationError: null, identityKey: 'bob' }))
+  await screen.findByRole('button', { name: /^Reconnect Claude/ })
+  expect(client.connectorList).toHaveBeenCalled()
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -359,12 +371,36 @@ it('moves a Claude Code connector by its client, whatever loopback port it retur
       .mockResolvedValueOnce({ connectors: [old, desktop], ...signedIn }).mockResolvedValue({ connectors: [old, desktop, added], ...signedIn }),
   })
   await move('Claude Code (127.0.0.1:53111)')
-  expect(await screen.findByText('Waiting for Claude to connect…')).toBeTruthy()
-  expect(screen.getByRole('tab', { name: 'Claude' }).getAttribute('aria-selected')).toBe('true')
+  expect(await screen.findByText('Waiting for Claude Code to connect…')).toBeTruthy()
+  const panel = screen.getByRole('tabpanel', { name: 'Claude' })
+  expect(within(panel).getByText(`claude mcp add --transport http cloudfield-con-claude00001 ${universal}`)).toBeTruthy()
+  expect(within(panel).getByText('claude mcp remove cloudfield-con-claude00001')).toBeTruthy()
+  expect(within(panel).queryByText(/Add custom connector/)).toBeNull()
+  expect(within(panel).queryByText(/directory where it is listed/)).toBeNull()
   await vi.advanceTimersByTimeAsync(3000)
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-claude00001'))
+  expect((await screen.findByText('Claude Code (127.0.0.1:60222) connected')).closest('[role="status"]')?.textContent).toContain('Then remove your old entry with claude mcp remove <old name>.')
+})
+
+it('reconnects a Claude Code connector on the server’s own URL with the terminal steps there', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const old = { ...claude, client_id: 'https://claude.ai/oauth/claude-code-client-metadata', client_name: 'Claude Code', redirect_host: '127.0.0.1:53111', resource: own }
+  show({
+    connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...signedIn }),
+    connectorCode: vi.fn(async () => ({ url: universal, code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude Code (127.0.0.1:53111)' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('Connect it again in Claude Code and paste the code')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('Waiting for Claude Code to connect…')).toBeTruthy()
+  const panel = screen.getByRole('tabpanel', { name: 'Claude' })
+  expect(within(panel).getByText(`claude mcp add --transport http cloudfield-con-claude00001 ${own}`)).toBeTruthy()
+  expect(within(panel).getByText(/where the connector you are reconnecting was added/)).toBeTruthy()
+  expect(within(panel).getByText('ABCD-EFGH')).toBeTruthy()
+  expect(within(panel).queryByText(/Add custom connector/)).toBeNull()
 })
 
 it('takes a replacement that called Cloudfield over an earlier one that never did', async () => {
@@ -535,7 +571,7 @@ it('says the new own URL asks for a code while the universal URL takes the sign-
   const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice(`{"state":"retiring","url":"${newOwn}"}`) }
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
   const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
-  expect(callout?.textContent).toContain('select Revoke on this row. Its page asks for a code; run aether mcp code to get one.')
+  expect(callout?.textContent).toContain('select Revoke on this row. Its page asks for a code; run cloudfield mcp code to get one.')
   expect(within(callout as HTMLElement).getByText(newOwn)).toBeTruthy()
 })
 

@@ -281,12 +281,14 @@ func callBound(method string) time.Duration {
 		return protocol.AssistantStartTimeout + callTimeout
 	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload:
 		return transferTimeout
-	case protocol.MethodTerminalExec:
+	case protocol.MethodTerminalExec, protocol.MethodEnvDraft:
 		return protocol.TerminalExecTimeout + callTimeout
 	case protocol.MethodDictationTranscribe:
 		return protocol.DictationTimeout + callTimeout
 	case protocol.MethodAgentLoginResult:
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
+	case protocol.MethodAgentLoginCancel:
+		return protocol.AgentLoginCancelWait + callTimeout
 	}
 	return callTimeout
 }
@@ -478,6 +480,8 @@ var noReplay = map[string]bool{
 	protocol.MethodRunModeSwitch:   true,
 	protocol.MethodRunInputAnswer:  true,
 	protocol.MethodRunInputRespond: true,
+	protocol.MethodQuestionAnswer:  true,
+	protocol.MethodQuestionDismiss: true,
 	// A replay would undo a choice made for a session under it since.
 	protocol.MethodRunAutoAllowSet:      true,
 	protocol.MethodPermissionPromptsSet: true,
@@ -494,8 +498,11 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed answers that the preview changed.
+	protocol.MethodMemberImport: true,
 
 	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginCancel:    true,
 	protocol.MethodAgentLoginRename:    true,
 	protocol.MethodAgentLoginRemove:    true,
 	protocol.MethodAgentLoginOrder:     true,
@@ -512,6 +519,7 @@ var noReplay = map[string]bool{
 
 	protocol.MethodMemberInvite:           true,
 	protocol.MethodMemberRemove:           true,
+	protocol.MethodHostRemove:             true,
 	protocol.MethodMemberDeviceApprove:    true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
@@ -545,6 +553,7 @@ var noReplay = map[string]bool{
 	protocol.MethodTerminalImage: true,
 	protocol.MethodTerminalFile:  true,
 	protocol.MethodEnvSave:       true,
+	protocol.MethodEnvDraft:      true,
 
 	protocol.MethodAssistantStart:       true,
 	protocol.MethodAssistantPrompt:      true,

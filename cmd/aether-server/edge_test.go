@@ -71,7 +71,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 	}
 
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Pin(pub); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -79,7 +79,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
 	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left", "edge access  approved-devices",
-		"connector    https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: aether mcp)\n",
+		"connector    https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n",
 		"connection   never connected: no server using " + dir + " has recorded an attempt to reach the edge\n",
 		"why          the service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart\n",
 		"next         sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"} {
@@ -108,7 +108,7 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 		{"fresh", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-5 * time.Second)},
 			[]string{"connection   connected since", "the edge last answered 5s ago"}, nil},
 		{"universal connector", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now, Protocol: edgeproto.VersionUniversalMCP},
-			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)"}, nil},
+			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)"}, nil},
 		{"regional relay chosen", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
 			Regional: &edgeagent.Regional{Relay: "https://relay-eu.example.test", At: now.Add(-2 * time.Minute), Times: []edgeagent.Timing{
 				{Origin: edgeagent.DefaultURL, Took: 85 * time.Millisecond},
@@ -184,7 +184,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	for id, want := range map[domain.MemberID]string{
 		viewer.ID: "is viewer; console recovery restores an admin",
 		"nobody":  "no member nobody; the admins are: " + string(admin.ID) + " (Ada)",
-		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: aether-server edge claim-code --admin <member id>; " +
+		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: cloudfield-server edge claim-code --admin <member id>; " +
 			"the admins are: " + string(admin.ID) + " (Ada); an admin reaches the same result from the dashboard",
 	} {
 		if err := edgeClaimCode(&out, dir, "https://edge.example", id); err == nil || !strings.Contains(err.Error(), want) {
@@ -337,7 +337,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Pin(pub); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -353,7 +353,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		"the edge announces " + from + " too, so links and connectors made there keep working\n" +
 		path + ": edge-url = " + to + " (was " + from + ")\n" +
 		"apply it with:\n  sudo systemctl restart aether-server\n" +
-		"to move back:\n  sudo aether-server edge move " + from + " --config " + path + "\n"
+		"to move back:\n  sudo cloudfield-server edge move " + from + " --config " + path + "\n"
 	if out.String() != want {
 		t.Errorf("move output:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -439,7 +439,7 @@ func TestEdgeTrustNeedsConfirmation(t *testing.T) {
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
 	state := edgeagent.OpenState(dir)
-	if err := state.Pin(old); err != nil {
+	if err := state.Trust(old, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -459,6 +459,165 @@ func TestEdgeTrustNeedsConfirmation(t *testing.T) {
 	}
 	if pinned, _ := state.PinnedKey(); !pinned.Equal(offered) {
 		t.Fatal("confirmed trust did not pin the offered key")
+	}
+}
+
+// edge trust asks before it removes the record that the edge holding a key
+// proved it holds it, says so whichever key it pins, and edge status shows
+// the record.
+func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: "https://auth.example.test", Key: pub,
+			Fingerprint: edgeproto.EdgeKeyFingerprint(pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
+	}))
+	defer edge.Close()
+	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
+	for _, tc := range []struct {
+		name, pinned, record, status, prompt string
+	}{
+		{"pinned key", "same", `{"ready":"2026-11-30T10:00:00Z"}`,
+			"key proof    first on 2026-11-30; a connection without it is refused\n",
+			"The edge first proved it holds this key on 2026-11-30, and since then the server refuses a connection without the proof."},
+		{"pinned key with signed control messages", "same", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`,
+			"key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused\n",
+			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones."},
+		{"back to a key with signed control messages", "other", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`, "",
+			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones. Pinning the key removes that record"},
+		{"unreadable record", "same", `{"ready":`,
+			"key proof    unreadable: ",
+			"The record of the edge's key proof cannot be read ("},
+		{"back to a key with a record", "other", `{"ready":"2026-11-30T10:00:00Z"}`, "",
+			"The edge holding this key first proved it holds it on 2026-11-30. Pinning the key removes that record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := serverID(dir); err != nil {
+				t.Fatal(err)
+			}
+			state := edgeagent.OpenState(dir)
+			pin := pub
+			if tc.pinned == "other" {
+				pin = other
+			}
+			if err := state.Trust(pin, nil, time.Time{}, time.Time{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
+			if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(record, []byte(tc.record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			status := func(want string) {
+				t.Helper()
+				var out bytes.Buffer
+				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("status lacks %q:\n%s", want, out.String())
+				}
+			}
+			if tc.status != "" {
+				status(tc.status)
+			}
+
+			var out bytes.Buffer
+			if err := edgeTrust(&out, strings.NewReader("y\n"), dir, edge.URL); err == nil {
+				t.Fatal("trust went ahead without a typed yes")
+			}
+			if !strings.Contains(out.String(), tc.prompt) {
+				t.Errorf("trust does not say %q:\n%s", tc.prompt, out.String())
+			}
+			if _, err := os.Stat(record); err != nil {
+				t.Fatalf("record removed without confirmation: %v", err)
+			}
+			if err := edgeTrust(&out, strings.NewReader("yes\n"), dir, edge.URL); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(record); !os.IsNotExist(err) {
+				t.Fatalf("record after a confirmed trust: %v; want it removed", err)
+			}
+			if pinned, _ := state.PinnedKey(); !pinned.Equal(pub) {
+				t.Fatal("trust did not leave the offered key pinned")
+			}
+			status("key proof    none recorded; a connection without it is accepted\n")
+		})
+	}
+}
+
+// answerAfter runs meanwhile when edge trust reads the answer, then types
+// answer.
+type answerAfter struct {
+	meanwhile func()
+	answer    io.Reader
+}
+
+func (a *answerAfter) Read(p []byte) (int, error) {
+	if a.meanwhile != nil {
+		a.meanwhile()
+		a.meanwhile = nil
+	}
+	return a.answer.Read(p)
+}
+
+// A key the running server pins and proves, or a first connection with
+// signed control messages it records, while edge trust waits for the yes
+// stays as recorded: edge trust changes nothing and asks to run it again.
+func TestEdgeTrustRefusesAPinMadeWhileItAsked(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: "https://auth.example.test", Key: pub,
+			Fingerprint: edgeproto.EdgeKeyFingerprint(pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
+	}))
+	defer edge.Close()
+	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
+	for _, tc := range []struct {
+		name, before, meanwhile, shown string
+	}{
+		{"a pin made", "", `{"ready":"2026-11-30T10:00:00Z"}`, "pinned edge key:  none"},
+		{"signed control messages recorded", `{"ready":"2026-11-30T10:00:00Z"}`, `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`,
+			"The edge first proved it holds this key on 2026-11-30, and since then the server refuses a connection without the proof.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			state := edgeagent.OpenState(dir)
+			record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
+			write := func(content string) {
+				if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.before != "" {
+				if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
+					t.Fatal(err)
+				}
+				write(tc.before)
+			}
+			in := &answerAfter{answer: strings.NewReader("yes\n"), meanwhile: func() {
+				if tc.before == "" {
+					if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				write(tc.meanwhile)
+			}}
+			var out bytes.Buffer
+			err := edgeTrust(&out, in, dir, edge.URL)
+			if want := "changed since edge trust showed them; nothing changed, run it again"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("trust = %v, want %q", err, want)
+			}
+			if !strings.Contains(out.String(), tc.shown) {
+				t.Errorf("trust did not show %q:\n%s", tc.shown, out.String())
+			}
+			if got, err := os.ReadFile(record); err != nil || string(got) != tc.meanwhile {
+				t.Fatalf("record = %s, %v; want %s kept", got, err, tc.meanwhile)
+			}
+		})
 	}
 }
 
@@ -593,7 +752,7 @@ func TestDeviceReview(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"device-0" of Octo`, "signed in as github octo", "registered, key SHA256:", "first seen", "last seen never",
-		"SSH key SHA256:", "of Ada", "admin", "aether member remove"} {
+		"SSH key SHA256:", "of Ada", "admin", "cloudfield member remove"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("review does not say %q:\n%s", want, out.String())
 		}

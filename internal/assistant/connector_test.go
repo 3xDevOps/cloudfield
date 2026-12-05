@@ -29,7 +29,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	}
 	prefs := preference.New(liveStore{db}, filepath.Join(dir, "tombstones"))
 	for _, text := range []string{"I live at 4 Elm Street", "Elm Street apartment nine", "my door code is 1234", "my door code is 1234 5678", "I prefer table output", "I bank with AT&T Credit", "zip codes 90210 10001 60601"} {
-		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, ""); err != nil {
+		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, "", true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -143,7 +143,7 @@ func TestGrantGateRefusesARevokedConnectorsTurn(t *testing.T) {
 		t.Fatalf("read in a revoked connector's turn = %v", perr)
 	}
 	watch := json.RawMessage(`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-2"]}`)
-	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{})
+	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{}, nil, "")
 	if _, perr := gate.Call(t.Context(), protocol.MethodWatchCreate, watch); perr != nil {
 		t.Fatalf("approved relaying watch in a revoked connector's turn = %v, want it run as approved", perr)
 	}

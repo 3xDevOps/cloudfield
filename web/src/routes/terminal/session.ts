@@ -11,6 +11,7 @@ import type { Terminal } from '@xterm/xterm'
 import { api } from '@/lib/api'
 import type { Run, RunStatus } from '@/lib/types'
 import {
+  codeConflict,
   codeDenied,
   codeUnavailable,
   connectAttach,
@@ -179,6 +180,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   const accountKey = run?.account_member_id === undefined ? undefined : `${run.account_member_id} ${run.account_login || 'default'}`
   const previousAccountRef = useRef(accountKey)
   const previousAsleepRef = useRef(run?.asleep_since)
+  // Set after an automatic write ask is refused as occupied; `asked` while
+  // the one re-ask for the controller becoming nobody is unanswered.
+  const freedAskRef = useRef<{ asked: boolean } | null>(null)
+  // A takeover in this mount stops automatic re-asks until Take control.
+  const takenOverRef = useRef(false)
+  const controllerID = run?.controller_member_id
   terminalRef.current = terminal
   // Render the new authority as revoked immediately; the layout cleanup below
   // makes the stored lease match before the browser can paint.
@@ -293,8 +300,25 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     [clearControlSession, refs, runID, setControlSession],
   )
 
+  const askWhenFree = useCallback(() => {
+    const armed = freedAskRef.current
+    if (!armed || armed.asked) return
+    armed.asked = true
+    attachmentRef.current?.setControl(true)
+  }, [])
+
+  const armFreedAsk = useCallback(() => {
+    if (takenOverRef.current) return
+    freedAskRef.current = { asked: false }
+    if (refs.current.run?.controller_member_id === '') askWhenFree()
+  }, [askWhenFree, refs])
+
   const updateControl = useCallback(
     (metadata: ControlMetadata) => {
+      if (metadata.has_control && freedAskRef.current) {
+        freedAskRef.current = null
+        explicitWriteRef.current = null
+      }
       setControlMetadata(metadata)
       setTerminal(runID, { write: metadata.has_control })
       rememberControlSession(metadata.control_session_id)
@@ -304,6 +328,19 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
 
   const onControlResult = useCallback(
     (result: ControlResult) => {
+      const armed = freedAskRef.current
+      if (armed?.asked) {
+        armed.asked = false
+        if (!result.ok && result.code !== codeDenied) {
+          updateControl(result)
+          return
+        }
+        if (!result.ok) freedAskRef.current = null
+      }
+      if (result.loss === 'takeover') takenOverRef.current = true
+      const automaticRefused =
+        !result.ok && result.code === codeConflict && result.request_id !== undefined &&
+        explicitWriteRef.current === null && refs.current.automaticWrite
       updateControl(result)
       if (result.ok) {
         if (result.has_control && takeoverRequestedRef.current) {
@@ -315,6 +352,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
       }
       explicitWriteRef.current = null
       clearWriteIntent(runID)
+      if (automaticRefused) armFreedAsk()
       if (result.code === codeDenied) {
         setTerminal(runID, {
           write: false,
@@ -328,7 +366,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         })
       }
     },
-    [clearWriteIntent, rememberWriteIntent, runID, setTerminal, updateControl],
+    [armFreedAsk, clearWriteIntent, refs, rememberWriteIntent, runID, setTerminal, updateControl],
   )
 
   const relaunchIfEnded = useCallback(() => {
@@ -386,6 +424,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         })
         setSessionMissing(false)
         setTerminal(runID, { message: null, refused: false, write })
+        // A re-ask whose transport dropped before its answer is asked again on this one.
+        const armed = freedAskRef.current
+        if (armed?.asked && !write) {
+          armed.asked = false
+          if (refs.current.run?.controller_member_id === '') askWhenFree()
+        }
       },
       onReplayAbort: (full) => {
         abortedReplayRef.current = full
@@ -491,13 +535,21 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         clearWriteIntent(runID)
         setTerminal(runID, { steerDenied: true, write: false })
       },
-      onControlLost: () => {
+      onControlLost: (cause) => {
+        const automatic = cause === 'occupied' && explicitWriteRef.current === null && refs.current.automaticWrite
+        if (cause === 'takeover') takenOverRef.current = true
         // An occupied lease must reconnect as a mirror. Leaving the ref null
         // makes an owner ask for write again and conflict in a loop.
         explicitWriteRef.current = false
         clearWriteIntent(runID)
         setControlMetadata(undefined)
         setTerminal(runID, { steerDenied: false, write: false })
+        const armed = freedAskRef.current
+        if (armed?.asked) {
+          armed.asked = false
+        } else if (automatic) {
+          armFreedAsk()
+        }
       },
       onGeometry: refs.current.setGeometry,
       sessionPending: () => {
@@ -517,6 +569,8 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     attachmentRef.current = attachment
     if (relaunchPendingRef.current) relaunchPendingRef.current = false
   }, [
+    armFreedAsk,
+    askWhenFree,
     beginStructuralReplay,
     clearControlSession,
     clearWriteIntent,
@@ -553,6 +607,15 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     }
   }, [clearControlSession, runID, setTerminal, terminal])
 
+  // A reload would otherwise leave the old page's lease held for the server's reconnect window.
+  useEffect(() => {
+    const release = () => {
+      const attachment = attachmentRef.current
+      if (attachment?.controlMetadata?.().has_control) attachment.setControl(false)
+    }
+    window.addEventListener('pagehide', release)
+    return () => window.removeEventListener('pagehide', release)
+  }, [])
 
   useEffect(() => {
     const previous = previousStatusRef.current
@@ -584,6 +647,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     relaunchPendingRef.current = true
     relaunchIfEnded()
   }, [relaunchIfEnded, run?.asleep_since])
+
+  useEffect(() => {
+    if (controllerID === '') askWhenFree()
+  }, [askWhenFree, controllerID])
 
   useLayoutEffect(() => {
     const previousAuthority = previousAuthorityRef.current
@@ -631,6 +698,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     const phoneChanged = previousPhoneRef.current !== phone
     previousAutomaticRef.current = automaticWrite
     previousPhoneRef.current = phone
+    if (!automaticWrite) freedAskRef.current = null
     const attachment = attachmentRef.current
     if (!attachment || attachment.isEnded()) return
     if (automaticChanged && explicitWriteRef.current === null) {
@@ -649,11 +717,14 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   }, [])
 
   const takeControl = useCallback(() => {
+    freedAskRef.current = null
+    takenOverRef.current = false
     rememberWriteIntent(true)
     attachmentRef.current?.setControl(true)
   }, [rememberWriteIntent])
 
   const releaseControl = useCallback(() => {
+    freedAskRef.current = null
     rememberWriteIntent(false)
     attachmentRef.current?.setControl(false)
   }, [rememberWriteIntent])

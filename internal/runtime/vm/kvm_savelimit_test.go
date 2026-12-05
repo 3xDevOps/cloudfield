@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -66,7 +65,7 @@ func TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(filepath.Dir(e.memoryMaxFile(key)), "memory.current"))
 		return strings.TrimSpace(string(data))
 	}
-	dir := e.path(key, snapshotDir)
+	dir := e.path(key, nextSnapshotDir)
 	for round := range 5 {
 		if err = e.pause(t.Context(), key); err != nil {
 			t.Fatal(err)
@@ -99,33 +98,28 @@ func TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack(t *testing.T) {
 }
 
 // TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain makes
-// systemd apply the unit's settings while a full VM is saved. The VM has no
-// CPU limit and no other unit in the slice has a CPU setting, so the start
-// of one that has turns the slice's cpu controller on and its stop turns
-// it off; where AETHER_VM_TEST_DAEMON_RELOAD is set, systemd also reloads.
+// systemd apply the unit's settings while a full VM is saved, by setting
+// the unit's CPU weight as the end of a start's priority does; where
+// AETHER_VM_TEST_DAEMON_RELOAD is set, systemd also reloads.
 // Written to the cgroup file alone, the lifted limit was put back from
 // systemd's own record. The saved VM's unit ends with the limit lifted in
 // that record, so the units that follow it, after a wake and after a
 // start, must hold the limit again and inherit no setting.
 func TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain(t *testing.T) {
 	e := kvmEngine(t)
+	// The test sets the weight itself, and reads the unit's drop-ins.
+	e.startPriorityLimit = time.Hour
 	key := "run-save-reapply"
-	sibling := "aether-vm-test-sibling.service"
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(oomKills())
 		}
-		_ = exec.Command("systemctl", "stop", sibling).Run()
 		_ = e.destroy(context.Background(), key)
 	})
 	fullSession(t, e, key, 0)
 	rec, err := e.load(key)
 	if err != nil {
 		t.Fatal(err)
-	}
-	slice := filepath.Join(e.cgroupRoot, runtime.SessionSlice, "cgroup.subtree_control")
-	if on, _ := os.ReadFile(slice); slices.Contains(strings.Fields(string(on)), "cpu") {
-		t.Fatalf("%s holds %q: a unit with a CPU setting runs in the slice, so the start of another applies no unit again", slice, on)
 	}
 	limit := strconv.FormatInt(unitMemoryMiB(rec)<<20, 10)
 	unit := unitName(key)
@@ -163,10 +157,7 @@ func TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain(t *test
 		}
 	}
 	lifted := time.Now()
-	reapplies := [][]string{
-		{"systemd-run", "--unit=" + sibling, "--slice=" + runtime.SessionSlice, "--collect", "--quiet", "--property=CPUWeight=50", "sleep", "infinity"},
-		{"systemctl", "stop", sibling},
-	}
+	reapplies := [][]string{{"systemctl", "set-property", "--runtime", unit, "CPUWeight=" + strconv.Itoa(cpuWeight)}}
 	if os.Getenv("AETHER_VM_TEST_DAEMON_RELOAD") != "" {
 		reapplies = append(reapplies, []string{"systemctl", "daemon-reload"})
 	}

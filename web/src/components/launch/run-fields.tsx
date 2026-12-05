@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
-import { AgentPicker, customAgent, launchable } from '@/components/launch/agent-picker'
+import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
 import { ModeControl } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
@@ -136,10 +136,11 @@ export function RunFields({
   onChoice,
   disabled = false,
   autoFocus = false,
-  shared = false,
+  shared,
   linked,
   account,
   owner,
+  picked,
 }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
@@ -148,10 +149,11 @@ export function RunFields({
   onChoice?: () => void
   disabled?: boolean
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
   linked?: React.ReactNode
   account?: React.ReactNode
   owner?: string
+  picked?: PickedLogin
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
   const shown = agents ?? lastAgents
@@ -174,6 +176,7 @@ export function RunFields({
             onChange={(name) => { onChoice?.(); choice.choose(name) }}
             onSetUp={noAgents ? undefined : onSetUp}
             owner={owner}
+            picked={picked}
             disabled={disabled || agents === null}
           />
         </div>
@@ -184,13 +187,13 @@ export function RunFields({
   )
 }
 
-/** `shared` marks text another app handed over, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared = false, linked, brief = false, disabled = false }: {
+/** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
   linked?: React.ReactNode
   /** One-word help, for a phone. */
   brief?: boolean
@@ -205,7 +208,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared = fals
   return (
     <>
       {shared && (
-        <Callout tone="needs-you" role="status" title="Shared from another app: review it before launching">
+        <Callout tone="needs-you" role="status" title={shared}>
           {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
         </Callout>
       )}

@@ -27,6 +27,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -60,7 +62,7 @@ type Config struct {
 	// assistant container's <member>/home, <member>/instructions and
 	// <member>/sock.
 	Dir   string
-	Store store.AssistantStore
+	Store Store
 	Runs  *scheduler.Scheduler
 	// Host runs the assistant's container and adapter.
 	Host   Host
@@ -76,6 +78,15 @@ type Config struct {
 	// now, or why it no longer acts for them, such as a revocation. Nil keeps
 	// the scopes a connector turn's prompt was sent with.
 	ConnectorGrant func(ctx context.Context, member domain.MemberID, connectorID string) ([]string, error)
+	// QuestionScopes names the connector scopes, any one of which lets a
+	// connector answer a question.
+	QuestionScopes func(q *store.Question) []string
+}
+
+// Store keeps the assistant's state and is where grants are read.
+type Store interface {
+	store.AssistantStore
+	grant.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -107,11 +118,13 @@ type Service struct {
 	closing bool
 
 	watches Watches
+	grants  *grant.Decider
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member)}
+	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
 }
 
 type member struct {
@@ -557,15 +570,17 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
+	profile, _ := harness.Lookup(agent)
 	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
 			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
 		}}},
-		SessionID: resume,
-		Logger:    slog.Default().With("assistant", m.id),
-		OnState:   s.onState(m, own.Load),
+		SessionID:       resume,
+		Logger:          slog.Default().With("assistant", m.id),
+		OnState:         s.onState(m, own.Load),
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 	})
 	own.Store(acpSess)
 	if err != nil {

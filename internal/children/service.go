@@ -27,6 +27,19 @@ type Runs interface {
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
+	// ReserveSpare returns the session ID of a spare session of member that
+	// a subsession can start as, for it to be reserved under, or "". launch
+	// gives the account and the options LaunchWithOptions is then called
+	// with, and is asked only while member has a spare. DropReservedSpare
+	// removes one no subsession starts as.
+	ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, task, harness string, mode domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID
+	DropReservedSpare(member domain.MemberID, run domain.RunID)
+	// SpareMissed reports whether a launch failed only because the spare
+	// session the subsession was reserved under differs from it and is
+	// being removed. AwaitSpare returns once it is gone, or after a
+	// minute, and the launch is tried again.
+	SpareMissed(err error) bool
+	AwaitSpare(ctx context.Context, run domain.RunID)
 	// ChildLogin is the login a subsession of owner starts from on its
 	// parent's account.
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
@@ -43,6 +56,10 @@ type Runs interface {
 // Git publishes run branches and copies a child's into its parent.
 type Git interface {
 	PublishRunBranch(ctx context.Context, run domain.RunID) (string, error)
+	// PublishKeptBranch publishes an ended session's kept checkout, not its
+	// extra repositories', as checkout cleanup does, and fails while it
+	// holds commits it cannot publish.
+	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
 }
 
