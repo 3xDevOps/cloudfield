@@ -215,7 +215,7 @@ func Check(p Payload) error {
 		return fmt.Errorf("the file is format %d; this server reads format %d", p.Format, Format)
 	}
 	if len(p.SignIns) > MaxSignIns {
-		return fmt.Errorf("the file holds %d sign-ins; an import takes at most %d", len(p.SignIns), MaxSignIns)
+		return fmt.Errorf("the file holds %d sign-ins; an import takes at most %d: on the server it came from, remove logins you no longer use with cloudfield agent logins remove <login>, then export again", len(p.SignIns), MaxSignIns)
 	}
 	seen := map[[2]string]bool{}
 	for _, in := range p.SignIns {

@@ -1042,7 +1042,7 @@ exports. A wrong passphrase and a damaged file give the same error,
 `the passphrase is wrong or the file is damaged`. A file that names an
 agent, slot or field outside the table above, holds a field of another
 type, a sign-in with no key or token, one sign-in twice, or more than 64
-sign-ins, is refused whole
+sign-ins (remove logins you no longer use on the server it came from with `cloudfield agent logins remove <login>`, then export again), is refused whole
 before anything is added; the error names the field, never a value. So
 is a file in which one JSON object names a member twice, at any depth, or
 that holds anything after its sign-ins. Each login file is built from the

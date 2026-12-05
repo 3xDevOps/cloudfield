@@ -195,7 +195,7 @@ func TestCheckRefusesMoreThanMaxSignIns(t *testing.T) {
 		p.SignIns = append(p.SignIns, SignIn{Agent: Claude, Slot: "login-" + strconv.Itoa(i),
 			Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up"}`)}})
 	}
-	if err := Check(p); err == nil || err.Error() != "the file holds 65 sign-ins; an import takes at most 64" {
+	if err := Check(p); err == nil || err.Error() != "the file holds 65 sign-ins; an import takes at most 64: on the server it came from, remove logins you no longer use with cloudfield agent logins remove <login>, then export again" {
 		t.Fatalf("65 sign-ins = %v, want refused naming the count and the limit", err)
 	}
 	p.SignIns = p.SignIns[:64]
