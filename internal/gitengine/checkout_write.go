@@ -310,6 +310,8 @@ func (e *Engine) sendObjects(ctx context.Context, from, to string, wants, haves 
 
 // installPack writes into the checkout's objects a pack of what wants reach
 // in repo and haves do not, indexed in dir, a new server-owned directory.
+// index-pack names each object by its content, so the pack is refused, with
+// nothing installed, when an object is not under the id repo's walk listed.
 // release, which the caller runs once a ref names the wants, lets git repack
 // the pack again.
 func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo string, wants, haves []string) (release func(), err error) {
@@ -321,12 +323,30 @@ func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo st
 	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, dir); err != nil {
 		return release, err
 	}
+	var revs strings.Builder
+	for _, id := range wants {
+		revs.WriteString(id + "\n")
+	}
+	for _, id := range haves {
+		revs.WriteString("^" + id + "\n")
+	}
+	listed, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(revs.String()), "rev-list", "--objects", "--stdin")
+	if err != nil || listed == "" {
+		return release, err
+	}
 	path := filepath.Join(dir, "incoming.pack")
 	out, err := os.Create(path)
 	if err != nil {
 		return release, fmt.Errorf("gitengine: stage new objects: %w", err)
 	}
-	err = e.packObjects(ctx, repo, wants, haves, out)
+	pack, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--stdout", "-q")
+	if err == nil {
+		var stderr bytes.Buffer
+		pack.Env, pack.Stdin, pack.Stdout, pack.Stderr = e.gitEnv(), strings.NewReader(listed+"\n"), out, &stderr
+		if err = pack.Run(); err != nil {
+			err = fmt.Errorf("gitengine: pack objects: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
@@ -338,16 +358,6 @@ func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo st
 		return release, fmt.Errorf("gitengine: stage new objects: %w", err)
 	}
 	defer func() { _ = in.Close() }()
-	var header [12]byte
-	if _, err = io.ReadFull(in, header[:]); err != nil {
-		return release, fmt.Errorf("gitengine: read new objects: %w", err)
-	}
-	if binary.BigEndian.Uint32(header[8:]) == 0 {
-		return release, nil
-	}
-	if _, err = in.Seek(0, io.SeekStart); err != nil {
-		return release, fmt.Errorf("gitengine: read new objects: %w", err)
-	}
 	cmd, err := e.repoCommand(ctx, dir, "-C", dir, "-c", "safe.directory=*", "index-pack", "--stdin")
 	if err != nil {
 		return release, err
@@ -356,6 +366,19 @@ func (e *Engine) installPack(ctx context.Context, objects *os.Root, dir, repo st
 	cmd.Stdin = in
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
 		return release, fmt.Errorf("gitengine: index new objects: %w: %s", runErr, strings.TrimSpace(string(output)))
+	}
+	indexed, err := e.git(ctx, dir, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+	if err != nil {
+		return release, err
+	}
+	held := make(map[string]bool)
+	for _, id := range strings.Fields(indexed) {
+		held[id] = true
+	}
+	for line := range strings.Lines(listed) {
+		if id, _, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); !held[id] {
+			return release, fmt.Errorf("gitengine: object %s does not hold the content its id names; nothing was installed", id)
+		}
 	}
 	return installObjects(objects, filepath.Join(dir, "objects"))
 }

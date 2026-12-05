@@ -937,3 +937,45 @@ func TestUnchangedFetchCreatesNothing(t *testing.T) {
 		t.Fatalf("store stat = %v, want none", err)
 	}
 }
+
+func TestCheckoutPackHoldsObjectsOnlyUnderTheirOwnIDs(t *testing.T) {
+	e, checkout := writeCheckout(t, "ws-ids", "run-ids")
+	src := t.TempDir()
+	runCheckoutGit(t, src, "init", "-q")
+	if err := os.WriteFile(filepath.Join(src, "named.txt"), []byte("made-up named content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "held.txt"), []byte("made-up held content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	named := runCheckoutGit(t, src, "hash-object", "named.txt")
+	held := runCheckoutGit(t, src, "hash-object", "-w", "held.txt")
+	loose := filepath.Join(src, ".git", "objects")
+	data, err := os.ReadFile(filepath.Join(loose, held[:2], held[2:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(loose, named[:2]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(loose, named[:2], named[2:]), data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, src, "update-index", "--add", "--cacheinfo", "100644,"+named+",named.txt")
+	tree := runCheckoutGit(t, src, "write-tree")
+	commit := runCheckoutGit(t, src, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit-tree", tree, "-m", "made-up")
+	objects, err := os.OpenRoot(filepath.Join(checkout, ".git", "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = objects.Close() }()
+	before := treeState(t, objects.Name())
+	release, err := e.installPack(t.Context(), objects, filepath.Join(t.TempDir(), "pack"), src, []string{commit}, nil)
+	release()
+	if err == nil || !strings.Contains(err.Error(), named) {
+		t.Fatalf("installPack = %v, want a refusal naming %s", err, named)
+	}
+	if after := treeState(t, objects.Name()); after != before {
+		t.Fatalf("a refused pack changed the checkout's objects:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
