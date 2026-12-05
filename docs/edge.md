@@ -508,7 +508,7 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `cloudfield-edge servers accept-unsigned <server id>`, or once it is removed at the edge and claimed again
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
 ```
 
 and the server, in its log and after `disconnected since <time>:`:
@@ -520,7 +520,7 @@ control connection: failed to get reader: received close frame: status = StatusP
 Three ways back, for a server rolled back below the release that signs:
 
 1. Update the server again.
-2. The edge's operator runs `cloudfield-edge servers accept-unsigned <server id>`
+2. The edge's operator runs `aether-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
    ([Operator commands](#operator-commands)); the next connection is accepted.
 3. The owner removes the server at the edge (**Remove** on the edge's Servers
    page, or the edge's operator runs `servers remove`), and claims it again
@@ -2648,7 +2648,7 @@ sudo -u aether-edge aether-edge servers list
 sudo -u aether-edge aether-edge servers remove <server id>
 sudo -u aether-edge aether-edge servers block <server id>
 sudo -u aether-edge aether-edge servers unblock <server id>
-sudo -u aether-edge cloudfield-edge servers accept-unsigned <server id>
+sudo -u aether-edge aether-edge servers accept-unsigned <server id>
 sudo -u aether-edge aether-edge accounts list
 sudo -u aether-edge aether-edge accounts block github:<user id>
 sudo -u aether-edge aether-edge accounts unblock github:<user id>
