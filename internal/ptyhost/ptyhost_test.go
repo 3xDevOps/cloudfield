@@ -1983,8 +1983,13 @@ func TestEndedSignInTabKeepsNothing(t *testing.T) {
 	if snapshot {
 		t.Fatal("sign-in tab snapshot kept")
 	}
-	if h.lookup(other) == nil {
-		t.Fatal("other tab's session dropped, want it kept")
+	waitFor(t, "other tab ended", func() bool { return !h.lookup(other).isActive() })
+	// stop waits for the end to finish, which is when a sign-in tab's recording goes.
+	if err := h.StopSession(context.Background(), other); err != nil {
+		t.Fatalf("stop other tab: %v, want its session kept", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "terminal-m1-work.cast")); err != nil {
+		t.Fatalf("other tab transcript after it ended: %v, want it kept", err)
 	}
 }
 
