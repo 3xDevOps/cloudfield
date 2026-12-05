@@ -61,7 +61,7 @@ type unsignedRefusal struct {
 }
 
 func (u unsignedRefusal) Error() string {
-	return fmt.Sprintf("unsigned; signed since %s: update the server again, or edge operator: accept-unsigned, or remove and claim again",
+	return fmt.Sprintf("unsigned; signed since %s: update the server again, or edge operator: accept-unsigned",
 		u.since.UTC().Format(time.DateOnly))
 }
 
@@ -126,6 +126,7 @@ func (r *Relay) admitVerified(ctx context.Context, reg *registration) ([]*relayC
 		}
 		return nil, err
 	}
+	r.firstRead(reg)
 	release, err := r.turn(ctx, reg.id)
 	if err != nil {
 		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", reg.id, err)
@@ -139,6 +140,89 @@ func (r *Relay) admitVerified(ctx context.Context, reg *registration) ([]*relayC
 		return nil, errUnenrolled
 	}
 	return r.install(reg)
+}
+
+// firstRead records, once reg's first message was read, whether it came
+// signed. Only reg's reader calls it.
+func (r *Relay) firstRead(reg *registration) {
+	select {
+	case <-reg.first:
+		return
+	default:
+	}
+	if !reg.frames.signed && !reg.frames.plain {
+		return
+	}
+	r.mu.Lock()
+	reg.signedConn = reg.frames.signed
+	close(reg.first)
+	r.mu.Unlock()
+}
+
+// firstPending is a claim connection's wait for the first message of reg,
+// the registration it would open on: only that message tells whether
+// reg's messages are signed.
+type firstPending struct{ reg *registration }
+
+func (firstPending) Error() string { return "relay: first control message not read yet" }
+
+// awaitFirst waits until reg's first message was read, reg ended, or its
+// enrollment's time ran out: a server that signs sends that message
+// signed before then, and an edge that records the server as signing
+// closes the connection when it does not. The wait is on the enrollment's
+// clock, not one started here, so it never refuses a message that
+// enrollment accepts.
+func awaitFirst(ctx context.Context, reg *registration) error {
+	t := time.NewTimer(time.Until(reg.firstBy))
+	defer t.Stop()
+	select {
+	case <-reg.first:
+	case <-reg.ctx.Done():
+	case <-t.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// claimRefusalLocked is the refusal of a claim connection on reg, or
+// firstPending while reg's first message may still arrive.
+func claimRefusalLocked(reg *registration) error {
+	select {
+	case <-reg.first:
+	default:
+		switch {
+		case reg.dsa:
+		case time.Now().Before(reg.firstBy):
+			return firstPending{reg}
+		default:
+			return edgeproto.RefusalNoFirstMessage
+		}
+	}
+	if refusal := unsignedLocked(reg); refusal != "" {
+		return refusal
+	}
+	return nil
+}
+
+// unsignedLocked is the refusal of a claim on reg, and of an ownership
+// report on it, while its messages are not signed; empty once they are.
+// Every connection whose first message is plain is refused alike: the
+// hello, which names the server's release, is covered by no signature.
+func unsignedLocked(reg *registration) edgeproto.Refusal {
+	switch {
+	case reg.dsa:
+		return edgeproto.RefusalClaimDSA
+	case !reg.signedConn:
+		return edgeproto.RefusalClaimUnsigned
+	}
+	return ""
+}
+
+func (r *Relay) unsigned(reg *registration) edgeproto.Refusal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return unsignedLocked(reg)
 }
 
 // recordSigning records, in the server's turn, that reg's server signs
@@ -231,7 +315,7 @@ func closeStatus(cause error) websocket.StatusCode {
 // signing its control messages, for the edge's operator.
 func refusedUnsigned(u unsignedRefusal) {
 	slog.Warn(fmt.Sprintf("relay: refused server %s: it has signed its control messages since %s and sent them unsigned on this connection; "+
-		"if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned %s` (cloudfield-edge in the container image), "+
-		"or once it is removed at the edge and claimed again", u.serverID, u.since.UTC().Format(time.DateOnly), u.serverID),
+		"if its operator rolled it back, it is accepted again once it is updated again, "+
+		"or after `aether-edge servers accept-unsigned %s` (cloudfield-edge in the container image)", u.serverID, u.since.UTC().Format(time.DateOnly), u.serverID),
 		"server", u.serverID)
 }

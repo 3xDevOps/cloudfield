@@ -135,7 +135,7 @@ func TestLeaveWaitsForAReconnectThatReadTheClaim(t *testing.T) {
 	if !wantRead(t, read) {
 		t.Fatal("the reconnect read the server unclaimed before the leave")
 	}
-	send(t, leaver.ws, edgeproto.Unenroll{})
+	leaver.send(t, edgeproto.Unenroll{})
 	wantClosed(t, waiting, "the leave waiting for the reconnect")
 	close(proceed)
 	wantReady(t, answer(t, msgs), edgeproto.StateClaimed)
@@ -158,7 +158,7 @@ func TestReconnectWaitsForARunningLeave(t *testing.T) {
 	removing, commit := holdRemoval(e)
 	waiting := waitTurn(e)
 
-	send(t, leaver.ws, edgeproto.Unenroll{})
+	leaver.send(t, edgeproto.Unenroll{})
 	wantClosed(t, removing, "the leave's removal")
 	msgs := reconnect(t, e, signer, edgeproto.PolicyAccount)
 	select {
@@ -184,7 +184,7 @@ func TestReconnectAfterALeaveStarted(t *testing.T) {
 	waiting := waitTurn(e)
 	read, proceed := holdEnrollment(e, edgeproto.PolicyAccount)
 
-	send(t, leaver.ws, edgeproto.Unenroll{})
+	leaver.send(t, edgeproto.Unenroll{})
 	wantClosed(t, removing, "the leave's removal")
 	msgs := reconnect(t, e, signer, edgeproto.PolicyAccount)
 	select {

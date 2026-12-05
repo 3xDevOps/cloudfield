@@ -675,6 +675,8 @@ func main() {
     $shimText = '@"%~dp0aether.exe" %*' + "`r`n"
     $freshShim = Join-Path $freshBin 'cloudfield.cmd'
     Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'fresh install did not write the cloudfield.cmd shim'
+    $freshCfd = Join-Path $freshBin 'cfd.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'fresh install did not write the cfd.cmd shim'
     Assert-AetherTest ([Environment]::GetEnvironmentVariable('Path', 'User').StartsWith([Environment]::ExpandEnvironmentVariables($freshUserPath))) 'fresh install stopped expanding PATH tokens'
 
     # Reinstall twice: unrelated files survive and a case/trailing-slash PATH
@@ -700,6 +702,8 @@ func main() {
     Assert-AetherTest (-not ([IO.File]::ReadAllText($requestLog).Contains('aether-windows-amd64.exe'))) 'unchanged reinstall downloaded the CLI again'
     Assert-AetherEqual 'unrelated user file' ([IO.File]::ReadAllText($unrelated)) 'reinstall deleted an unrelated file'
     Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'reinstall changed cloudfield.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'reinstall changed cfd.cmd'
+    Assert-AetherTest (-not $result.Output.Contains('cfd.cmd')) ("reinstall called its own cfd.cmd another's: " + $result.Output)
     $finalUserPath = Get-AetherTestUserPath
     Assert-AetherTest ($finalUserPath.Contains('%SystemRoot%\System32')) 'reinstall lost an expandable PATH token'
     $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-AetherNormalizedPathEntry $_ })
@@ -738,6 +742,8 @@ func main() {
     # A cloudfield.cmd the installer did not write is left as it is.
     $takenShim = Join-Path $noneBin 'cloudfield.cmd'
     [IO.File]::WriteAllText($takenShim, 'not ours')
+    $takenCfd = Join-Path $noneBin 'cfd.cmd'
+    [IO.File]::WriteAllText($takenCfd, 'not ours')
     Write-AetherRelease $releaseRoot 'v0.4.0-alpha.6' $fixture $fixture
     $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.4.0-alpha.6', '-Role', 'none', '-BinDir', $noneBin) @{
         AETHER_BASE_URL = $baseUrl
@@ -747,6 +753,8 @@ func main() {
     Assert-AetherTest (Test-Path -LiteralPath (Join-Path $noneBin 'aether.exe') -PathType Leaf) 'CLI-only install did not install the CLI'
     Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenShim)) 'install replaced a cloudfield.cmd it did not write'
     Assert-AetherTest (-not $result.Output.Contains('cloudfield.cmd')) ("install warned about a cloudfield.cmd that is not its own: " + $result.Output)
+    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenCfd)) 'install replaced a cfd.cmd it did not write'
+    Assert-AetherTest ($result.Stdout.Contains(("{0} is not Cloudfield's, so it was left as it is; type aether" -f $takenCfd))) ("install did not say it left a cfd.cmd that is not its own: " + $result.Output)
     Assert-AetherTest (-not (Test-Path -LiteralPath $noneLog)) 'CLI-only opt out invoked GUI build'
 
     # CLOUDFIELD_X wins over AETHER_X; a blank one falls back.

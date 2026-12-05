@@ -292,15 +292,15 @@ func assertNoLeftovers(t *testing.T, dir string) {
 	}
 }
 
-// TestShellCommandLinksTheSecondName runs the command with Link set: the
-// link is made beside Dst when the name is free, and kept as it is when
-// anything holds it, without failing the install.
-func TestShellCommandLinksTheSecondName(t *testing.T) {
+// TestShellCommandLinksTheOtherNames runs the command with Links set:
+// each link is made beside Dst when its name is free, and kept as it is
+// when anything holds it, without failing the install or the other link.
+func TestShellCommandLinksTheOtherNames(t *testing.T) {
 	requireTools(t)
-	for name, existing := range map[string]string{"free": "", "taken": "someone else's cloudfield"} {
+	for name, existing := range map[string]string{"free": "", "taken": "someone else's cfd"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			dst, link := filepath.Join(dir, "aether"), filepath.Join(dir, "cloudfield")
+			dst, link, other := filepath.Join(dir, "aether"), filepath.Join(dir, "cfd"), filepath.Join(dir, "cloudfield")
 			if existing != "" {
 				if err := os.WriteFile(link, []byte(existing), 0o755); err != nil {
 					t.Fatal(err)
@@ -312,7 +312,7 @@ func TestShellCommandLinksTheSecondName(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := request(src, dst, body)
-			req.Link = link
+			req.Links = []string{link, other}
 			cmd, err := ShellCommand(req)
 			if err != nil {
 				t.Fatal(err)
@@ -322,6 +322,9 @@ func TestShellCommandLinksTheSecondName(t *testing.T) {
 			}
 			if got, _ := os.ReadFile(dst); string(got) != string(body) {
 				t.Fatalf("dst = %q, want the staged bytes", got)
+			}
+			if target, err := os.Readlink(other); err != nil || target != "aether" {
+				t.Fatalf("cloudfield -> %q, %v; want aether", target, err)
 			}
 			if existing != "" {
 				if got, _ := os.ReadFile(link); string(got) != existing {
@@ -338,7 +341,7 @@ func TestShellCommandLinksTheSecondName(t *testing.T) {
 
 func TestShellCommandRefusesALinkElsewhere(t *testing.T) {
 	req := request("/tmp/staged", "/usr/local/bin/aether", []byte("x"))
-	req.Link = "/tmp/cloudfield"
+	req.Links = []string{"/usr/local/bin/cloudfield", "/tmp/cfd"}
 	if _, err := ShellCommand(req); err == nil || !strings.Contains(err.Error(), "is not beside") {
 		t.Fatalf("ShellCommand = %v, want a link outside Dst's directory refused", err)
 	}

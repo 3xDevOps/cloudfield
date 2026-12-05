@@ -59,6 +59,45 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 	}
 }
 
+// A directory a release before cfd told about cloudfield is told once
+// more, now that the command names cfd too.
+func TestLinkSecondNameTellsADirectoryToldBeforeCfd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no command to print")
+	}
+	config := t.TempDir()
+	t.Setenv(cli.ConfigDirEnv, config)
+	t.Setenv(envname.New(cli.ConfigDirEnv), config)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(self)
+	hint := filepath.Join(config, "aether", "second-name-hint")
+	if err = os.MkdirAll(filepath.Dir(hint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(hint, []byte(dir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := fmt.Errorf("symlink aether %s/cfd: %w\nrun: sudo ln -s aether %s/cfd", dir, fs.ErrPermission, dir)
+	linkSecondNames = func(string) error { return refused }
+	t.Cleanup(func() { linkSecondNames = selfupdate.Link })
+
+	var first, second bytes.Buffer
+	linkSecondName(&first, true)
+	linkSecondName(&second, true)
+	if !strings.HasSuffix(first.String(), "run: sudo ln -s aether "+dir+"/cfd\n") {
+		t.Errorf("first start printed %q, want the cfd command", first.String())
+	}
+	if second.Len() != 0 {
+		t.Errorf("second start printed %q, want nothing", second.String())
+	}
+}
+
 func TestLinkSecondNameIsSilentWhenItNeedNotSpeak(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv(cli.ConfigDirEnv, config)

@@ -506,19 +506,37 @@ func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
 // schema, so a rollback can restore it. The server is down while it runs,
 // so where the filesystem clones files the copy shares the database's
 // blocks. Anywhere else, or while another process has the database open,
-// SQLite writes every page of it again.
-func SnapshotFile(db, path string) error {
+// SQLite writes every page of it again. The copy has the database file's
+// mode.
+func SnapshotFile(db, path string) (err error) {
 	cloneErr := cloneSnapshot(db, path)
 	if cloneErr == nil {
 		return nil
 	}
 	slog.Info("store: copying the whole database for the snapshot, because it could not be cloned", "database", db, "error", cloneErr)
+	info, err := os.Stat(db)
+	if err != nil {
+		return fmt.Errorf("store: snapshot %s: %w", db, err)
+	}
+	// VACUUM INTO writes into an empty file and leaves its mode alone.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	if err = errors.Join(f.Chmod(info.Mode().Perm()), f.Close()); err != nil {
+		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
+	}
 	conn, err := sql.Open("sqlite", "file:"+url.PathEscape(db)+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return fmt.Errorf("store: open %s: %w", db, err)
 	}
 	defer conn.Close() //nolint:errcheck // read-only
-	if _, err := conn.Exec(`VACUUM INTO ?`, path); err != nil {
+	if _, err = conn.Exec(`VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
 	}
 	return nil
@@ -553,7 +571,7 @@ func cloneSnapshot(db, path string) (err error) {
 			_ = os.Remove(tmp)
 		}
 	}()
-	if out, cerr := exec.Command("cp", "--reflink=always", "--", db, tmp).CombinedOutput(); cerr != nil {
+	if out, cerr := exec.Command("cp", "--reflink=always", "--preserve=mode", "--", db, tmp).CombinedOutput(); cerr != nil {
 		return fmt.Errorf("%w: %s", cerr, bytes.TrimSpace(out))
 	}
 	if err = syncPath(tmp); err != nil {

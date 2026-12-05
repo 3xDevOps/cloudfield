@@ -41,22 +41,26 @@ flowchart LR
 | Old name | New name | Note |
 | --- | --- | --- |
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
+| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
+| `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
 | `aether-internal` | `cloudfield-internal` | Inside a session. Containers and micro VMs created before the rename have only `/usr/local/bin/aether-internal`, and are told the old name. |
 | `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files keep the old names. Inside a session Cloudfield sets both names with the same value, such as `CLOUDFIELD_RUN_ID` and `AETHER_RUN_ID`; `CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. An older server leaves the `CLOUDFIELD_` name empty, so a script that must also work in a session an older server started reads the `AETHER_` name. |
 
 The old names keep working, with no end date.
 
-The CLI makes its `cloudfield` link each time it starts, when the link is
-missing: an install that an older release updated has only `aether`. It
-never replaces a file that is already at that name. Where it may not write
-the directory it prints the command once, when its error output is a terminal:
+The CLI makes its `cloudfield` and `cfd` links each time it starts, when a
+link is missing: an install that an older release updated has only `aether`.
+It never replaces a file that is already at either name. Where it may not
+write the directory it prints the command once, when its error output is a
+terminal:
 
 ```
 warning: symlink aether /usr/local/bin/cloudfield: permission denied
-run: sudo ln -s aether /usr/local/bin/cloudfield
+symlink aether /usr/local/bin/cfd: permission denied
+run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local/bin/cfd
 ```
 
 ## Server prerequisites
@@ -423,10 +427,14 @@ in `/usr/local/bin` that would run first.
 
 Beside `aether` and `aether-server` the script adds `cloudfield` and
 `cloudfield-server`, relative symlinks to them; the files keep the `aether`
-names. A name that already holds anything is left as it is. If the
-filesystem refuses the link, the script prints the `ln` error and the
-install still succeeds. `next:` names a command on this machine by its new
-name only where that link exists and its directory is on `PATH`.
+names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
+prints `cloudfield`: a release that knows `cfd` makes the link when it
+starts, and an older release, which started as `cfd` would save that path
+into a launchd unit and git's `core.sshCommand`, makes none. A name that
+already holds anything is left as it is. If the filesystem refuses the
+link, the script prints the `ln` error and the install still succeeds.
+`next:` names a command on this machine by its new name only where that
+link exists and its directory is on `PATH`.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
@@ -522,8 +530,9 @@ execution policy or Defender settings: `-ExecutionPolicy Bypass` applies to
 that one process only. Open a new terminal afterwards: open ones keep their
 old `PATH`.
 
-Beside `aether.exe` it writes `cloudfield.cmd`, which runs `aether.exe` with
-the same arguments, unless something already holds that name. `next:` keeps
+Beside `aether.exe` it writes `cloudfield.cmd` and `cfd.cmd`, which run
+`aether.exe` with the same arguments, unless something already holds that
+name; it prints one line when it leaves a `cfd.cmd` that is not its own. `next:` keeps
 the `aether` names: PowerShell passes an argument without spaces to a `.cmd`
 unquoted, so `cmd.exe` would split an `aether://` link at its `&`.
 
@@ -590,7 +599,7 @@ and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
-it on your `PATH`, then add the new name as a symlink beside it. Install a
+it on your `PATH`, then add the new names as symlinks beside it. Install a
 server binary as `/usr/local/bin/aether-server`, the path the systemd unit
 runs, and link `cloudfield-server` to it the same way.
 
@@ -598,7 +607,12 @@ runs, and link `cloudfield-server` to it the same way.
 grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
 mkdir -p ~/.local/bin && install -m 0755 aether-linux-amd64 ~/.local/bin/aether
 ln -s aether ~/.local/bin/cloudfield
+ln -s aether ~/.local/bin/cfd   # Linux only; skip if `cfd` is another program
 ```
+
+On macOS do not make `cfd` yourself: run `~/.local/bin/aether version
+</dev/null` once, and a release that knows `cfd` makes the link. An older
+release makes none; type `cloudfield` until its first update.
 
 On Windows, in PowerShell, from the directory you downloaded into:
 
@@ -1327,7 +1341,7 @@ copy onto the database:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
-sudo mv "$tmp" "$db"
+sudo mv "$tmp" "$db" && sudo chmod 600 "$db"
 ```
 
 If that `mv` fails, the snapshot is still intact at `<snapshot>`: run
@@ -1338,11 +1352,13 @@ If the numbers match, rename the snapshot itself:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
-sudo mv <snapshot> "$db"
+sudo mv <snapshot> "$db" && sudo chmod 600 "$db"
 ```
 
 If `mv` fails, the snapshot is still at `<snapshot>`: leave the server
 stopped, fix what the error names, and run these two lines again.
+`chmod 600` gives the database the mode the server creates it with; a
+snapshot an earlier release took can be `0644`.
 
 Then start the old binary:
 
@@ -1997,7 +2013,8 @@ rm -rf ~/.config/aether ~/.config/aether-desktop
 ssh-keygen -R '[<server-host>]:2222'
 rm -f ~/.local/bin/aether       # the client default
 if [ "$(readlink ~/.local/bin/cloudfield)" = aether ]; then rm ~/.local/bin/cloudfield; fi
-# Installed in /usr/local/bin instead: the same two lines there, with sudo.
+if [ "$(readlink ~/.local/bin/cfd)" = aether ]; then rm ~/.local/bin/cfd; fi
+# Installed in /usr/local/bin instead: the same three lines there, with sudo.
 # only if you ran `cloudfield gui build`:
 rm -rf ~/.local/share/cloudfield/desktop ~/.local/share/aether/desktop ~/.local/share/applications/aether-desktop.desktop
 rm -rf ~/.cache/aether ~/.cache/electron ~/.cache/electron-builder
@@ -2044,7 +2061,8 @@ rundll32 'sysdm.cpl,EditEnvironmentVariables'
 - `HKCU:\Software\Classes\aether` is the `aether://` link handler.
 - `%LOCALAPPDATA%\Programs\Aether` is the default CLI directory, with the
   `aether.exe.old*` copies updates leave. With a custom `-BinDir`, delete
-  `aether.exe` and `aether.exe.old*` there; `Get-Command aether -All` lists
+  `aether.exe` and `aether.exe.old*` there, and `cloudfield.cmd` and
+  `cfd.cmd` where they hold `@"%~dp0aether.exe" %*`; `Get-Command aether -All` lists
   every copy on `PATH`.
 - `%APPDATA%\aether` holds `config.json`, the device key and the edge tokens;
   `%APPDATA%\aether-desktop` the app's saved settings; `%LOCALAPPDATA%\aether`

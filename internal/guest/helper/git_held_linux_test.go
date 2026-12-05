@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -374,7 +375,7 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 }
 
 func TestVMCountAcrossVersions(t *testing.T) {
-	t.Run("an old guest with a new server works as before and names the cure past the limit", func(t *testing.T) {
+	t.Run("an old guest with a new server works as before", func(t *testing.T) {
 		liar := &lyingGit{oldGuest: true, refused: make(chan string, 16)}
 		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 		ctx := heavyContext(t)
@@ -397,11 +398,81 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if n := liar.heldSent.Load(); n != 0 {
 			t.Fatalf("an old guest sent %d held events", n)
 		}
-		p.host.StopDiffWatch(testRun)
+	})
+
+	t.Run("an old guest's checkout past the evidence limit reports when its new content is under it", func(t *testing.T) {
+		liar := &lyingGit{oldGuest: true}
+		p := newGitPairOn(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar }, func(dir string) {
+			bigFile(t, filepath.Join(dir, "data.bin"), gitengine.MaxEvidenceInputBytes+1<<20, "main")
+		})
+		ctx := heavyContext(t)
+		if err := os.WriteFile(filepath.Join(p.checkout, "notes.txt"), []byte("a change\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.host.CaptureEvidence(ctx, testRun, "packet-old-main"); err != nil {
+			t.Fatalf("evidence from an old guest on a large main = %v", err)
+		}
+	})
+
+	t.Run("an old guest's new content past the evidence limit is refused and leaves the store as it was", func(t *testing.T) {
+		liar := &lyingGit{oldGuest: true}
+		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
+		ctx := heavyContext(t)
+		if err := os.WriteFile(filepath.Join(p.checkout, "notes.txt"), []byte("a change\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.host.CaptureEvidence(ctx, testRun, "packet-old"); err != nil {
+			t.Fatalf("evidence from an old guest = %v", err)
+		}
+		before := objectFiles(t, p.store())
 		bigFile(t, filepath.Join(p.checkout, "results.bin"), gitengine.MaxEvidenceInputBytes+1<<20, "old guest")
 		_, err := p.host.CaptureEvidence(ctx, testRun, "packet-old-big")
-		if !errors.Is(err, gitengine.ErrEvidenceStorageLimit) || !errors.Is(err, guest.ErrGuestOutdated) || !strings.Contains(err.Error(), "close the session and relaunch it") {
-			t.Fatalf("evidence past the limit from an old guest = %v, want a size refusal naming the relaunch", err)
+		wantRefusal(t, err, gitengine.ErrEvidenceStorageLimit, gitengine.MaxEvidenceInputBytes, "results.bin")
+		if errors.Is(err, guest.ErrGuestOutdated) {
+			t.Fatalf("a refusal that counted only new content names the relaunch: %v", err)
+		}
+		if after := objectFiles(t, p.store()); !slices.Equal(before, after) {
+			t.Fatalf("a refused capture changed the store's objects from %v to %v", before, after)
+		}
+	})
+
+	t.Run("an old guest's pack past the bound is refused as past the evidence limit", func(t *testing.T) {
+		liar := &lyingGit{oldGuest: true}
+		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
+		// Random bytes do not compress, so the pack passes the bound.
+		f, err := os.Create(filepath.Join(p.checkout, "results.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.CopyN(f, rand.Reader, gitengine.MaxSnapshotInputBytes+1<<20); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.host.CaptureEvidence(heavyContext(t), testRun, "packet-old-over")
+		if !errors.Is(err, gitengine.ErrEvidenceStorageLimit) {
+			t.Fatalf("evidence whose pack passes the bound = %v, want %v", err, gitengine.ErrEvidenceStorageLimit)
+		}
+	})
+
+	t.Run("an old guest that names a tree its pack does not hold is refused", func(t *testing.T) {
+		liar := &lyingGit{oldGuest: true}
+		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
+		readme := runGit(t, p.repo, "rev-parse", p.base+":README")
+		pack := exec.Command("git", "-C", p.repo, "pack-objects", "--stdout", "-q")
+		pack.Stdin = strings.NewReader(readme + "\n")
+		data, err := pack.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		liar.objects = func(send func([]byte) error) error { return send(data) }
+		if err = os.WriteFile(filepath.Join(p.checkout, "notes.txt"), []byte("a change\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.host.CaptureEvidence(heavyContext(t), testRun, "packet-old-forged")
+		if err == nil || !strings.Contains(err.Error(), "sent a pack without") {
+			t.Fatalf("evidence whose pack lacks the staged tree = %v, want a refusal", err)
 		}
 	})
 

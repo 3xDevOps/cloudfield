@@ -14,7 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// newNames maps each binary to the second name it answers to. The real
+// newNames maps each binary to the other names it answers to. The real
 // files keep the first name on every host a release installed: an updater
 // from before the second name writes its files at the first, and would
 // otherwise replace a link with a file. moved marks the pairs whose real
@@ -27,6 +27,7 @@ var newNames = []struct {
 }{
 	{"aether", "cloudfield", true},
 	{"aether-server", "cloudfield-server", true},
+	{"aether", "cfd", false},
 }
 
 // Beside returns the file named name in self's directory with its
@@ -37,9 +38,9 @@ func Beside(self, name string) (string, bool) {
 	return path, err == nil
 }
 
-// Link gives each binary in dir its second name: a relative symlink
+// Link gives each binary in dir its other names: a relative symlink
 // beside it, or on Windows, where a per-user install cannot create
-// symlinks, a cloudfield.cmd that runs aether.exe beside it. A name that
+// symlinks, a cloudfield.cmd and a cfd.cmd that run aether.exe beside it. A name that
 // is already ours is kept, and one that holds anything else - another
 // program, a regular file, a link to another file or to nothing - is left
 // as it is and is no error. The error names every link this user may not
