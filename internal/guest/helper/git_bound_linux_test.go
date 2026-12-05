@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -810,5 +811,41 @@ func TestTheServerChecksTheIDsAVMsFinalCommitReports(t *testing.T) {
 				t.Fatalf("git read the reported %s: %s", name, got)
 			}
 		})
+	}
+}
+
+// packKiB is the size of the packs in git directory dir.
+func packKiB(t *testing.T, dir string) int {
+	t.Helper()
+	for line := range strings.SplitSeq(runGit(t, dir, "count-objects", "-v"), "\n") {
+		if kib, ok := strings.CutPrefix(line, "size-pack: "); ok {
+			n, err := strconv.Atoi(kib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+	}
+	t.Fatalf("git count-objects in %s printed no size-pack", dir)
+	return 0
+}
+
+// A commit on top of a refused one copies only itself from the VM: the
+// refused commit is already in the session's store.
+func TestAVMCommitOnARefusedOneCopiesOnlyItself(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	before := packKiB(t, p.sessionStore())
+	commitRandomIn(t, p.checkout, "small.bin", 100)
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch of the next commit = %v, want a refusal at the bound", err)
+	}
+	if grown := packKiB(t, p.sessionStore()) - before; grown >= 50 {
+		t.Fatalf("the session's store grew by %d KiB for a 100-byte commit, want the commit alone", grown)
 	}
 }
