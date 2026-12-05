@@ -37,10 +37,10 @@ function kindMismatch(chosen: SignInKind, kind: AgentLogin['kind']): string | nu
     return 'Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json). Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
   }
   if (chosen === 'subscription' && kind === 'console') {
-    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code in a session uses that profile unless a workspace variable signs it in or ANTHROPIC_PROFILE names another.'
+    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code in a session uses that profile unless ANTHROPIC_PROFILE names another or a variable or setting Anthropic ranks above it signs Claude Code in.'
   }
   if (chosen === 'subscription' && kind === 'api_key') {
-    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code in a session uses that key unless a workspace variable signs it in or sets CI.'
+    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code in a session uses that key unless CI is set or a variable or setting Anthropic ranks above it signs Claude Code in.'
   }
   return null
 }
