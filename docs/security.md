@@ -276,12 +276,13 @@ snapshot size limit. That git runs with `no_new_privs` and no capability but
 `process_vm_writev`, `pidfd_open`, `pidfd_getfd` and `pidfd_send_signal`,
 and reads no system or user git configuration. A view that cannot be set
 up refuses the command with the step that failed, for example `git view:
-bind <path>: <error>`; it is never run again without one. The server starts git in a view of its checkouts
-folder at startup and does not start when that fails, so an update that
-cannot set it up rolls back. Each view copies the host's mounts as it
-starts, so on a host with more than 3,000 mounts every start logs `serve:
-this host has <n> mounts`. A server that does not run as root, or runs in a
-container whose profile forbids mounts, cannot set up a view and needs
+bind <path>: <error>`; it is never run again without one. The server
+starts git in a view of its checkouts folder at startup and does not start
+when that fails, so an update that cannot set it up rolls back. Each view
+copies the host's mounts as it starts, so on a host with more than 3,000
+mounts every start logs `serve: this host has <n> mounts`. A server that
+does not run as root, or runs in a container whose profile forbids mounts,
+cannot set up a view and needs
 `cloudfield-server config set git-view false`. With it off, every start logs
 `staging git is not confined` and `cloudfield-server status` says so. A
 session VM's git service runs its git the same way inside the VM.

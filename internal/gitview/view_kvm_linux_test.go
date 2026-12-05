@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -74,7 +75,7 @@ func probeHandle(dir, kind, data string) int {
 
 // probeHold stands in for git in a view: it keeps file open and its
 // content in memory, prints its pid, the descriptor, the content's address
-// and length, and waits.
+// and length, and waits. A SIGUSR1 ends it with status 3.
 func probeHold(file string) int {
 	fd, err := unix.Open(file, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -87,15 +88,21 @@ func probeHold(file string) int {
 		fmt.Println("read:", err)
 		return 1
 	}
+	usr1 := make(chan os.Signal, 1)
+	signal.Notify(usr1, unix.SIGUSR1)
 	fmt.Println(os.Getpid(), fd, uintptr(unsafe.Pointer(&buf[0])), n)
-	time.Sleep(time.Minute)
+	select {
+	case <-usr1:
+		return 3
+	case <-time.After(time.Minute):
+	}
 	runtime.KeepAlive(buf)
 	return 0
 }
 
 // probeReach stands in for git in another view: it tries to reach the
-// file and memory a probeHold at pid holds, and to signal it and the
-// process outside.
+// file and memory a probeHold at pid holds, to signal it and the process
+// outside, and sends its process group SIGUSR1.
 func probeReach(args []string) int {
 	n := make([]int, len(args))
 	for i, a := range args {
@@ -129,6 +136,11 @@ func probeReach(args []string) int {
 	}
 	fmt.Println("kill view:", unix.Kill(pid, 0))
 	fmt.Println("kill outside:", unix.Kill(outside, unix.SIGTERM))
+	signal.Ignore(unix.SIGUSR1)
+	if err = unix.Kill(0, unix.SIGUSR1); err != nil {
+		fmt.Println("kill group:", err)
+		return 1
+	}
 	return 0
 }
 
@@ -287,9 +299,13 @@ func TestKVMGitViewReachesNothingBesideItsPaths(t *testing.T) {
 // TestKVMGitViewSeesNoOtherProcess starts a program as git in a view that
 // holds a made-up file open and in memory, and another in a second view:
 // the second reaches neither the file, the memory nor a signal to the
-// first, nor a signal to a process outside both.
+// first, nor a signal to a process outside both, and a signal to its
+// process group reaches neither of them nor the test.
 func TestKVMGitViewSeesNoOtherProcess(t *testing.T) {
 	g := probeGit(t)
+	usr1 := make(chan os.Signal, 1)
+	signal.Notify(usr1, unix.SIGUSR1)
+	defer signal.Stop(usr1)
 	dir := t.TempDir()
 	held, other := filepath.Join(dir, "held"), filepath.Join(dir, "other")
 	for _, d := range []string{held, other} {
@@ -357,10 +373,21 @@ func TestKVMGitViewSeesNoOtherProcess(t *testing.T) {
 	if strings.Contains(string(out), marker) {
 		t.Errorf("the reaching program read the other view's file")
 	}
+	time.Sleep(time.Second)
 	select {
 	case <-outsideDone:
 		t.Errorf("the process outside the views ended: %v", outside.ProcessState)
-	case <-time.After(time.Second):
+	default:
+	}
+	select {
+	case <-usr1:
+		t.Errorf("the test got SIGUSR1 from the second view")
+	default:
+	}
+	select {
+	case err = <-holderDone:
+		t.Fatalf("the first view's program ended before it was cancelled: %v", err)
+	default:
 	}
 
 	cancel()

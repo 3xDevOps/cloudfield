@@ -74,7 +74,7 @@ func (g *Git) Command(ctx context.Context, view View, args ...string) *exec.Cmd 
 	argv = append(append(argv, "--", g.path), args...)
 	// The running binary, even after an update replaced the file.
 	cmd := exec.CommandContext(ctx, "/proc/self/exe", argv...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNET}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNET, Setsid: true}
 	if nsErr != nil {
 		cmd.Err = fmt.Errorf("git view: read the mount namespace: %w", nsErr)
 	}
