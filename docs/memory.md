@@ -244,7 +244,10 @@ warning: Activity may not show that note-hwwtypyr97 was removed: <cause>
 
 Find the session in the `RUN` column of `cloudfield memory ls`, then delete everything
 attributed to it, pinned notes and its outcome note
-included:
+included. Where the knowledge switch is on, that includes the session's
+outcome in the knowledge store
+([knowledge.md](knowledge.md#session-outcomes)), which
+`cloudfield memory rm <kn-id>` also removes on its own:
 
 ```sh
 cloudfield memory rm --run run-955qyxqmae

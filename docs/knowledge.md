@@ -74,6 +74,10 @@ report adds a version, and search shows the latest.
 `knowledge search --sessions` (`sessions: true`) searches only them, of
 the sessions whose workspaces you reach; `knowledge show` prints one.
 Deleting a session deletes its outcome, unless it is a pinned note.
+`cloudfield memory rm <id>` and `cloudfield memory rm --run <session>`
+remove an outcome stored only here as they remove an outcome note, for
+the same members, and for good. The `knowledge` methods refuse to change
+one.
 
 ## Who may do what
 

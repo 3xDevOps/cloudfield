@@ -575,6 +575,9 @@ func (s *Service) visible(ctx context.Context, member domain.MemberID, workspace
 	}
 	if note != "" {
 		_, _, err = s.cfg.Store.GetMemory(ctx, workspace, note, reach)
+		if errors.Is(err, store.ErrNotFound) {
+			_, _, err = s.cfg.Store.GetKnowledge(ctx, workspace, note, reach)
+		}
 		return err
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)

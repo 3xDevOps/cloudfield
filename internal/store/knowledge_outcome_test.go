@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -189,5 +192,71 @@ func TestFirstOutcomeFollowsTheSwitchAtFinalization(t *testing.T) {
 	}
 	if got := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "kestrel", Sessions: true}); len(got) != 1 {
 		t.Errorf("session search = %v; want the session outcome", got)
+	}
+}
+
+// Removing a session outcome by its id or with its session erases its text
+// from the database file and its write-ahead log, and leaves a removal
+// tombstone with its reach, hash and remover. Its title is checked: the
+// session's report keeps its summary, as it does when a note is removed.
+func TestRemovedSessionOutcomeLeavesTheFiles(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	if err = db.SetWorkspaceKnowledge(ctx, w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	canaries := map[*domain.Run]string{}
+	for _, canary := range []string{"canaryheronbyid", "canaryheronbyrun"} {
+		run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+		if err = db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+			Summary: canary, IdempotencyKey: canary}); err != nil {
+			t.Fatal(err)
+		}
+		canaries[run] = canary
+	}
+	var removed []string
+	for run, canary := range canaries {
+		items := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: canary, Sessions: true})
+		if len(items) != 1 {
+			t.Fatalf("session outcomes holding %s = %v; want one", canary, items)
+		}
+		if canary == "canaryheronbyid" {
+			err = db.DeleteMemory(ctx, w.ID, items[0], ada.ID, nil)
+		} else {
+			var ids []string
+			if ids, err = db.DeleteMemoryByRun(ctx, w.ID, run.ID, ada.ID, nil); err == nil && !slices.Equal(ids, items) {
+				t.Errorf("removed with session %s = %v; want %v", run.ID, ids, items)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		removed = append(removed, items[0])
+	}
+	slices.Sort(removed)
+	if got := columnIDs(t, db, `SELECT item_id FROM knowledge_purges WHERE reason = 'removed' AND removed_by = ? AND hash <> '' AND reach IS NOT NULL`, ada.ID); !slices.Equal(got, removed) {
+		t.Errorf("removal tombstones = %v; want %v", got, removed)
+	}
+	if err = db.CheckpointWAL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{path, path + "-wal"} {
+		b, readErr := os.ReadFile(file)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			t.Fatal(readErr)
+		}
+		for _, canary := range canaries {
+			if title := "success: " + canary; bytes.Contains(b, []byte(title)) {
+				t.Errorf("%s still holds %q", filepath.Base(file), title)
+			}
+		}
 	}
 }
