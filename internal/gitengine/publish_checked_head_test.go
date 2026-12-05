@@ -1,9 +1,11 @@
 package gitengine
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -138,5 +140,76 @@ func TestAPublishMovesTheBranchFromItsCreationTip(t *testing.T) {
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
 		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}
+
+// A session with no record of its published tip, as one older than the
+// record, whose branch the server's publish moved to its tip gets that
+// tip as its own, and publishes an amend of it. A tip a push moved the
+// branch to does not count.
+func TestASessionWithNoRecordSeedsItsPublishedTip(t *testing.T) {
+	for name, wantOwn := range map[string]bool{"published": true, "pushed": false} {
+		t.Run(name, func(t *testing.T) {
+			e, _, repo := boundEngine(t)
+			ctx := t.Context()
+			checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "seed", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := "refs/heads/" + branch
+			first := commitRandom(t, checkout, "small.bin", 100)
+			if name == "published" {
+				// The publish before the record: a fetch from the session's store.
+				_, store, stageErr := e.checkoutHeadSource(ctx, "run1", checkout, ref)
+				if stageErr != nil {
+					t.Fatal(stageErr)
+				}
+				runCheckoutGit(t, repo, "fetch", "--quiet", store, "+"+ref+":"+ref)
+				if subject := runCheckoutGit(t, repo, "reflog", "show", "-n", "1", "--format=%gs", ref); !strings.HasPrefix(subject, "fetch --quiet "+store+" +") {
+					t.Fatalf("the publish's reflog entry reads %q", subject)
+				}
+			} else {
+				runCheckoutGit(t, checkout, "push", "--quiet", repo, "HEAD:"+ref)
+				if subject := runCheckoutGit(t, repo, "reflog", "show", "-n", "1", "--format=%gs", ref); subject != "push" {
+					t.Fatalf("the push's reflog entry reads %q", subject)
+				}
+			}
+			if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != first {
+				t.Fatalf("%s = %s, want %s", branch, tip, first)
+			}
+			runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "--amend", "-m", "amended")...)
+			amend := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+			_, err = e.PublishRunBranch(ctx, "run1")
+			want := first
+			if wantOwn {
+				want = amend
+				if err != nil {
+					t.Fatalf("PublishRunBranch of the amend: %v", err)
+				}
+			} else if !errors.Is(err, errNotForward) {
+				t.Fatalf("PublishRunBranch of the amend = %v, want it refused", err)
+			}
+			if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != want {
+				t.Fatalf("%s = %s, want %s", branch, tip, want)
+			}
+		})
+	}
+}
+
+// The publish of a session's branch logs the message the record is seeded
+// from.
+func TestAPublishLogsTheMessageTheRecordIsSeededFrom(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "logged", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if subject := runCheckoutGit(t, repo, "reflog", "show", "-n", "1", "--format=%gs", "refs/heads/"+branch); subject != "cloudfield: publish session run1" {
+		t.Fatalf("the publish's reflog entry reads %q", subject)
 	}
 }
