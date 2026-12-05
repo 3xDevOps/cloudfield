@@ -21,8 +21,8 @@ type claimRead struct {
 	proceed <-chan struct{}
 }
 
-func (d claimRead) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, time.Time, error) {
-	claimed, signsSince, err := d.Directory.Enroll(ctx, serverID, name, policy, origin, agentVersion)
+func (d claimRead) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
+	claimed, signsSince, err := d.Directory.Enroll(ctx, serverID, name, policy, origin, agentVersion, verified)
 	d.read <- claimed
 	<-d.proceed
 	return claimed, signsSince, err

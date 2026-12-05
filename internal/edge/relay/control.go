@@ -207,7 +207,12 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 	reg, err := r.enroll(ws, edgeproto.RateLimitKey(remote.Addr()), r.originOf(req))
 	if err != nil {
 		r.countRefusal("enrollment refused")
-		slog.Info("relay: enrollment refused", "client", remote, "error", err)
+		var refusal unsignedRefusal
+		if errors.As(err, &refusal) {
+			refusedUnsigned(refusal)
+		} else {
+			slog.Info("relay: enrollment refused", "client", remote, "error", err)
+		}
 		_ = ws.Close(websocket.StatusPolicyViolation, closeReason(err))
 		return
 	}
@@ -262,13 +267,9 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", id, err)
 	}
 	defer release()
-	claimed, signsSince, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
-	var refusal edgeproto.Refusal
-	if errors.As(err, &refusal) {
-		return nil, refusal
-	}
+	claimed, signsSince, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion, false)
 	if err != nil {
-		return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
+		return nil, enrollError(id, err)
 	}
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
@@ -278,45 +279,18 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		reg.nonce = [edgeproto.NonceSize]byte(hello.NoticeNonce)
 	}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
-	r.mu.Lock()
-	if r.closing {
-		r.mu.Unlock()
-		return nil, errDraining
-	}
-	if !claimed {
-		if err = r.admitUnclaimedLocked(addr, id); err != nil {
-			r.mu.Unlock()
+	// The registration of a server the edge records as signing is pending
+	// until its first message verifies: the Hello is covered only by that
+	// message's signature.
+	pending := !signsSince.IsZero()
+	var carried []*relayConn
+	if !pending {
+		if carried, err = r.install(reg); err != nil {
+			reg.cancel(err)
 			return nil, err
 		}
 	}
-	old := r.servers[id]
-	r.servers[id] = reg
-	if a := r.away[id]; a != nil {
-		close(a.back)
-		delete(r.away, id)
-	}
-	if t := r.carriedDrops[id]; t != nil {
-		t.Stop()
-		delete(r.carriedDrops, id)
-	}
-	// Read in the hold that installs reg: a carried connection that ends
-	// later reads reg in endCarried, and so tells the server on reg.
-	var carried []*relayConn
-	for c := range r.byServer[id] {
-		if c.carrier != "" {
-			carried = append(carried, c)
-		}
-	}
-	r.mu.Unlock()
 	release()
-	if old != nil {
-		old.cancel(errReplaced)
-	}
-	if !claimed {
-		// `aether-edge servers remove` forgets a server without telling
-		// the relay, which learns it here.
-		r.revokeSoon(id)
-	}
 
 	state := edgeproto.StateUnclaimed
 	if claimed {
@@ -330,8 +304,14 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		r.unregister(reg, err)
 		return nil, err
 	}
-	reg.frames = &serverFrames{ws: ws, hostKey: hostKey, origin: origin, nonce: nonce, protocol: version,
+	reg.frames = &serverFrames{ws: ws, serverID: id, hostKey: hostKey, origin: origin, nonce: nonce, protocol: version,
 		transcript: edgeproto.ServerFrameTranscript(challengeData, helloData, readyData), signsSince: signsSince}
+	if pending {
+		if carried, err = r.admitVerified(ctx, reg); err != nil {
+			reg.cancel(err)
+			return nil, err
+		}
+	}
 	// Written before reg.ready is released, so the server reads it before
 	// any open or close on reg. A server below the version holds no such
 	// connection any more.
@@ -352,6 +332,61 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	close(reg.ready)
 	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "signed", reg.signs, "agent_version", hello.AgentVersion, "origin", origin)
 	return reg, nil
+}
+
+// enrollError is what an enrollment of serverID refused or failed by
+// Directory.Enroll's err closes with.
+func enrollError(serverID string, err error) error {
+	var refusal edgeproto.Refusal
+	if errors.As(err, &refusal) {
+		return refusal
+	}
+	return fmt.Errorf("relay: claim state of %s: %w", serverID, err)
+}
+
+// install makes reg its server's current registration, in the server's
+// turn, and returns the connections a regional relay carries for the
+// server.
+func (r *Relay) install(reg *registration) ([]*relayConn, error) {
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return nil, errDraining
+	}
+	if !reg.claimed {
+		if err := r.admitUnclaimedLocked(reg.addr, reg.id); err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+	}
+	old := r.servers[reg.id]
+	r.servers[reg.id] = reg
+	if a := r.away[reg.id]; a != nil {
+		close(a.back)
+		delete(r.away, reg.id)
+	}
+	if t := r.carriedDrops[reg.id]; t != nil {
+		t.Stop()
+		delete(r.carriedDrops, reg.id)
+	}
+	// Read in the hold that installs reg: a carried connection that ends
+	// later reads reg in endCarried, and so tells the server on reg.
+	var carried []*relayConn
+	for c := range r.byServer[reg.id] {
+		if c.carrier != "" {
+			carried = append(carried, c)
+		}
+	}
+	r.mu.Unlock()
+	if old != nil {
+		old.cancel(errReplaced)
+	}
+	if !reg.claimed {
+		// `aether-edge servers remove` forgets a server without telling
+		// the relay, which learns it here.
+		r.revokeSoon(reg.id)
+	}
+	return carried, nil
 }
 
 // admitUnclaimedLocked refuses one more unclaimed registration from the
@@ -497,11 +532,7 @@ func (r *Relay) serveRegistration(reg *registration) {
 			err = r.handle(reg, m)
 		}
 		if err != nil {
-			var refusal unsignedRefusal
-			switch {
-			case errors.As(err, &refusal):
-				refusedUnsigned(reg.id, refusal)
-			case reg.ctx.Err() == nil:
+			if reg.ctx.Err() == nil {
 				slog.Info("relay: control channel closed", "server", reg.id, "error", err)
 			}
 			r.unregister(reg, err)
@@ -586,13 +617,13 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 	case edgeproto.Unenroll:
 		return r.leave(reg)
 	case edgeproto.Signing:
-		if reg.frames.signed {
-			r.mu.Lock()
-			reg.signing = true
-			r.mu.Unlock()
-			r.recordSigning(reg)
+		if !reg.frames.signed {
+			return nil
 		}
-		return nil
+		r.mu.Lock()
+		reg.signing = true
+		r.mu.Unlock()
+		return r.recordSigning(reg)
 	}
 	return fmt.Errorf("relay: unexpected %T from server", m)
 }
@@ -630,8 +661,29 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 	case m.Owner != edgeproto.AccountPrincipal(g.account):
 		return reportRefused("the owner is not the account connection %s was opened for", m.ConnID)
 	}
+	r.mu.Lock()
+	signs := reg.signing
+	r.mu.Unlock()
+	if signs {
+		// The claim records the signing too, so it takes the server's turn
+		// as recordSigning does.
+		ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
+		defer cancel()
+		release, err := r.turn(ctx, reg.id)
+		if err != nil {
+			return fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", reg.id, err)
+		}
+		defer release()
+		r.mu.Lock()
+		signs = r.servers[reg.id] == reg
+		r.mu.Unlock()
+	}
 	return r.recordOwner(reg, func(ctx context.Context) error {
-		return r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion)
+		err := r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion, signs)
+		if err == nil && signs {
+			r.signingRecorded(reg)
+		}
+		return err
 	})
 }
 
@@ -698,7 +750,6 @@ func (r *Relay) markClaimed(reg *registration) {
 	cur := r.servers[reg.id]
 	stale := cur != nil && cur != reg && !cur.claimed
 	r.mu.Unlock()
-	r.recordSigning(reg)
 	if stale {
 		// The server enrolled again before this report was recorded and
 		// was told it is unclaimed.

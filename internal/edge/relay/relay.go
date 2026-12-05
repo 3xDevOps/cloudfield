@@ -51,14 +51,17 @@ type Directory interface {
 	// Enroll reports whether serverID is claimed and, for a server that
 	// is, since when it signs its control messages to this edge (zero
 	// when not recorded), and records name, policy and agentVersion, from
-	// its hello, and origin, the relay origin it enrolled at. It returns
+	// its hello, and origin, the relay origin it enrolled at. It records
+	// nothing for a server recorded as signing unless verified is set,
+	// the connection's first message having verified. It returns
 	// edgeproto.RefusalServerBlocked for a server id the operator
 	// blocked.
-	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (claimed bool, signsSince time.Time, err error)
+	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
 	// RecordSigning records that the claimed server serverID signs its
-	// control messages to this edge, unless that is recorded already. It
-	// records nothing for a server that is not claimed.
-	RecordSigning(ctx context.Context, serverID string) error
+	// control messages to this edge, and reports whether it wrote that:
+	// it writes nothing for a server that is not claimed or is recorded
+	// already.
+	RecordSigning(ctx context.Context, serverID string) (recorded bool, err error)
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran
@@ -71,7 +74,9 @@ type Directory interface {
 	// after serverID reported that a claim connection the relay opened
 	// for owner presented its claim code. name, policy and agentVersion
 	// are from its hello, and origin the relay origin it enrolled at.
-	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error
+	// With signs set, it records in the same write that serverID signs
+	// its control messages, as RecordSigning does.
+	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error
 	// ClaimedBy reports whether owner owns serverID.
 	ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error)
 	// TransferOwner records owner as the owner of the claimed server

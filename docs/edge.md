@@ -485,9 +485,17 @@ A connection whose first message is plain stays plain, as before.
 The edge records the first signed `signing` message from a claimed server, by
 which the server states that the start of its release has committed, as
 `servers.signs_since` in `edge.db`; `servers list` shows `since <time>` or `no`
-in its `SIGNS` column. From then on the edge refuses a connection from that
-server whose first message is not signed, and applies none of its messages:
-owner, ownerless, directory, claim or leave. The edge logs:
+in its `SIGNS` column. A server that sends it while unclaimed is recorded with
+its claim. A record the edge cannot write closes the control connection with
+the error, and the server sends `signing` again on its next connection.
+
+From then on a connection from that server counts only once its first message
+verifies, within the 10 seconds the edge gives an enrollment. Until then the edge
+records nothing from its `hello` (name, access policy, address, release), keeps
+the server's current connection, and sends nothing after the `ready`. A
+connection whose first message is not signed is refused, and none of its
+messages is applied: owner, ownerless, directory, claim or leave. The edge
+logs:
 
 ```
 relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `cloudfield-edge servers accept-unsigned <server id>`, or once it is removed at the edge and claimed again
@@ -496,7 +504,7 @@ relay: refused server <server id>: it has signed its control messages since <dat
 and the server, in its log and after `disconnected since <time>:`:
 
 ```
-control connection: failed to get reader: received close frame: status = StatusNormalClosure and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
 ```
 
 Three ways back, for a server rolled back below the release that signs:

@@ -150,10 +150,10 @@ func TestOriginWriters(t *testing.T) {
 	claim(t, s, serverA, "alpha", me)
 	later := testNow.Add(time.Hour)
 	if claimed, _, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
-		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: later}); err != nil || !claimed {
+		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: later}, false); err != nil || !claimed {
 		t.Fatalf("enroll = %v, %v", claimed, err)
 	}
-	if claimed, _, _, err := s.EnrollServer(ctx, serverB, "beta", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
+	if claimed, _, _, err := s.EnrollServer(ctx, serverB, "beta", edgeproto.PolicyAccount, testEnrollment, false); err != nil || claimed {
 		t.Fatalf("enroll an unclaimed server = %v, %v", claimed, err)
 	}
 	var origin, build string
@@ -165,7 +165,7 @@ func TestOriginWriters(t *testing.T) {
 	if n := countRows(t, s, "servers"); n != 1 {
 		t.Fatalf("enrolling an unclaimed server created a row: %d servers", n)
 	}
-	if _, _, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil {
+	if _, _, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, Enrollment{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRow(`SELECT relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, serverA).
@@ -176,7 +176,7 @@ func TestOriginWriters(t *testing.T) {
 	if err := s.DropOwner(ctx, serverB); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordClaim(ctx, serverB, "beta", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(me), Enrollment{}, later); err != nil {
+	if err := s.RecordClaim(ctx, serverB, "beta", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(me), Enrollment{}, later, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := nullString(t, s, `SELECT relay_origin || ' ' || agent_version FROM servers WHERE id = ?`, serverB); got.String != testRelay+" v1.0.0" {
@@ -443,13 +443,13 @@ func TestRetiringReport(t *testing.T) {
 	claim(t, s, serverA, "alpha", me)
 	claim(t, s, serverB, "beta", other)
 	if _, _, _, err = s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
-		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: testNow}); err != nil {
+		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: testNow}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.DropOwner(ctx, serverB); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, "cccccccccccccccccccccccccc", "gamma", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(me), Enrollment{}, testNow); err != nil {
+	if err = s.RecordClaim(ctx, "cccccccccccccccccccccccccc", "gamma", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(me), Enrollment{}, testNow, false); err != nil {
 		t.Fatal(err)
 	}
 	myID, _ := s.SignIn(ctx, me, testNow)

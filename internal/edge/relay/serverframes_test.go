@@ -26,21 +26,38 @@ type signingServer struct {
 	nonce      []byte
 	transcript []byte
 	seq        uint64
+	// challengeData and helloData are as they were on the connection, and
+	// recorded is set when the edge recorded the server as signing before
+	// it enrolled: then no carried follows the ready before the server's
+	// first message.
+	challengeData, helloData []byte
+	recorded                 bool
 }
 
 // enrollSigning enrolls a server with signer, claimed by account "owner"
-// when claimed is set, and reads the ready and carried. It keeps what the
-// server signs its messages for: the challenge's nonce and the transcript
-// of the challenge, hello and ready as they were on the connection.
+// when claimed is set, and reads the ready, and the carried unless the
+// edge holds the server's record. It keeps what the server signs its
+// messages for: the challenge's nonce and the transcript of the
+// challenge, hello and ready as they were on the connection.
 func enrollSigning(t *testing.T, e *env, signer ssh.Signer, claimed bool) *signingServer {
 	t.Helper()
+	s := startSigning(t, e, signer, claimed, nil)
+	s.finish()
+	return s
+}
+
+// startSigning sends the hello of a server with signer, changed by edit
+// when set, and reads nothing after it; finish reads the edge's answer.
+func startSigning(t *testing.T, e *env, signer ssh.Signer, claimed bool, edit func(*edgeproto.Hello)) *signingServer {
+	t.Helper()
 	id := edgeproto.ServerID(signer.PublicKey())
+	e.dir.mu.Lock()
 	if claimed {
-		e.dir.mu.Lock()
 		e.dir.owners[id] = true
 		e.dir.ownerOf[id] = edgeproto.AccountPrincipal(account("owner"))
-		e.dir.mu.Unlock()
 	}
+	recorded := e.dir.owners[id] && !e.dir.signsSince[id].IsZero()
+	e.dir.mu.Unlock()
 	ws := dialControl(t, e)
 	_, challengeData, err := ws.Read(t.Context())
 	if err != nil {
@@ -51,25 +68,36 @@ func enrollSigning(t *testing.T, e *env, signer ssh.Signer, claimed bool) *signi
 		t.Fatal(err)
 	}
 	c := m.(edgeproto.Challenge)
-	helloData, err := edgeproto.EncodeControl(helloFor(t, signer, e.origin, c.Nonce))
+	hello := helloFor(t, signer, e.origin, c.Nonce)
+	if edit != nil {
+		edit(&hello)
+	}
+	helloData, err := edgeproto.EncodeControl(hello)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = ws.Write(t.Context(), websocket.MessageText, helloData); err != nil {
 		t.Fatal(err)
 	}
-	_, readyData, err := ws.Read(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m, err = edgeproto.DecodeControl(readyData); err != nil || !m.(edgeproto.Ready).SignFrames {
-		t.Fatalf("ready %s, %v: want one that asks for signed messages", readyData, err)
-	}
-	if _, ok := recvT(t, ws).(edgeproto.Carried); !ok {
-		t.Fatal("want carried after ready")
-	}
 	return &signingServer{t: t, ws: ws, signer: signer, id: id, origin: e.origin, nonce: c.Nonce,
-		transcript: edgeproto.ServerFrameTranscript(challengeData, helloData, readyData)}
+		challengeData: challengeData, helloData: helloData, recorded: recorded}
+}
+
+func (s *signingServer) finish() {
+	s.t.Helper()
+	_, readyData, err := s.ws.Read(s.t.Context())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if m, err := edgeproto.DecodeControl(readyData); err != nil || !m.(edgeproto.Ready).SignFrames {
+		s.t.Fatalf("ready %s, %v: want one that asks for signed messages", readyData, err)
+	}
+	if !s.recorded {
+		if _, ok := recvT(s.t, s.ws).(edgeproto.Carried); !ok {
+			s.t.Fatal("want carried after ready")
+		}
+	}
+	s.transcript = edgeproto.ServerFrameTranscript(s.challengeData, s.helloData, readyData)
 }
 
 func recvT(t *testing.T, ws *websocket.Conn) edgeproto.Message {

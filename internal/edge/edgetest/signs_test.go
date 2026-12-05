@@ -27,7 +27,8 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 
 	ctx := context.Background()
 	es := h.edgeStore()
-	if err := es.RecordSigning(ctx, s.id, time.Now()); err != nil {
+	since := time.Now()
+	if err := es.RecordSigning(ctx, s.id, since); err != nil {
 		t.Fatal(err)
 	}
 	h.stopEdge()
@@ -38,7 +39,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 		}
 		return nil
 	})
-	for _, want := range []string{"unsigned; signed since " + time.Now().UTC().Format(time.DateOnly),
+	for _, want := range []string{"unsigned; signed since " + since.UTC().Format(time.DateOnly),
 		"update the server again", "edge operator: accept-unsigned", "remove and claim again"} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("status error %q does not hold %q", st.Error, want)

@@ -68,17 +68,17 @@ func (d relayDirectory) AdmitClaim(ctx context.Context, serverID string, account
 	return d.s.store.RecordReach(ctx, serverID, account)
 }
 
-func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, time.Time, error) {
-	state, signsSince, err := d.s.ServerConnected(ctx, serverID, name, policy, origin, agentVersion)
+func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
+	state, signsSince, err := d.s.ServerConnected(ctx, serverID, name, policy, origin, agentVersion, verified)
 	return state == edgeproto.StateClaimed, signsSince, err
 }
 
-func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) error {
+func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) (bool, error) {
 	err := d.s.store.RecordSigning(ctx, serverID, d.s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 func (d relayDirectory) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
@@ -93,8 +93,8 @@ func (d relayDirectory) Remove(ctx context.Context, serverID string, owner edgep
 	return d.s.RemoveOwnedServer(ctx, serverID, owner)
 }
 
-func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
-	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion)
+func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
+	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion, signs)
 }
 
 func (d relayDirectory) ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error) {

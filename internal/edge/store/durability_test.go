@@ -229,7 +229,7 @@ func TestOrdinaryWritesCommitAtNormal(t *testing.T) {
 		{"CreateDeviceAuth", func() error { return newDeviceAuth(ctx, s, "approved") }},
 		{"DecideDeviceAuth approving", func() error { return s.DecideDeviceAuth(ctx, "user-approved", id, true, testNow) }},
 		{"EnrollServer with a new name", func() error {
-			_, _, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, testEnrollment)
+			_, _, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, testEnrollment, false)
 			return err
 		}},
 	}
@@ -286,7 +286,7 @@ func TestAccessRemovingWritesCommitAtFull(t *testing.T) {
 		{"DeleteSession", func() error { return s.DeleteSession(ctx, "session") }},
 		{"DeleteDevice", func() error { return s.DeleteDevice(ctx, id, "device") }},
 		{"EnrollServer with a new access policy", func() error {
-			_, _, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, testEnrollment)
+			_, _, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, testEnrollment, false)
 			return err
 		}},
 		{"RecordReach", func() error { return s.RecordReach(ctx, serverA, a) }},

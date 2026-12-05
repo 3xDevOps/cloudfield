@@ -140,7 +140,9 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 // else changed and the stored time is stale. It returns the server's
 // state for edgeproto.Ready and since when it signs its control messages,
 // or edgeproto.RefusalServerBlocked for a server id the operator blocked.
-func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (state string, signsSince time.Time, err error) {
+// It records nothing for a server recorded as signing unless verified is
+// set (edgestore.Store.EnrollServer).
+func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (state string, signsSince time.Time, err error) {
 	blocked, err := s.store.ServerBlocked(ctx, serverID)
 	if err != nil {
 		return "", time.Time{}, err
@@ -149,7 +151,7 @@ func (s *Service) ServerConnected(ctx context.Context, serverID, name string, po
 		return "", time.Time{}, edgeproto.RefusalServerBlocked
 	}
 	e := s.enrollment(origin, agentVersion)
-	claimed, stale, signsSince, err := s.store.EnrollServer(ctx, serverID, name, policy, e)
+	claimed, stale, signsSince, err := s.store.EnrollServer(ctx, serverID, name, policy, e, verified)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -192,13 +194,15 @@ func ownerRefusal(err error) error {
 // policy and agentVersion are from its hello, and origin the relay
 // origin it enrolled at. It records nothing, and fails with an
 // edgeproto.Refusal, when the server or the account is blocked, the
-// account no longer exists, or another account owns the server.
-func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
+// account no longer exists, or another account owns the server. With
+// signs set, it records with the owner that the server signs its control
+// messages.
+func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
 	if !edgeproto.ValidServerID(serverID) {
 		return fmt.Errorf("edge: record claim: invalid server id %q", serverID)
 	}
 	return ownerRefusal(s.store.RecordClaim(ctx, serverID, name, policy, edgeproto.AccountPrincipal(owner),
-		s.enrollment(origin, agentVersion), s.now()))
+		s.enrollment(origin, agentVersion), s.now(), signs))
 }
 
 // enrollment is what the store records of an enrollment at origin now:

@@ -81,6 +81,10 @@ type fakeDir struct {
 	// recorded it.
 	signsSince    map[string]time.Time
 	signingWrites int
+	// signingHook, when set, runs at the start of every RecordSigning, and
+	// signingErr, when set, fails it.
+	signingHook func()
+	signingErr  error
 }
 
 type tokenEntry struct {
@@ -172,17 +176,22 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 	return nil
 }
 
-func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, time.Time, error) {
+func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
 	d.mu.Lock()
-	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
+	claimed, hook, signs := d.owners[serverID], d.enrollHook, d.signsSince[serverID]
+	// Like the store, it records nothing for a server recorded as signing
+	// before its connection's first message verified.
+	writes := !claimed || signs.IsZero() || verified
+	if writes {
+		d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
+	}
 	if d.blocked[serverID] {
 		d.mu.Unlock()
 		return false, time.Time{}, edgeproto.RefusalServerBlocked
 	}
-	if d.owners[serverID] {
+	if claimed && writes {
 		d.policies[serverID] = policy
 	}
-	claimed, hook, signs := d.owners[serverID], d.enrollHook, d.signsSince[serverID]
 	d.mu.Unlock()
 	if hook != nil {
 		hook(policy, claimed)
@@ -193,14 +202,28 @@ func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto
 	return claimed, signs, nil
 }
 
-func (d *fakeDir) RecordSigning(_ context.Context, serverID string) error {
+func (d *fakeDir) RecordSigning(_ context.Context, serverID string) (bool, error) {
+	d.mu.Lock()
+	hook := d.signingHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.owners[serverID] && d.signsSince[serverID].IsZero() {
-		d.signsSince[serverID] = time.Now()
-		d.signingWrites++
+	if d.signingErr != nil {
+		return false, d.signingErr
 	}
-	return nil
+	return d.recordSigningLocked(serverID), nil
+}
+
+func (d *fakeDir) recordSigningLocked(serverID string) bool {
+	if !d.owners[serverID] || !d.signsSince[serverID].IsZero() {
+		return false
+	}
+	d.signsSince[serverID] = time.Now()
+	d.signingWrites++
+	return true
 }
 
 func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) error {
@@ -210,7 +233,7 @@ func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) erro
 	return nil
 }
 
-func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
+func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
@@ -218,15 +241,18 @@ func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edge
 		return d.recordErr
 	}
 	if p, ok := d.ownerOf[serverID]; ok {
-		if p == edgeproto.AccountPrincipal(owner) {
-			return nil
+		if p != edgeproto.AccountPrincipal(owner) {
+			return edgeproto.RefusalClaimed
 		}
-		return edgeproto.RefusalClaimed
+	} else {
+		d.owners[serverID] = true
+		d.ownerOf[serverID] = edgeproto.AccountPrincipal(owner)
+		d.policies[serverID] = policy
+		d.claimsRecorded++
 	}
-	d.owners[serverID] = true
-	d.ownerOf[serverID] = edgeproto.AccountPrincipal(owner)
-	d.policies[serverID] = policy
-	d.claimsRecorded++
+	if signs {
+		d.recordSigningLocked(serverID)
+	}
 	return nil
 }
 

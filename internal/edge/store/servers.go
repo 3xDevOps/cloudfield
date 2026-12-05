@@ -84,14 +84,16 @@ const enrolledInterval = time.Hour
 // announced when it enrolled, with its enrollment, and reports whether it
 // is claimed and since when it signs its control messages to this edge,
 // zero when it has not said so (RecordSigning). An unclaimed server
-// records nothing, and neither does an enrollment of a claimed server
-// that would change nothing stored but its enrollment time: it reads on
-// the read pool and does not wait for the writer. Such an enrollment
-// reports stale when the stored time is more than enrolledInterval older
-// than e.At, for the caller to record it with RefreshEnrolled. Any other
-// outcome of that read, an unknown server included, takes the writer, so
-// an enrollment during the server's first claim waits for that claim.
-func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed, stale bool, signsSince time.Time, err error) {
+// records nothing, and neither does a server recorded as signing unless
+// verified is set, the connection's first message having verified. Nor
+// does an enrollment of a claimed server that would change nothing
+// stored but its enrollment time: it reads on the read pool and does not
+// wait for the writer. Such an enrollment reports stale when the stored
+// time is more than enrolledInterval older than e.At, for the caller to
+// record it with RefreshEnrolled. Any other outcome of that read, an
+// unknown server included, takes the writer, so an enrollment during the
+// server's first claim waits for that claim.
+func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment, verified bool) (claimed, stale bool, signsSince time.Time, err error) {
 	origin, build, at := e.columns()
 	var storedName string
 	var storedPolicy edgeproto.AccessPolicy
@@ -99,6 +101,9 @@ func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgepr
 	var storedAt, signs sql.NullInt64
 	read := s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at, signs_since FROM servers WHERE id = ?`, id).
 		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt, &signs) == nil
+	if read && signs.Valid && !verified {
+		return true, false, nullTime(signs), nil
+	}
 	if read && storedName == name && storedPolicy == policy &&
 		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
 		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nullTime(signs), nil
@@ -127,10 +132,10 @@ func nullTime(n sql.NullInt64) time.Time {
 }
 
 // RecordSigning records that the claimed server id signs its control
-// messages to this edge since now, unless a time is recorded already. It
-// returns ErrNotFound for a server that is not claimed.
+// messages to this edge since now. It returns ErrNotFound, writing
+// nothing, for a server that is not claimed or is recorded already.
 func (s *Store) RecordSigning(ctx context.Context, id string, now time.Time) error {
-	err := oneRow(s.exec(ctx, wRecordSigning, `UPDATE servers SET signs_since = COALESCE(signs_since, ?) WHERE id = ?`, unix(now), id))
+	err := oneRow(s.exec(ctx, wRecordSigning, `UPDATE servers SET signs_since = ? WHERE id = ? AND signs_since IS NULL`, unix(now), id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: record signing of %s: %w", id, err)
 	}
@@ -217,9 +222,12 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // It records the enrollment e the claim was made on, and fails, recording
 // nothing, with ErrServerBlocked, ErrNoAccount, ErrAccountBlocked, or
 // ErrHasOwner when another account owns it. A server owner already owns
-// records nothing and returns nil, so a repeated report succeeds.
+// records nothing else and returns nil, so a repeated report succeeds.
+// With signs set, the server sent a signed Signing on the connection the
+// claim came on, and the claim records, as RecordSigning does, that it
+// signs its control messages since now.
 func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgeproto.AccessPolicy,
-	owner edgeproto.Principal, e Enrollment, now time.Time) error {
+	owner edgeproto.Principal, e Enrollment, now time.Time, signs bool) error {
 	tx, end, err := s.begin(ctx, wRecordClaim)
 	if err != nil {
 		return fmt.Errorf("edgestore: record claim: %w", err)
@@ -238,27 +246,32 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 		return fmt.Errorf("edgestore: record claim: %w", err)
 	}
 	origin, build, at := e.columns()
+	signsSince := sql.NullInt64{Int64: unix(now), Valid: signs}
 	err = oneRow(tx.ExecContext(ctx, `INSERT INTO servers
-			(id, name, kind, access_policy, owner_type, owner_account_id, claimed_at, relay_origin, agent_version, enrolled_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, name, kind, access_policy, owner_type, owner_account_id, claimed_at, relay_origin, agent_version, enrolled_at, signs_since)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			name = excluded.name, access_policy = excluded.access_policy, owner_type = excluded.owner_type,
 			owner_account_id = excluded.owner_account_id, claimed_at = excluded.claimed_at,
 			relay_origin = COALESCE(excluded.relay_origin, servers.relay_origin),
 			agent_version = COALESCE(excluded.agent_version, servers.agent_version),
-			enrolled_at = COALESCE(excluded.enrolled_at, servers.enrolled_at)
+			enrolled_at = COALESCE(excluded.enrolled_at, servers.enrolled_at),
+			signs_since = COALESCE(servers.signs_since, excluded.signs_since)
 		WHERE servers.owner_account_id IS NULL`,
-		id, name, edgeproto.ServerSelfHosted, policy, owner.Type, ownerID, unix(now), origin, build, at))
+		id, name, edgeproto.ServerSelfHosted, policy, owner.Type, ownerID, unix(now), origin, build, at, signsSince))
 	if errors.Is(err, ErrNotFound) {
 		var same bool
 		if err = tx.QueryRowContext(ctx, `SELECT owner_type = ? AND owner_account_id = ? FROM servers WHERE id = ?`,
 			owner.Type, ownerID, id).Scan(&same); err != nil {
 			return fmt.Errorf("edgestore: record claim: %w", err)
 		}
-		if same {
+		if !same {
+			return ErrHasOwner
+		}
+		if !signs {
 			return nil
 		}
-		return ErrHasOwner
+		_, err = tx.ExecContext(ctx, `UPDATE servers SET signs_since = COALESCE(signs_since, ?) WHERE id = ?`, signsSince, id)
 	}
 	if err != nil {
 		return fmt.Errorf("edgestore: record claim: %w", err)

@@ -41,7 +41,7 @@ func TestOperatorCommands(t *testing.T) {
 	if _, err = s.SignIn(ctx, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now()); err != nil {
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -73,7 +73,7 @@ func TestOperatorCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now()); err != nil {
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -127,7 +127,7 @@ func TestAcceptUnsigned(t *testing.T) {
 	if _, err = s.SignIn(ctx, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{}, time.Now()); err != nil {
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	since := time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC)
