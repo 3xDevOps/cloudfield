@@ -934,10 +934,8 @@ main agent's turn ends with no background task it waits for: a dialog blocks
 the turn it opens in, so none is open then.
 The pending set is persisted independently from the last execution report and
 survives server restart for still-live sessions. A terminated session's set is
-hidden and never saved; every session's end publishes
-`{"pending_inputs":[]}`, even after a server restart forgot its requests. A
-**Relaunch** that thaws the same frozen Standard agent brings its requests
-back, sudo requests included, with the same ids. A
+hidden and never saved. A **Relaunch** that thaws the same frozen Standard
+agent brings its requests back, sudo requests included, with the same ids. A
 Relaunch that starts the agent again from a closed VM's disks, a server
 restart while the session is closed, and a move to another account, which
 starts a new agent, all discard it; stale saved snapshots cannot restore a
@@ -946,10 +944,11 @@ announcing input state that was not saved.
 
 Each actual change publishes a durable `run.input` event with payload
 `{"pending_inputs":[...]}`; closing the last request publishes
-`{"pending_inputs":[]}`. This is a complete replacement snapshot, independent
-of `run.status`, and uses the existing event envelope and replay sequence on
-`/ws/events`. An unchanged set emits no event unless a previous publication
-failed: retrying the report or recovering the live session publishes the current
+`{"pending_inputs":[]}`, and so does every session's end, even with nothing
+open or after a server restart forgot its requests. This is a complete
+replacement snapshot, independent of `run.status`, and uses the existing event
+envelope and replay sequence on `/ws/events`. Otherwise an unchanged set emits
+no event unless a previous publication failed: retrying the report or recovering the live session publishes the current
 set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
