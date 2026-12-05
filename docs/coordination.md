@@ -1654,8 +1654,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   them for, is not refused. It
   returns to `queued` with the refusal in `error`, such as `scheduler:
   insufficient host memory headroom: ...` or `scheduler: host capacity
-  unavailable: ...`, and its parent's inbox says once
-  that it is waiting. `cloudfield subsessions` prints the refusal after
+  unavailable: ...`. So does one whose owner is at their
+  [live session limit](environments.md#live-sessions-per-member), with
+  `<member> has 8 live sessions, the limit; close one or ask a super admin` in
+  `error`. Its parent's inbox says once that it is waiting. `cloudfield subsessions` prints the refusal after
   `waiting to start:`. Every 30 seconds the server tries the oldest waiting
   subsession that has a free slot; when one starts, the next is tried at
   once. A younger subsession of the same parent does not start ahead of a
@@ -2094,7 +2096,9 @@ The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the
 container; a negative TTL requests immediate cleanup. Recovery rebinds
-`coord3.sock` for retained sessions. When a session's sandbox is destroyed,
+`coord3.sock` for retained sessions, and for a
+[spare session](enhanced-sessions.md#spare-sessions) the last server left
+waiting. When a session's sandbox is destroyed,
 Cloudfield releases the coordination directory and retires the session's unread
 mail after any required evidence capture has completed; the messages stay listed
 until the session is deleted. With `--conflict-coordination=false`, sessions

@@ -3121,6 +3121,83 @@ ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 	`
 CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id, closed_at) WHERE state = 'defaulted';
 `,
+	// v135: the most live sessions, subsessions included, one member may
+	// own; 0 is no limit.
+	`
+ALTER TABLE server_run_limits ADD COLUMN max_live_sessions_per_member INTEGER NOT NULL DEFAULT 0 CHECK (max_live_sessions_per_member >= 0);
+`,
+	// v136: what a member lets their delegate do per workspace without
+	// asking, the most a workspace's admins let any grant in it reach, and
+	// a member's Pause (store/delegate_grant.go). Every change is a new
+	// version row; capabilities sit in their own tables so a new name
+	// rebuilds only those. A workspace with no ceiling row has the default
+	// ceiling. The audit columns say under which authority a call passed.
+	`
+CREATE TABLE delegate_grants (
+	id            TEXT PRIMARY KEY,
+	member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id  TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	delegate_kind TEXT NOT NULL,
+	version       INTEGER NOT NULL CHECK (version >= 1),
+	created_at    INTEGER NOT NULL,
+	UNIQUE (member_id, workspace_id, delegate_kind)
+);
+CREATE TABLE delegate_grant_versions (
+	grant_id       TEXT NOT NULL REFERENCES delegate_grants(id) ON DELETE CASCADE,
+	version        INTEGER NOT NULL,
+	revoked        INTEGER NOT NULL CHECK (revoked IN (0, 1)),
+	expires_at     INTEGER,
+	written_by     TEXT NOT NULL,
+	written_via    TEXT NOT NULL,
+	written_device TEXT NOT NULL DEFAULT '',
+	from_card      TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	PRIMARY KEY (grant_id, version)
+);
+CREATE TABLE delegate_grant_capabilities (
+	grant_id   TEXT NOT NULL,
+	version    INTEGER NOT NULL,
+	capability TEXT NOT NULL CHECK (capability IN ('observe', 'answer.questions', 'answer.permissions',
+		'act.message', 'act.launch', 'act.steer', 'act.close', 'act.pr_create', 'merge.when', 'directive.broadcast')),
+	PRIMARY KEY (grant_id, version, capability),
+	FOREIGN KEY (grant_id, version) REFERENCES delegate_grant_versions(grant_id, version) ON DELETE CASCADE
+);
+CREATE TABLE delegate_ceilings (
+	workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	version        INTEGER NOT NULL CHECK (version >= 1),
+	written_by     TEXT NOT NULL,
+	written_via    TEXT NOT NULL,
+	written_device TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	PRIMARY KEY (workspace_id, version)
+);
+CREATE TABLE delegate_ceiling_capabilities (
+	workspace_id TEXT NOT NULL,
+	version      INTEGER NOT NULL,
+	capability   TEXT NOT NULL CHECK (capability IN ('observe', 'answer.questions', 'answer.permissions',
+		'act.message', 'act.launch', 'act.steer', 'act.close', 'act.pr_create', 'merge.when', 'directive.broadcast')),
+	PRIMARY KEY (workspace_id, version, capability),
+	FOREIGN KEY (workspace_id, version) REFERENCES delegate_ceilings(workspace_id, version) ON DELETE CASCADE
+);
+CREATE TABLE delegate_pauses (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	paused_at INTEGER NOT NULL,
+	paused_by TEXT NOT NULL,
+	via       TEXT NOT NULL,
+	device    TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE audit ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN need_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN approval TEXT NOT NULL DEFAULT '' CHECK (approval IN ('', 'grant', 'rule', 'auto', 'card'));
+ALTER TABLE audit ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN grant_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE audit ADD COLUMN card_id TEXT NOT NULL DEFAULT '';
+`,
+	// v137: the per-workspace knowledge switch, off (the old brief) for
+	// every workspace until an admin turns it on.
+	`
+ALTER TABLE workspaces ADD COLUMN knowledge INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

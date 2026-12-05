@@ -355,6 +355,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	if sp == nil {
+		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
+			return nil, err
+		}
+	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
@@ -547,9 +552,13 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if entry.spare != nil {
 		// Before the start adds what is the run's own to the plan. An
 		// update of the agent would change what the claim compares.
-		if entry.spare.spec, err = s.specDigest(ctx, run, actor, plan); err != nil {
-			return err
+		spec, specErr := s.specDigest(ctx, run, actor, plan)
+		if specErr != nil {
+			return specErr
 		}
+		s.mu.Lock()
+		entry.spare.spec = spec
+		s.mu.Unlock()
 	} else {
 		s.updateHarness(run, plan, profile)
 	}

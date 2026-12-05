@@ -108,12 +108,12 @@ func stored(t *testing.T, e *testEnv, member domain.MemberID) (prefs, notes []st
 	for _, p := range list {
 		prefs = append(prefs, strings.Join([]string{p.Text, p.WorkspaceID, map[bool]string{true: "on", false: "off"}[p.Enabled], p.Source}, "|"))
 	}
-	typed, err := e.db.TypedMemory(context.Background(), member, nil)
+	typed, err := e.db.TypedKnowledge(context.Background(), member, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range typed {
-		notes = append(notes, strings.Join([]string{string(n.WorkspaceID), string(n.Kind), string(n.Scope), n.Body, map[bool]string{true: "pinned", false: ""}[n.PinnedAt != nil]}, "|"))
+		notes = append(notes, strings.Join([]string{string(n.WorkspaceID), string(n.NoteKind), string(n.ScopeKind), n.Current.Body, map[bool]string{true: "pinned", false: ""}[n.PinnedAt != nil]}, "|"))
 	}
 	slices.Sort(prefs)
 	slices.Sort(notes)

@@ -414,8 +414,10 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 	}
 	if p.Database != "" && m.StoreSchema > schema {
 		snap := snapshotPath(p.StateDir)
-		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
+		for _, last := range []string{snap, oldSnapshotPath(p.StateDir)} {
+			if err = os.Remove(last); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("remove the last database snapshot: %w", err)
+			}
 		}
 		if p.Ledger != nil {
 			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {

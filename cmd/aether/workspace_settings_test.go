@@ -49,6 +49,25 @@ func TestWorkspaceSettingsQuestionsKeepsSteerOthers(t *testing.T) {
 	}
 }
 
+// --message-others everyone sends the permissive policy as an explicit
+// empty steer_others, which the server tells from a missing key.
+func TestWorkspaceSettingsEveryoneSendsSteerOthers(t *testing.T) {
+	ws := protocol.Workspace{ID: "ws-1", Name: "app", SteerOthers: domain.SteerOthersAdminsOnly}
+	settings := &fakeReply{result: protocol.WorkspaceSettingsResult{Workspace: protocol.Workspace{ID: "ws-1", Name: "app"}}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList:        {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{ws}}},
+		protocol.MethodWorkspaceSettings:    settings,
+		protocol.MethodWorkspaceChildLimits: {result: protocol.ChildLimits{MaxLive: 4}},
+	})
+	if _, err := captureStdout(t, func() error { return workspaceSettings([]string{"--message-others", "everyone"}) }); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(settings.params(), &sent); err != nil || string(sent["steer_others"]) != `""` {
+		t.Fatalf("workspace.settings params = %s, %v; want steer_others \"\"", settings.params(), err)
+	}
+}
+
 func TestParseMessageOthers(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                           "",

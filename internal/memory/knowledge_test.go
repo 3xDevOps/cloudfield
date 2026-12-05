@@ -54,7 +54,13 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 		t.Fatalf("a member's rule for themselves = %+v, %v; want active for them", mine.Item, err)
 	}
 	_, err = f.svc.KnowledgeInvalidate(ctx, f.dana.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: own.Item.ID})
-	wantDenied(t, "a collaborator's withdrawal of the admin's rule", err, "a workspace admin makes it active")
+	wantDenied(t, "a collaborator's withdrawal of the admin's rule", err,
+		"knowledge.invalidate: permission denied: a collaborator may propose a workspace rule; a workspace admin withdraws it (knowledge.invalidate "+own.Item.ID+", docs/knowledge.md)")
+	_, err = f.svc.KnowledgeWrite(ctx, f.dana.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Force-push when you like"})
+	wantDenied(t, "a collaborator's edit of the admin's rule", err,
+		"knowledge.write: permission denied: a collaborator may propose a workspace rule; a workspace admin edits it (knowledge.write "+own.Item.ID+" with expected_version, docs/knowledge.md)")
+	_, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Scope: "repository", ScopeRef: "org/api", Text: "Never force-push main"})
+	wantError(t, err, protocol.CodeInvalidParams, "knowledge.write: an edit changes only the text; supersede an active directive to change its expiry; for a proposal, withdraw it and propose again with the new expiry; to change the scope, write a new rule and withdraw this one")
 	edited, err := f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Never force-push main or release"})
 	if err != nil || edited.Item.Version != 2 || edited.Item.ApprovedBy != string(admin.ID) {
 		t.Fatalf("admin's edit = %+v, %v; want v2 approved by the admin", edited.Item, err)
@@ -128,7 +134,7 @@ func TestKnowledgeDirectiveHoldAndGo(t *testing.T) {
 		t.Fatalf("hold = %+v, %v; want an active directive", hold.Item, err)
 	}
 	_, err = f.svc.KnowledgeSupersede(ctx, f.dana.ID, protocol.KnowledgeSupersedeParams{WorkspaceID: ws, ID: hold.Item.ID, Text: "Go"})
-	wantDenied(t, "a collaborator's go", err, "a workspace admin makes it active")
+	wantDenied(t, "a collaborator's go", err, "a workspace admin supersedes it (knowledge.supersede "+hold.Item.ID+", docs/knowledge.md)")
 	goAhead, err := f.svc.KnowledgeSupersede(ctx, admin.ID, protocol.KnowledgeSupersedeParams{WorkspaceID: ws, ID: hold.Item.ID, Text: "Merges to main may resume"})
 	if err != nil || goAhead.Superseded.State != "superseded" || goAhead.Superseded.SupersededBy != goAhead.Item.ID || goAhead.Item.State != "active" {
 		t.Fatalf("go = %+v, %v; want the hold superseded by an active go", goAhead, err)
@@ -201,7 +207,12 @@ func TestKnowledgeWithdrawNeedsTheRoleNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = scoped.KnowledgeInvalidate(ctx, ada.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: rule.Item.ID, Reason: "mine"})
-	wantDenied(t, "the former owner's withdrawal", err, "a workspace admin makes it active")
+	wantDenied(t, "the former owner's withdrawal", err, "a workspace admin withdraws it (knowledge.invalidate "+rule.Item.ID+", docs/knowledge.md)")
+	if _, err = scoped.KnowledgeInvalidate(ctx, bo.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: rule.Item.ID, Reason: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = scoped.KnowledgeRestore(ctx, ada.ID, protocol.KnowledgeRestoreParams{WorkspaceID: ws, ID: rule.Item.ID})
+	wantDenied(t, "the former owner's restore", err, "a workspace admin restores it (knowledge.restore "+rule.Item.ID+", docs/knowledge.md)")
 
 	proposed, err := scoped.KnowledgeWrite(ctx, f.dana.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, Type: "rule", Text: "Squash before merge"})
 	if err != nil || proposed.Item.State != "proposed" {

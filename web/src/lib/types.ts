@@ -2444,6 +2444,14 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.live_session_limit, from internal/protocol/run_limits.go: the
+ * most live sessions one member may own, 0 for no limit, and how many the
+ * member with the most owns now. */
+export interface ServerLiveSessionLimit {
+  max_live_sessions_per_member: number
+  most_live: number
+}
+
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */

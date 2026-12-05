@@ -143,6 +143,7 @@ import type {
   ServerCapacity,
   Host,
   HostMode,
+  ServerLiveSessionLimit,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -898,6 +899,9 @@ export const api = {
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
     call<ServerRunLimits>('server.run_limits', params),
+  /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
+  serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
+    call<ServerLiveSessionLimit>('server.live_session_limit', params),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -1097,6 +1101,8 @@ export const api = {
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
   /** Ends the sign-in and waits until what it made is removed. */
   agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
+  /** Refuses, in the server's words, while sessions use the default login; an older server answers method not found. */
+  agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */

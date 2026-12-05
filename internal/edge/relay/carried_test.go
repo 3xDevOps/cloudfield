@@ -349,6 +349,7 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 	e.dir.addMember(b.id, account("1"))
 	e.connect(t, b, token)
 	own := next[edgeproto.Open](t, b)
+	eventually(t, "the splice", func() bool { return e.r.Metrics().Splices == 1 })
 
 	send(t, b.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
 	send(t, b.ws, edgeproto.ConnClosed{ConnID: own.ConnID})
@@ -356,6 +357,17 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 	next[edgeproto.Pong](t, b)
 	if e.carried() != 2 || e.r.Metrics().Splices != 1 {
 		t.Fatalf("after reports the edge ignores: %d carried, %d splices", e.carried(), e.r.Metrics().Splices)
+	}
+	for _, id := range []string{first.ConnID, own.ConnID} {
+		e.r.mu.Lock()
+		c := e.r.conns[id]
+		e.r.mu.Unlock()
+		if c == nil {
+			t.Fatalf("no record of connection %s after a report the edge ignores", id)
+		}
+		if err := context.Cause(c.ctx); err != nil {
+			t.Fatalf("connection %s cancelled by a report the edge ignores: %v", id, err)
+		}
 	}
 
 	send(t, a.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
