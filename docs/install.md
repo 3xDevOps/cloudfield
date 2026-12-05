@@ -1505,8 +1505,8 @@ sidebar, whose **Update** opens **Update now** and **Update when idle**,
 
 ```
 v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
-  cfd server update --version v0.10.0-nightly.12
-  cfd server update --version v0.10.0-nightly.12 --when idle
+  cloudfield server update --version v0.10.0-nightly.12
+  cloudfield server update --version v0.10.0-nightly.12 --when idle
 ```
 
 A server that cannot replace its own binaries, such as the unprivileged

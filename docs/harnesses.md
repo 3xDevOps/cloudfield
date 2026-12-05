@@ -146,7 +146,7 @@ You do this once per agent, per person.
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
-   `codex: login file found; cfd account usage checks that the vendor accepts it`,
+   `codex: login file found; cloudfield account usage checks that the vendor accepts it`,
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
@@ -158,7 +158,7 @@ You do this once per agent, per person.
 
    ```text
    cloudfield: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
-     cfd agent login claude
+     cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
 

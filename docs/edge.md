@@ -775,7 +775,7 @@ that its new address is <new>.`, followed by `You are already signed in at
 address. The app fills in no address and starts no sign-in because of a notice;
 sign in there yourself, with `cfd login --edge <new address>`. When a linked server is behind a retired
 address, the connection error is titled `<old relay host> says it is retired`,
-gives the `cfd login --edge <new address>` command and shows the edge's
+gives the `cloudfield login --edge <new address>` command and shows the edge's
 refusal text.
 
 `cfd login` sends the relay origin it signs in for with the device start

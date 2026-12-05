@@ -45,14 +45,15 @@ desktop app without administrator rights:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 ```
 
-It worked if `cfd version` prints the release on your computer, and
-`cloudfield-server version` (or `--version`) on the server.
-
 The guides type the CLI as `cfd`, which comes with the first release that
 carries it. Where `cfd` is not found or is another program, type `cloudfield`
-or the name the installer printed. An existing install gets `cfd` at its next
-update. On macOS the installer does not make `cfd`: the client makes it the
-first time a release that knows it runs.
+or the name the installer printed. An existing install gets `cfd` when it
+first runs after an update to a release that carries it. On macOS the
+installer does not make `cfd`: the client makes it the first time a release
+that knows it runs.
+
+It worked if `cfd version` (or the name above) prints the release on your
+computer, and `cloudfield-server version` (or `--version`) on the server.
 
 [install.md](install.md) covers every platform, `--role none` (binaries only),
 upgrades and removal.
@@ -127,7 +128,7 @@ computer, if you have not done it. Item 3 links your computer: that is step 3,
 so keep the claim link or host name. Item 4 is optional
 ([connectors.md](connectors.md)); skip it for now.
 
-With neither, item 3 is `cfd link <this-host>:2222`. With the edge, linking
+With neither, item 3 is `cloudfield link <this-host>:2222`. With the edge, linking
 by address before the claim works only on the server or through an SSH tunnel
 ([networking.md](networking.md#the-first-admin)).
 
@@ -270,7 +271,7 @@ A path creates a workspace named after the clone, with its checked-out branch as
 the base branch, adds the `aether` remote and pushes the base branch, ending
 with `pushed <branch> to workspace <name>`. A GitHub URL makes the server fetch
 the default branch with your GitHub connection and print the
-`cfd workspace mirror adopt` command that makes the fetched commit the base;
+`cloudfield workspace mirror adopt` command that makes the fetched commit the base;
 review the commit first. Both are safe to re-run: a clone already imported is
 linked to its existing workspace.
 
@@ -583,14 +584,14 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cloudfield-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
 | `device "<label>", signed in as <account>, is waiting for approval` | The server admits approved devices only. An admin approves it from its **Needs you** card, or runs the command the message prints. |
 | `no Cloudfield member for this key` | No member has this SSH key: someone else linked first, or you joined through the edge. Ask an admin to invite you ([teams.md](teams.md)), or link through the edge. |
-| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cfd workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
+| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |
 | `[cloudfield] harness exited with code 127` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |
 | **The agent is not signed in** in an Enhanced session | Log the agent in from a terminal in the session, then send your message again. |
 | `scheduler: insufficient host memory headroom: ...` | The server keeps 2 GiB (or a tenth of its memory) free, plus 512 MiB for each session that is starting and, for each saved session VM that wakes, the memory it saved. Free memory, or wait for other sessions to start. The error can instead say `the server stalled on memory for <n>% of the last 60s`: the server is blocked on memory even though some is free. See [Recover from memory pressure](failure-handling.md#recover-from-memory-pressure). |
 | `runrepo: gh exited <n>: ...` in **Publish…** | The session's account has no working `gh` login. Connect GitHub as in step 5, then click **Refresh status**. |
-| `session <id> not found; cfd sessions lists sessions` | Pass a session id that `cfd sessions` prints; `cfd sessions --all` also prints the finished sessions past the newest 100. |
+| `session <id> not found; cloudfield sessions lists sessions` | Pass a session id that `cfd sessions` prints; `cfd sessions --all` also prints the finished sessions past the newest 100. |
 | `no clone of workspace <id> is linked; in your clone of it run: cloudfield link <server> --repo . --workspace <id>` | `cfd pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cfd workspace import <path>`. |
 
 Later failures, such as reboots, full disks and stalls, are in

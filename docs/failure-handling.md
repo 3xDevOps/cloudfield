@@ -223,7 +223,7 @@ it can end and form again with nothing new to say. It ends when the turn
 ends, works or makes progress, or the queue empties. After a server restart
 the 30 minutes of silence start again for a turn not yet flagged; a stall
 already shown is kept. Its cause stays `stall`, so `cfd wait` exits 3
-for it, as for any other need, and names `cfd interrupt <session-id>`.
+for it, as for any other need, and names `cloudfield interrupt <session-id>`.
 
 It does not cover:
 
@@ -1300,7 +1300,7 @@ in:
 ```text
 sessions cannot launch until an admin adopts revision <sha>
 check that it is the upstream commit you expect on <branch>, then run:
-  cfd workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
+  cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
 ```
 
 Compare `<sha>` with the upstream branch, for example with
@@ -2600,7 +2600,7 @@ abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
 **Close session…** while it shows the error. A connector or the dashboard
 assistant cannot do this for you: `aether_stop_session` refuses such a close,
 also with `acknowledge: true`, and names **Close session…** and
-`cfd close <session-id> --outcome <outcome> --force`
+`cloudfield close <session-id> --outcome <outcome> --force`
 ([connectors.md](connectors.md)); it still relabels a closed session as
 another outcome, which gives nothing up. A connector close whose own boot
 fails has already closed the session: once the boot error is stored it

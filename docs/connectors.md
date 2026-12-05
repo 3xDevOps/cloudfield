@@ -902,7 +902,7 @@ is refused with or without `acknowledge`, as `closing session <id> over its
 boot error gives up what that error says is lost, ...`, with the warnings
 and the boot error in full under `untrusted.warnings`, and names the two
 ways a person who may close the session, such as its owner or an admin,
-closes it: **Close session…** in the dashboard, or `cfd close <id>
+closes it: **Close session…** in the dashboard, or `cloudfield close <id>
 --outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 `run.close` writes the outcome before it boots the stopped VM to commit
@@ -1262,7 +1262,7 @@ with `cfd mcp revoke`.
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
 | `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cfd mcp` from an approved one |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
-| `connector.revoke: no connector <id>; cfd mcp lists yours` | The id is wrong or already revoked |
+| `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
 
 A tool call can fail with:
 

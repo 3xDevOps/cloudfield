@@ -522,7 +522,7 @@ Cloudfield relay shows the notice under the signed-in edge, as text:
 is https://edge-new.example.com.`, then `You are already signed in at
 https://edge-new.example.com.` when this computer is, else `Confirm that
 address with whoever runs the edge before you sign in there. Then run
-cfd login --edge <new address>.` The app fills in no address and
+cloudfield login --edge <new address>.` The app fills in no address and
 starts no sign-in from a notice.
 
 The Android app keeps its own device key and tokens in private storage and
@@ -765,7 +765,7 @@ Nothing made at the old address carries over once it is retired:
 - **Browser sessions** on the edge's pages are per host: sign in at the new
   sign-in host. At a retired host, a browser gets a page with status 410,
   `This address is retired`, naming the new address and two commands,
-  `cloudfield-server edge move <new relay origin>` and `cfd login
+  `cloudfield-server edge move <new relay origin>` and `cloudfield login
   --edge <new relay origin>`, and the edge's cookies on that host are
   cleared.
 

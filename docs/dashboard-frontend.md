@@ -4758,7 +4758,7 @@ session on the login, or a login from a terminal in this session. Where
 no such button: the text says to log in from a terminal in this session, with
 that reason verbatim under it. On a run on another member's default login it
 says that member signs in again on their Agents page or with
-`cfd agent login <agent>`; on another member's added login it says
+`cloudfield agent login <agent>`; on another member's added login it says
 the owner uses Sign in again on that login's row on their Agents page and
 then a new session is needed, since this one keeps the old sign-in.
 
@@ -5947,7 +5947,7 @@ localops: listen on 127.0.0.1:8000: bind: address already in use
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
-`cfd forward <session-id> <port>` beside **Copy the command**.
+`cloudfield forward <session-id> <port>` beside **Copy the command**.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the

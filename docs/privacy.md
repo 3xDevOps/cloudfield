@@ -659,7 +659,7 @@ When `~/.aether/environment.sh`, your [environment
 recipe](environments.md#recipe), exists, the file holds it as its SHA-256
 and its lines, and the output reads `environment recipe   1 script, N
 bytes`; without one it reads `environment recipe   none: no
-~/.aether/environment.sh; cfd env draft writes one`. The recipe is
+~/.aether/environment.sh; cloudfield env draft writes one`. The recipe is
 read by the rules agent files follow below: a symlink is never followed,
 and a recipe over 256 KiB, not text, holding a control character other
 than tab or a Unicode bidirectional control, or one the secret scanner

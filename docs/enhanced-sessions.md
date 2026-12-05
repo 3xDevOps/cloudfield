@@ -143,7 +143,7 @@ cloudfield: rpc error -32602: scheduler: the session's agent offers no such opti
 ```
 
 A paused session is refused, and the error names
-`cfd resume <session-id>`. A Standard session is refused too, because
+`cloudfield resume <session-id>`. A Standard session is refused too, because
 its model and effort change only inside the agent's own terminal:
 
 ```text
