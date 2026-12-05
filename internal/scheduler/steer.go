@@ -90,6 +90,12 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.dismissFinished(ctx, run, actor)
 	}
 	entry.killRequested = true
+	entry.stopping = true
+	defer func() {
+		s.mu.Lock()
+		entry.stopping = false
+		s.mu.Unlock()
+	}()
 	entry.killActor = actor
 	entry.killBy = by
 	workspace, cid := entry.workspaceID, entry.containerID
@@ -1109,6 +1115,14 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, status domain.RunStatus, workspace domain.WorkspaceID, cid runtime.ID, mode domain.LaunchMode, alreadyPaused bool, spec closeSpec) error {
 	run, outcome, actor := entry.runID, spec.outcome, spec.actor
 	closeReason := spec.retained
+	s.mu.Lock()
+	entry.closing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		entry.closing = false
+		s.mu.Unlock()
+	}()
 	if mode.Interactive() && !status.Terminal() {
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
