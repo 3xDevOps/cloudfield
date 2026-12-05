@@ -386,6 +386,9 @@ func TestIntegrationRealAgents(t *testing.T) {
 						want: func(turn string) turnWant {
 							want := unreported(turn)
 							want.subagent = turn + "/sub"
+							// Enhanced OpenCode 2 answers the subagent's result in a
+							// turn of its own and sends nothing when it ends.
+							want.quietEnd = ag.name == "opencode-2" && mode == domain.LaunchACP
 							return want
 						},
 					}, {
@@ -539,6 +542,10 @@ type turnWant struct {
 	reminders  int
 	compacted  bool
 	subagent   string
+	// quietEnd is set when the turn the agent starts on its own ends only
+	// after the two minutes of quiet acphost waits for an agent that sends
+	// no end for it (autonomousQuiet), so the reminder comes after them.
+	quietEnd bool
 	// late is set when the turn's report lands after the turn ended.
 	late bool
 }
@@ -749,7 +756,11 @@ func (a *realAgentRun) check(ctx context.Context, t *testing.T, turn string, aft
 		return r.StatusSeq > after && r.Status == string(domain.RunNeedsAttention) && domain.RunActivity(r.Activity) == want.activity &&
 			events.RunStatusCause(r.Cause) == want.cause && reason(r) && (!want.late || len(a.receipts(t, want.summary)) > 0) && accepted()
 	}
-	deadline, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	limit := 2 * time.Minute
+	if want.quietEnd {
+		limit += 2 * time.Minute
+	}
+	deadline, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	r := a.get(t)
 	for !settled(r) && deadline.Err() == nil {

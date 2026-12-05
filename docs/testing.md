@@ -669,7 +669,10 @@ need you while its subagent works. It should show `working`, or
 with the subagent still running in the background. Cloudfield gets no signal
 for a Codex subagent. Standard Claude Code's Stop hook can arrive without the subagent
 among its background tasks. Those sessions can read as idle; the test logs
-their idle states as a known gap and fails any other.
+their idle states as a known gap and fails any other. Enhanced OpenCode 2
+sends nothing when the turn it starts on the subagent's result ends, so its
+reminder follows two minutes of quiet and the check waits four minutes
+instead of two.
 
 Standard OpenCode sessions are not held or reminded
 ([harnesses.md](harnesses.md)). Their `turn` and `subagent` turns must end
