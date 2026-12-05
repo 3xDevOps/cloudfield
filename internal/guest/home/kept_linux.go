@@ -65,8 +65,9 @@ func sameTwice(req any) bool {
 // A repeat it holds no result for runs when the guest had heard from this
 // service before the first attempt and has not reported it finished: the
 // service keeps every call it admits before running it, so that attempt
-// has run nowhere; if it arrives late, it is answered from the repeat's run.
-// Otherwise it may
+// has run nowhere; if it arrives late, it is answered from the repeat's run,
+// or refused as the repeat was. No attempt numbered below the highest
+// done-below runs: the guest gave up on it. Otherwise it may
 // have run on a service before this one, as for a VM restored after a
 // save, and runs again only when sameTwice. A repeat whose result it did
 // not keep, past maxKept, or that differs from the call kept under its
@@ -130,6 +131,9 @@ type result struct {
 	// stale, when the call's handler set it, gives a repeat the answer to
 	// get in place of reply once what reply told the guest no longer holds.
 	stale func() any
+	// lost marks a repeat refused as lost, so its first attempt, if it
+	// arrives later, is refused too rather than run.
+	lost bool
 }
 
 type resultKey struct{}
@@ -300,22 +304,31 @@ func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*
 	defer k.mu.Unlock()
 	t := k.follow(op)
 	lock := refusal != 0 && t == &k.lockTable
-	// The guest never repeats an operation below done-below, so the stamp
-	// of such a repeat proves nothing.
-	again := same || op.heard == k.service && op.n >= t.below
+	again := same || op.heard == k.service
 	r, held := t.results[op.n]
 	switch {
 	// A first attempt can arrive after its repeat, when the connection that
 	// carried it was read late.
 	case held && r.sum == sum:
+		if r.lost {
+			return nil, false
+		}
 		return r, false
 	case op.conn < t.conn:
 		return nil, false
+	// While an operation is in flight, every done-below the guest sends is
+	// at most its number, so any attempt below is one the guest gave up on.
+	case op.n < t.below:
+		return nil, false
 	case op.attempt > 1 && (held || !again || within(op.n, t.claimLow, t.claimHigh) || !lock && within(op.n, t.unkeptLow, t.unkeptHigh)):
+		if !held && len(t.results) < maxKept {
+			t.results[op.n] = &result{sum: sum, lost: true}
+		}
 		return nil, false
 	}
-	// A first attempt replaces a result kept under its number: a VM
-	// restored twice from one snapshot numbers its operations again.
+	// A guest numbers each operation of a boot once, and a restore starts a
+	// new run of the service, so only a guest that breaks that rule sends a
+	// first attempt that differs from the call kept under its number.
 	r = &result{sum: sum, done: make(chan struct{})}
 	switch {
 	case held || len(t.results) < maxKept:
