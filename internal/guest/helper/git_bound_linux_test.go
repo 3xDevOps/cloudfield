@@ -883,10 +883,10 @@ func TestTheServerChecksTheIDsAVMsFinalCommitReports(t *testing.T) {
 	}
 }
 
-// A VM HEAD refused at the bound, which merged a workspace branch the VM
-// left out of its copy, still publishes once the bound is raised after that
-// branch is deleted, or moved to another commit, and the workspace
-// repository pruned.
+// A VM HEAD refused at the bound, which merged a workspace branch or an
+// annotated tag the VM left out of its copy, still publishes once the bound
+// is raised after that branch is deleted or moved to another commit, or that
+// tag deleted, and the workspace repository pruned.
 func TestARefusedVMHeadStillPublishesAfterABranchItBorrowedFromGoes(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, repo, work string){
 		"deleted": func(t *testing.T, repo, _ string) {
@@ -897,6 +897,9 @@ func TestARefusedVMHeadStillPublishesAfterABranchItBorrowedFromGoes(t *testing.T
 			commitRandomIn(t, work, "other.bin", 100)
 			runGit(t, work, "push", "--quiet", "--force", "origin", "other:topic")
 		},
+		"tag": func(t *testing.T, repo, _ string) {
+			runGit(t, repo, "update-ref", "-d", "refs/tags/v1")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := boundedPair(t)
@@ -905,8 +908,13 @@ func TestARefusedVMHeadStillPublishesAfterABranchItBorrowedFromGoes(t *testing.T
 			runGit(t, work, "clone", "--quiet", p.repo, work)
 			runGit(t, work, "checkout", "--quiet", "-b", "topic")
 			commitRandomIn(t, work, "topic.bin", 5000)
-			runGit(t, work, "push", "--quiet", "origin", "topic")
-			runGit(t, p.checkout, "fetch", "--quiet", p.repo, "topic")
+			borrowed := "refs/heads/topic"
+			if name == "tag" {
+				runGit(t, work, "tag", "-a", "-m", "v1", "v1")
+				borrowed = "refs/tags/v1"
+			}
+			runGit(t, work, "push", "--quiet", "origin", borrowed)
+			runGit(t, p.checkout, "fetch", "--quiet", p.repo, borrowed)
 			runGit(t, p.checkout, "merge", "--quiet", "--no-edit", "FETCH_HEAD")
 			runGit(t, p.checkout, "add", "big.bin")
 			runGit(t, p.checkout, "commit", "--quiet", "-m", "big")

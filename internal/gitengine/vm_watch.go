@@ -510,12 +510,13 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The VM also leaves out the HEAD the store last staged, such as one the
 	// bound refused, which the store holds already, and what it shares with
 	// any branch or tag of the workspace, such as a base branch or a tagged
-	// release it merged.
+	// release it merged. An annotated tag is listed with the commit it names,
+	// which is what the store borrows and what a pin of the haves keeps.
 	haves := []string{meta.Base, have}
 	if validObjectID(last) {
 		haves = append(haves, last)
 	}
-	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/", "refs/tags/")
+	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname) %(*objectname)", "refs/heads/", "refs/tags/")
 	if err != nil {
 		return "", err
 	}
