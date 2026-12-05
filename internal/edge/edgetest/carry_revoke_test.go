@@ -153,14 +153,15 @@ func TestRelayedSessionsAcrossControlChannels(t *testing.T) {
 	alive(t, "bob after the control channel was replaced", sb)
 
 	// The probe enrolls from another process, which holds no connection,
-	// reads Ready and leaves: the first control channel is the probe's, the
-	// second the server's own.
+	// reads Ready and leaves before any message of its own. The edge
+	// records the server as signing, so the probe's channel never counts
+	// and the server's own stays.
 	from = h.proxy.mark()
 	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
 		t.Fatal("the move to an address the edge does not serve went through")
 	}
-	if c := h.carriedTo(s, from, 2); len(c.Conns) < 2 {
-		t.Fatalf("after the probe the server was told %+v", c)
+	if c, err := h.carriedOn(s, from, 1); err == nil {
+		t.Fatalf("the probe's channel was told %+v", c)
 	}
 	backOnline(t, h, s)
 	alive(t, "alice after the probe", sa)

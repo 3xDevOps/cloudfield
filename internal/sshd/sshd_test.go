@@ -1191,6 +1191,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // buildTestEnv builds a server on a fresh store. Unless scoped, the server
 // sees it through storetest.Unscoped, so tests written before workspace
 // access existed keep every member reaching every workspace.
+// testSealing is the one turn every test server shares to encrypt or open
+// a sign-ins file: each takes 256 MiB, which the race detector multiplies,
+// so tests in parallel ran out of memory under -race.
+var testSealing = make(chan struct{}, 1)
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1265,6 +1270,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	srv.sealing = testSealing
 	e.srv = srv
 	serveCtx, cancel := context.WithCancel(context.Background())
 	e.serveCancel = cancel

@@ -347,6 +347,70 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	r.readsX(t, tree)
 }
 
+// A HEAD the workspace repository already has, past the fork point, is
+// read from the repository, not received.
+func TestThePruneKeepsAHeadTheRepositoryHad(t *testing.T) {
+	r := newBaseReceive(t)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "on main after the fork point\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:refs/heads/main")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	r.receive(t)
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the snapshot's HEAD %s after the prune: %v: %s", head, err, out)
+	}
+}
+
+// A client may fast-forward the session branch to a commit the guest then
+// checks out from upstream; the server never published it, so the
+// branch naming it keeps nothing once the session publishes a reset.
+func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
+	r := newBaseReceive(t)
+	branch := "refs/heads/" + r.meta.Branch
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "pushed by a client\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	r.receive(t)
+	if err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the snapshot's HEAD %s after the prune: %v: %s", head, err, out)
+	}
+}
+
+// A publish advertises the branch a client moved as a have, so the guest
+// leaves out what it reaches.
+func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
+	r := newBaseReceive(t)
+	branch := "refs/heads/" + r.meta.Branch
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "pushed by a client\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
+	r.write(t, "z.txt", "the session's own\n")
+	r.commit(t, "add z.txt")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	ctx := context.Background()
+	if err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the published head %s after the prune: %v: %s", head, err, out)
+	}
+}
+
 // A session whose HEAD is still its fork point wants and has the same
 // commit; the fork point is pinned every time, whatever order the lookup
 // takes.
@@ -354,7 +418,7 @@ func TestAForkPointThatIsAlsoWantedIsPinned(t *testing.T) {
 	for i := range 30 {
 		r := newBaseReceive(t)
 		tree := gitOutput(t, r.repo, "rev-parse", r.base+"^{tree}")
-		if err := r.e.pinBorrowed(context.Background(), r.repo, baseRun, []string{tree, r.base}, []string{r.base}); err != nil {
+		if err := r.e.pinBorrowed(context.Background(), r.repo, baseRun, r.meta, []string{tree, r.base}, []string{r.base}); err != nil {
 			t.Fatal(err)
 		}
 		if parents := gitOutput(t, r.repo, "rev-list", "--parents", "-n", "1", heldPinRoot+string(baseRun)); !strings.Contains(parents, r.base) {

@@ -352,9 +352,11 @@ func TestTransferOwner(t *testing.T) {
 		ec.send(edgeproto.OwnerTransferResult{ID: got.ID, Owner: got.Owner, Error: answer})
 		return <-done
 	}
-	refusal := "ownership report refused: account is blocked by this edge's operator"
-	if err := transfer(refusal); err == nil || !strings.Contains(err.Error(), refusal) {
-		t.Fatalf("transfer the edge refused = %v", err)
+	// The protocol refuses control characters in the text, not a line
+	// separator or a bidi override.
+	refusal := "ownership report refused: account is blocked\u2028\u202eby this edge's operator"
+	if err := transfer(refusal); err == nil || !strings.Contains(err.Error(), "ownership report refused: account is blocked??by this edge's operator") {
+		t.Fatalf("transfer the edge refused = %q, want its refusal with the separator and the override as ?", err)
 	}
 	if owner, _ := a.state.Owner(); owner == nil || *owner != testOwner {
 		t.Fatalf("owner after a refused transfer = %+v, want the previous one", owner)

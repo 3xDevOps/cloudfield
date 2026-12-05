@@ -2,7 +2,9 @@ package server
 
 import (
 	"errors"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
@@ -27,6 +29,9 @@ func init() {
 			Recovered: d.Runs.RecoveryReady(),
 			Tick:      d.Config.WaitPoll / 4,
 			WaitPoll:  d.Config.WaitPoll,
+		}
+		if gs, ok := d.Store.(grant.Store); ok {
+			cfg.Grants = &grant.Decider{Store: gs, Now: time.Now}
 		}
 		p, pushing := d.SSH.Services.Push.(*push.Service)
 		if pushing {

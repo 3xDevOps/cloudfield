@@ -101,7 +101,7 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   With `session-runtime vm`, the server keeps each member who launches
   Enhanced sessions
   [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
-  a launch, at most 24 at once, and makes one only while twice that memory
+  a launch, at most 16 at once, and makes one only while twice that memory
   reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
   server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
   each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
@@ -870,7 +870,7 @@ after the key and value of `config set`.
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
-| `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then every start logs `staging git is not confined` and `cloudfield-server status` says so. |
+| `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then every start logs `staging git is not confined` and `cloudfield-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cloudfield-server config path)"`. |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
 unit loads. A member's agent logins live in their home
@@ -1789,7 +1789,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
 | `repos/` | One bare git repository per workspace. |
 | `checkouts/` | One git worktree per session, and each session's recorded diff history in `<run-id>.diffsnap/`. With `session-runtime vm`, `<run-id>/` holds the session's checkout disk instead of a worktree. |
-| `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. |
+| `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. The recording of an Environment terminal tab named `login-…`, where a default login's sign-in runs, is deleted when the tab ends ([privacy.md](privacy.md#agent-logins)). |
 | `homes/<member>/` | Each member's persistent home: installed agents, agent logins other than added ones, uploaded configuration, and their GitHub token. |
 | `logins/<member-id>/<agent>/<login-id>/` | Each Claude Code login a member added beside the one in their home: its sign-in, and what Claude Code recorded at sign-in ([privacy.md](privacy.md#agent-logins)). With `session-runtime vm`, a login signed in again reads from `<login-id>.gen-<sign-in-id>/`, which `<login-id>.current` names. |
 | `signing-keys/` | Each member's private commit signing key, which no container mounts. Without a backup, each member runs `cloudfield github connect` again for a new key. |
@@ -1889,8 +1889,9 @@ What you leave out is recreated on start, with these effects:
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
 > ([security.md](security.md#github-credentials-and-signing-keys)). To move one
-> member's sign-ins instead, they run `cloudfield export --logins`
-> ([privacy.md](privacy.md#sign-ins)).
+> member's Claude Code logins instead, they run `cloudfield export --logins`,
+> then `cloudfield import --logins` on the new server, and sign Codex and
+> GitHub in again there ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

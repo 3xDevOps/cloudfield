@@ -2568,12 +2568,13 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending sudo command of a Default session | owner or an admin | Permission requested |
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
+| Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
 | Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: … |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
-| `state` `needs-you` with a `needs input: <question>` reason | owner | Agent asks: …, with **Reply** |
+| `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
@@ -8228,7 +8229,9 @@ server-fetched source with its mirror status and deploy key, the checkout
 Origin) with its Advanced part open; **Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
-sessions with **Change…** (`workspace.settings`), and, where the server offers
+sessions with **Change…** (`workspace.settings`), whose dialog also has a
+**Questions** switch, shown only when the workspace carries `questions` and
+sent only when changed, and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**

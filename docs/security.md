@@ -437,6 +437,21 @@ is the agent's: read it before you allow it.
   <id> is closing, so its sudo request cannot be answered` (`closed` or
   `being stopped` in place of `closing`), and the command does not run. A
   Relaunch that thaws the same agent within the 10 minutes shows it again.
+  A close that stops the sandbox (a VM, or an Enhanced session's container)
+  ends the processes that asked, so its Relaunch withdraws the request: the
+  shim, if still connected, prints `sudo: the session was relaunched, so
+  this command's request was withdrawn`. An account move that replaces the
+  sandbox withdraws it with `sudo: the session moved to another account's
+  sandbox, so this command's request was withdrawn`.
+- A request belongs to the sandbox whose processes asked. When an
+  [idle sleep](failure-handling.md#idle-sleep) stops the sandbox, when a
+  wake that failed stops it again, when low disk space deletes a sleeping
+  VM's saved memory, when a wake starts it again from its disk, or when an
+  account move replaces it, a command from before then neither waits nor
+  runs, even during the workspace setup script: `sudo: the session's
+  sandbox stopped since this command asked, so its request was withdrawn`.
+  A sleep or wake that keeps the sandbox's processes, and a stop that
+  fails, keep their requests.
 - The shim accepts `sudo [-u user] [-E] [-H] [-n] [--] command [args...]`.
   `-E` and `-H` change nothing. `-n` fails instead of asking, with `sudo: a
   person must allow this command; -n cannot wait for one`. Any other flag
@@ -481,7 +496,8 @@ What it does not protect:
   Your sessions hold your home: a `cloudfield` CLI login or a connector token
   an agent finds there is yours, and the server cannot tell its call from one
   you made. With a CLI login it can also export your sign-ins with a
-  passphrase it picks, your Linear key and added Claude Code logins included
+  passphrase it picks, your Linear key and added Claude Code logins included,
+  and import a login of its own into your login places
   ([privacy.md](privacy.md#sign-ins)). Keep CLI logins and connector tokens
   out of the homes and workspace secrets your sessions mount.
 - Any program on a tailnet device the server knows as yours, including
@@ -728,7 +744,10 @@ home's login, which it already held: Cloudfield then still shows the
 session on the added login, and the session reaches no other member's
 login.
 
-Only the member signs a login in. `agent.login.add`, `agent.login.result`,
+Only the member signs a login in, or imports one from a sign-ins file
+they made (`cloudfield import --logins`,
+[privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off
+for shares, and refuses anything but a subscription sign-in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
 assistant cannot`, and its tools offer no `agent.login` method. No connector

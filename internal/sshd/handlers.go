@@ -583,6 +583,10 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
+			if sleep.WakingSince != nil {
+				waking := sleep.WakingSince.UTC().Format(time.RFC3339Nano)
+				out.WakingSince = &waking
+			}
 			if sleep.WakeErrorSince != nil {
 				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
 				out.WakeErrorSince = &failing

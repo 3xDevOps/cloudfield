@@ -93,7 +93,7 @@ func TestCloseQuestionHasOneWinner(t *testing.T) {
 func questionsWorkspace(t *testing.T, db *DB) *domain.Workspace {
 	t.Helper()
 	ws := mustCreateWorkspace(t, db)
-	if err := db.SetWorkspaceQuestions(context.Background(), ws.ID, true); err != nil {
+	if err := db.SetWorkspaceQuestions(context.Background(), ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	return ws
@@ -110,7 +110,7 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
 	q := mustAsk(t, db, run.ID, "Ship it?")
 	now := time.Now().UTC()
-	if err := db.SetWorkspaceQuestions(ctx, ws.ID, false); err != nil {
+	if err := db.SetWorkspaceQuestions(ctx, ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, to := range []string{"answered", "defaulted"} {
@@ -122,7 +122,7 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, "", now); !errors.Is(err, ErrQuestionsOff) {
 		t.Fatalf("dismiss with questions off = %v, want ErrQuestionsOff", err)
 	}
-	if err := db.SetWorkspaceQuestions(ctx, ws.ID, true); err != nil {
+	if err := db.SetWorkspaceQuestions(ctx, ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Answer: "yes", At: now}); !errors.Is(err, ErrQuestionClosed) || got.State != "open" {

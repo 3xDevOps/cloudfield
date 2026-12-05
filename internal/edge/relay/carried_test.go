@@ -585,12 +585,12 @@ func TestCarriedFollowsReady(t *testing.T) {
 		}
 		go func() {
 			for {
-				m, err := readControl(context.Background(), cur.ws)
+				m, _, err := readControl(context.Background(), cur.ws)
 				if err != nil && !errors.Is(err, edgeproto.ErrUnknownMessage) {
 					return
 				}
 				if o, ok := m.(edgeproto.Open); ok {
-					_ = writeControl(context.Background(), cur.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "busy"})
+					_, _ = writeControl(context.Background(), cur.ws, edgeproto.OpenResult{ConnID: o.ConnID, Error: "busy"})
 				}
 			}
 		}()

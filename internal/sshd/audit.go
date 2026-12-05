@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -75,6 +76,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodMemberExport:          true,
 	protocol.MethodMemberImport:          true,
 	protocol.MethodMemberSignInsExport:   true,
+	protocol.MethodMemberSignInsImport:   true,
 
 	protocol.MethodHostSet:          true,
 	protocol.MethodHostRemove:       true,
@@ -222,12 +224,17 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = ids.State
 	case protocol.MethodMemberExport, protocol.MethodMemberSignInsExport:
 		target = res.SHA256
-	case protocol.MethodMemberImport:
+	case protocol.MethodMemberImport, protocol.MethodMemberSignInsImport:
 		// The file arrived even when the import refused it.
 		var in struct {
 			Content []byte `json:"content_base64"`
+			DryRun  bool   `json:"dry_run"`
 		}
 		if json.Unmarshal(params, &in) == nil {
+			// A sign-ins import that went ahead had its entry written first.
+			if method == protocol.MethodMemberSignInsImport && !in.DryRun && perr == nil {
+				return
+			}
 			sum := sha256.Sum256(in.Content)
 			target = hex.EncodeToString(sum[:])
 		}
@@ -252,6 +259,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		WorkspaceID: clipID(workspace), Target: clipID(target), Security: changed}
 	if perr != nil {
 		e.Code = perr.Code
+	}
+	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
+		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
 	}
 	s.recordAudit(ctx, e)
 }

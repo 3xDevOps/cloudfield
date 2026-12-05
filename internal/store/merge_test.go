@@ -103,6 +103,7 @@ var memberRefs = map[string]bool{
 	"workspace_grants.member_id":               true,
 	"workspace_grants.granted_by":              false,
 	"workspaces.owner_member_id":               true,
+	"workspaces.questions_set_by":              false,
 	"host_members.member_id":                   false,
 	"host_workspaces.allowed_by":               false,
 	"hosts.enabled_by":                         false,

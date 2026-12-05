@@ -219,10 +219,10 @@ type Server struct {
 	// concurrent demotions must not both observe two admins and leave the
 	// deployment with none.
 	registerMu sync.Mutex
-	// sealing holds a token while a sign-ins file is encrypted, which takes
-	// about 256 MiB, so the server encrypts one at a time.
+	// sealing holds a token while a sign-ins file is encrypted or opened,
+	// which takes about 256 MiB, so the server does one at a time.
 	sealing chan struct{}
-	// sealWaiting counts the exports waiting for sealing.
+	// sealWaiting counts the exports and imports waiting for sealing.
 	sealWaiting atomic.Int32
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
@@ -595,6 +595,10 @@ func (s *Server) spawn(fn func()) {
 		fn()
 	}()
 }
+
+// HostKey is the host key the server presents, the one signer of it in
+// the process.
+func (s *Server) HostKey() ssh.Signer { return s.hostKey }
 
 // Addr returns the listening address, or nil before Serve has bound it.
 func (s *Server) Addr() net.Addr {

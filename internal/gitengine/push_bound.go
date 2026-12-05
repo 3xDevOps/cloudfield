@@ -35,13 +35,13 @@ func describeSize(n int64, whole bool) string {
 	return fmt.Sprintf("at least %d bytes", n)
 }
 
-// workspaceBound is repo's boundKey, defaultPushBound when the repository
-// sets none. A file the repository's config includes counts, as for git.
-func (e *Engine) workspaceBound(ctx context.Context, repo string) (int64, error) {
+// workspaceBound is repo's boundKey, def when the repository sets none.
+// A file the repository's config includes counts, as for git.
+func (e *Engine) workspaceBound(ctx context.Context, repo string, def int64) (int64, error) {
 	out, err := e.git(ctx, repo, "config", "--local", "--includes", "--type=int", "--get", boundKey)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return defaultPushBound, nil
+		return def, nil
 	}
 	if err != nil {
 		return 0, fmt.Errorf("gitengine: read %s of %s: %w", boundKey, repo, err)

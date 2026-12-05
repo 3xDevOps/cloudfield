@@ -16,12 +16,15 @@ import (
 )
 
 // spareRecord is what a spare's sidecar carries for the next server and its
-// row does not: the digest of the sandbox it started in, the session whose
-// subsessions it serves, and the guest protocol of the server that made it.
+// row does not: the digest of the sandbox it started in, whether it serves
+// subsessions, and the guest protocol of the server that made it. Parent is
+// read only: a server that kept one spare for each lead recorded the lead,
+// and such a spare is in no pool.
 type spareRecord struct {
-	Spec   string       `json:"spec"`
-	Parent domain.RunID `json:"parent,omitempty"`
-	Guest  int          `json:"guest"`
+	Spec       string       `json:"spec"`
+	Subsession bool         `json:"subsession,omitempty"`
+	Parent     domain.RunID `json:"parent,omitempty"`
+	Guest      int          `json:"guest"`
 }
 
 // record is nil until the spare's sandbox is digested.
@@ -29,7 +32,7 @@ func (sp *spare) record() *spareRecord {
 	if sp == nil || sp.spec == "" {
 		return nil
 	}
-	return &spareRecord{Spec: sp.spec, Parent: sp.target.parent, Guest: sp.guest}
+	return &spareRecord{Spec: sp.spec, Subsession: sp.target.subsession, Guest: sp.guest}
 }
 
 // spareLeft is the spare the last server made as run r, from its row and
@@ -40,18 +43,14 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 	}
 	done := make(chan struct{})
 	close(done)
-	sp := &spare{
+	return &spare{
 		member: r.MemberID,
 		target: spareTarget{
 			workspace: r.WorkspaceID, harness: r.Harness, account: r.AccountMember(),
-			permission: cmp.Or(r.Permission, domain.PermissionDefault), limits: r.Limits, parent: rec.Parent,
+			permission: cmp.Or(r.Permission, domain.PermissionDefault), limits: r.Limits, subsession: rec.Subsession,
 		},
 		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt, spec: rec.Spec, guest: rec.Guest,
 	}
-	if rec.Parent != "" {
-		sp.target.baseBranch, sp.base = r.BaseBranch, r.BaseCommit
-	}
-	return sp
 }
 
 // leaveSpareHalted reports whether r is a spare the last server left
@@ -75,6 +74,8 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 		reason = "the server that made it kept no record of it for the next"
 	case sc.Spare.Guest != guest.Protocol:
 		reason = fmt.Sprintf("its VM was started for guest protocol %d, and this server speaks %d", sc.Spare.Guest, guest.Protocol)
+	case sc.Spare.Parent != "":
+		reason = "it was made for the subsessions of one session, which no pool serves"
 	case r.ParentRunID != "":
 		reason = "it was reserved for a subsession"
 	case sc.KillRequested:
@@ -177,18 +178,21 @@ func (s *Scheduler) keepSpare(ctx context.Context, run *domain.Run) bool {
 	return false
 }
 
-// unholdSpare takes sp and its kind of launch back from its member, and
-// reports whether sp was still theirs.
+// unholdSpare takes sp back from its member, with its kind of launch when
+// that has no other spare, and reports whether sp was still theirs.
 func (s *Scheduler) unholdSpare(sp *spare) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.members[sp.member]
-	if m == nil || m.slots[sp.target] == nil || m.slots[sp.target].spare != sp {
+	if m == nil || m.slots[sp.target] == nil {
 		return false
 	}
-	delete(m.slots, sp.target)
-	s.sparesKept.Add(-1)
-	return true
+	slot := m.slots[sp.target]
+	held := len(s.takeSpares(slot, func(other *spare) bool { return other == sp })) > 0
+	if held && len(slot.spares) == 0 {
+		delete(m.slots, sp.target)
+	}
+	return held
 }
 
 // spareAllowed checks run, the row of spare sp the last server made, as
@@ -206,14 +210,20 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 			return err
 		}
 	}
-	if _, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID); err != nil {
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
 		return err
 	}
 	_, profile, _, err := s.command(ctx, run.WorkspaceID, member, account, run.Harness, run.Mode, "", "", "")
 	if err != nil {
 		return err
 	}
-	if target, ok := spareTargetOf(run, domain.LaunchOptions{FromCommit: sp.base}, profile, sp.target.parent); !ok || target != sp.target {
+	var opts domain.LaunchOptions
+	if sp.target.subsession {
+		// A subsession names the commit it starts from.
+		opts.FromCommit = run.BaseCommit
+	}
+	if target, ok := spareTargetOf(run, ws, opts, profile, sp.target.subsession); !ok || target != sp.target {
 		return errors.New("no spare stands in for its kind of launch")
 	}
 	if err = s.checkDefaultLoginShared(ctx, member, account, run.Harness); err != nil {
@@ -241,8 +251,9 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 	return fallback.ResolveLoginUse(ctx, s.cfg.Store, run.HomeMember(), run.Account(), run.Harness, runWorkspaces(run))
 }
 
-// holdSpare gives sp, made at made, to its member as the spare of its kind,
-// or says why they keep none more.
+// holdSpare gives sp, made at made, to its member as a spare of its kind,
+// or says why they keep none more. A kind keeps those the last server left
+// up to the depth of a kind with no burst, as this server knows of none.
 func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,14 +265,23 @@ func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 		m = &memberSpare{slots: make(map[spareTarget]*spareSlot)}
 		s.members[sp.member] = m
 	}
+	slot, kept := m.slots[sp.target], 0
+	for _, other := range m.slots {
+		kept += len(other.spares)
+	}
 	switch {
-	case m.slots[sp.target] != nil:
-		return errors.New("its member keeps another spare of its kind")
-	case len(m.slots) >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit:
+	case slot != nil && len(slot.spares) >= s.spareDepthOf(slot):
+		return errors.New("its member keeps as many spares of its kind as they may")
+	case kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit:
 		return errors.New("its member or the server keeps as many spares as it may")
 	}
-	// The spare was made right after the last launch of its kind.
-	m.slots[sp.target] = &spareSlot{last: made, base: sp.base, spare: sp}
+	if slot == nil {
+		// The newest spare was made right after the last launch of its kind.
+		slot = &spareSlot{last: made}
+		m.slots[sp.target] = slot
+	}
+	// Recovery gives the newest first, and the one made first is in front.
+	slot.spares = slices.Insert(slot.spares, 0, sp)
 	s.sparesKept.Add(1)
 	return nil
 }

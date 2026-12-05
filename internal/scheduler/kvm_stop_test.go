@@ -88,6 +88,7 @@ func TestKVMServerStopDoesNotWaitOnHaltedVMs(t *testing.T) {
 	next := e.startNextACP(t)
 	t.Logf("the next server was ready %s after the stop began", time.Since(began).Round(time.Millisecond))
 	for run, vmID := range sessions {
+		takenUp(t, next, run)
 		if state := next.Sleep(run); !state.InMemory || !vms.Halted(t.Context(), vmID) {
 			t.Fatalf("after the restart session %s is %+v, its VM halted %v; want it asleep and halted in memory", run, state, vms.Halted(t.Context(), vmID))
 		}

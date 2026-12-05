@@ -47,7 +47,7 @@ const signInAgain = "no list of its fields exists yet; sign in again on the othe
 // and in Slack before it is returned.
 func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberSignInsExport
-	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" || fromAssistant(ctx) {
+	if !signInsInPerson(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only you export your sign-ins, with the cloudfield CLI; no connector, app or assistant can"}
 	}
 	p, perr := decodeParams[protocol.MemberSignInsExportParams](raw)
@@ -92,16 +92,25 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	}
 	sum := sha256.Sum256(sealed)
 	out.Content, out.Size, out.SHA256 = sealed, len(sealed), hex.EncodeToString(sum[:])
-	if err = s.auditSignInsExport(ctx, member, out.SHA256); err != nil {
+	if err = s.auditSignIns(ctx, member, method, out.SHA256); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: no file was returned, since its audit entry could not be written: %w", method, err))
 	}
 	return out, nil
 }
 
-// auditSignInsExport writes the security entry of a sign-ins file before
-// it is returned; auditCall, which only logs a failed write, then records
-// no second one.
-func (s *Server) auditSignInsExport(ctx context.Context, member domain.MemberID, digest string) error {
+// signInsInPerson reports whether the call behind ctx is the member's own,
+// from the cloudfield CLI or the dashboard: no connector, no app relaying
+// for them and no assistant.
+func signInsInPerson(ctx context.Context) bool {
+	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
+	return (!ok || id.connector == "") && domain.ViaFrom(ctx) == "" && !fromAssistant(ctx)
+}
+
+// auditSignIns writes the security entry of a sign-ins file exported or
+// imported by method, before the file is returned or its sign-ins
+// written; auditCall, which only logs a failed write, then records no
+// second one.
+func (s *Server) auditSignIns(ctx context.Context, member domain.MemberID, method, digest string) error {
 	as, ok := s.cfg.Store.(store.AuditStore)
 	if !ok {
 		return errors.New("this server's store keeps no audit history")
@@ -113,7 +122,7 @@ func (s *Server) auditSignInsExport(ctx context.Context, member domain.MemberID,
 		client = clientRelease(ctx)
 	}
 	return as.AddAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, ConnectorID: connector, Client: client,
-		Method: protocol.MethodMemberSignInsExport, Target: digest, Security: true})
+		Method: method, Target: digest, Security: true})
 }
 
 // fieldNames names the fields a sign-in carries, with the keys of each
@@ -379,20 +388,10 @@ func codexSignIn(data []byte) (fields map[string]json.RawMessage, kind string, m
 	if err != nil {
 		return nil, "", false, nil, "it does not parse as JSON" + again
 	}
-	var key string
-	var tokens struct {
-		Access  string `json:"access_token"`
-		Refresh string `json:"refresh_token"`
+	if kind = signinfile.CodexKind(fields); kind == "" {
+		return nil, "", false, nil, ""
 	}
-	_ = json.Unmarshal(fields["OPENAI_API_KEY"], &key)
-	_ = json.Unmarshal(fields["tokens"], &tokens)
-	switch {
-	case mode == signinfile.CodexAPIKey && key != "":
-		return fields, "API key", false, dropped, ""
-	case mode == signinfile.CodexChatGPT && (tokens.Access != "" || tokens.Refresh != ""):
-		return fields, "ChatGPT sign-in", true, dropped, ""
-	}
-	return nil, "", false, nil, ""
+	return fields, kind, mode == signinfile.CodexChatGPT, dropped, ""
 }
 
 // claudePlan is the subscription type of fields, which Keep left with only

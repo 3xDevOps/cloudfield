@@ -1,11 +1,12 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -114,7 +115,35 @@ func TestPrintAgentsEmpty(t *testing.T) {
 	}
 }
 
-func TestAgentInstallGuidance(t *testing.T) {
+// At the tab limit, an install from a terminal asks the server for a new
+// tab of its own, never the main tab, and stops with the server's error and
+// the command that retries it.
+func TestInstallInOwnTabAtTheTabLimit(t *testing.T) {
+	var asked []protocol.TerminalRequest
+	var mu sync.Mutex
+	fakeLinkedTerminal(t, nil, func(req protocol.TerminalRequest) protocol.TerminalResponse {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, req)
+		return protocol.TerminalResponse{Code: protocol.CodeInvalidState, Error: "terminal: at most 6 tabs"}
+	})
+	codex := protocol.AgentInfo{Name: "codex", InstallScript: "npm install codex", EnhancedInstallScript: "npm install codex && npm install codex-acp"}
+	var out strings.Builder
+	err := installInOwnTab(&out, codex, true)
+	want := "cli: terminal: terminal: at most 6 tabs\nthe install runs in a terminal tab of its own, never in one already open. " +
+		"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. " +
+		"Then run cloudfield agent add codex --enhanced again"
+	if err == nil || err.Error() != want || out.Len() != 0 {
+		t.Fatalf("installInOwnTab at the tab limit = %v, printed %q; want\n%s", err, out.String(), want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || !regexp.MustCompile(`^install-codex-[a-z0-9]{6}$`).MatchString(asked[0].Tab) {
+		t.Fatalf("terminal requests = %+v; want one for a new tab install-codex-<six letters or digits>", asked)
+	}
+}
+
+func TestAgentInstallScriptPrefersTheEnhancedOne(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		script   string
@@ -128,9 +157,8 @@ func TestAgentInstallGuidance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := protocol.AgentInfo{Name: tc.name, InstallScript: tc.script, EnhancedInstallScript: tc.enhanced}
-			got := terminalGuidanceError("open the terminal", errors.New("dial: refused"), agentInstallScript(agent, true)).Error()
-			if !strings.Contains(got, "cloudfield terminal") || !strings.Contains(got, tc.want) {
-				t.Fatalf("guidance = %q, want terminal and %q", got, tc.want)
+			if got := agentInstallScript(agent, true); got != tc.want {
+				t.Fatalf("agentInstallScript = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -253,14 +281,6 @@ func TestParseAgentAddLoginUnderLocalHome(t *testing.T) {
 	}
 	if want := []string{"~/.cursor/auth.json", "~/.config/x.json"}; !slices.Equal(opts.login, want) {
 		t.Fatalf("login = %v, want %v: a shell-expanded local home goes back to ~/", opts.login, want)
-	}
-}
-
-func TestTerminalGuidanceErrorKeepsTheCause(t *testing.T) {
-	cause := errors.New("start terminal: image pull failed")
-	err := terminalGuidanceError("open the environment terminal", cause, "npm install codex")
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "image pull failed") || !strings.Contains(err.Error(), "cloudfield terminal") || !strings.Contains(err.Error(), "npm install codex") {
-		t.Fatalf("err = %v, want the cause and the guidance", err)
 	}
 }
 

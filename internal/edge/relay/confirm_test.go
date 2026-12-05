@@ -175,7 +175,7 @@ func TestConfirmedClaimNotRecorded(t *testing.T) {
 	e.dir.recordErr = errors.New("disk I/O error at /var/lib/aether-edge/edge.db")
 	e.dir.mu.Unlock()
 	send(t, a.ws, confirmed(open.ConnID, acct))
-	if err := endsWithout(t, a); !strings.Contains(err.Error(), "ownership report refused: internal error") {
+	if err := endsWithout(t, a); !strings.Contains(err.Error(), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db") {
 		t.Fatalf("closed with %v", err)
 	}
 	if !e.holdsClaim(open.ConnID) {

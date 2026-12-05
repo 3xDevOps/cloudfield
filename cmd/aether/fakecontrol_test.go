@@ -96,6 +96,13 @@ func serveFakeControl(server io.ReadWriteCloser, replies map[string]*fakeReply) 
 // subsystems commands asked it for.
 func fakeLinkedServer(t *testing.T, replies map[string]*fakeReply) func() []string {
 	t.Helper()
+	return fakeLinkedTerminal(t, replies, nil)
+}
+
+// fakeLinkedTerminal is fakeLinkedServer that also answers each terminal
+// request with terminal's ack and closes it, when terminal is set.
+func fakeLinkedTerminal(t *testing.T, replies map[string]*fakeReply, terminal func(protocol.TerminalRequest) protocol.TerminalResponse) func() []string {
+	t.Helper()
 	testhome.Isolate(t)
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -133,6 +140,10 @@ func fakeLinkedServer(t *testing.T, replies map[string]*fakeReply) func() []stri
 					}
 					go func() {
 						for req := range chReqs {
+							if req.Type == "pty-req" && terminal != nil {
+								_ = req.Reply(true, nil)
+								continue
+							}
 							var sub struct{ Subsystem string }
 							if req.Type != "subsystem" || ssh.Unmarshal(req.Payload, &sub) != nil {
 								_ = req.Reply(false, nil)
@@ -141,6 +152,11 @@ func fakeLinkedServer(t *testing.T, replies map[string]*fakeReply) func() []stri
 							mu.Lock()
 							asked = append(asked, sub.Subsystem)
 							mu.Unlock()
+							if sub.Subsystem == protocol.SubsystemTerminal && terminal != nil {
+								_ = req.Reply(true, nil)
+								go answerTerminal(ch, terminal)
+								continue
+							}
 							_ = req.Reply(sub.Subsystem == protocol.SubsystemControl, nil)
 							if sub.Subsystem == protocol.SubsystemControl {
 								go serveFakeControl(ch, replies)
@@ -159,4 +175,18 @@ func fakeLinkedServer(t *testing.T, replies map[string]*fakeReply) func() []stri
 		defer mu.Unlock()
 		return slices.Clone(asked)
 	}
+}
+
+func answerTerminal(ch ssh.Channel, terminal func(protocol.TerminalRequest) protocol.TerminalResponse) {
+	defer ch.Close() //nolint:errcheck
+	line, err := protocol.ReadLine(bufio.NewReader(ch))
+	if err != nil {
+		return
+	}
+	var req protocol.TerminalRequest
+	if json.Unmarshal(line, &req) != nil {
+		return
+	}
+	ack, _ := json.Marshal(terminal(req))
+	_, _ = ch.Write(append(ack, '\n'))
 }

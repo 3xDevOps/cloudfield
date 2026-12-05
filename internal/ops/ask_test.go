@@ -106,3 +106,18 @@ func TestEndedInPersonQuestionPointsAtNeedsYou(t *testing.T) {
 		t.Fatalf("answer_with = %q, want Follow up or Dismiss in Needs you", got)
 	}
 }
+
+// A session whose close or kill waits for its wake says, in
+// aether_get_session, since when it sleeps and since when Cloudfield wakes
+// it.
+func TestSessionSaysSinceWhenItWakes(t *testing.T) {
+	f := newFake(t)
+	asleep, waking := "2026-12-04T10:00:00Z", "2026-12-04T11:00:00Z"
+	r := testRun
+	r.AsleepSince, r.Waking, r.WakingSince = &asleep, true, &waking
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+	if !strings.Contains(text, "It is asleep since "+asleep+". Cloudfield has been waking it since "+waking+".") || out["waking_since"] != waking || out["asleep_since"] != asleep {
+		t.Fatalf("aether_get_session = %q %v, want since when it sleeps and wakes", text, out)
+	}
+}

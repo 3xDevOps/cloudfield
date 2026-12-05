@@ -163,10 +163,11 @@ func describeAccount(a edgeproto.Account) string {
 var errNotConnected = errors.New("the server is not connected to the edge")
 
 func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgeproto.AccessPolicy, now time.Time) error {
-	id, err := serverID(dataDir)
+	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
 	}
+	id := edgeproto.ServerID(hostKey.PublicKey())
 	origin, err := edgeproto.Origin(edgeURL)
 	if err != nil {
 		return err
@@ -194,6 +195,10 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
 	_, _ = fmt.Fprintf(tw, "edge access\t%s\n", policy)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
+	if edgeagent.IsDSA(hostKey.PublicKey()) {
+		_, _ = fmt.Fprintf(tw, "signing\tthis server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change %s\n",
+			server.HostKeyPath(dataDir))
+	}
 	stale := status.Stale(now)
 	notice, noticed := notices.For(origin)
 	_, noticedThere := notices.For(status.Edge)
@@ -217,7 +222,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	case elsewhere && (noticed || noticedThere):
 		_, _ = fmt.Fprintf(tw, "running\tthe server last dialed %s; restart to apply edge-url: %s\n", status.Edge, cmds.Restart)
 	case noticesErr != nil:
-		_, _ = fmt.Fprintf(tw, "notices\tunreadable, so none is shown: %s\n", edgeagent.Clean(noticesErr.Error()))
+		_, _ = fmt.Fprintf(tw, "notices\tunreadable, so none is shown: %s\n", noticesErr)
 	case noticed:
 		line := edgeagent.NoticeLine(notice, cmds.Server("edge move "+shellquote.Quote(notice.Replacement)))
 		if notices.FirstUse {
@@ -242,7 +247,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 				name = "edge"
 			}
 			if t.Error != "" {
-				times = append(times, name+": "+edgeagent.Clean(t.Error))
+				times = append(times, name+": "+t.Error)
 			} else {
 				times = append(times, name+" "+t.Took.Round(100*time.Microsecond).String())
 			}
@@ -254,7 +259,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 		since, frames, serr := state.Signs(pinned)
 		switch {
 		case serr != nil:
-			_, _ = fmt.Fprintf(tw, "key proof\tunreadable: %s; the server refuses every connection until edge trust removes it\n", edgeagent.Clean(serr.Error()))
+			_, _ = fmt.Fprintf(tw, "key proof\tunreadable: %s; the server refuses every connection until edge trust removes it\n", serr)
 		case since.IsZero():
 			_, _ = fmt.Fprintln(tw, "key proof\tnone recorded; a connection without it is accepted")
 		case !frames.IsZero():
@@ -290,7 +295,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s; the edge last answered %s ago\n",
 			status.Since.Local().Format(time.DateTime), now.Sub(status.Heartbeat).Round(time.Second))
 	default:
-		_, _ = fmt.Fprintf(tw, "connection\tdisconnected since %s: %s\n", status.Since.Local().Format(time.DateTime), edgeagent.Clean(status.Error))
+		_, _ = fmt.Fprintf(tw, "connection\tdisconnected since %s: %s\n", status.Since.Local().Format(time.DateTime), status.Error)
 	}
 	if ran {
 		_, _ = fmt.Fprintln(tw, "measures\tthe server->edge control connection; it does not prove clients can reach the server")

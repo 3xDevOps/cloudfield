@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -203,7 +204,7 @@ func (s *Server) cardRefusal(ctx context.Context, id connIdentity, c assistant.C
 	if perr := s.connectorCardRefusal(ctx, id, c.Method, c.Params); perr != nil {
 		return perr
 	}
-	if !c.Origin.Covers(c.Method, ConnectorScopes) {
+	if !grants.Covers(c.Origin.ForGrant(true), c.Method, ConnectorScopes) {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s is outside the scopes %s held when its turn ran", c.Method, ConnectorLabel(id.connectorClient, id.connector))}
 	}
 	return nil

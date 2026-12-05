@@ -112,10 +112,7 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if e.cfg.VM == nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", key)
 	}
-	id := guest.Checkout{
-		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid,
-	}
+	id := vmCheckout(key, meta, uid, gid)
 	lock := e.snapshotLock(key)
 	lock.Lock()
 	defer lock.Unlock()
@@ -148,6 +145,28 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 		}
 	}
 	return disk, id, true, nil
+}
+
+// VMCheckout is who the checkout of key on a disk of its VM is now, its
+// files owned by uid:gid, for the VM to record at a boot: a claim moves a
+// spare session's base and branch. ok is false for a checkout that is gone
+// or on the server's disk.
+func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return guest.Checkout{}, false, nil
+	}
+	if err != nil || !meta.VM {
+		return guest.Checkout{}, false, err
+	}
+	return vmCheckout(key, meta, uid, gid), true, nil
+}
+
+func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
+	return guest.Checkout{
+		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid,
+	}
 }
 
 func preparedSlot(uid, gid int) string { return strconv.Itoa(uid) + "-" + strconv.Itoa(gid) }
