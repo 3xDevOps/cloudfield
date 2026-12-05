@@ -363,7 +363,38 @@ func TestALaunchNoSpareStandsInForLeavesTheSpare(t *testing.T) {
 	}
 }
 
-// The claim needs its member's cache lock and never waits for it. A launch
+// The server's own upkeep holds a member's cache lock for a moment: a cache
+// sweep, which every start of the server runs, and each session of theirs
+// that ends. A launch that finds the lock held waits that long for it, and
+// claims the spare.
+func TestALaunchThatFindsTheCachesBusyForAMomentClaimsTheSpare(t *testing.T) {
+	t.Parallel()
+	hold := func(e *testEnv) {
+		time.AfterFunc(claimLockWait/10, e.cfg.Homes.LockCaches(e.member.ID))
+	}
+	t.Run("a member's own launch", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t)
+		e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+		spare := e.waitSpare(t)
+		hold(e)
+		if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
+			t.Fatalf("the launch made %s, want the spare %s once the caches were free", claimed.ID, spare)
+		}
+	})
+	t.Run("a subsession", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t)
+		parent, spare := leadWithSpare(t, e)
+		e.reserve(t, parent, spare)
+		hold(e)
+		if claimed, err := e.subsession(t, parent, "second", spare, testBaseCommit); err != nil || claimed.ID != spare {
+			t.Fatalf("the subsession is %v, %v; want its spare %s once the caches were free", claimed, err, spare)
+		}
+	})
+}
+
+// A claim waits no longer than that for its member's cache lock. A launch
 // that finds it held, as by another start of the member's, runs cold and
 // leaves the spare, which their next launch claims.
 func TestALaunchThatFindsTheCachesBusyLeavesTheSpare(t *testing.T) {

@@ -16,6 +16,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// claimLockWait is how long a claim waits for its member's cache lock. The
+// server's own upkeep holds it for milliseconds: a cache sweep, which every
+// start of the server runs, and each session of the member's that ends.
+// Another start of theirs may hold it through a VM boot, which no launch
+// waits for under its caller's admission.
+const claimLockWait = 250 * time.Millisecond
+
+// lockCachesForClaim takes member's cache lock for a claim. It reports false
+// when the lock is still held after claimLockWait.
+func (s *Scheduler) lockCachesForClaim(ctx context.Context, member domain.MemberID) (func(), bool) {
+	if s.cfg.Homes == nil {
+		return func() {}, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, claimLockWait)
+	defer cancel()
+	for {
+		if unlock, free := s.cfg.Homes.TryLockCaches(member); free {
+			return unlock, true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // claimFor makes launch out of one of its member's spares for that kind of
 // launch, or out of the one a subsession of parent was reserved under the
 // session ID reserved of, and returns the run with its kind. It returns nil, nil
@@ -28,14 +55,10 @@ func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, 
 		return nil, kind, nil
 	}
 	// The spare is compared under the member's cache lock, taken before the
-	// spare is: a holder that came between would remove it as a miss. It is
-	// never waited for under the caller's admission, and another start of
-	// the member's may hold it through a VM boot: a launch that finds it
-	// held leaves the spare too.
-	unlock, free := func() {}, true
-	if s.cfg.Homes != nil {
-		unlock, free = s.cfg.Homes.TryLockCaches(launch.MemberID)
-	}
+	// spare is: a holder that came between would remove it as a miss. A
+	// launch that finds it still held after claimLockWait leaves the spare
+	// too.
+	unlock, free := s.lockCachesForClaim(ctx, launch.MemberID)
 	if !free {
 		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy")
 		if reserved != "" {

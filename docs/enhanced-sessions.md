@@ -276,9 +276,12 @@ by its member, among the largest storage owners.
   gone, since it starts under the same session ID. No other launch waits
   for that removal.
 - **Busy caches.** The claim compares the spare under your cache lock,
-  which another start of yours holds until its VM has booted. A launch that
-  finds the lock held leaves the spare and runs as it does without one. A
-  subsession starts once the lock is free, and then claims its spare.
+  which another start of yours holds until its VM has booted. The server's
+  own upkeep holds it for milliseconds: the cache cleanup every server
+  start runs, and each session of yours that ends. A launch waits up to
+  250 ms for the lock. One that finds it still held leaves the spare and
+  runs as it does without one. A subsession starts once the lock is free,
+  and then claims its spare.
 - **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),

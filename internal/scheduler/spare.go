@@ -530,7 +530,7 @@ func (s *Scheduler) spareWaits(member domain.MemberID, run domain.RunID) bool {
 
 // cachesBusy reports whether member's cache lock is held, as by another
 // start of theirs, which may hold it through a VM boot. A claim needs the
-// lock and never waits for it under its caller's admission.
+// lock and waits no longer than claimLockWait for it.
 func (s *Scheduler) cachesBusy(member domain.MemberID) bool {
 	if s.cfg.Homes == nil {
 		return false
