@@ -246,8 +246,9 @@ func (c *Client) refusal(op, origin string, resp *http.Response, body []byte) *R
 }
 
 // Clean replaces control and format characters, line and paragraph
-// separators and invalid UTF-8 in text the edge sent before it reaches a
-// terminal or a page.
+// separators and invalid UTF-8 in text an edge, a server behind one or a
+// TLS error supplied, before it reaches a terminal or a page. It is the
+// only such cleaner: the server's edge agent uses it too.
 func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	return strings.Map(func(r rune) rune {

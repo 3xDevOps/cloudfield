@@ -64,7 +64,8 @@ func (a *Agent) liveSession() (*session, uint64, error) {
 // server that has no owner, which only a claim code from this host gives
 // one, and keeps the previous owner unless the edge answers that it
 // recorded the new one.
-func (a *Agent) TransferOwner(owner edgeproto.Account) error {
+func (a *Agent) TransferOwner(owner edgeproto.Account) (err error) {
+	defer cleanErr(&err)
 	s, _, err := a.liveSession()
 	if err != nil {
 		return err

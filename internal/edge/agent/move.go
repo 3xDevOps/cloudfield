@@ -108,7 +108,8 @@ func (s *State) WhilePinned(held *HeldPin, write func() error) error {
 // notices, and refuses a target that a probe's verified notices name as
 // retiring or retired, as soon as that probe shows it. cmds spell the
 // commands its refusals give.
-func (a *Agent) Move(ctx context.Context, target string, held *HeldPin, cmds Commands) (Moved, error) {
+func (a *Agent) Move(ctx context.Context, target string, held *HeldPin, cmds Commands) (_ Moved, err error) {
+	defer cleanErr(&err)
 	// to compares; spelled is dialed and signed, since the edge verifies
 	// an enrollment against its own spelling of the origin.
 	to, err := edgeclient.Canonical(target)

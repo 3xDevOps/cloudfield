@@ -245,21 +245,15 @@ func TestRefusalBeforeTheReadyNamesTheReason(t *testing.T) {
 	}
 }
 
-// The edge's close reason is printed without its control characters,
-// before the ready and after it.
+// A close reason the edge sends after the ready reads from the status
+// without its control characters. Before the ready, the edge command
+// table in cmd/aether-server covers it.
 func TestEdgeCloseReasonIsPrintable(t *testing.T) {
 	const reason = "line one\nline two\x1b[31m"
 	want := "the edge closed the control connection (status 1008): line one?line two?[31m"
 
 	edge := newFakeEdge(t)
-	edge.refusal = reason
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
-	if _, _, _, err := a.enroll(t.Context(), a.origin, nil); err == nil || err.Error() != want {
-		t.Fatalf("refusal before the ready: %v; want %q", err, want)
-	}
-
-	edge = newFakeEdge(t)
-	a = newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
 	a.minBackoff, a.maxBackoff = time.Minute, time.Minute
 	stop, _ := run(t, a)
 	defer stop()

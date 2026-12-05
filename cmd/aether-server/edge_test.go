@@ -3,19 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +26,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -799,64 +792,5 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("aether-server %s = %v, stdout %q, stderr %q; want %q", args, err, out, stderr.String(), want)
 		}
-	}
-}
-
-// edge leave and edge move print the edge's close reason without its
-// control characters.
-func TestEdgeLeaveAndMovePrintTheCloseReasonCleaned(t *testing.T) {
-	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		_ = c.Close(websocket.StatusPolicyViolation, "line one\nline two\x1b[31m")
-	}))
-	defer edge.Close()
-	const printed = "the edge closed the control connection (status 1008): line one?line two?[31m"
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.conf")
-	values := map[string]string{"data-dir": dir, "edge-url": edge.URL}
-	if err := serversetup.WriteConfig(path, values); err != nil {
-		t.Fatal(err)
-	}
-	err := edgeLeave(io.Discard, dir, edge.URL, edgeproto.PolicyAccount, path)
-	if err == nil || !strings.Contains(err.Error(), printed+"\nto stop using the edge") || strings.Contains(err.Error(), "\x1b") {
-		t.Errorf("leave: %q; want %q on its own line", err, printed)
-	}
-
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err = edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	err = edgeMove(io.Discard, dir, edge.URL, edgeproto.PolicyAccount, "https://edge-new.example.test", path, values)
-	if err == nil || !strings.HasSuffix(err.Error(), printed) || strings.ContainsAny(err.Error(), "\n\x1b") {
-		t.Errorf("move: %q; want it to end %q", err, printed)
-	}
-}
-
-// edge trust prints the names of a certificate that does not match the
-// edge address without their control characters.
-func TestEdgeTrustPrintsTheCertificateNamesCleaned(t *testing.T) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"edge\n\x1b[31m.example.test"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edge := httptest.NewUnstartedServer(http.NotFoundHandler())
-	edge.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}}
-	edge.StartTLS()
-	defer edge.Close()
-	_, port, _ := net.SplitHostPort(edge.Listener.Addr().String())
-
-	err = edgeTrust(io.Discard, strings.NewReader(""), t.TempDir(), "https://localhost:"+port)
-	if want := "edge??[31m.example.test, not localhost"; err == nil || !strings.Contains(err.Error(), want) || strings.ContainsAny(err.Error(), "\n\x1b") {
-		t.Errorf("trust: %q; want it to hold %q", err, want)
 	}
 }

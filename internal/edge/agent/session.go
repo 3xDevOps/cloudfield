@@ -17,8 +17,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
+	"unicode/utf8"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -163,8 +164,8 @@ func (g *signer) write(ctx context.Context, c *websocket.Conn, frame []byte) err
 
 // DialError is a WebSocket upgrade the edge, or something in between,
 // answered with Status instead of 101. Message is the error text its
-// body carried, and for a redirect the Location it named, with control
-// characters replaced and at most maxDialMessage bytes long.
+// body carried, and for a redirect the Location it named, as sent and at
+// most maxDialMessage bytes long.
 type DialError struct {
 	URL     string
 	Status  int
@@ -236,7 +237,7 @@ func dialFailure(url string, resp *http.Response, err error, expired bool, timeo
 		if loc := resp.Header.Get("Location"); loc != "" && resp.StatusCode/100 == 3 {
 			msg = strings.TrimSpace(msg + " Location: " + loc)
 		}
-		return &DialError{URL: url, Status: resp.StatusCode, Message: printableText(msg, maxDialMessage)}
+		return &DialError{URL: url, Status: resp.StatusCode, Message: truncate(msg, maxDialMessage)}
 	}
 	if resp != nil {
 		if err == nil {
@@ -272,7 +273,7 @@ func readData(ctx context.Context, c *websocket.Conn, timeout time.Duration) ([]
 type edgeClosed struct{ websocket.CloseError }
 
 func (e edgeClosed) Error() string {
-	return fmt.Sprintf("the edge closed the control connection (status %d): %s", int(e.Code), printableText(e.Reason, 123))
+	return fmt.Sprintf("the edge closed the control connection (status %d): %s", int(e.Code), e.Reason)
 }
 
 func (e edgeClosed) Unwrap() error { return e.CloseError }
@@ -940,41 +941,47 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 func (a *Agent) Leave(ctx context.Context) error {
 	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
-		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, CleanError(err))
+		return cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
 	e.pin.close()
 	defer cancel()
 	s := &session{c: c, signer: e.signer}
 	if err := s.send(edgeproto.Unenroll{}); err != nil {
 		_ = c.CloseNow()
-		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, CleanError(err))
+		return cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
 	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
 }
 
-// maxDialMessage bounds the refusal text a DialError keeps.
+// maxDialMessage bounds the refusal text a DialError and a Timing keep.
 const maxDialMessage = 1024
 
-// printableText is s from another party, safe to print, log and store:
-// invalid UTF-8, control and format characters (bidi overrides among
-// them) and line and paragraph separators replaced, at most n bytes.
-func printableText(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
-			return '?'
-		}
-		return r
-	}, strings.ToValidUTF8(s, "?"))
-	if len(s) > n {
-		s = strings.ToValidUTF8(s[:n-len("...")], "") + "..."
+// cleaned is err with its text through edgeclient.Clean; errors.Is and
+// errors.As still see err. Every exported function that talks to an edge
+// returns its errors cleaned, and State.Status cleans what the running
+// server recorded, so no caller prints text from the edge as sent.
+type cleaned struct{ err error }
+
+func (e cleaned) Error() string { return edgeclient.Clean(e.err.Error()) }
+
+func (e cleaned) Unwrap() error { return e.err }
+
+func cleanErr(err *error) {
+	if *err != nil {
+		*err = cleaned{*err}
 	}
-	return s
 }
 
+// truncate is s cut on a rune boundary to at most n bytes, ending "..."
+// when cut.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n]
+	i := n - len("...")
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i] + "..."
 }
