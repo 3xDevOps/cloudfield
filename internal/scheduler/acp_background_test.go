@@ -2,10 +2,13 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // installed puts the agent and its ACP server in the member's home, where a
@@ -266,6 +270,131 @@ func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
 	e.sched.acp.mu.Unlock()
 	if sent := e.rt.sent(); ended || len(sent) != 0 || replacement.currentState() != "running" {
 		t.Fatalf("the replacement got %v, ended %v, and is %s, want no signal and running", sent, ended, replacement.currentState())
+	}
+}
+
+// refusalHeld launches a Background run whose task's sign-in is refused and
+// returns while the refusal's callback looks up the sign-in. release lets
+// the callback go on and waits until it has passed the failure reason.
+func refusalHeld(t *testing.T) (e *testEnv, run *domain.Run, entry *supervised, release func()) {
+	t.Helper()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, _ = newBackgroundEnv(t, enhancedAgent, true, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	inLogin, released := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	block := func(domain.RunID) {
+		if strings.Contains(string(debug.Stack()), ").runLogin(") && !held.Swap(true) {
+			close(inLogin)
+			<-released
+		}
+	}
+	hook.Store(&block)
+	run = e.launchBackground(t, enhancedAgent, acpmock.PromptRefuse)
+	<-inLogin
+	// turnState, which follows the reason in the callback, clears it.
+	e.sched.mu.Lock()
+	entry = e.sched.runs[run.ID]
+	entry.authRefused = errors.New("turn state reached")
+	e.sched.mu.Unlock()
+	return e, run, entry, func() {
+		close(released)
+		waitFor(t, "the refusal's turn state", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return entry.authRefused == nil
+		})
+	}
+}
+
+// A stopped agent's refused sign-in, read once a move has published the
+// replacement, is not the reason the replacement's own failure ends the run
+// with.
+func TestBackgroundLateRefusalSkipsTheReplacementsReason(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	e.sched.acp.mu.Lock()
+	e.sched.acp.runs[run.ID].stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	release()
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
+// An agent that ended the run before its refusal's callback had the reason,
+// as a refused continuation does, ends it saying how to sign in.
+func TestBackgroundRefusalAfterTheAgentsOwnEndSaysHowToSignIn(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	r := e.sched.acp.current(run.ID)
+	e.sched.acp.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The end stops the agent first; its session's end waits for the
+	// callback, up to the stop grace.
+	waitFor(t, "the agent stopping", func() bool { return e.sched.acp.stopping(r) })
+	release()
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
+	}
+}
+
+// An agent that ended the run itself, and that a move then replaced before
+// its refusal's callback had the reason, does not give the replacement's end
+// its refused sign-in.
+func TestBackgroundRefusalAfterItsOwnEndSkipsAReplacement(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	stopped := e.sched.acp.current(run.ID)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.acp.endOneShot(entry, stopped, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The move claims the run, stops the agent, publishes the replacement
+	// and lets go, before the end the agent asked for runs.
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	e.sched.acp.mu.Lock()
+	stopped.stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	e.sched.mu.Lock()
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	release()
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
+// The run's agent refused while a move holds the run, as the replacement a
+// move sent the task to does before the move lets go, or the agent a revoke
+// recheck claims and then leaves, ends the run saying how to sign in.
+func TestBackgroundRefusalWhileAMoveHoldsTheRunSaysHowToSignIn(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	release()
+	e.sched.mu.Lock()
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
 	}
 }
 
