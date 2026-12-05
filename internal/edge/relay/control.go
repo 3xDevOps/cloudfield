@@ -22,10 +22,10 @@ import (
 // Reasons a control channel closes, sent to the server as the close
 // reason.
 var (
-	errReplaced      = errors.New("replaced by a newer connection of this server")
+	errReplaced      = errors.New(edgeproto.CloseReplaced)
 	errUnclaimed     = fmt.Errorf("unclaimed for %s: an unclaimed server is relayed only claim connections, for this long", edgeproto.UnclaimedTTL)
 	errDraining      = errors.New("edge is shutting down")
-	errUnenrolled    = errors.New("server is no longer enrolled at this edge")
+	errUnenrolled    = errors.New(edgeproto.CloseUnenrolled)
 	errClaimRecorded = errors.New("claim recorded after this connection enrolled; reconnect to learn it")
 )
 
@@ -1115,30 +1115,36 @@ func (r *Relay) leaveTurn(serverID string, t *serverTurn) {
 
 // leave removes reg's server at the server's request. A registration that
 // another enrollment replaced removes nothing: that enrollment already
-// told the server its claim.
+// told the server its claim. A claimed server is removed only from a
+// connection whose messages are signed.
 func (r *Relay) leave(reg *registration) error {
 	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
 	defer cancel()
 	release, err := r.turn(ctx, reg.id)
 	if err != nil {
-		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+		return fmt.Errorf(edgeproto.CloseForgetFailed+"%s: %w", reg.id, err)
 	}
 	defer release()
 	r.mu.Lock()
 	current, claimed := r.servers[reg.id] == reg, reg.claimed
-	if current {
+	refusal := unsignedLocked(reg)
+	kept := claimed && refusal != ""
+	if current && !kept {
 		r.dropClaimsLocked(reg.id)
 	}
 	r.mu.Unlock()
 	if !current {
 		return errReplaced
 	}
+	if kept {
+		return leaveRefused(reg.id, refusal)
+	}
 	r.CloseServer(reg.id)
 	if !claimed {
 		return errUnenrolled
 	}
 	if err := r.dir.Unenroll(ctx, reg.id); err != nil {
-		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+		return fmt.Errorf(edgeproto.CloseForgetFailed+"%s: %w", reg.id, err)
 	}
 	return errUnenrolled
 }

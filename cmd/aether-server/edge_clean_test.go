@@ -67,7 +67,7 @@ func withConfig(t *testing.T, dir, url string) (string, map[string]string) {
 
 func leaveCommand(t *testing.T, dir, url string, out io.Writer) error {
 	path, _ := withConfig(t, dir, url)
-	return edgeLeave(out, dir, url, edgeproto.PolicyAccount, path)
+	return edgeLeave(out, dir, url, edgeproto.PolicyAccount, path, leaveWait)
 }
 
 func moveCommand(t *testing.T, dir, url string, out io.Writer) error {
@@ -183,6 +183,7 @@ func TestEdgeCommandsCleanTextFromTheEdge(t *testing.T) {
 	}{
 		{"edge leave, close reason", closing, false, leaveCommand},
 		{"edge leave, refusal text", refusing, false, leaveCommand},
+		{"edge leave, refused leave", leavingEdge(&websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: sent}), false, leaveCommand},
 		{"edge leave, certificate name", nil, true, leaveCommand},
 		{"edge move, close reason", closing, false, moveCommand},
 		{"edge move, refusal text", refusing, false, moveCommand},
