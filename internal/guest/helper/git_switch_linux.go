@@ -3,6 +3,8 @@ package helper
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -25,7 +28,45 @@ func (s *gitService) Switch(ctx context.Context, req *guestpb.SwitchRequest) (*g
 	if err = s.switchCheckout(ctx, id, req.GetFrom(), &steps); err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "switch checkout %s: %v", id.Key, err)
 	}
+	go s.syncSwitched(id.Key)
 	return &guestpb.SwitchReply{Steps: steps.list()}, nil
+}
+
+// switchSyncBound is how long a switched checkout's sync may take before
+// the helper says so. The kernel has written the same data back by then.
+const switchSyncBound = 30 * time.Second
+
+// syncSwitched writes what a switch left in the page cache to the
+// checkout's disk: the objects Install stored unsynced, the files, the
+// index and the refs. The session is a person's by then, and a VM that
+// stops without a clean shutdown before the kernel writes them back, up to
+// 30 seconds later, can keep refs that name missing or empty objects. The
+// Switch reply does not wait for it.
+func (s *gitService) syncSwitched(key string) {
+	at := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- s.syncFS(s.target(key)) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			slog.Warn("guest: sync the switched checkout to disk", "checkout", key, "error", err)
+			return
+		}
+		slog.Info("guest: synced the switched checkout to disk", "checkout", key, "took", time.Since(at))
+	case <-time.After(switchSyncBound):
+		slog.Warn("guest: the switched checkout's sync to disk is still running", "checkout", key, "after", switchSyncBound)
+	}
+}
+
+// syncFilesystem syncs only the filesystem dir is on: sync(2) would also
+// write every other disk and wait on a frozen root.
+func syncFilesystem(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return unix.Syncfs(int(f.Fd()))
 }
 
 // switchCheckout leaves id's checkout as its first boot at id.Base would

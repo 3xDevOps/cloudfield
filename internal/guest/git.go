@@ -351,8 +351,12 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 }
 
 // InstallUnsynced adds pack's objects to the checkout without syncing a
-// small pack's to disk: a crash soon after can leave an object's file
-// empty. It is for a checkout that can be thrown away.
+// small pack's to disk. It is for the Switch of a spare's claim, whose own
+// writes to the files, the index and the refs are not synced either. The
+// session is a person's from then on, and a VM that stops without a clean
+// shutdown before those writes reach the disk can keep refs that name
+// missing or empty objects. The helper bounds that: it syncs the checkout's
+// filesystem as soon as Switch is done, without holding its reply.
 func (g *Git) InstallUnsynced(ctx context.Context, key string, pack io.Reader) error {
 	return g.install(ctx, &guestpb.InstallChunk{Key: key, Unsynced: true}, pack)
 }

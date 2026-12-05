@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,9 @@ import (
 // waited at the base branch's head, in VMs the size production starts.
 // AETHER_VM_TEST_SWITCH_REPO names a real repository to use instead, as
 // <bare repository>:<the lead's fork point>:<the base branch's head>.
+// Each VM is killed as soon as its helper has synced the switched checkout
+// to disk, which the helper does after the switch, and must come up again
+// with the whole switch.
 func TestKVMASparesSwitchAtProductionSize(t *testing.T) {
 	h := newCheckoutHost(t)
 	h.cpus, h.memory = 8, 8880<<20
@@ -116,7 +120,32 @@ echo "$entry" | grep -qx " dev: [0-9]* ino: $(stat -c %i "$f")" && echo "$entry"
 		if err != nil {
 			t.Fatal(err)
 		}
-		steps = append([]guest.Step{{Name: "whole", Took: time.Since(began)}}, steps...)
+		whole := time.Since(began)
+		synced := regexp.MustCompile(`synced the switched checkout to disk checkout=` + key + ` took=(\S+)`)
+		var sync time.Duration
+		for {
+			console, _ := os.ReadFile(h.e.path(key, consoleLog))
+			if m := synced.FindSubmatch(console); m != nil {
+				if sync, err = time.ParseDuration(string(m[1])); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+			if time.Since(began) > 30*time.Second {
+				t.Fatalf("the helper did not log the switched checkout's sync to disk: %s", console)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		// A killed monitor loses what the guest had not written to its disks.
+		if err = h.e.end(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		killed := time.Since(began) - whole
+		if err = h.e.start(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		steps = append([]guest.Step{{Name: "whole", Took: whole}}, steps...)
+		steps = append(steps, guest.Step{Name: "sync_after", Took: sync}, guest.Step{Name: "killed_after", Took: killed})
 		var line []string
 		for _, s := range steps {
 			line = append(line, fmt.Sprintf("%s=%s", s.Name, s.Took.Round(time.Millisecond)))
@@ -126,8 +155,8 @@ echo "$entry" | grep -qx " dev: [0-9]* ino: $(stat -c %i "$f")" && echo "$entry"
 			took[s.Name] = append(took[s.Name], s.Took)
 		}
 		t.Logf("switch %d of %d files to a commit %d differ in: %s", round, files, differ, strings.Join(line, " "))
-		if got := h.sh(t, key, "git rev-parse HEAD && git status --porcelain --ignored --untracked-files=all"); got != lead {
-			t.Fatalf("the switched checkout is at %q with those files written, want %s and none", got, lead)
+		if got := h.sh(t, key, "git rev-parse HEAD && git status --porcelain --ignored --untracked-files=all && git fsck --strict --no-dangling"); got != lead {
+			t.Fatalf("the switched checkout of the VM that was killed is at %q with those files written or objects damaged, want %s and none", got, lead)
 		}
 		// git syncs each pack it stores to disk.
 		if got := h.sh(t, key, "ls .git/objects/pack"); got != packs {

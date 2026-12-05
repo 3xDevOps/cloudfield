@@ -182,6 +182,8 @@ type gitService struct {
 	// targets are where the session sees each checkout; the checkout's
 	// owner cannot reach dir.
 	targets map[string]string
+	// syncFS syncs the filesystem a directory is on.
+	syncFS func(dir string) error
 
 	mu         sync.Mutex
 	watches    map[string]*gitWatch
@@ -207,7 +209,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{},
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {

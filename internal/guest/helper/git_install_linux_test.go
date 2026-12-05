@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -11,11 +12,17 @@ import (
 )
 
 // git syncs a pack to disk and not a loose object. A ref that outlives a
-// crash must not name an object that did not, so only a spare's switch,
-// whose checkout can be thrown away, takes its objects loose.
-func TestOnlyASparesSwitchStoresItsObjectsLoose(t *testing.T) {
+// crash must not name an object that did not, so only a spare's switch
+// takes its objects loose: the checkout it writes is not synced either, and
+// the helper syncs the checkout's whole filesystem once the switch is done.
+func TestOnlyASparesSwitchStoresItsObjectsLooseThenSyncsItsCheckout(t *testing.T) {
 	p := newGitPair(t, nil)
 	ctx := testContext(t)
+	synced := make(chan string, 8)
+	p.git.syncFS = func(dir string) error {
+		synced <- dir
+		return nil
+	}
 	loose := func(checkout, object string) bool {
 		_, err := os.Stat(filepath.Join(checkout, ".git", "objects", object[:2], object[2:]))
 		return err == nil
@@ -73,5 +80,13 @@ func TestOnlyASparesSwitchStoresItsObjectsLoose(t *testing.T) {
 	}
 	if got := runGit(t, spareCheckout, "rev-parse", "HEAD"); got != base || !loose(spareCheckout, base) {
 		t.Errorf("the spare's new base %s: HEAD is %s, loose %v; want it loose", base, got, loose(spareCheckout, base))
+	}
+	select {
+	case dir := <-synced:
+		if dir != spareCheckout || len(synced) != 0 {
+			t.Errorf("the helper synced %s and %d more; want only the switched checkout %s", dir, len(synced), spareCheckout)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the helper did not sync the switched checkout to disk")
 	}
 }
