@@ -599,7 +599,8 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	for _, id := range moving {
 		r, getErr := s.cfg.Store.GetRun(ctx, id)
 		if getErr != nil {
-			return nil, fmt.Errorf("session %s moving to the login: %w", id, getErr)
+			slog.Warn("scheduler: login in use refused on an unread moving session", "run", id, "err", getErr)
+			return nil, errors.New("the server could not read a session moving to this login, so it may soon mount it; try again in a moment, and the server's operator, whose log names the session, looks into it if this persists")
 		}
 		if r.Harness == agent {
 			inUse[id] = r.MemberID
