@@ -97,6 +97,7 @@ same session, is refused with error code -32003 naming that rule.
 | `cloudfield knowledge supersede ID TEXT` | Replace an active rule with a new one in its scope, such as a hold with a go |
 | `cloudfield knowledge withdraw [--reason R] ID` | Withdraw a rule or reject a proposal |
 | `cloudfield knowledge restore ID` | Bring back a withdrawn rule; an expired directive stays expired |
+| `cloudfield knowledge context --session SESSION` | Print the context pack that session would get now, then why each line is in it |
 
 A session uses `cloudfield-internal knowledge list|search|show|propose`, or the
 MCP tools `aether_knowledge_search` and `aether_knowledge_propose`.

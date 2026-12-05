@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -33,7 +35,8 @@ commands:
   activate   --version N ID                                     make the version of a proposal you reviewed active
   supersede  [--directive --expires D] ID TEXT                  replace an active rule, such as a hold with a go
   withdraw   [--reason R] ID                                    withdraw a rule or reject a proposal, keeping its versions
-  restore    ID                                                 bring back a withdrawn rule; an expired directive stays expired`
+  restore    ID                                                 bring back a withdrawn rule; an expired directive stays expired
+  context    --session SESSION                                  print the context that session would get now, and why each line is in it`
 
 // The knowledge command stays out of cloudfield help until Release 1 of the
 // knowledge layer is on.
@@ -51,7 +54,8 @@ func init() {
 			"cloudfield knowledge activate [--workspace <name>] --version <n> <id>\n" +
 			"cloudfield knowledge supersede [--workspace <name>] [--directive --expires <duration>] <id> <text...>\n" +
 			"cloudfield knowledge withdraw [--workspace <name>] [--reason <text>] <id>\n" +
-			"cloudfield knowledge restore [--workspace <name>] <id>",
+			"cloudfield knowledge restore [--workspace <name>] <id>\n" +
+			"cloudfield knowledge context --session <session-id>",
 		example: "cloudfield knowledge write Run make lint before every push\n" +
 			"cloudfield knowledge write --directive --expires 4h Hold merges to main\n" +
 			"cloudfield knowledge supersede <id> Merges to main may resume\n" +
@@ -77,8 +81,25 @@ func runKnowledge(args []string) error {
 func parseKnowledge(args []string) (memoryCall, error) {
 	name := args[0]
 	fs := newFlagSet("knowledge " + name)
-	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	usage := func(err error) error { return fmt.Errorf("knowledge %s: %w\n%s", name, err, knowledgeUsage) }
+	if name == "context" {
+		session := fs.String("session", "", "the session whose context to print")
+		words, err := memoryArgs(fs, args[1:])
+		switch {
+		case err != nil:
+			return nil, usage(err)
+		case len(words) > 0 || strings.TrimSpace(*session) == "":
+			return nil, usage(errors.New("context takes only --session <session-id>"))
+		}
+		return func(c *protocol.Client, w io.Writer) error {
+			var res protocol.KnowledgeContextResult
+			if err := c.Call(protocol.MethodKnowledgeContext, protocol.KnowledgeContextParams{RunID: *session}, &res); err != nil {
+				return err
+			}
+			return printKnowledgeContext(w, res)
+		}, nil
+	}
+	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	// call resolves the workspace, sends method with the params params
 	// builds for it, and prints the result.
 	call := func(method string, params func(ws string) any, result any, print func(io.Writer) error) memoryCall {
@@ -280,6 +301,30 @@ func printKnowledgeItem(w io.Writer, res protocol.KnowledgeShowResult) error {
 		}
 	}
 	return nil
+}
+
+// printKnowledgeContext prints a pack as a session would read it, its
+// line breaks and tabs kept, then why each item or session is in it.
+func printKnowledgeContext(w io.Writer, res protocol.KnowledgeContextResult) error {
+	text := strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, res.Text)
+	if _, err := fmt.Fprintf(w, "%s\n", text); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tVERSION\tBLOCK\tSHOWN\tWHY")
+	for _, l := range res.Lines {
+		version := "-"
+		if l.Version > 0 {
+			version = "v" + strconv.Itoa(l.Version)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(l.ID), version, l.Block, l.Shown, printable(l.Why))
+	}
+	return tw.Flush()
 }
 
 func knowledgeKind(item protocol.KnowledgeItem) string {
