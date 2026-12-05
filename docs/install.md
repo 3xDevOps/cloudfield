@@ -1977,135 +1977,98 @@ make a new database or host key and the data is somewhere else:
 - `data-dir` holds a database and no `ssh/host_ed25519_key`, and the other
   directory holds one.
 
-The refusal lists what each of those directories holds: its database with
-the modification time, and whether `ssh/host_ed25519_key` is there. It
-says when a start, in `data-dir` or on the database under the other name,
-would make a new host key: every member's client would then report a host
-key change, and the edge would see a new server (`ssh/` in the list
-above). With no host key in any of them, a restored database starts and
-gets a new key, with the same effect. A lookup that fails for another
-reason than a missing file refuses with its error, except a permission
-error inside `data-dir`: a user who may not look there, such as a non-root
-`status`, cannot make a database or key there either.
+The refusal says what a start would make, then lists what each of those
+directories holds: its database with the modification time, and whether
+`ssh/host_ed25519_key` is there. A new host key means every member's
+client reports a host key change and the edge sees a new server. It also
+says when a start on the database under the other name would make a new
+host key. A lookup that fails for another reason than a missing file
+refuses with its error, unless `data-dir` holds both the database and the
+key, or the user may not search `data-dir` at all, such as a non-root
+`status` on the mode 0700 directory: nothing can be made there.
 
-Nothing moves the data for you. Stop the server first, as systemd starts a
-refused server again after 5 seconds: `sudo systemctl stop aether-server`.
-The commands below say `cloudfield-server`; on a host with only
-`/usr/local/bin/aether-server`, from a release before the Cloudfield names,
-type `aether-server`. The aim is a `data-dir` that holds the database and
-its own host key, at the path the database expects: it stores each
-session's checkout under the `data-dir` the server ran in, which is
-`/var/lib/aether` on a host that never set another. Where
-`/var/lib/aether` is a link to `/var/lib/cloudfield`, both paths lead to
-the same files.
+Do not start the server, and do not point `data-dir` at whichever
+directory holds a database, until the refusal's cause is undone. systemd
+starts a refused server again every 5 seconds, so stop it first. Nothing
+moves the data for you.
 
-`data-dir` is `--data-dir` on the command line, in the unit its
-`ExecStart` line (`systemctl cat aether-server`); else `data-dir` in the
-config file that command reads, `/etc/aether/server.conf` in the unit;
-else `/var/lib/aether`. `config set` writes only the file: where the
-`ExecStart` line, or a drop-in's, has `--data-dir`, change it there and
-run `sudo systemctl daemon-reload`.
+Put back the whole known-good tree: the data directory the server last
+ran on, with the database and the host key that were in it. Find that
+directory from the unit and its config as they were when the server last
+ran, not from which directory looks right: `data-dir` is `--data-dir` on
+the unit's `ExecStart` line (`systemctl cat cloudfield-server`), else
+`data-dir` in the file its `--config` names, `/etc/aether/server.conf` in
+the shipped unit, else `/var/lib/aether`. The database stores each
+session's checkout under that path, so the same database served from the
+other path points every earlier session at a missing checkout. Restore
+that tree from a backup taken while it ran, or undo what moved it.
 
-#### The data stayed in `/var/lib/aether`
+Two layouts have a block. Each block first finds the name systemd loaded
+the unit under:
+`systemctl show -p Id --value cloudfield-server` prints
+`aether-server.service` where `cloudfield-server.service` is an alias of
+it, and `cloudfield-server.service` where the unit has that name. Where
+systemd has no `cloudfield-server.service`, `stop` fails with `Unit
+cloudfield-server.service not loaded.` and nothing moves; set
+`unit=aether-server` and paste the rest. A failed step stops the block
+before the next one.
 
-The refusal says `data-dir /var/lib/cloudfield` does not exist or holds
-neither, and `/var/lib/aether` holds the database and
-`ssh/host_ed25519_key`. Either `data-dir` was set to `/var/lib/cloudfield`
-while the data stayed, or a whole archive taken before the move was
-extracted at `/`: `tar xzf b.tgz -C /` makes `/var/lib/aether` a real
-directory again, and the directory you set aside, such as
-`/var/lib/cloudfield.before-restore`, keeps the data the archive replaced
-until you delete it. Serve the database where its paths lead:
+#### Undo a by-hand move of a plain directory
 
-```sh
-sudo cloudfield-server config set data-dir /var/lib/aether
-sudo systemctl start aether-server
-```
-
-If `/var/lib/aether` lacks `ssh/host_ed25519_key`, first copy it back as in
-[A restore without the host key](#a-restore-without-the-host-key), with
-`/var/lib/aether` as the second path.
-
-#### The data was moved to `/var/lib/cloudfield`
-
-The refusal says `data-dir /var/lib/aether` holds neither, and
-`/var/lib/cloudfield` holds the database and `ssh/host_ed25519_key`: the
-data was moved by hand, as `mv /var/lib/aether /var/lib/cloudfield` or a
-move stopped after its `rmdir` line, and systemd made an empty
-`/var/lib/aether` for the unit's `StateDirectory=aether`. Do not point
-`data-dir` at `/var/lib/cloudfield`: the database's paths name
-`/var/lib/aether`, and each session made before would point at a missing
-checkout. Nothing in this release finishes such a move; undo it. Where
-`findmnt -n /var/lib/cloudfield` prints nothing:
+The refusal says `data-dir /var/lib/aether holds neither a database nor
+ssh/host_ed25519_key` and `/var/lib/cloudfield` holds the database and
+`ssh/host_ed25519_key`; the server last ran on `/var/lib/aether`, the data
+was moved with `mv /var/lib/aether /var/lib/cloudfield`, and systemd made
+the empty `/var/lib/aether` for the unit's `StateDirectory=aether`.
+`findmnt /var/lib/aether` and `findmnt /var/lib/cloudfield` print nothing.
 
 ```sh
-sudo rmdir /var/lib/aether
-sudo mv /var/lib/cloudfield /var/lib/aether
-sudo systemctl start aether-server
+unit=$(systemctl show -p Id --value cloudfield-server)
+sudo systemctl stop "$unit" &&
+  sudo rmdir /var/lib/aether &&
+  sudo mv -T /var/lib/cloudfield /var/lib/aether &&
+  sudo systemctl start "$unit"
 ```
 
-`rmdir` refuses a directory that is not empty: something wrote there, so
-look at it before you remove anything. Where `/var/lib/cloudfield` is a
-mount point, `mv` cannot move it; mount the disk at `/var/lib/aether`
-again, putting back any `/etc/fstab` line you changed for the move, with
-the device `findmnt -n -o SOURCE /var/lib/cloudfield` prints:
+`rmdir` stops the block where `/var/lib/aether` is not empty: something
+wrote there, so look at it before you remove anything.
 
-```sh
-sudo umount /var/lib/cloudfield
-sudo mount <device> /var/lib/aether
-sudo rmdir /var/lib/cloudfield
-sudo systemctl start aether-server
-```
-
-#### A restore without the host key
+#### Copy a set-aside host key back
 
 The refusal says `data-dir` holds the restored database and no
-`ssh/host_ed25519_key`, and a set-aside directory holds one: the archive
-had no `ssh/`, as a backup of this page's list before `ssh/`, `edge/`,
-`push/` and `slack/` were added to it, or had `ssh/` without its key.
-Copy what the archive lacked back from the directory you set aside, the
-first path, into `data-dir`, the second:
+`ssh/host_ed25519_key`, and one set-aside directory holds the key: the
+archive you restored had no host key. The first path is that set-aside
+directory, the second `data-dir`:
 
 ```sh
-sudo sh -c 'for d in ssh edge push slack; do if [ -d "$1/$d" ] && [ ! -e "$2/$d" ]; then cp -a "$1/$d" "$2/"; fi; done; if [ ! -e "$2/ssh/host_ed25519_key" ]; then cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"; fi' sh /var/lib/cloudfield.before-restore /var/lib/aether
-sudo systemctl start aether-server
+unit=$(systemctl show -p Id --value cloudfield-server)
+sudo systemctl stop "$unit" &&
+  sudo sh -ec 'test ! -e "$2/ssh/host_ed25519_key"; mkdir -p -m 700 "$2/ssh"; cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"' sh /var/lib/cloudfield.before-restore /var/lib/aether &&
+  sudo systemctl start "$unit"
 ```
 
-It copies a directory only where `data-dir` has none, and the key only
-where `ssh/` lacks it, so it replaces nothing the archive restored. It runs
-whole as root: the data directories are mode 0700, and from your own shell
-each `[ -d ]` would be false and every copy skipped. When both set-aside
-directories hold a key, one is left from an earlier restore: copy from the
-one you set aside for this restore. The refusal prints the modification
-time of each one's database; the newer is the database the server ran on
-until you stopped it for this restore.
+It copies only the key, and stops where `data-dir` already has one. It
+runs whole as root: the data directories are mode 0700.
 
-#### A database and its host key under different names
+#### Where the blocks do not apply
 
-The refusal says one of `/var/lib/aether` and `/var/lib/cloudfield` holds
-the database and no `ssh/host_ed25519_key`, and the other holds the key:
-for example, a backup of the database alone restored under the other name,
-or `data-dir` then pointed at it. A start on the database's directory
-would make a new host key, and every member's client would report a host
-key change. Where `data-dir` holds the key and the other name the restored
-copy, set the directory holding that copy aside, here
-`/var/lib/cloudfield`, and restore the backup into `data-dir`:
+Walkthroughs for these layouts are tracked in
+[#2208](https://github.com/3xDevOps/cloudfield/issues/2208); until then,
+restore the known-good tree from a backup.
 
-```sh
-sudo mv /var/lib/cloudfield /var/lib/cloudfield.misplaced
-```
-
-An archive of `/var/lib/aether/...` paths goes back with `sudo tar xzf
-b.tgz -C /`. Where `data-dir` was pointed at the copy, set it back first
-(`sudo cloudfield-server config set data-dir /var/lib/aether`). Where
-`data-dir` already holds the database at the path it expects and only the
-key is under the other name, copy the key beside it, the key's directory
-first and `data-dir` second:
-
-```sh
-sudo sh -c 'if [ ! -e "$2/ssh/host_ed25519_key" ]; then mkdir -p -m 700 "$2/ssh" && cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"; fi' sh /var/lib/cloudfield /var/lib/aether
-sudo systemctl start aether-server
-```
+- A data directory on a mount point or a bind mount: `mv` cannot move a
+  mount point, and `findmnt -o SOURCE` does not always print a device
+  `mount` accepts.
+- A host that always ran on `/var/lib/cloudfield` and lost the config that
+  said so: the refusal reads like a by-hand move, but undoing a move that
+  never happened strands every checkout.
+- A unit whose `ExecStart` passes `--data-dir`, or a `--config` other
+  than `/etc/aether/server.conf`: the blocks' paths may not be the
+  `data-dir` the server reads.
+- Both set-aside directories present: one is left from an earlier restore,
+  and a database's modification time does not say which.
+- An interrupted restore, where `data-dir` holds neither the database nor
+  the key: copying only the key lets a start make a new, empty database.
 
 ## Uninstalling
 

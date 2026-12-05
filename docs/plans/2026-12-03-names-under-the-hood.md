@@ -1188,7 +1188,9 @@ jobs, fstab, `.mount` units, monitors.
    command: each refusal lists what `data-dir`, the other name and each
    set-aside directory hold and points to "Data under the other name or
    set aside" in `docs/install.md`, because a printed line was wrong for
-   some layouts. Each guard
+   some layouts. That section explains the refusals and gives only the
+   two blocks a harness case runs; recovery walkthroughs for the other
+   layouts are split into their own docs pull request (#2208). Each guard
    stops a start that would otherwise make a new database or host key,
    which every member's client sees as a host key change. Existing hosts
    change nothing. The part of PR 1 that makes the missing old names on a
