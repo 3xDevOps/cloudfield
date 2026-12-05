@@ -1954,6 +1954,38 @@ func TestTranscriptPathReplacesSessionKeySeparators(t *testing.T) {
 	}
 }
 
+func TestEndedSignInTabKeepsNothing(t *testing.T) {
+	h, dir := newTestHost(t)
+	signIn, other := TerminalSession("m1", "login-claude-ab12cd"), TerminalSession("m1", "work")
+	for _, key := range []SessionKey{signIn, other} {
+		att := newFakeAtt()
+		if err := h.StartSession(context.Background(), key, att); err != nil {
+			t.Fatalf("start %s: %v", key, err)
+		}
+		att.writeOutput(t, "open https://example.test/oauth and enter code TEST-0000\r\n")
+		if err := att.outW.Close(); err != nil {
+			t.Fatalf("end %s: %v", key, err)
+		}
+	}
+	waitFor(t, "sign-in tab dropped", func() bool { return h.lookup(signIn) == nil })
+	waitFor(t, "other tab ended", func() bool { return !h.lookup(other).isActive() })
+
+	left, err := filepath.Glob(filepath.Join(dir, "terminal-m1-login-claude-ab12cd*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("sign-in tab files left = %v (%v), want none", left, err)
+	}
+	h.mu.Lock()
+	_, snapshot := h.snapshots[signIn]
+	h.mu.Unlock()
+	if snapshot {
+		t.Fatal("sign-in tab snapshot kept")
+	}
+	kept, err := os.ReadFile(filepath.Join(dir, "terminal-m1-work.cast"))
+	if err != nil || !bytes.Contains(kept, []byte("TEST-0000")) {
+		t.Fatalf("other tab transcript = %q (%v), want its output kept", kept, err)
+	}
+}
+
 func TestRemoveRunTranscripts(t *testing.T) {
 	h, dir := newTestHost(t)
 	for _, name := range []string{
