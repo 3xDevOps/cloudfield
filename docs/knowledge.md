@@ -160,21 +160,30 @@ the session, and no session can call it.
 
 The **context pack** is the text that will replace the team memory brief
 in a session's instructions. Nothing hands it to a session yet;
-`knowledge.context` shows what it would hold. It has two blocks:
+`knowledge.context` shows what it would hold, to a member who may view the
+session, refused while the session's owner or that member does not reach
+every workspace it mounts. A member's own rules, pins and decisions appear
+only when that member reads their own session. It has two blocks:
 
 - `<cloudfield-context>`: the active rules, directives and decisions a
   person approved whose scope covers the session, each in full with its
   id, version, approver and scope. A `path` rule counts once a file it
   matches is in the session's latest diff of any of its repositories, or
-  its task names one. Directives come first, then decisions, then path
-  rules, then the rest. Past 8 KiB the rest are listed by id with
-  `cloudfield-internal knowledge show <id>`, and the pack is marked
-  `overflow`. The `hash` is the SHA-256 of this block.
+  its task names one (a word with a slash or a dot, such as `go.mod`).
+  Directives come first, then decisions, then path rules matching a
+  changed file, then path rules matching only a named file, then the
+  rest. Once the block as written would pass 8 KiB, the rest are listed
+  by id with `cloudfield-internal knowledge show <id>`, and the pack is
+  marked `overflow`. A path rule whose glob is not valid is left out and
+  listed with the reason; `knowledge.write` refuses such a glob. The
+  `hash` is a SHA-256 over each selected item's id, version and rendered
+  text, sorted by id, those listed by id included, so it changes only
+  when an item in the block changes.
 - `<cloudfield-reference>`: data, not instructions, framed as team memory
   is today: pinned notes by title, the session's own proposals, up to 10
-  recorded decisions (decision notes nobody approved), and the sessions
-  that finished in the last 48 hours. It holds at most 2 KiB, dropping
-  session lines first.
+  recorded decisions (decision notes nobody approved, those citing a
+  changed or named file first), and the sessions that finished in the
+  last 48 hours. It holds at most 2 KiB, dropping session lines first.
 
 Text from items, notes and tasks cannot open or close either block: every
 pack tag in it is broken, and control characters are removed, keeping line

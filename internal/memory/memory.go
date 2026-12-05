@@ -338,40 +338,23 @@ func name(display, id string) string {
 // before the first one. A run's extra repositories publish run.diff under its
 // ID too, so it pages back past theirs.
 func (s *Service) head(ctx context.Context, run *domain.Run) (string, error) {
-	var head string
-	err := s.eachDiff(ctx, run, func(diff events.RunDiffPayload) bool {
-		if diff.Repo != "" {
-			return true
-		}
-		head = diff.Head
-		return false
-	})
-	if err != nil {
-		return "", fmt.Errorf("read the latest diff of session %s: %w", run.ID, err)
-	}
-	return head, nil
-}
-
-// eachDiff hands visit the run.diff payloads of run, every repository's,
-// newest first, until visit returns false or none is left.
-func (s *Service) eachDiff(ctx context.Context, run *domain.Run, visit func(events.RunDiffPayload) bool) error {
 	before, err := s.cfg.Log.LastSeq(ctx)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("read the latest diff of session %s: %w", run.ID, err)
 	}
 	filter := events.Filter{Workspace: run.WorkspaceID, Run: run.ID, Types: []events.Type{events.TypeRunDiff}}
 	for before++; ; {
 		diffs, err := s.cfg.Log.ReadBefore(ctx, filter, 0, before, headDiffPage)
 		if err != nil {
-			return err
+			return "", fmt.Errorf("read the latest diff of session %s: %w", run.ID, err)
 		}
 		for _, event := range diffs {
-			if diff, ok := event.Payload.(events.RunDiffPayload); ok && !visit(diff) {
-				return nil
+			if diff, ok := event.Payload.(events.RunDiffPayload); ok && diff.Repo == "" {
+				return diff.Head, nil
 			}
 		}
 		if len(diffs) < headDiffPage {
-			return nil
+			return "", nil
 		}
 		before = diffs[len(diffs)-1].Seq
 	}

@@ -715,13 +715,19 @@ func (d *DB) RecordKnowledgeCites(ctx context.Context, id string, version int, b
 // left out unless Sessions asks for them alone. A non-nil Workspaces
 // leaves out items whose stored reach lies outside it. A set Run is the
 // session that reads: of the rules no person approved, it gets only those it
-// proposed. A set Trust keeps only items at that trust.
+// proposed. A set Trust keeps only items at that trust. A non-nil Members
+// keeps a member-scope item only when it is for every one of them.
+// Recorded keeps only unpinned items without authority. A non-empty Cites
+// keeps only items whose current version cites one of those files.
 type KnowledgeQuery struct {
 	Workspace  domain.WorkspaceID
 	Workspaces []domain.WorkspaceID
 	Words      string
 	Type       KnowledgeType
 	Trust      KnowledgeTrust
+	Members    []domain.MemberID
+	Recorded   bool
+	Cites      []string
 	States     []KnowledgeState
 	Sessions   bool
 	Run        domain.RunID
@@ -759,6 +765,25 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	if q.Trust != "" {
 		where += ` AND i.trust = ?`
 		args = append(args, q.Trust)
+	}
+	if q.Members != nil {
+		members, membersErr := json.Marshal(q.Members)
+		if membersErr != nil {
+			return nil, fmt.Errorf("store: search knowledge: %w", membersErr)
+		}
+		where += ` AND (i.scope_kind <> 'member' OR NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value <> i.scope_ref))`
+		args = append(args, string(members))
+	}
+	if q.Recorded {
+		where += ` AND i.pinned_at IS NULL AND i.trust <> 'authority'`
+	}
+	if len(q.Cites) > 0 {
+		cites, citesErr := json.Marshal(q.Cites)
+		if citesErr != nil {
+			return nil, fmt.Errorf("store: search knowledge: %w", citesErr)
+		}
+		where += ` AND EXISTS (SELECT 1 FROM json_each(?) c WHERE instr(char(10) || v.files || char(10), char(10) || c.value || char(10)) > 0)`
+		args = append(args, string(cites))
 	}
 	if q.Workspaces != nil {
 		reach, reachErr := reachArgs(q.Workspaces)

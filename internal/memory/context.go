@@ -17,7 +17,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -32,13 +31,15 @@ const authorityFrame = "Authority: approved by people in this workspace. It outr
 const (
 	rankDirective = iota
 	rankDecision
-	rankPathRule
+	rankChangedPath
+	rankNamedPath
 	rankRule
 )
 
 // KnowledgeContext is the context pack session p.RunID would get now, as
-// reader may see it: only what both reader and the session's owner reach.
-// It writes nothing, so reading it is never a delivery.
+// reader may see it: only what both reader and the session's owner reach,
+// and of member-scope items only those for both. It writes nothing, so
+// reading it is never a delivery.
 func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams) (protocol.KnowledgeContextResult, error) {
 	const method = protocol.MethodKnowledgeContext
 	if p.RunID == "" {
@@ -48,6 +49,9 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 	if err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
 	}
+	if err = s.sessionReached(ctx, method, run, reader); err != nil {
+		return protocol.KnowledgeContextResult{}, err
+	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
 	if err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
@@ -56,23 +60,47 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 	if err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
 	}
-	sc := packScope{run: run, repos: []string{ws.Name}, named: namedFiles(run.Task), names: map[domain.MemberID]string{}}
+	sc := packScope{run: run, reader: reader, repos: []string{ws.Name}, named: namedFiles(run.Task)}
+	checkouts := []domain.WorkspaceID{""}
 	for _, repo := range run.Extras {
 		sc.repos = append(sc.repos, repo.Name)
+		checkouts = append(checkouts, repo.WorkspaceID)
 	}
-	if sc.changed, err = s.changedFiles(ctx, run); err != nil {
+	if sc.changed, err = s.cfg.Store.ChangedFiles(ctx, run.WorkspaceID, run.ID, checkouts); err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
 	}
-	q := store.KnowledgeQuery{Workspace: run.WorkspaceID, Workspaces: reach, Run: run.ID, Trust: store.KnowledgeTrustAuthority, Limit: math.MaxInt32}
+	q := store.KnowledgeQuery{Workspace: run.WorkspaceID, Workspaces: reach, Run: run.ID, Members: []domain.MemberID{run.MemberID, reader},
+		Trust: store.KnowledgeTrustAuthority, Limit: math.MaxInt32}
 	authority, err := s.cfg.Store.SearchKnowledge(ctx, q)
 	if err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
 	}
-	out := s.authorityBlock(ctx, &sc, authority)
-	ref, err := s.referenceBlock(ctx, &sc, ws, q)
+	q.Trust, q.Type, q.States, q.Limit = "", store.KnowledgeRule, []store.KnowledgeState{store.KnowledgeProposed}, protocol.MemorySearchMaxLimit
+	proposals, err := s.cfg.Store.SearchKnowledge(ctx, q)
 	if err != nil {
 		return protocol.KnowledgeContextResult{}, fail(method, err)
 	}
+	decisions, err := s.recordedDecisions(ctx, &sc, q)
+	if err != nil {
+		return protocol.KnowledgeContextResult{}, fail(method, err)
+	}
+	brief, err := s.cfg.Store.ReadMemoryBrief(ctx, store.MemoryBriefQuery{Workspace: ws.ID, Workspaces: reach, Member: run.MemberID,
+		Self: run.ID, Since: time.Now().Add(-protocol.MemoryBriefWindow), Runs: protocol.MemoryBriefMaxRuns + 1})
+	if err != nil {
+		return protocol.KnowledgeContextResult{}, fail(method, err)
+	}
+	var named []domain.MemberID
+	for _, item := range authority {
+		named = append(named, item.Current.ApprovedBy)
+	}
+	for _, d := range decisions {
+		named = append(named, d.item.Current.AuthorID)
+	}
+	if sc.names, err = s.cfg.Store.MemberNames(ctx, named); err != nil {
+		return protocol.KnowledgeContextResult{}, fail(method, err)
+	}
+	out := authorityBlock(&sc, authority)
+	ref := referenceBlock(&sc, ws, brief, proposals, decisions)
 	if ref.Text != "" {
 		out.Text += "\n" + ref.Text
 	}
@@ -80,40 +108,84 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 	return out, nil
 }
 
-// packScope is what decides whether an item's scope covers a session.
+// sessionReached refuses a session with a workspace its owner or reader no
+// longer reaches, such as after a grant was revoked, so a pack never shows
+// what the owner could not read.
+func (s *Service) sessionReached(ctx context.Context, method string, run *domain.Run, reader domain.MemberID) error {
+	for _, m := range []domain.MemberID{run.MemberID, reader} {
+		reach, err := s.reach(ctx, m)
+		if err != nil {
+			return fail(method, err)
+		}
+		for _, ws := range append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...) {
+			if reach != nil && !slices.Contains(reach, ws) {
+				return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+					"%s: member %s does not reach workspace %s of session %s, so its context cannot be read", method, m, ws, run.ID)}
+			}
+		}
+	}
+	return nil
+}
+
+// packScope is what decides whether an item's scope covers a session read
+// by reader.
 type packScope struct {
 	run            *domain.Run
+	reader         domain.MemberID
 	repos          []string
 	changed, named []string
 	names          map[domain.MemberID]string
 }
 
-// covers says why item's scope covers the session, false when it does not.
-func (sc *packScope) covers(item *store.KnowledgeItem) (string, bool) {
+// cover is why an item's scope covers the session, and the rank of its
+// match among rules. bad is a path rule whose glob the matcher refuses.
+type cover struct {
+	why  string
+	rank int
+	bad  bool
+}
+
+// covers says whether item's scope covers the session, and why.
+func (sc *packScope) covers(item *store.KnowledgeItem) (cover, bool) {
 	switch ref := item.ScopeRef; item.ScopeKind {
 	case store.KnowledgeScopeWorkspace:
-		return "always on for this workspace", true
+		return cover{why: "always on for this workspace", rank: rankRule}, true
 	case store.KnowledgeScopeMember:
-		return "for the session's owner", ref == string(sc.run.MemberID)
+		return cover{why: "for the session's owner", rank: rankRule}, ref == string(sc.run.MemberID) && ref == string(sc.reader)
 	case store.KnowledgeScopeRun:
 		if ref == string(sc.run.ID) {
-			return "for this session", true
+			return cover{why: "for this session", rank: rankRule}, true
 		}
-		return "for the parent session", sc.run.ParentRunID != "" && ref == string(sc.run.ParentRunID)
+		return cover{why: "for the parent session", rank: rankRule}, sc.run.ParentRunID != "" && ref == string(sc.run.ParentRunID)
 	case store.KnowledgeScopeRepository:
-		return "repository " + ref, slices.Contains(sc.repos, ref)
+		return cover{why: "repository " + ref, rank: rankRule}, slices.Contains(sc.repos, ref)
 	case store.KnowledgeScopePath:
-		for _, glob := range strings.Split(ref, "\n") {
-			glob = strings.TrimSpace(glob)
-			if file, ok := matchAny(glob, sc.changed); ok {
-				return "path " + glob + " matches changed " + file, true
+		globs := strings.Split(ref, "\n")
+		for _, glob := range globs {
+			if err := checkGlob(glob); err != nil {
+				return cover{why: err.Error(), bad: true}, true
 			}
-			if file, ok := matchAny(glob, sc.named); ok {
-				return "path " + glob + " matches " + file + ", named in the task", true
+		}
+		for _, glob := range globs {
+			if file, ok := matchAny(strings.TrimSpace(glob), sc.changed); ok {
+				return cover{why: "path " + strings.TrimSpace(glob) + " matches changed " + file, rank: rankChangedPath}, true
+			}
+		}
+		for _, glob := range globs {
+			if file, ok := matchAny(strings.TrimSpace(glob), sc.named); ok {
+				return cover{why: "path " + strings.TrimSpace(glob) + " matches " + file + ", named in the task", rank: rankNamedPath}, true
 			}
 		}
 	}
-	return "", false
+	return cover{}, false
+}
+
+// checkGlob refuses a path glob the resolver's matcher cannot use.
+func checkGlob(glob string) error {
+	if !doublestar.ValidatePattern(strings.TrimSpace(glob)) {
+		return fmt.Errorf("path glob %q: %w", strings.TrimSpace(glob), doublestar.ErrBadPattern)
+	}
+	return nil
 }
 
 func matchAny(glob string, files []string) (string, bool) {
@@ -125,96 +197,54 @@ func matchAny(glob string, files []string) (string, bool) {
 	return "", false
 }
 
-// name is member's display name for one line of the pack.
-func (sc *packScope) name(ctx context.Context, s *Service, member domain.MemberID) string {
-	if n, ok := sc.names[member]; ok {
-		return n
-	}
-	display := ""
-	if m, err := s.cfg.Store.GetMember(ctx, member); err == nil {
-		display = m.DisplayName
-	}
-	sc.names[member] = defuse(memberName(display, string(member)))
-	return sc.names[member]
+// name is member's display name for one line of the pack: its id when no
+// member has it any more.
+func (sc *packScope) name(member domain.MemberID) string {
+	return defuse(memberName(sc.names[member], string(member)))
 }
 
-// namedFiles is the words of task that look like paths.
+// namedFiles is the words of task that look like paths: holding a slash or
+// a dot, with surrounding quotes, brackets and sentence punctuation cut
+// and a leading ./ dropped.
 func namedFiles(task string) []string {
 	var out []string
 	for _, word := range strings.Fields(task) {
-		word = strings.TrimPrefix(strings.Trim(word, "`'\"()[]{}<>,.;:!?"), "./")
-		if strings.Contains(word, "/") {
-			out = append(out, word)
+		word = strings.TrimRight(strings.TrimLeft(word, "`'\"([{<"), "`'\")]}>,;:!?.")
+		if strings.ContainsAny(word, "/.") {
+			out = append(out, strings.TrimPrefix(word, "./"))
 		}
 	}
 	return out
 }
 
-// changedFiles is every file in the latest run.diff of each of run's
-// repositories.
-func (s *Service) changedFiles(ctx context.Context, run *domain.Run) ([]string, error) {
-	seen := map[domain.WorkspaceID]bool{}
-	var files []string
-	err := s.eachDiff(ctx, run, func(diff events.RunDiffPayload) bool {
-		if _, extra := run.ExtraRepo(diff.Repo); seen[diff.Repo] || (diff.Repo != "" && !extra) {
-			return true
-		}
-		seen[diff.Repo] = true
-		for _, f := range diff.Files {
-			files = append(files, f.Path)
-		}
-		return len(seen) <= len(run.Extras)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("read the changed files of session %s: %w", run.ID, err)
-	}
-	return files, nil
-}
-
 // authorityBlock renders the active items at trust authority whose scope
-// covers the session, in full while they fit the budget in priority
-// order, and by id after.
-func (s *Service) authorityBlock(ctx context.Context, sc *packScope, found []*store.KnowledgeItem) protocol.KnowledgeContextResult {
+// covers the session, in full while the whole block stays within its
+// budget in priority order, and by id after. A path rule with a glob the
+// matcher refuses is listed as omitted, with the reason.
+func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.KnowledgeContextResult {
 	type selected struct {
-		item       *store.KnowledgeItem
-		why, entry string
-		rank       int
+		item                *store.KnowledgeItem
+		why, entry, indexed string
+		rank                int
 	}
+	var out protocol.KnowledgeContextResult
 	var items []selected
 	for _, item := range found {
-		why, ok := sc.covers(item)
-		if !ok {
-			continue
-		}
-		rank := rankRule
+		c, ok := sc.covers(item)
 		switch {
+		case !ok:
+			continue
+		case c.bad:
+			out.Lines = append(out.Lines, protocol.KnowledgeContextLine{ID: item.ID, Version: item.Version, Block: "authority", Shown: "omitted", Why: c.why})
+			continue
 		case item.Directive:
-			rank = rankDirective
+			c.rank = rankDirective
 		case item.Type == store.KnowledgeDecision:
-			rank = rankDecision
-		case item.ScopeKind == store.KnowledgeScopePath:
-			rank = rankPathRule
+			c.rank = rankDecision
 		}
-		items = append(items, selected{item: item, why: why, rank: rank, entry: s.entry(ctx, sc, item)})
-	}
-	slices.SortStableFunc(items, func(a, b selected) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), a.item.CreatedAt.Compare(b.item.CreatedAt), strings.Compare(a.item.ID, b.item.ID))
-	})
-	var out protocol.KnowledgeContextResult
-	sections := map[string][]string{}
-	var index []string
-	used := 0
-	for _, it := range items {
-		used += len(it.entry)
-		line := protocol.KnowledgeContextLine{ID: it.item.ID, Version: it.item.Version, Block: "authority", Shown: "full", Why: it.why}
-		if out.Overflow = out.Overflow || used > protocol.KnowledgeAuthorityBytes; out.Overflow {
-			line.Shown = "indexed"
-			index = append(index, fmt.Sprintf("- %s %s v%d %s - run `%s knowledge show %s` for the text.\n", kindOf(it.item), it.item.ID, it.item.Version,
-				strconv.Quote(defuse(inline(it.item.Current.Title, store.MemoryMaxTitleBytes))), coordhooks.NewCLI, it.item.ID))
-		} else {
-			sections[kindOf(it.item)] = append(sections[kindOf(it.item)], it.entry)
-		}
-		out.Lines = append(out.Lines, line)
+		items = append(items, selected{item: item, why: c.why, rank: c.rank, entry: entry(sc, item),
+			indexed: fmt.Sprintf("- %s %s v%d %s - run `%s knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
+				quoteTitle(item.Current.Title), coordhooks.NewCLI, item.ID)})
 	}
 	slices.SortFunc(items, func(a, b selected) int { return strings.Compare(a.item.ID, b.item.ID) })
 	sum := sha256.New()
@@ -222,18 +252,44 @@ func (s *Service) authorityBlock(ctx context.Context, sc *packScope, found []*st
 		_, _ = fmt.Fprintf(sum, "%s\x00%d\x00%s\x00", it.item.ID, it.item.Version, it.entry)
 	}
 	out.Hash = "sha256:" + hex.EncodeToString(sum.Sum(nil))
-	var b strings.Builder
-	fmt.Fprintf(&b, "<cloudfield-context session=%q hash=%q>\n%s\n", string(sc.run.ID), out.Hash, authorityFrame)
-	for _, sec := range []struct{ kind, heading string }{{"rule", "Rules"}, {"directive", "Directives (expire)"}, {"decision", "Decisions"}} {
-		if len(sections[sec.kind]) > 0 {
-			b.WriteString("\n## " + sec.heading + "\n" + strings.Join(sections[sec.kind], "\n"))
+	slices.SortStableFunc(items, func(a, b selected) int {
+		return cmp.Or(cmp.Compare(a.rank, b.rank), a.item.CreatedAt.Compare(b.item.CreatedAt), strings.Compare(a.item.ID, b.item.ID))
+	})
+	render := func(full int) string {
+		sections := map[string][]string{}
+		var index []string
+		for i, it := range items {
+			if i < full {
+				sections[kindOf(it.item)] = append(sections[kindOf(it.item)], it.entry)
+			} else {
+				index = append(index, it.indexed)
+			}
 		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "<cloudfield-context session=%q hash=%q>\n%s\n", string(sc.run.ID), out.Hash, authorityFrame)
+		for _, sec := range []struct{ kind, heading string }{{"rule", "Rules"}, {"directive", "Directives (expire)"}, {"decision", "Decisions"}} {
+			if len(sections[sec.kind]) > 0 {
+				b.WriteString("\n## " + sec.heading + "\n" + strings.Join(sections[sec.kind], "\n"))
+			}
+		}
+		if len(index) > 0 {
+			b.WriteString("\n## Not shown (over budget)\n" + strings.Join(index, ""))
+		}
+		b.WriteString("</cloudfield-context>\n")
+		return b.String()
 	}
-	if len(index) > 0 {
-		b.WriteString("\n## Not shown (over budget)\n" + strings.Join(index, ""))
+	full := 0
+	for full < len(items) && len(render(full+1)) <= protocol.KnowledgeAuthorityBytes {
+		full++
 	}
-	b.WriteString("</cloudfield-context>\n")
-	out.Text = b.String()
+	out.Text, out.Overflow = render(full), full < len(items)
+	for i, it := range items {
+		line := protocol.KnowledgeContextLine{ID: it.item.ID, Version: it.item.Version, Block: "authority", Shown: "full", Why: it.why}
+		if i >= full {
+			line.Shown = "indexed"
+		}
+		out.Lines = append(out.Lines, line)
+	}
 	return out
 }
 
@@ -246,7 +302,7 @@ func kindOf(item *store.KnowledgeItem) string {
 
 // entry is an authority item as the pack shows it: a header naming its id,
 // version, approver and scope, then its text as written.
-func (s *Service) entry(ctx context.Context, sc *packScope, item *store.KnowledgeItem) string {
+func entry(sc *packScope, item *store.KnowledgeItem) string {
 	v := item.Current
 	approved := item.UpdatedAt
 	if v.ApprovedAt != nil {
@@ -259,7 +315,7 @@ func (s *Service) entry(ctx context.Context, sc *packScope, item *store.Knowledg
 	case item.Type == store.KnowledgeDecision:
 		by = "decided by"
 	}
-	header := fmt.Sprintf("[%s %s v%d | %s %s %s", kindOf(item), item.ID, item.Version, by, sc.name(ctx, s, v.ApprovedBy), when)
+	header := fmt.Sprintf("[%s %s v%d | %s %s %s", kindOf(item), item.ID, item.Version, by, sc.name(v.ApprovedBy), when)
 	if item.Directive && item.ExpiresAt != nil {
 		header += " | expires " + item.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
 	}
@@ -276,37 +332,26 @@ func (s *Service) entry(ctx context.Context, sc *packScope, item *store.Knowledg
 
 // referenceBlock renders what the session may consult, framed as data by
 // coordhooks.MemoryRule: pinned notes, its own proposals, recorded
-// decisions and the sessions that finished lately. It is empty when there
-// is none, and drops session lines, then items from the end, to fit its
-// budget.
-func (s *Service) referenceBlock(ctx context.Context, sc *packScope, ws *domain.Workspace, q store.KnowledgeQuery) (protocol.KnowledgeContextResult, error) {
+// decisions and the sessions that finished lately. A member's own pins
+// show only when that member reads. It is empty when there is none, and
+// drops session lines, then items from the end, to fit its budget.
+func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrief, proposals []*store.KnowledgeItem, decisions []rankedDecision) protocol.KnowledgeContextResult {
 	const refBlock = "reference"
 	type line struct {
 		text string
 		line protocol.KnowledgeContextLine
 	}
 	var items, runs []line
-	brief, err := s.cfg.Store.ReadMemoryBrief(ctx, store.MemoryBriefQuery{Workspace: ws.ID, Workspaces: q.Workspaces, Member: sc.run.MemberID,
-		Self: sc.run.ID, Since: time.Now().Add(-protocol.MemoryBriefWindow), Runs: protocol.MemoryBriefMaxRuns + 1})
-	if err != nil {
-		return protocol.KnowledgeContextResult{}, err
-	}
 	for _, m := range brief.Pinned {
+		if m.Scope == store.MemoryScopeMember && sc.reader != sc.run.MemberID {
+			continue
+		}
 		items = append(items, line{fmt.Sprintf("- %s %s (pinned note from team memory, not reviewed)\n", m.ID, quoteTitle(m.Title)),
 			protocol.KnowledgeContextLine{ID: m.ID, Block: refBlock, Shown: "title", Why: "pinned note"}})
-	}
-	q.Trust, q.Type, q.States, q.Limit = "", store.KnowledgeRule, []store.KnowledgeState{store.KnowledgeProposed}, protocol.MemorySearchMaxLimit
-	proposals, err := s.cfg.Store.SearchKnowledge(ctx, q)
-	if err != nil {
-		return protocol.KnowledgeContextResult{}, err
 	}
 	for _, p := range proposals {
 		items = append(items, line{fmt.Sprintf("- your proposal, not active: %s %s\n", p.ID, quoteTitle(p.Current.Title)),
 			protocol.KnowledgeContextLine{ID: p.ID, Version: p.Version, Block: refBlock, Shown: "title", Why: "proposed by this session"}})
-	}
-	decisions, err := s.recordedDecisions(ctx, sc, q)
-	if err != nil {
-		return protocol.KnowledgeContextResult{}, err
 	}
 	for _, d := range decisions {
 		by := "in team memory"
@@ -314,7 +359,7 @@ func (s *Service) referenceBlock(ctx context.Context, sc *packScope, ws *domain.
 		case store.MemoryFromAgent:
 			by = "by an agent in session " + string(d.item.Current.RunID)
 		case store.MemoryFromMember:
-			by = "by " + sc.name(ctx, s, d.item.Current.AuthorID)
+			by = "by " + sc.name(d.item.Current.AuthorID)
 		}
 		items = append(items, line{fmt.Sprintf("- %s %s (decision recorded %s, not approved)\n", d.item.ID, quoteTitle(d.item.Current.Title), by),
 			protocol.KnowledgeContextLine{ID: d.item.ID, Version: d.item.Version, Block: refBlock, Shown: "title", Why: d.why}})
@@ -327,7 +372,7 @@ func (s *Service) referenceBlock(ctx context.Context, sc *packScope, ws *domain.
 		}
 	}
 	if len(items)+len(runs) == 0 {
-		return protocol.KnowledgeContextResult{}, nil
+		return protocol.KnowledgeContextResult{}
 	}
 	head := "<cloudfield-reference workspace=\"" + defuse(inline(strings.ReplaceAll(ws.Name, `"`, "'"), protocol.MemoryBriefTaskBytes)) + "\">\n" +
 		coordhooks.MemoryRule + "\n"
@@ -370,7 +415,7 @@ func (s *Service) referenceBlock(ctx context.Context, sc *packScope, ws *domain.
 		}
 		out.Lines = append(out.Lines, l.line)
 	}
-	return out, nil
+	return out
 }
 
 func quoteTitle(title string) string {
@@ -383,55 +428,60 @@ type rankedDecision struct {
 }
 
 // recordedDecisions is at most protocol.KnowledgeReferenceMaxItems
-// unpinned decisions without authority in the session's scope: those
-// citing a changed file, then a file the task names, then those matching
-// the task's words best, then the newest.
+// unpinned decisions without authority in the session's scope, taken in
+// order from those citing a changed file, those citing a file the task
+// names, those matching the task's words best, then the newest. Each of
+// those reads filters in the store, so none comes back short of what is
+// eligible.
 func (s *Service) recordedDecisions(ctx context.Context, sc *packScope, q store.KnowledgeQuery) ([]rankedDecision, error) {
-	q.Type, q.States = store.KnowledgeDecision, nil
-	newest, err := s.cfg.Store.SearchKnowledge(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	var matching []*store.KnowledgeItem
-	if strings.TrimSpace(sc.run.Task) != "" {
-		q.Words = sc.run.Task
-		if matching, err = s.cfg.Store.SearchKnowledge(ctx, q); err != nil {
-			return nil, err
-		}
+	q.Type, q.States, q.Recorded, q.Limit = store.KnowledgeDecision, nil, true, protocol.KnowledgeReferenceMaxItems
+	passes := []struct {
+		cites []string
+		words string
+		why   func(*store.KnowledgeItem) string
+	}{
+		{cites: sc.changed, why: func(item *store.KnowledgeItem) string {
+			return "recorded decision citing changed " + cited(item, sc.changed)
+		}},
+		{cites: sc.named, why: func(item *store.KnowledgeItem) string {
+			return "recorded decision citing " + cited(item, sc.named) + ", named in the task"
+		}},
+		{words: strings.TrimSpace(sc.run.Task), why: func(*store.KnowledgeItem) string { return "recorded decision matching the task" }},
+		{why: func(*store.KnowledgeItem) string { return "recorded decision, among the newest" }},
 	}
 	var out []rankedDecision
-	ranks := map[string]int{}
-	for i, item := range append(matching, newest...) {
-		if _, dup := ranks[item.ID]; dup || item.Trust == store.KnowledgeTrustAuthority || item.PinnedAt != nil {
+	seen := map[string]bool{}
+	for i, pass := range passes {
+		if (i < 2 && len(pass.cites) == 0) || (i == 2 && pass.words == "") {
 			continue
 		}
-		if _, ok := sc.covers(item); !ok {
-			continue
+		q.Cites, q.Words = pass.cites, pass.words
+		found, err := s.cfg.Store.SearchKnowledge(ctx, q)
+		if err != nil {
+			return nil, err
 		}
-		d, rank := rankedDecision{item: item, why: "recorded decision, among the newest"}, 3
-		if i < len(matching) {
-			d.why, rank = "recorded decision matching the task", 2
+		for _, item := range found {
+			if c, ok := sc.covers(item); seen[item.ID] || !ok || c.bad {
+				continue
+			}
+			seen[item.ID] = true
+			out = append(out, rankedDecision{item: item, why: pass.why(item)})
+			if len(out) == protocol.KnowledgeReferenceMaxItems {
+				return out, nil
+			}
 		}
-		if file, ok := cites(item, sc.named); ok {
-			d.why, rank = "recorded decision citing "+file+", named in the task", 1
-		}
-		if file, ok := cites(item, sc.changed); ok {
-			d.why, rank = "recorded decision citing changed "+file, 0
-		}
-		ranks[item.ID] = rank
-		out = append(out, d)
 	}
-	slices.SortStableFunc(out, func(a, b rankedDecision) int { return cmp.Compare(ranks[a.item.ID], ranks[b.item.ID]) })
-	return out[:min(len(out), protocol.KnowledgeReferenceMaxItems)], nil
+	return out, nil
 }
 
-func cites(item *store.KnowledgeItem, files []string) (string, bool) {
+// cited is the first of files item cites.
+func cited(item *store.KnowledgeItem, files []string) string {
 	for _, file := range item.Current.Files {
 		if slices.Contains(files, file) {
-			return file, true
+			return file
 		}
 	}
-	return "", false
+	return ""
 }
 
 // block keeps multi-line text as written, with its line breaks and tabs,
