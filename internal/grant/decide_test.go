@@ -282,6 +282,12 @@ func TestDecideUnattended(t *testing.T) {
 		{"paused", protocol.MethodQuestionAnswer, answer, false,
 			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "phone"} }, Refuse, "paused at 2026-12-05T03:20:00Z from phone"},
 		{"revoked", protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Refuse, "is revoked"},
+		{"launch with a revoked extra workspace", protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`, false,
+			func(f *fakeStore) { f.revokedIn = []domain.WorkspaceID{"ws-2"} }, Refuse, "your grant in workspace ws-2 is revoked"},
+		{"session whose extra workspace is revoked", protocol.MethodRunInject, own, false, func(f *fakeStore) {
+			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
+			f.revokedIn = []domain.WorkspaceID{"ws-2"}
+		}, Refuse, "your grant in workspace ws-2 is revoked"},
 		{"grant covers", protocol.MethodQuestionAnswer, answer, false, nil, Park, "no running turn"},
 		{"rule may cover", protocol.MethodRunKill, own, false, nil, Park, "no running turn"},
 		{"nothing covers", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Park, "no running turn"},

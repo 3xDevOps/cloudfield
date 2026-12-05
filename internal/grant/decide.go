@@ -363,17 +363,30 @@ func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
 	if run != nil && run.MemberID != c.Member {
 		return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " is another member's"), nil
 	}
+	var workspaces []domain.WorkspaceID
 	if workspace != "" {
+		workspaces = append(workspaces, workspace)
+	}
+	if run != nil {
+		workspaces = append(workspaces, run.ExtraWorkspaces()...)
+	} else if c.Method == protocol.MethodRunLaunch {
+		if p, perr := protocol.DecodeParams[protocol.RunLaunchParams](c.Params); perr == nil {
+			for _, id := range p.ExtraWorkspaceIDs {
+				workspaces = append(workspaces, domain.WorkspaceID(id))
+			}
+		}
+	}
+	for _, ws := range workspaces {
 		var a *store.Authority
-		a, err = d.Store.DelegateAuthority(ctx, c.Member, workspace)
+		a, err = d.Store.DelegateAuthority(ctx, c.Member, ws)
 		if errors.Is(err, store.ErrNotFound) {
-			return refuse("workspace " + string(workspace) + " not found"), nil
+			return refuse("workspace " + string(ws) + " not found"), nil
 		}
 		if err != nil {
-			return refuse(err.Error()), fmt.Errorf("grant: read the grant in %s: %w", workspace, err)
+			return refuse(err.Error()), fmt.Errorf("grant: read the grant in %s: %w", ws, err)
 		}
 		if a.Grant != nil && a.Grant.Revoked {
-			return refuse("your grant in workspace " + string(workspace) + " is revoked"), nil
+			return refuse("your grant in workspace " + string(ws) + " is revoked"), nil
 		}
 	}
 	return Decision{Kind: Park, Reason: "no running turn of your Assistant vouches for it"}, nil

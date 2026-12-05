@@ -3,12 +3,14 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // grantBackstop refuses a call of member's Assistant that changes state
@@ -29,6 +31,9 @@ func (s *Server) grantBackstop(ctx context.Context, member domain.MemberID, meth
 	}
 	if v.Card != "" {
 		card, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return &protocol.Error{Code: protocol.CodeInternal, Message: method + " was not run: read the approved card " + v.Card + ": " + err.Error()}
+		}
 		if err == nil && card.State == protocol.AssistantCardRunning && card.Method == method && card.Params == string(params) {
 			return nil
 		}

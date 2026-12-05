@@ -3,13 +3,16 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestGrantBackstop: an Assistant call that changes state, with no running
@@ -76,5 +79,28 @@ func TestGrantBackstop(t *testing.T) {
 	}
 	if refused != 3 {
 		t.Fatalf("audit has %d refused Assistant calls, want 3: %+v", refused, entries)
+	}
+}
+
+type cardReadFault struct{ storetest.Unscoped }
+
+func (cardReadFault) AssistantCard(context.Context, domain.MemberID, string) (*store.AssistantCard, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+// TestGrantBackstopShowsACardReadFault: a call an approved card vouches for
+// is refused with the store's error, not as if no card vouched for it.
+func TestGrantBackstopShowsACardReadFault(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Store = cardReadFault{c.Store.(storetest.Unscoped)} })
+	ctx := context.Background()
+	if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.run.WorkspaceID,
+		Capabilities: []store.GrantCapability{store.CapObserve}, Writer: store.GrantWriter{By: e.member.ID, Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	run := json.RawMessage(`{"run_id":"` + string(e.run.ID) + `"}`)
+	_, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(ctx, grants.Voucher{Card: "card-1"}), protocol.MethodRunResume, run)
+	if perr == nil || perr.Code != protocol.CodeInternal || !strings.Contains(perr.Message, "read the approved card card-1: disk I/O error") {
+		t.Fatalf("run.resume when its card cannot be read = %v; want the store's error", perr)
 	}
 }
