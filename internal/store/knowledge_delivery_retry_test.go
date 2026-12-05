@@ -146,9 +146,9 @@ func TestFailedResolveStaysPending(t *testing.T) {
 }
 
 // Two opens with the same pack bytes are two deliveries, each with its
-// channel, owing no notice; only a retry of one not yet written, by the
-// same event on the same channel, adds nothing. An update with the
-// newest pack's bytes adds nothing.
+// channel, owing no notice, also on one channel while the first's write
+// failed; only a retry of the same attempt adds nothing. An update with
+// the newest pack's bytes adds nothing.
 func TestReopenRecordsItsOwnDelivery(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -156,40 +156,44 @@ func TestReopenRecordsItsOwnDelivery(t *testing.T) {
 	ws := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
-	pack := func(event KnowledgeDeliveryEvent, channel string) *KnowledgeDelivery {
+	pack := func(event KnowledgeDeliveryEvent, channel, attempt string) *KnowledgeDelivery {
 		t.Helper()
-		d, err := tryPack(db, &KnowledgePack{RunID: run, Event: event, Channel: channel, Hash: "h1", Body: "pack v1"})
+		d, err := tryPack(db, &KnowledgePack{RunID: run, Event: event, Channel: channel, Attempt: attempt, Hash: "h1", Body: "pack v1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
-	launch := pack(KnowledgeLaunch, "argv")
-	if retry := pack(KnowledgeLaunch, "argv"); retry.ID != launch.ID {
-		t.Errorf("a retried launch not yet written = delivery %d; want %d", retry.ID, launch.ID)
+	launch := pack(KnowledgeLaunch, "argv", "launch-1")
+	if retry := pack(KnowledgeLaunch, "argv", "launch-1"); retry.ID != launch.ID {
+		t.Errorf("a retried launch = delivery %d; want %d", retry.ID, launch.ID)
 	}
 	if err := db.RecordKnowledgeWrite(ctx, launch.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	open := pack(KnowledgeOpen, "system_prompt")
-	if open.ID == launch.ID || open.Channel != "system_prompt" || open.Seq != 1 || open.Notice != KnowledgeNoticeNone || open.File != KnowledgeFilePending {
+	first := pack(KnowledgeOpen, "system_prompt", "open-1")
+	if first.ID == launch.ID || first.Channel != "system_prompt" || first.Seq != 1 || first.Notice != KnowledgeNoticeNone || first.File != KnowledgeFilePending {
 		t.Errorf("an open with the launch's bytes = delivery %d on %s, seq %d, notice %s, file %s; want its own, on system_prompt, seq 1, no notice, pending",
-			open.ID, open.Channel, open.Seq, open.Notice, open.File)
+			first.ID, first.Channel, first.Seq, first.Notice, first.File)
 	}
-	if err := db.RecordKnowledgeWrite(ctx, open.ID, nil); err != nil {
+	if err := db.RecordKnowledgeWrite(ctx, first.ID, errors.New("write context.md: disk full")); err != nil {
 		t.Fatal(err)
 	}
-	if again := pack(KnowledgeOpen, "system_prompt"); again.ID == open.ID {
-		t.Errorf("a second open after the first was written = delivery %d; want a new one", again.ID)
-	} else if err := db.RecordKnowledgeWrite(ctx, again.ID, nil); err != nil {
-		t.Fatal(err)
+	if retry := pack(KnowledgeOpen, "system_prompt", "open-1"); retry.ID != first.ID {
+		t.Errorf("a retry of the first open = delivery %d; want %d", retry.ID, first.ID)
 	}
-	latest, err := db.LatestKnowledgeDelivery(ctx, run)
-	if err != nil {
-		t.Fatal(err)
+	second := pack(KnowledgeOpen, "system_prompt", "open-2")
+	if second.ID == first.ID {
+		t.Errorf("a second open on the same channel before any write = delivery %d; want its own", second.ID)
 	}
-	if update := pack(KnowledgeUpdate, "file"); update.ID != latest.ID {
-		t.Errorf("an update with the newest bytes = delivery %d; want %d, nothing new", update.ID, latest.ID)
+	if got := mustDelivery(t, db, first.ID); got.File != KnowledgeFileSuperseded {
+		t.Errorf("the first open's failed write after the second open = %s; want superseded", got.File)
+	}
+	if retry := pack(KnowledgeOpen, "system_prompt", "open-2"); retry.ID != second.ID {
+		t.Errorf("a retry of the second open = delivery %d; want %d", retry.ID, second.ID)
+	}
+	if update := pack(KnowledgeUpdate, "file", ""); update.ID != second.ID {
+		t.Errorf("an update with the newest bytes = delivery %d; want %d, nothing new", update.ID, second.ID)
 	}
 }
 
@@ -211,8 +215,139 @@ func TestRecordAgainReportsItsCommitError(t *testing.T) {
 		CREATE TRIGGER commit_probe_fail AFTER UPDATE ON knowledge_resolves BEGIN INSERT INTO commit_probe VALUES ('m-missing'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Hash: "h1", Body: "pack v1", Resolve: gen})
+	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "attempt:h1:" + MemoryHash("pack v1"), Hash: "h1", Body: "pack v1", Resolve: gen})
 	if d != nil || err == nil || !strings.Contains(err.Error(), "record context pack for session "+string(run)) || !strings.Contains(err.Error(), "commit") {
 		t.Errorf("record again with a failing commit = %+v, %v; want no delivery and the commit error naming the session", d, err)
+	}
+}
+
+// A pack from a resolve whose mark a newer resolve settled is refused,
+// also when the newer one changed nothing and created no delivery.
+func TestSupersededResolveIsRefused(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
+	launch := recordPack(t, db, run, KnowledgeLaunch, "h1", "pack A")
+	if err := db.RecordKnowledgeWrite(ctx, launch.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	older, err := db.MarkKnowledgeResolve(ctx, run, "run.diff matches path:migrations/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := db.MarkKnowledgeResolve(ctx, run, "run.diff no longer matches path:migrations/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: newer})
+	if err != nil {
+		t.Fatalf("the newer resolve, which changed nothing: %v", err)
+	}
+	if again.ID != launch.ID {
+		t.Fatalf("the newer resolve, which changed nothing = delivery %d; want %d", again.ID, launch.ID)
+	}
+	stale := &KnowledgePack{RunID: run, After: launch.ID, Resolve: older, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "file", Body: "pack B"}
+	if _, err = db.RecordKnowledgePack(ctx, stale); !errors.Is(err, ErrConflict) {
+		t.Errorf("the older resolve's changed pack after the newer settled = %v; want a conflict", err)
+	}
+	latest, err := db.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.ID != launch.ID {
+		t.Errorf("newest delivery after the refusal = %d; want delivery %d", latest.ID, launch.ID)
+	}
+}
+
+// An open whose route does not give the running agent the pack, as for an
+// adopted session or a memory-restored VM, keeps the notice owed across a
+// restart under the same key; an open whose route does retires it.
+func TestUnreachedOpenKeepsTheNotice(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
+	launch := recordPack(t, db, run, KnowledgeLaunch, "h1", "pack v1")
+	if err = db.RecordKnowledgeWrite(ctx, launch.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	rule := recordPack(t, db, run, KnowledgeUpdate, "h2", "pack v2, rule")
+	if err = db.RecordKnowledgeWrite(ctx, rule.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	adopted, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "adopt-1", Unreached: true,
+		Hash: "h2", Body: "pack v2, rule, on adopt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adopted.Seq != 2 || adopted.Notice != KnowledgeNoticeOwed || adopted.NoticeKey != rule.NoticeKey {
+		t.Errorf("an adopted open after the restart = seq %d, notice %s %q; want seq 2 owed under %q", adopted.Seq, adopted.Notice, adopted.NoticeKey, rule.NoticeKey)
+	}
+	resumed, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "resume-1",
+		Hash: "h2", Body: "pack v2, rule, on resume"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Notice != KnowledgeNoticeNone {
+		t.Errorf("an open whose route gives the agent the pack = notice %s; want none", resumed.Notice)
+	}
+	if got := mustDelivery(t, db, adopted.ID); got.Notice != KnowledgeNoticeRetired {
+		t.Errorf("the adopted open's notice after a resume = %s; want retired", got.Notice)
+	}
+}
+
+// After a version a session was shown is purged and its item withdrawn,
+// the pack listing it under Withdrawn, by id and version alone, is
+// recorded, and once written the session is no longer pending.
+func TestWithdrawnLineMayNameAPurgedVersion(t *testing.T) {
+	t.Parallel()
+	db := seedKnowledgeV130(t, `
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at) VALUES
+			('r4', 'w1', 'm-ada', 'm-ada', 'd', 'claude', 'acp', 'running', 'b4', 'w', 1);`)
+	ctx := context.Background()
+	rule := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Rule with a secret okapiquartz", Source: MemoryFromMember, AuthorID: "m-root"}})
+	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	shown := recordPack(t, db, "r4", KnowledgeLaunch, "h1", "pack: okapiquartz", KnowledgePackLine{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "full"})
+	if err := db.RecordKnowledgeWrite(ctx, shown.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, `DELETE FROM knowledge_versions WHERE item_id = ? AND version = 1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE knowledge_items SET state = 'invalidated', state_reason = 'secret purged' WHERE id = ?`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	withdrawn, err := tryPack(db, &KnowledgePack{RunID: "r4", Event: KnowledgeUpdate, Channel: "file", Hash: "h2", Body: "pack: rule v1 withdrawn",
+		Lines: []KnowledgePackLine{{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "withdrawn"}}})
+	if err != nil {
+		t.Fatalf("the pack withdrawing the purged version: %v", err)
+	}
+	if err = db.RecordKnowledgeWrite(ctx, withdrawn.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.RecordKnowledgeNotice(ctx, withdrawn.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingRuns(t, db); len(got) != 0 {
+		t.Errorf("pending once the withdrawing pack is written = %v; want none", got)
 	}
 }

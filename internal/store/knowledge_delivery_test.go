@@ -17,7 +17,11 @@ import (
 // seq it gives, record.
 func recordPack(t *testing.T, db *DB, run domain.RunID, event KnowledgeDeliveryEvent, hash, body string, lines ...KnowledgePackLine) *KnowledgeDelivery {
 	t.Helper()
-	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: event, Channel: "argv", Hash: hash, Body: body, Lines: lines})
+	p := &KnowledgePack{RunID: run, Event: event, Channel: "argv", Hash: hash, Body: body, Lines: lines}
+	if event != KnowledgeUpdate {
+		p.Attempt = "attempt:" + hash + ":" + MemoryHash(body)
+	}
+	d, err := tryPack(db, p)
 	if err != nil {
 		t.Fatalf("RecordKnowledgePack(%s, %s): %v", run, hash, err)
 	}

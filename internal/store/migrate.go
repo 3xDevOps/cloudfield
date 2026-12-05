@@ -3220,7 +3220,8 @@ UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
 	// pack shows, in order, and outlive the pack: deleting a version, or a
 	// session, deletes every pack that names it, since its text is in the
 	// pack, and keeps the text-free delivery and lines. AUTOINCREMENT keeps
-	// a deleted session's delivery id from naming another's.
+	// a deleted session's delivery id from naming another's. attempt names
+	// the launch or open that gave the pack, so its retries find it.
 	// knowledge_resolves marks a session whose context must be resolved
 	// again: generation counts marks, resolved is the newest one a recorded
 	// pack covers, error the last failed resolve's.
@@ -3232,6 +3233,7 @@ CREATE TABLE knowledge_deliveries (
 	hash         TEXT NOT NULL,
 	event        TEXT NOT NULL CHECK (event IN ('launch', 'open', 'update')),
 	channel      TEXT NOT NULL,
+	attempt      TEXT NOT NULL DEFAULT '',
 	file_state   TEXT NOT NULL CHECK (file_state IN ('pending', 'written', 'failed', 'superseded')),
 	file_error   TEXT NOT NULL DEFAULT '',
 	notice_state TEXT NOT NULL CHECK (notice_state IN ('none', 'owed', 'sent', 'retired')),
