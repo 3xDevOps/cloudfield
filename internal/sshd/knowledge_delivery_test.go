@@ -122,7 +122,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	}
 
 	own := read(caraC, run, false).Delivery
-	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.FileError != "" ||
+	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.State != protocol.KnowledgeNotWritten || own.FileError != "" ||
 		own.Text != "" || own.TextWithheld != "" || own.Overflow != 1 || own.Unreadable != 0 || len(own.Lines) != 4 {
 		t.Fatalf("owner's delivery = %+v; want v1, its text readable but not sent unasked, one item over budget and four lines", own)
 	}
@@ -136,7 +136,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	wantLines := []protocol.KnowledgeDeliveryLine{
 		{ID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace", Kind: "rule",
 			Title: full.Title, ApprovedBy: admin.DisplayName, Author: admin.DisplayName},
-		{ID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace", HeldBack: "named by id, not given in full",
+		{ID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace", HeldBack: "id only",
 			Kind: "rule", Title: indexed.Title, ApprovedBy: admin.DisplayName, Author: admin.DisplayName},
 		{ID: note.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "pinned note", Kind: "knowledge", Title: "Use bun in web/.",
 			Author: admin.DisplayName},
@@ -165,7 +165,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	if err = e.db.RecordKnowledgeWrite(ctx, delivered.ID, errors.New(writeErr)); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.FileError != writeErr {
+	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.State != protocol.KnowledgeWriteFailed || got.FileError != writeErr {
 		t.Errorf("delivery whose write failed = %+v; want file_state failed and the recorded error", got)
 	}
 

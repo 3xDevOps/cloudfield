@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUp, CircleAlert, Copy, TriangleAlert } from '@/components/icons'
@@ -9,6 +9,7 @@ import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
+import { CountBadge } from '@/components/ui/count-badge'
 import { ServerText } from '@/components/ui/server-text'
 import { copyText } from '@/lib/clipboard'
 import { runLoginName, useRunPayer } from '@/lib/run-account'
@@ -311,7 +312,7 @@ const withheldText: Record<string, string> = {
   unreadable: 'The text is withheld because it names something you cannot read.',
 }
 
-/** While a session this new has no pack, Details reads again: an Enhanced pack is recorded at its first open, after it runs. */
+/** While a session that started this recently has no pack, Details reads again: an Enhanced pack is recorded at its first open, after it runs. */
 export const contextFreshMs = 5 * 60_000
 export const contextPollMs = 5_000
 
@@ -330,10 +331,10 @@ function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
       <Badge className="border border-seam">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
-      <span className="min-w-0 break-words text-text">{line.title || <Code>{line.id}</Code>}</span>
+      <span className="min-w-0 break-words text-text">{line.title || <Code className="whitespace-nowrap">{line.id}</Code>}</span>
       {line.held_back && (
         <span className="col-start-2 text-muted">
-          {line.title && !line.session && <><Code>{line.id}</Code> </>}{line.held_back}
+          {line.title && !line.session && <><Code className="whitespace-nowrap">{line.id}</Code> · </>}{line.held_back}
         </span>
       )}
       <span className="col-start-2 break-words text-ui-xs text-muted">{meta.join(' · ')}</span>
@@ -344,46 +345,64 @@ function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
 
 function ContextText({ text }: { text: string }) {
   const block = useRef<HTMLPreElement>(null)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const el = block.current
+    if (!el) return
+    const measure = () => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+    measure()
+    el.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      el.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [text])
   return (
     <div className="relative">
-      <CodeBlock ref={block} className="max-h-80 min-w-0 overflow-auto p-2 pr-10 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</CodeBlock>
+      <CodeBlock
+        ref={block}
+        data-more={more || undefined}
+        className="max-h-80 min-w-0 overflow-auto p-2 pr-10 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere] data-more:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]"
+      >
+        {text}
+      </CodeBlock>
       <div className="absolute top-1 right-1"><CopyButton text={text} label="Copy the pack text" source={block} /></div>
     </div>
   )
 }
 
-function ContextPack({ runID, delivery, onWithheld }: { runID: string; delivery: KnowledgeDelivery; onWithheld: (d: KnowledgeDelivery) => void }) {
-  const [text, setText] = useState<{ value?: string; loading?: boolean; error?: string }>({})
-  // A new read of the delivery hides text fetched for an earlier one.
-  useEffect(() => setText({}), [delivery])
-  const failed = delivery.file_state === 'failed' || !!delivery.file_error
+/** One read of `knowledge.delivery`, applied whole: the delivery and, when it was asked for, its text. */
+interface ContextRead {
+  result?: KnowledgeDeliveryResult
+  error?: string
+  text?: string
+  readingText?: boolean
+  textError?: string
+}
+
+function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDelivery; read: ContextRead; onShow: () => void; onHide: () => void }) {
   const readable = !delivery.purged && !delivery.text_withheld
-  const show = async () => {
-    setText({ loading: true })
-    try {
-      const fresh = (await api.knowledgeDelivery(runID, true)).delivery
-      if (fresh?.text) setText({ value: fresh.text })
-      else {
-        setText({})
-        if (fresh) onWithheld(fresh)
-      }
-    } catch (err) {
-      setText({ error: err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}` })
-    }
-  }
+  const text = readable ? read.text : undefined
   const indexed = delivery.lines.filter((l) => l.block === 'authority' && l.shown === 'indexed')
   const overflow = delivery.overflow ?? 0
+  const counted = delivery.counted_only ?? 0
   const groups = contextGroups
     .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
     .filter((g) => g.lines.length > 0)
   const unreadable = delivery.unreadable ?? 0
+  const given = delivery.state === 'given'
   return (
     <>
       <dl className="text-ui-sm">
         <Row label="Version">
           <span className="flex flex-col">
-            <span>v{delivery.seq} · {failed ? `recorded at ${delivery.event}, not given` : `given at ${delivery.event}`}, <RelativeTime at={delivery.created_at} /></span>
-            <span className="text-ui-xs text-muted">Goes up when the rules this session gets change.</span>
+            <span>
+              v{delivery.seq} · {given ? `given at ${delivery.event}` : delivery.state === 'failed' ? `recorded at ${delivery.event}, not given` : `recorded at ${delivery.event}, not yet given`}, <RelativeTime at={delivery.created_at} />
+            </span>
+            {delivery.state === 'awaiting_first_message' && <span className="text-ui-xs text-muted">The agent gets it with the session&apos;s first message.</span>}
+            <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
           </span>
         </Row>
         <Row label="Route">
@@ -393,21 +412,21 @@ function ContextPack({ runID, delivery, onWithheld }: { runID: string; delivery:
           </span>
         </Row>
       </dl>
-      {failed && (
+      {delivery.state === 'failed' && (
         <p role="alert" className="text-ui-sm break-words text-state-failed">The pack was recorded but not given: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
       )}
-      {readable && !text.value && (
-        <Button size="sm" variant="secondary" className="self-start" disabled={text.loading} onClick={() => void show()}>
-          {text.loading ? 'Reading the pack text…' : 'Show the pack text'}
+      {readable && text === undefined && (
+        <Button size="sm" variant="secondary" className="self-start" disabled={read.readingText} onClick={onShow}>
+          {read.readingText ? 'Reading the pack text…' : 'Show the pack text'}
         </Button>
       )}
-      {text.value !== undefined && (
+      {text !== undefined && (
         <>
-          <Button size="sm" variant="secondary" className="self-start" aria-expanded onClick={() => setText({})}>Hide the pack text</Button>
-          <ContextText text={text.value} />
+          <Button size="sm" variant="secondary" className="self-start" aria-expanded onClick={onHide}>Hide the pack text</Button>
+          <ContextText text={text} />
         </>
       )}
-      {text.error && <p role="alert" className="text-ui-sm break-words text-state-failed">{text.error}</p>}
+      {read.textError && <p role="alert" className="text-ui-sm break-words text-state-failed">{read.textError}</p>}
       {delivery.purged && <p className="text-ui-sm text-muted">The pack&apos;s text was deleted when a note or rule it held was removed.</p>}
       {delivery.text_withheld && <p className="text-ui-sm text-muted">{withheldText[delivery.text_withheld] ?? `The pack's text is withheld: ${delivery.text_withheld}.`}</p>}
       {overflow > 0 && (
@@ -415,8 +434,8 @@ function ContextPack({ runID, delivery, onWithheld }: { runID: string; delivery:
           <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words">
             {plural(overflow, 'authority item', 'authority items')} did not fit the pack&apos;s size limit.
-            {indexed.length > 0 && <> The agent got only the {indexed.length === 1 ? 'id' : 'ids'} of {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code>{l.id}</Code></span>)}, named by id, not given in full.</>}
-            {overflow > indexed.length && <> {plural(overflow - indexed.length, 'other was', 'others were')} only counted.</>}
+            {indexed.length > 0 && <> The agent got only {indexed.length === 1 ? 'its id' : 'their ids'}: {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code className="whitespace-nowrap">{l.id}</Code></span>)}.</>}
+            {counted > 0 && <> {plural(counted, 'was', 'were')} only counted.</>}
           </span>
         </p>
       )}
@@ -424,7 +443,7 @@ function ContextPack({ runID, delivery, onWithheld }: { runID: string; delivery:
       {groups.map((g) => (
         <div key={g.key} className="mt-1 flex flex-col gap-2">
           <div>
-            <h3 className="text-ui-sm font-medium text-text">{g.title} <span className="text-muted tabular-nums">{g.lines.length}</span></h3>
+            <h3 className="flex items-center gap-1.5 text-ui-sm font-medium text-text">{g.title} <CountBadge>{g.lines.length}</CountBadge></h3>
             <p className="text-ui-xs text-muted">{g.hint}</p>
           </div>
           <ul className="flex flex-col gap-3 text-ui-sm">
@@ -444,36 +463,48 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   const starting = run.status === 'queued' || run.status === 'provisioning'
   const memoryChanges = useStore((s) => s.memoryChanges[run.workspace_id] ?? 0)
   const knowledgeChanges = useStore((s) => s.knowledgeChanges[run.workspace_id] ?? 0)
-  const [read, setRead] = useState<{ result?: KnowledgeDeliveryResult; error?: string }>()
+  const reachChanges = useStore((s) => s.reachChanges)
+  const [read, setRead] = useState<ContextRead>()
   const [retrying, setRetrying] = useState(false)
-  const load = useCallback(async (runID: string, stop?: AbortSignal) => {
+  // Each read is numbered; only the newest one may land, so a reply a later read made stale is dropped.
+  const reads = useRef(0)
+  const load = useCallback(async (runID: string, text = false) => {
+    const n = ++reads.current
+    if (text) setRead((r) => r && { ...r, readingText: true, textError: undefined })
     try {
-      const result = await api.knowledgeDelivery(runID)
-      if (!stop?.aborted) setRead({ result })
+      const result = await api.knowledgeDelivery(runID, text)
+      if (n === reads.current) setRead({ result, text: text ? result.delivery?.text : undefined })
     } catch (err) {
-      if (stop?.aborted) return
+      if (n !== reads.current) return
+      const shown = err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}`
       // A server or gateway from before the Context section refuses the method: there is nothing to show.
       if (err instanceof ApiError && err.code === codeMethodNotFound) setRead({ result: { switched_on: false } })
-      else setRead({ error: err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}` })
+      else if (text) setRead((r) => r && { ...r, readingText: false, textError: shown })
+      else setRead({ error: shown })
     }
   }, [])
-  // Read again whenever what the pack shows may have changed: a launch, a handoff, a note removed, the switch.
+  const seenReach = useRef(reachChanges)
+  // Read again whenever what the pack shows may have changed: a launch, a handoff, a first message (it sets the
+  // title of a taskless session, whose pack may be resolved again for its new owner), a note removed, the switch,
+  // a session deleted or access changed. Text read for the old snapshot goes at once; after a deletion or an access
+  // change its lines go too, as they may name what the reader can no longer see.
   useEffect(() => {
-    const stop = new AbortController()
-    void load(run.id, stop.signal)
-    return () => stop.abort()
-  }, [run.id, starting, run.member_id, memoryChanges, knowledgeChanges, load])
+    const reach = seenReach.current !== reachChanges
+    seenReach.current = reachChanges
+    setRead((r) => (reach || !r?.result ? undefined : { result: r.result }))
+    void load(run.id)
+    return () => {
+      reads.current++
+    }
+  }, [run.id, starting, run.member_id, run.title, memoryChanges, knowledgeChanges, reachChanges, load])
   const switchedOn = read?.result?.switched_on === true
-  const awaiting = switchedOn && !read?.result?.delivery && !isTerminal(run.status) &&
-    Date.now() - Date.parse(run.created_at) < contextFreshMs
+  const since = run.started_at ?? run.created_at
+  const awaiting = switchedOn && !read?.result?.delivery && !starting && !isTerminal(run.status) &&
+    Date.now() - Date.parse(since) < contextFreshMs
   useEffect(() => {
     if (!awaiting) return
-    const stop = new AbortController()
-    const timer = window.setTimeout(() => void load(run.id, stop.signal), contextPollMs)
-    return () => {
-      stop.abort()
-      window.clearTimeout(timer)
-    }
+    const timer = window.setTimeout(() => void load(run.id), contextPollMs)
+    return () => window.clearTimeout(timer)
   }, [awaiting, read, run.id, load])
   if (!read || (read.result && !switchedOn)) return null
   const retry = async () => {
@@ -504,7 +535,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
         </>
       )}
       {delivery && (
-        <ContextPack runID={run.id} delivery={delivery} onWithheld={(d) => setRead({ result: { switched_on: true, delivery: d } })} />
+        <ContextPack delivery={delivery} read={read} onShow={() => void load(run.id, true)} onHide={() => setRead((r) => r && { result: r.result })} />
       )}
     </Section>
   )

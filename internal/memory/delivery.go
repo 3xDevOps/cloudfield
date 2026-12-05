@@ -62,14 +62,11 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		return protocol.KnowledgeDeliveryResult{}, fail(method, err)
 	}
 	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
-		FileState: string(d.File), FileError: d.FileError, Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+		FileState: string(d.File), FileError: d.FileError, State: deliveryState(run, d), Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
 		line := protocol.KnowledgeDeliveryLine{ID: l.ItemID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why, HeldBack: heldBack(l)}
-		if line.HeldBack != "" && l.Block == "authority" && !badGlob(l.Why) {
-			view.Overflow++
-		}
 		var v *store.KnowledgeVersion
 		if l.RunID != "" {
 			line.ID, line.Session = string(l.RunID), true
@@ -87,6 +84,12 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		if v != nil {
 			line.Title, line.AuthorSession, line.Harness, line.Model = v.Title, string(v.RunID), v.Harness, v.Model
 			named = append(named, v.ApprovedBy, v.AuthorID)
+		}
+		if line.HeldBack != "" && l.Block == "authority" && !badGlob(l.Why) {
+			view.Overflow++
+			if l.Shown == "omitted" {
+				view.CountedOnly++
+			}
 		}
 		versions = append(versions, v)
 		view.Lines = append(view.Lines, line)
@@ -152,13 +155,32 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 	return title, nil
 }
 
+// firstMessage is the route of a pack carried by an agent's first message
+// (the scheduler's channelFirstMessage).
+const firstMessage = "first message"
+
+// deliveryState is whether d reached run's agent. A taskless Enhanced
+// session takes its pack with its first message, and its title stays empty
+// until the agent takes one (setProvisionalRunTitle).
+func deliveryState(run *domain.Run, d *store.KnowledgeDelivery) string {
+	switch {
+	case d.File == store.KnowledgeFileFailed || d.FileError != "":
+		return protocol.KnowledgeWriteFailed
+	case d.File != store.KnowledgeFileWritten:
+		return protocol.KnowledgeNotWritten
+	case run.ACP && run.Task == "" && run.Title == "" && d.Channel == firstMessage:
+		return protocol.KnowledgeAwaitingFirstTurn
+	}
+	return protocol.KnowledgeGiven
+}
+
 // heldBack is why line was not given in full, "" when it was: over the
 // authority budget (named by id, or only counted), a path glob the
 // resolver refused, or past the reference block's budget.
 func heldBack(l store.KnowledgePackLine) string {
 	switch {
 	case l.Shown == "indexed":
-		return "named by id, not given in full"
+		return "id only"
 	case l.Shown != "omitted":
 		return ""
 	case l.Block != "authority":

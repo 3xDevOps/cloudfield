@@ -19,7 +19,7 @@ test('Details shows the context pack a session got, no pack before the switch, a
   }
   await expect(authority.getByText(/^v1 · always on for this workspace · approved by admin/).first()).toBeVisible()
   const held = context.getByRole('heading', { name: /^Not given in full \d+$/ }).locator('../..')
-  await expect(held.getByText(/(named by id, not given in full|counted only: the agent did not get its id)$/).first()).toBeVisible()
+  await expect(held.getByText(/ · (id only|counted only: the agent did not get its id)$/).first()).toBeVisible()
   await context.getByRole('button', { name: 'Show the pack text', exact: true }).click()
   await expect(context.getByText(new RegExp(`^<cloudfield-context session="${after}" version="1"`))).toBeVisible()
 

@@ -518,6 +518,7 @@ export async function applyEvent(
     case 'workspace.deleted':
     case 'workspace.access':
     case 'member.access': {
+      store.getState().noteReachChange()
       const { identityKey } = store.getState()
       const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
       try {
@@ -553,6 +554,8 @@ export async function applyEvent(
     case 'run.deleted': {
       const held = store.getState().runs[ev.run_id] ?? store.getState().deletingRuns[ev.run_id]
       store.getState().removeRun(ev.run_id)
+      // Deleting a session deletes every pack that names it.
+      store.getState().noteReachChange()
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
     }

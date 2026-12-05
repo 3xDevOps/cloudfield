@@ -342,16 +342,22 @@ or its agent restarts, as with the switch off.
 In a workspace whose switch is on, a session's Details panel in the
 dashboard has a **Context** section, above the Details facts, read from
 `knowledge.delivery` when Details opens, and again when the session
-starts or changes hands, a note or rule is removed, or the switch
-changes. With the switch off it is not there. It shows the session's
-newest pack:
+starts, changes hands or takes its first message, a note or rule is
+removed, any session is deleted, your access to any workspace changes,
+or the switch changes. With the switch off it is not there. It shows
+the session's newest pack:
 
-- **Version**: the pack's `version`, what gave it (`launch`) and when.
-  A pack whose write into the session failed says "recorded at launch,
-  not given" and shows the recorded error.
+- **Version**: the pack's `version`, what gave it (`launch`) and when,
+  and whether it reached the agent (the response's `state`): "given"
+  once its route carried it; "recorded at launch, not yet given" while
+  its write has not completed, or while a taskless Enhanced session on a
+  first-message route has not taken its first message (the session has
+  no title yet); "recorded at launch, not given" with the recorded error
+  when its write failed.
 - **Route**: how the agent got it, such as `system prompt`.
 - A line naming the authority items over budget whose ids alone the
-  agent got, and counting those it did not get at all.
+  agent got, and counting those it did not get at all. Both count only
+  lines you may read.
 - **Authority** and **Reference**: each item and session the pack gave,
   with its kind, title and version, why the session got it ("always on
   for this workspace", "pinned note"), and where it came from: who
@@ -373,5 +379,6 @@ purge deleted shows its lines without text. A session with no pack says
 starting; sessions launched before the switch was on, or on agents with
 no route, get the team memory brief instead. An Enhanced session's pack
 is recorded after it starts running, so Details reads again every 5
-seconds for the session's first 5 minutes while no pack is recorded.
+seconds for 5 minutes after the session started while no pack is
+recorded.
 Acknowledgements are not shown yet: no session acknowledges a pack yet.

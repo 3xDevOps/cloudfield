@@ -233,12 +233,16 @@ export interface KnowledgeDelivery {
   /** Where its context.md write stands: pending, written, failed or superseded. */
   file_state: string
   file_error?: string
+  /** Whether the pack reached the agent: given, failed, not_written, or awaiting_first_message for a taskless Enhanced session yet to take its first message. */
+  state: string
   created_at: string
   text?: string
   /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
   text_withheld?: string
   purged?: boolean
+  /** Authority items over budget among `lines`, and how many of those the agent got not even the id of. */
   overflow?: number
+  counted_only?: number
   lines: KnowledgeDeliveryLine[]
   /** Lines no longer stored or outside what the caller reaches. */
   unreadable?: number

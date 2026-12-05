@@ -267,17 +267,30 @@ const (
 	KnowledgeTextUnreadable = "unreadable"
 )
 
+// Whether a pack reached the agent: its route carried it; its write
+// failed; its write has not completed; or it waits in the instructions of
+// a taskless Enhanced session that has not taken its first message, which
+// the store knows as a session with no task and no title yet.
+const (
+	KnowledgeGiven             = "given"
+	KnowledgeWriteFailed       = "failed"
+	KnowledgeNotWritten        = "not_written"
+	KnowledgeAwaitingFirstTurn = "awaiting_first_message"
+)
+
 // KnowledgeDelivery is one pack a session was given: its version (Seq),
-// what gave it (Event, launch in Release 1), its route (Channel), and
-// where its context.md write stands (FileState, FileError, as the store
-// records them). Text is the pack as the route carried it, set only when
+// what gave it (Event, launch in Release 1), its route (Channel), where
+// its context.md write stands (FileState, FileError, as the store records
+// them), and State, whether it reached the agent (KnowledgeGiven and its
+// siblings). Text is the pack as the route carried it, set only when
 // asked for and TextWithheld is empty: workspace admins may read it, and
 // the session's owner while the session was never handed off, each only
 // when they may read every line. Purged is a pack a purge deleted.
-// Overflow counts the authority items over budget. Lines are the items
-// and sessions the pack named that the caller may read, in the pack's
-// order; Unreadable counts the rest, which are no longer stored or
-// outside what the caller reaches.
+// Overflow counts the authority items over budget among Lines, and
+// CountedOnly those of them the agent did not get even the id of. Lines
+// are the items and sessions the pack named that the caller may read, in
+// the pack's order; Unreadable counts the rest, which are no longer
+// stored or outside what the caller reaches.
 type KnowledgeDelivery struct {
 	Seq          int                     `json:"seq"`
 	Event        string                  `json:"event"`
@@ -285,10 +298,12 @@ type KnowledgeDelivery struct {
 	CreatedAt    string                  `json:"created_at"`
 	FileState    string                  `json:"file_state"`
 	FileError    string                  `json:"file_error,omitempty"`
+	State        string                  `json:"state"`
 	Text         string                  `json:"text,omitempty"`
 	TextWithheld string                  `json:"text_withheld,omitempty"`
 	Purged       bool                    `json:"purged,omitempty"`
 	Overflow     int                     `json:"overflow,omitempty"`
+	CountedOnly  int                     `json:"counted_only,omitempty"`
 	Lines        []KnowledgeDeliveryLine `json:"lines"`
 	Unreadable   int                     `json:"unreadable,omitempty"`
 }
