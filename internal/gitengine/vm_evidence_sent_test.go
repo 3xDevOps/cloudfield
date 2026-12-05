@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -140,6 +141,41 @@ func TestSnapshotRefusesObjectsItsTreeAndHeadDoNotReach(t *testing.T) {
 	}
 	if r.e.hasObject(context.Background(), r.store(t), pad) {
 		t.Fatal("the store holds the padding of a refused snapshot")
+	}
+}
+
+func TestPublishRefusesObjectsTheHeadDoesNotReach(t *testing.T) {
+	r, pad := paddedReceive(t, 4096)
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	_, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, head)
+	if !errors.Is(err, ErrInvalidObjectID) {
+		t.Fatalf("publish of %s padded with blob %s: %v, want %v", head, pad, err, ErrInvalidObjectID)
+	}
+	if want := fmt.Sprintf("sent 1 objects that %s does not reach", head); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
+	}
+	for _, dir := range []string{r.store(t), r.repo} {
+		if r.e.hasObject(context.Background(), dir, pad) || r.e.hasObject(context.Background(), dir, head) {
+			t.Fatalf("%s holds objects of a refused publish", dir)
+		}
+	}
+}
+
+func TestCommitRefusesObjectsItsTreeAndHeadDoNotReach(t *testing.T) {
+	r, pad := paddedReceive(t, 4096)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	_, err := r.e.vmCommit(context.Background(), baseRun, "commit", domain.GitIdentity{}, nil)
+	if !errors.Is(err, ErrInvalidObjectID) {
+		t.Fatalf("commit padded with blob %s: %v, want %v", pad, err, ErrInvalidObjectID)
+	}
+	if want := fmt.Sprintf("sent 1 objects that %s or %s does not reach", tree, head); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal %q does not say %q", err, want)
+	}
+	for _, dir := range []string{r.store(t), r.repo} {
+		if r.e.hasObject(context.Background(), dir, pad) || r.e.hasObject(context.Background(), dir, head) {
+			t.Fatalf("%s holds objects of a refused commit", dir)
+		}
 	}
 }
 
