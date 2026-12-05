@@ -633,11 +633,6 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		if head, err = e.checkoutHead(ctx, run, checkout); err == nil {
 			store, err = e.snapshotStorePath(run)
 		}
-		// Only a removal detaches the history, once this check passed; one
-		// that stopped after it finishes now.
-		if errors.Is(err, errHistoryShared) {
-			return nil
-		}
 	}
 	switch {
 	case err != nil, head == "":

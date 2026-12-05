@@ -878,17 +878,14 @@ func (e *Engine) requireSnapshotTree(ctx context.Context, store, id string) erro
 // to commit.
 //
 // A store that borrows a workspace repository's objects is the history of a
-// removed checkout and is left as it is, refusing with errHistoryShared: a
-// checkout read racing that removal must neither point it at objects that
-// are about to go nor read through it what the checkout's index names.
+// removed checkout and is left as it is: a checkout read racing that removal
+// must not point it at objects that are about to go.
 func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string, error) {
 	locks := e.storeLocksOf(run)
 	locks.alternates.Lock()
 	defer locks.alternates.Unlock()
-	if repo, err := e.borrowedRepo(dir); err != nil {
-		return "", err
-	} else if repo != "" {
-		return "", fmt.Errorf("%w: session %s", errHistoryShared, run)
+	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
+		return filepath.Join(dir, "index"), err
 	}
 	objects, err := e.checkoutGitFiles(checkout)
 	if err != nil {
@@ -896,10 +893,6 @@ func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string,
 	}
 	return borrowObjects(dir, objects, run)
 }
-
-// errHistoryShared refuses to read a checkout through a store that borrows
-// a workspace repository's objects.
-var errHistoryShared = errors.New("gitengine: the history no longer reads its checkout")
 
 // borrowObjects is scratchObjects for any object database to borrow from.
 func borrowObjects(dir, borrowed string, run domain.RunID) (string, error) {

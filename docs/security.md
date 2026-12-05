@@ -308,24 +308,8 @@ have come from the session as bytes the server indexed, be in the
 session's own objects with content that hashes to its id, or, for the
 commit, be what the file or link the index names it for hashes to. A
 folder's tree counts when every entry it lists does. Otherwise the server refuses with `session <id> names
-object <id>, which it does not hold under that id`, and no ref moves.
-When a checkout is removed, its history borrows the workspace
-repository's objects for the fork point only if its own pack, indexed by
-content, holds every object its snapshots reach that the workspace
-repository does not list from the fork-point tree; otherwise it keeps all
-of its own and borrows nothing. Only objects its own files, or the
-checkout's, hold with content that hashes to their ids count. When that
-repack fails, as on a damaged object, the history keeps what it holds
-intact, borrows nothing, and the removal goes on. From then on a read of the checkout
-through that history, as when its removal failed halfway, is refused.
-Once it has recovered its sessions, the server checks, in the background
-and one at a time, each history whose checkout is gone, that already
-borrows a workspace repository's objects and is not yet marked
-`shared-checked` in its folder. One whose snapshots reach an object
-outside the fork-point tree that its own objects do not hold keeps its own
-copy of what it holds and of the fork point and borrows nothing. When the
-check finishes, the server logs how many histories it checked, kept shared
-and unshared. A view that cannot be set up refuses the command with the step that failed,
+object <id>, which it does not hold under that id`, and no ref moves. A
+view that cannot be set up refuses the command with the step that failed,
 for example `git view: bind <path>: <error>`; it is never run again without
 one. The server starts git in a view of its checkouts folder at startup, before it
 opens or migrates the database, and does not start when that fails, so an update that cannot set it up rolls

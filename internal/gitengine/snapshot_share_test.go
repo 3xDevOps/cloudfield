@@ -135,10 +135,9 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A checkout read that raced the removal is refused and leaves the
-	// store as it is.
-	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); !errors.Is(err, errHistoryShared) {
-		t.Fatalf("a checkout read of the shared store: %v", err)
+	// A checkout read that raced the removal leaves the store as it is.
+	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
+		t.Fatal(err)
 	}
 	if got, borrowErr := e.borrowedRepo(store); borrowErr != nil || got != repo {
 		t.Fatalf("the store borrows from %q, %v, not the workspace repository", got, borrowErr)
@@ -263,7 +262,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	}
 	// A share that fails once it pinned the fork point leaves no pin and the
 	// store as it was.
-	if err = e.shareHistory(ctx, "run1", store, repo, false, strings.Repeat("1", len(base))); err == nil {
+	if err = e.shareHistory(ctx, "run1", store, repo, strings.Repeat("1", len(base))); err == nil {
 		t.Fatal("a share that packs a missing object succeeded")
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", historyPinRoot); pins != "" || objectBytes(t, store) != whole {
@@ -307,7 +306,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.shareHistory(ctx, "run1", store, "", false); err != nil {
+	if err = e.shareHistory(ctx, "run1", store, ""); err != nil {
 		t.Fatal(err)
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {

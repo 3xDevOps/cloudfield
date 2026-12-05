@@ -984,18 +984,6 @@ func (s *Server) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		select {
-		case <-runCtx.Done():
-			return
-		case <-s.sched.RecoveryReady():
-		}
-		if err := s.git.CheckSharedHistory(runCtx); err != nil && runCtx.Err() == nil {
-			slog.Warn("server: check diff history that borrows workspace repositories; the next start resumes", "error", err)
-		}
-	}()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
 		// A start is not kept waiting, nor slowed, by old events.
 		select {
 		case <-runCtx.Done():

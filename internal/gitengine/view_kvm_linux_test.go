@@ -510,7 +510,7 @@ func TestKVMGitViewReadsTheCheckout(t *testing.T) {
 			_, _, statsErr := e.diffStats(t.Context(), run, checkout, meta.Base)
 			_, patchErr := e.RunPatch(t.Context(), run, PatchRequest{From: tree})
 			return fmt.Sprint(statsErr, "\n", patchErr)
-		}, []string{"the history no longer reads its checkout: session run-view\n", "run-view's history no longer reads its checkout"}},
+		}, []string{"which are not the session's\n", "which are not the session's"}},
 	} {
 		got := step.read()
 		for _, want := range step.want {

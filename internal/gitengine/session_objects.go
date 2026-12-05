@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -10,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
@@ -93,7 +92,7 @@ func (e *Engine) unheld(ctx context.Context, s sessionObjects, dir string, env [
 	if err = e.eachObject(ctx, dir, env, revs, func(id string) { reached = append(reached, id) }, "--ignore-missing"); err != nil {
 		return nil, err
 	}
-	if _, _, err = e.packOwn(ctx, dir, env, scratch, reached); err != nil {
+	if err = e.packOwn(ctx, dir, env, scratch, reached); err != nil {
 		return nil, err
 	}
 	var rest []string
@@ -170,14 +169,44 @@ func (e *Engine) listedTrees(ctx context.Context, scratch string, rest []string)
 	return slices.DeleteFunc(rest, func(id string) bool { return !left[id] }), nil
 }
 
-// sharedObjects calls each with every object given reaches in repo, listed
-// by repo itself with nothing it borrows, so no object a session wrote is
-// read. A tip repo lacks is left out.
-func (e *Engine) sharedObjects(ctx context.Context, repo string, given []string, each func(id string)) error {
-	if repo == "" || len(given) == 0 {
+// packOwn indexes into to the objects ids names, as from reads them with
+// env. index-pack names each object by its content, so to holds no object
+// under an id a borrowed file claims. One thread each, for hosts short of
+// memory.
+func (e *Engine) packOwn(ctx context.Context, from string, env []string, to string, ids []string) error {
+	if len(ids) == 0 {
 		return nil
 	}
-	return e.eachObject(ctx, repo, e.gitEnv(), given, each, "--ignore-missing")
+	pack, err := e.repoCommand(ctx, from, "-C", from, "-c", "safe.directory=*", "pack-objects", "--stdout", "--threads=1", "-q")
+	if err != nil {
+		return err
+	}
+	index, err := e.repoCommand(ctx, to, "-C", to, "-c", "safe.directory=*", "index-pack", "--stdin", "--threads=1")
+	if err != nil {
+		return err
+	}
+	reader, writer := io.Pipe()
+	var packErr, indexErr bytes.Buffer
+	pack.Env, pack.Stdin, pack.Stdout, pack.Stderr = env, strings.NewReader(strings.Join(ids, "\n")+"\n"), writer, &packErr
+	if err = pack.Start(); err != nil {
+		return fmt.Errorf("gitengine: copy objects from %s: %w", from, err)
+	}
+	packed := make(chan error, 1)
+	go func() {
+		waitErr := pack.Wait()
+		_ = writer.CloseWithError(waitErr)
+		packed <- waitErr
+	}()
+	index.Env, index.Stdin, index.Stderr = e.gitEnv(), reader, &indexErr
+	err = index.Run()
+	_ = reader.Close()
+	if waitErr := <-packed; err == nil && waitErr != nil {
+		return fmt.Errorf("gitengine: copy objects from %s: %w: %s", from, waitErr, strings.TrimSpace(packErr.String()))
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: copy objects from %s: %w: %s %s", from, err, strings.TrimSpace(indexErr.String()), strings.TrimSpace(packErr.String()))
+	}
+	return nil
 }
 
 // eachObject calls each with every object rev-list --objects lists for revs
@@ -538,118 +567,4 @@ func readHashes(out *bufio.Reader, held map[string]bool, answered *int) error {
 			held[fields[0]] = true
 		}
 	}
-}
-
-// sharedChecked, in a history store, marks one that borrows a workspace
-// repository's objects as checked: shared by shareHistory, or passed by
-// checkSharedStore.
-const sharedChecked = "shared-checked"
-
-// sharedCheckPause spaces the checks of CheckSharedHistory, which runs
-// beside the sessions the server serves.
-const sharedCheckPause = 200 * time.Millisecond
-
-// CheckSharedHistory checks, once each, the diff histories that borrow a
-// workspace repository's objects and carry no sharedChecked mark, one at a
-// time with sharedCheckPause between them (checkSharedStore), and logs how
-// many it checked, kept shared and gave their own copy.
-func (e *Engine) CheckSharedHistory(ctx context.Context) error {
-	stores, err := os.ReadDir(e.cfg.CheckoutsDir)
-	if err != nil {
-		return fmt.Errorf("gitengine: list diff history: %w", err)
-	}
-	var errs []error
-	var checked, unshared int
-	for _, entry := range stores {
-		key, ok := strings.CutSuffix(entry.Name(), snapshotStoreSuffix)
-		if !ok || !entry.IsDir() {
-			continue
-		}
-		did, borrows, checkErr := e.checkSharedStore(ctx, domain.RunID(key))
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if checkErr != nil {
-			errs = append(errs, fmt.Errorf("gitengine: check the history of session %s: %w", key, checkErr))
-		}
-		if !did {
-			continue
-		}
-		checked++
-		if !borrows {
-			unshared++
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(sharedCheckPause):
-		}
-	}
-	slog.Info("gitengine: checked the diff histories that borrow a workspace repository", "checked", checked, "kept_shared", checked-unshared, "unshared", unshared)
-	return errors.Join(errs...)
-}
-
-// checkSharedStore checks the store of key when its checkout is gone, it
-// borrows a workspace repository's objects and it is not marked checked:
-// every object its refs reach beyond the fork-point tree must be in its own
-// objects (unheld). When one is not, or the check fails, shareHistory
-// gives the store its own copy of what it holds and of the fork-point tree,
-// and it borrows nothing; when that fails too, keepOwnHistory does.
-// The store is then marked checked. A store whose checkout is still there
-// is shared again when the checkout is removed.
-func (e *Engine) checkSharedStore(ctx context.Context, key domain.RunID) (checked, borrows bool, err error) {
-	store, err := e.snapshotStorePath(key)
-	if err != nil {
-		return false, false, err
-	}
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	lock := e.snapshotLock(key)
-	lock.Lock()
-	defer lock.Unlock()
-	checkout, err := e.checkoutPath(key)
-	if err != nil {
-		return false, false, err
-	}
-	mark := filepath.Join(store, sharedChecked)
-	for _, path := range []string{mark, checkout} {
-		if _, err = os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
-			return false, false, err
-		}
-	}
-	repo, err := e.borrowedRepo(store)
-	if err != nil || repo == "" {
-		return false, false, err
-	}
-	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
-	if err != nil {
-		return false, false, err
-	}
-	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
-	if err != nil {
-		return false, false, err
-	}
-	s := sessionObjects{run: key, store: store, repo: repo, given: []string{strings.TrimSpace(base)}}
-	rest, err := e.unheld(ctx, s, store, e.gitEnv(), strings.Fields(roots), nil, nil)
-	if ctx.Err() != nil {
-		return false, false, ctx.Err()
-	}
-	if err != nil || len(rest) > 0 {
-		release, reserveErr := e.reserveShare(ctx, store, "")
-		err = reserveErr
-		if err == nil {
-			err = e.shareHistory(ctx, key, store, repo, true)
-			release()
-		}
-		if ctx.Err() != nil {
-			return false, false, ctx.Err()
-		}
-		if err != nil {
-			e.keepOwnHistory(ctx, key, store, "", repo, err)
-		}
-		if repo, err = e.borrowedRepo(store); err != nil {
-			return false, false, err
-		}
-	}
-	return true, repo != "", os.WriteFile(mark, nil, 0o600)
 }
