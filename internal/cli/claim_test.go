@@ -180,41 +180,55 @@ func TestClaimPresentsTheCodeAsTheSSHUser(t *testing.T) {
 }
 
 // An edge that stops while the claim's SSH authentication runs ends the
-// connection without the server's answer: the claim fails with the
-// connection error as it was, then one line on what to do.
+// connection without the server's answer, dropped or closed with
+// RefusalNotConnected as the edge does at shutdown: the claim fails with
+// the connection error as it was, then one line on what to do.
 func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
-	w := newEdgeWorld(t)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+edgeproto.PathClaimConnect, func(rw http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("Authorization") != "Bearer "+w.token {
-			http.Error(rw, "no token", http.StatusUnauthorized)
-			return
-		}
-		ws, err := websocket.Accept(rw, req, nil)
-		if err != nil {
-			return
-		}
-		conf := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
-			_ = ws.CloseNow()
-			return nil, errors.New("the edge stopped")
-		}}
-		conf.AddHostKey(w.host)
-		_, _, _, _ = ssh.NewServerConn(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), conf)
-	})
-	edge := httptest.NewServer(mux)
-	t.Cleanup(edge.Close)
-	w.signIn(t, edge.URL)
-	code, _ := claimCode(t, w.serverID())
+	for _, tc := range []struct {
+		name  string
+		cut   func(*websocket.Conn)
+		cause string
+	}{
+		{"dropped", func(ws *websocket.Conn) { _ = ws.CloseNow() }, "EOF"},
+		{"closed at shutdown", func(ws *websocket.Conn) {
+			_ = ws.Close(websocket.StatusPolicyViolation, string(edgeproto.RefusalNotConnected))
+		}, `received close frame: status = StatusPolicyViolation and reason = "` + string(edgeproto.RefusalNotConnected) + `"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEdgeWorld(t)
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET "+edgeproto.PathClaimConnect, func(rw http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("Authorization") != "Bearer "+w.token {
+					http.Error(rw, "no token", http.StatusUnauthorized)
+					return
+				}
+				ws, err := websocket.Accept(rw, req, nil)
+				if err != nil {
+					return
+				}
+				conf := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+					tc.cut(ws)
+					return nil, errors.New("the edge stopped")
+				}}
+				conf.AddHostKey(w.host)
+				_, _, _, _ = ssh.NewServerConn(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), conf)
+			})
+			edge := httptest.NewServer(mux)
+			t.Cleanup(edge.Close)
+			w.signIn(t, edge.URL)
+			code, _ := claimCode(t, w.serverID())
 
-	_, err := DialClaim(context.Background(), Config{EdgeURL: edge.URL}, code)
-	if err == nil {
-		t.Fatal("a claim whose connection was cut off succeeded")
-	}
-	const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
-	cause, ok := strings.CutSuffix(err.Error(), "\n"+advice)
-	if !ok || !strings.HasPrefix(cause, "ssh handshake with "+EdgeHost(w.serverID())+": ssh: handshake failed: ") ||
-		!strings.HasSuffix(cause, "EOF") || strings.Contains(cause, "\n") {
-		t.Fatalf("claim cut off: %q, want the connection error, then %q", err, advice)
+			_, err := DialClaim(context.Background(), Config{EdgeURL: edge.URL}, code)
+			if err == nil {
+				t.Fatal("a claim whose connection was cut off succeeded")
+			}
+			const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+			cause, ok := strings.CutSuffix(err.Error(), "\n"+advice)
+			if !ok || !strings.HasPrefix(cause, "ssh handshake with "+EdgeHost(w.serverID())+": ssh: handshake failed: ") ||
+				!strings.HasSuffix(cause, tc.cause) || strings.Contains(cause, "\n") {
+				t.Fatalf("claim cut off: %q, want the connection error ending in %q, then %q", err, tc.cause, advice)
+			}
+		})
 	}
 }
 

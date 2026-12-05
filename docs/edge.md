@@ -412,13 +412,14 @@ needs a new code from ...`.
 One case always needs a second claim: the edge restarts after the report reached
 it and before it stored the claim. The edge holds claim connections in memory
 only, so the claim fails as the edge stops, and `cloudfield link --claim` prints
-the connection error, such as `ssh handshake with <server
-id>.edge.aether.invalid: ssh: handshake failed: failed to get reader: failed to
-read frame header: EOF`, then `The claim was not confirmed. If the edge
-restarted before storing it, run the same command again.` The edge refuses the
-report the server sends again with `no claim grant remains for connection <id>;
-the owner was not recorded`, which the server logs as above. Run the same
-`cloudfield link --claim` command again.
+the connection error, `ssh handshake with <server id>.edge.aether.invalid: ssh:
+handshake failed: failed to get reader: received close frame: status =
+StatusPolicyViolation and reason = "server is not connected to the edge"` (or
+one ending in `EOF` when the connection dropped without a close), then `The claim
+was not confirmed. If the edge restarted before storing it, run the same
+command again.` The edge refuses the report the server sends again with `no
+claim grant remains for connection <id>; the owner was not recorded`, which the
+server logs as above. Run the same `cloudfield link --claim` command again.
 
 A claim is bound to the edge key pinned when it came in. `sudo
 cloudfield-server edge trust` pinning another key cancels the claim code and a

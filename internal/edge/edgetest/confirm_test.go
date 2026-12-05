@@ -444,9 +444,9 @@ func TestAnsweredClaimAfterAServerRestart(t *testing.T) {
 
 // The edge restarts after the claim report reached it and before it
 // stored the claim: the edge lost the claim connection's grant, so it
-// refuses the report the server sends again. The server forgets the
-// pending claim and keeps the code with the attempt spent, and the
-// claimant claims again.
+// refuses the report the server sends again. The claimant is told to run
+// the same command again; the server forgets the pending claim and keeps
+// the code with the attempt spent, and the same command claims.
 func TestClaimLostInAnEdgeRestart(t *testing.T) {
 	h := newHarness(t)
 	s := h.newServer(edgeproto.PolicyAccount)
@@ -458,14 +458,24 @@ func TestClaimLostInAnEdgeRestart(t *testing.T) {
 	decide <- drop
 	h.stopEdge()
 	h.startEdge()
-	if err := waitFor(t, "claim result", done); err == nil {
-		t.Fatal("the claim succeeded across an edge restart")
+	err := waitFor(t, "claim result", done)
+	const advice = "The claim was not confirmed. If the edge restarted before storing it, run the same command again."
+	if err == nil || !strings.HasSuffix(err.Error(), "\n"+advice) {
+		t.Fatalf("claim across an edge restart: %v, want the error, then %q", err, advice)
 	}
 	h.agreeOn(t, s, nil)
 	if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts-1 {
 		t.Fatalf("%d claim attempts left, want %d", left, edgeproto.ClaimCodeAttempts-1)
 	}
-	h.claimServer(al, s)
+	eventually(t, "the lost claim forgotten", func() error {
+		if p, err := s.state().PendingClaim(); err != nil || p != nil {
+			return fmt.Errorf("pending claim %+v, %v", p, err)
+		}
+		return nil
+	})
+	if res, err := h.claim(al, code); err != nil || res.Config.ServerID != s.id {
+		t.Fatalf("the same command again: %+v, %v", res.Config, err)
+	}
 	h.agreeOn(t, s, &alice)
 }
 
