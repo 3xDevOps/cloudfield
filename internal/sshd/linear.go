@@ -19,10 +19,11 @@ import (
 type LinearService interface {
 	Status(ctx context.Context, member domain.MemberID) (api.Status, error)
 	Connect(ctx context.Context, member domain.MemberID, key string) (api.Status, error)
-	// Check and Save are Connect's two steps, for the sign-ins import,
-	// which saves under the launch authorization lock.
+	// Check and SaveNew are the sign-ins import's split of Connect: it
+	// checks outside every lock and saves under the launch authorization
+	// lock only while no key is saved.
 	Check(ctx context.Context, key string) (api.Status, error)
-	Save(member domain.MemberID, key string) error
+	SaveNew(member domain.MemberID, key string) error
 	Disconnect(member domain.MemberID) error
 	Teams(ctx context.Context, member domain.MemberID) ([]api.Team, error)
 	Issues(ctx context.Context, member domain.MemberID, f api.IssuesFilter) ([]api.Issue, error)

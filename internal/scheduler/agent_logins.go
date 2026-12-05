@@ -65,15 +65,12 @@ type loginSignIn struct {
 	created   bool
 	cancelled error
 	ended     bool
-	// mounting: its container, which mounts the member's home, may exist;
-	// false again once a removal of it succeeded.
-	mounting bool
-	endsAt   time.Time
-	timer    *time.Timer
-	holder   *terminalSupervision
-	done     chan struct{}
-	login    domain.AgentLogin
-	err      error
+	endsAt    time.Time
+	timer     *time.Timer
+	holder    *terminalSupervision
+	done      chan struct{}
+	login     domain.AgentLogin
+	err       error
 	// left is what its end could not remove.
 	left  error
 	added func(domain.AgentLogin)
@@ -371,9 +368,6 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	sign.mounting = true
-	s.mu.Unlock()
 	cid, err := s.createContainer(ctx, runtime.Spec{
 		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
@@ -436,9 +430,6 @@ retry:
 	if err != nil {
 		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 	} else {
-		s.mu.Lock()
-		sign.mounting = false
-		s.mu.Unlock()
 		s.releaseTerminalReservation(sign.holder)
 		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
 			err = fmt.Errorf("its terminal transcript could not be removed, so nothing was added; the server removes it at its next start: %w", err)

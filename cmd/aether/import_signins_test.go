@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,7 @@ func (s *importSignInsServer) replies() map[string]*fakeReply {
 	signIns := []protocol.MemberSignInImport{
 		{Agent: "claude", Login: "default", Kind: "subscription", Account: "max, ada@example.com", Moves: true, Outcome: protocol.SignInWrite},
 		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, ada@example.com, Work Org", Moves: true, Outcome: protocol.SignInAdd},
-		{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "you are signed in here; --overwrite replaces it"},
+		{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "you are signed in here; to import this one, sign out of it there first"},
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Outcome: protocol.SignInWrite},
 		{Agent: "linear", Login: "default", Kind: "API key", Outcome: protocol.SignInConnect},
 	}
@@ -51,18 +52,18 @@ func TestImportLoginsPreviewsThenWrites(t *testing.T) {
 	srv := &importSignInsServer{}
 	typed(t, pass)
 	var out bytes.Buffer
-	err := importSignIns(fakeControlMethods(t, srv.replies()), []byte("sealed-test"), false, false, false, strings.NewReader("y\n"), &out)
+	err := importSignIns(fakeControlMethods(t, srv.replies()), []byte("sealed-test"), false, false, strings.NewReader("y\n"), &out)
 	wantPreview := "from: exported 2026-12-03, format 1, sha256 sha-test\n" +
 		"claude   default    subscription; the file says max, ada@example.com  would write ~/.claude/.credentials.json; MOVES\n" +
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login \"work\", not shared; MOVES\n" +
-		"codex    default    API key  would skip: you are signed in here; --overwrite replaces it\n" +
+		"codex    default    API key  would skip: you are signed in here; to import this one, sign out of it there first\n" +
 		"github   octo-test  gh token  would write the github.com entry of ~/.config/gh/hosts.yml\n" +
 		"linear   default    API key  would connect, after Linear accepts the key\n" +
 		"Import only a file you made: a sign-in from someone else runs your sessions on their account.\n" +
 		"Import 4 sign-ins? [y/N]: "
 	wantDone := "claude   default    subscription; the file says max, ada@example.com  wrote ~/.claude/.credentials.json; MOVES\n" +
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  added as login \"work\", not shared; MOVES\n" +
-		"codex    default    API key  skipped: you are signed in here; --overwrite replaces it\n" +
+		"codex    default    API key  skipped: you are signed in here; to import this one, sign out of it there first\n" +
 		"github   octo-test  gh token  wrote the github.com entry of ~/.config/gh/hosts.yml\n" +
 		"linear   default    API key  failed: linear: Authentication required\n" +
 		"wrote 3 sign-ins\n" +
@@ -81,10 +82,10 @@ func TestImportLoginsPreviewsThenWrites(t *testing.T) {
 
 	for name, run := range map[string]func(*importSignInsServer) error{
 		"no": func(s *importSignInsServer) error {
-			return importSignIns(fakeControlMethods(t, s.replies()), nil, false, false, false, strings.NewReader("n\n"), &bytes.Buffer{})
+			return importSignIns(fakeControlMethods(t, s.replies()), nil, false, false, strings.NewReader("n\n"), &bytes.Buffer{})
 		},
 		"--dry-run": func(s *importSignInsServer) error {
-			return importSignIns(fakeControlMethods(t, s.replies()), nil, false, true, false, strings.NewReader("y\n"), &bytes.Buffer{})
+			return importSignIns(fakeControlMethods(t, s.replies()), nil, true, false, strings.NewReader("y\n"), &bytes.Buffer{})
 		},
 	} {
 		s := &importSignInsServer{}
@@ -109,10 +110,19 @@ func TestImportLoginsWithNoHomeSaysWhatToDo(t *testing.T) {
 	}}}
 	typed(t, "made-up-passphrase-for-this-test")
 	var out bytes.Buffer
-	if err := importSignIns(fakeControlMethods(t, srv), []byte("sealed-test"), false, false, false, strings.NewReader(""), &out); err != nil {
+	if err := importSignIns(fakeControlMethods(t, srv), []byte("sealed-test"), false, false, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if want := "skipped 2 sign-ins: you have no home on this server yet; start a session or cloudfield terminal here, then import again\n"; !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "nothing was imported\n") {
 		t.Fatalf("output =\n%s\nwant the no-home line and nothing imported", out.String())
+	}
+}
+
+// --logins keeps a sign-in already here, so --overwrite is refused before
+// the file is read.
+func TestImportLoginsRefusesOverwrite(t *testing.T) {
+	err := runImport([]string{filepath.Join(t.TempDir(), "absent.age"), "--logins", "--overwrite"})
+	if err == nil || !strings.Contains(err.Error(), "--overwrite do not apply") {
+		t.Fatalf("import --logins --overwrite = %v; want --overwrite refused", err)
 	}
 }

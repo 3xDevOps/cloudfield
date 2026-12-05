@@ -13,13 +13,11 @@ const MethodMemberSignInsImport = "member.signins.import"
 
 // MemberSignInsImportParams carries the sign-ins file, at most 1 MiB, and
 // its passphrase, which the server never stores, logs or returns.
-// Overwrite replaces a sign-in already at its place when no container
-// mounts it. DryRun reports what would happen and writes nothing; a write
+// A sign-in already at its place is kept. DryRun reports what would happen and writes nothing; a write
 // must carry the Plan its preview returned.
 type MemberSignInsImportParams struct {
 	Content    []byte `json:"content_base64"`
 	Passphrase string `json:"passphrase"`
-	Overwrite  bool   `json:"overwrite,omitempty"`
 	DryRun     bool   `json:"dry_run,omitempty"`
 	Plan       string `json:"plan,omitempty"`
 }

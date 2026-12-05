@@ -1010,15 +1010,15 @@ Passphrase (input hidden):
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
 claude   default    subscription; the file says max, ada@example.com  would write ~/.claude/.credentials.json; MOVES
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
-codex    default    API key  would skip: you are signed in here; --overwrite replaces it
+codex    default    API key  would skip: you are signed in here; to import this one, sign out of it there first
 github   octo-test  gh token  would write the github.com entry of ~/.config/gh/hosts.yml
 linear   default    API key  would connect, after Linear accepts the key
 Import only a file you made: a sign-in from someone else runs your sessions on their account.
 Import 4 sign-ins? [y/N]: 
 ```
 
-`--dry-run` stops after the preview, `--yes` skips the question, and
-`--overwrite` is below. A plan, email and organisation are what the file
+`--dry-run` stops after the preview and `--yes` skips the question;
+`--overwrite` does not apply. A plan, email and organisation are what the file
 says; nothing proves whose account a subscription login is.
 
 The server reads a file of at most 1 MiB, encrypted at scrypt work factor
@@ -1034,15 +1034,12 @@ named fields alone, encoded anew.
 
 Where each sign-in goes:
 
-- **Claude Code and Codex in your home, and gh.** The login is written into
-  the file already there, never by renaming a new file over it, so a
-  container that mounts it keeps the same file. A missing file is created
-  mode 0600, owned like your home, with missing folders. The file's fields
-  replace those of the list; the rest of the file here, such as Claude
-  Code's MCP tokens, stays. Codex's `auth_mode` is set to the imported
-  login's, so a personal access token or Bedrock key kept in the file does
-  not choose another login. In `~/.config/gh/hosts.yml` only the
-  `github.com` entry is replaced; other hosts stay, and a `hosts.yml` that
+- **Claude Code and Codex in your home, and gh.** The login is written only
+  where you are not signed in, into the file already there, never by
+  renaming a new file over it, so a container that mounts it keeps the same
+  file. A missing file is created mode 0600, owned like your home, with
+  missing folders. In `~/.config/gh/hosts.yml` only the `github.com` entry
+  is written; other hosts stay, and a `hosts.yml` that
   is not the YAML gh writes, such as one of several documents, is left
   alone, with the reason. The import never makes your home: with none here
   yet, made when you first start a session or your environment terminal,
@@ -1052,29 +1049,36 @@ Where each sign-in goes:
   the account the file says, it is off for shares and last in the order,
   and the audit history records `agent.login.added` with its id. A login
   you have with its name, or of the email and organisation the file gives
-  it, keeps it out; `--overwrite` does not apply.
+  it, keeps it out.
 - **Linear** goes the way of `linear.connect`: Linear must accept the key
   before it is saved. The key is saved after Linear answers, once the
   server has checked again that you may launch sessions, so a member made
-  a viewer or removed meanwhile gets none.
+  a viewer or removed meanwhile gets none, and only while you have no key
+  saved. Every save and removal of your Linear key, from Settings, this
+  import, or the removal or merge of your account, takes one lock of yours,
+  so a key you connect in Settings meanwhile is kept and this sign-in fails
+  (`this sign-in here changed since the preview, ...`).
 
-A sign-in already here is kept: a non-empty login file, a `github.com` entry
-with a token for any of its users, active or not, or a saved Linear key
-(`you are signed in here; --overwrite replaces it`). An empty file, such as
-the placeholder a teammate's shared account is mounted over, is no sign-in.
-`--overwrite` replaces one, except a home login while anything mounts your
-home or your default login: any session of yours, on whatever login or
-account, including one kept after it ended; the container of a sign-in of
-one of your added logins, until it is removed; your environment terminal;
-a teammate's session on your default login; or a subsession queued for you
-or on your account. Otherwise: `in use by your sessions <run-id> ...; end
-them to overwrite it`. Sessions the server keeps ready for your next
-launches do not count in the preview: the confirmed import ends them
-before it overwrites a home login, and only then.
+A sign-in already here is always kept: a non-empty login file, a
+`github.com` entry with a token for any of its users, active or not, or a
+saved Linear key. An empty file, such as the placeholder a teammate's
+shared account is mounted over, is no sign-in. To import over one, sign out
+of it here first, then import again:
+
+| Sign-in | Reason | Sign out |
+| --- | --- | --- |
+| Claude Code, Codex | `you are signed in here; to import this one, sign out of it there first` | `claude auth logout` or `codex logout` in `cloudfield terminal`; each POSTs the refresh token here to the vendor's revoke endpoint ([Security](security.md)), so when it is the one the file holds, the file's copy stops working too |
+| gh | `you are signed in here; to import this one, run gh auth logout in cloudfield terminal first` | `gh auth logout` in `cloudfield terminal` |
+| Linear | `you connected Linear here; to import the key, Disconnect it in Settings, Connections, Linear first` | **Settings**, **Connections**, **Linear**, **Disconnect** |
+
+Under the lock of each home login file, the write checks again that you
+are not signed in there, and leaves a file signed in since the preview as
+it is (`this sign-in here changed since the preview, so it was left as it
+is; run the import again`).
 
 The import does what its preview showed: the confirming call carries the
 preview's plan, which holds the file's SHA-256, what would be done with
-each sign-in, and whether each place held a sign-in. When that has changed
+each sign-in. When that has changed
 meanwhile it writes nothing and says `what this server would do changed
 since the preview, so nothing was imported; run the import again to see
 the new preview`. When the import starts, before writing anything, the

@@ -18,7 +18,7 @@ import (
 )
 
 const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]\n" +
-	"cloudfield import --logins <file.age> [--overwrite] [--dry-run] [--yes]"
+	"cloudfield import --logins <file.age> [--dry-run] [--yes]"
 
 func init() {
 	register(command{
@@ -42,7 +42,7 @@ func runImport(args []string) error {
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
 	logins := fs.Bool("logins", false, "the file is a sign-ins file from cloudfield export --logins: write its sign-ins to your own login places; asks for its passphrase at the terminal")
-	overwrite := fs.Bool("overwrite", false, "replace an agent file or environment recipe that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost. With --logins, replace a sign-in already here while no session or terminal mounts it")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file or environment recipe that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost; not with --logins, which keeps a sign-in already here")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	// The file may stand anywhere among the flags, so that adding --yes
@@ -61,15 +61,15 @@ func runImport(args []string) error {
 		return errors.New("usage: " + importUsage)
 	}
 	if *logins {
-		if *only != "" || len(workspaces) > 0 || len(leaveOut) > 0 || *agentFiles || *agentMemory {
-			return errors.New("--logins imports a sign-ins file alone; --only, --workspace, --leave-out, --agent-files and --agent-memory do not apply to it")
+		if *only != "" || len(workspaces) > 0 || len(leaveOut) > 0 || *agentFiles || *agentMemory || *overwrite {
+			return errors.New("--logins imports a sign-ins file alone and keeps a sign-in already here; --only, --workspace, --leave-out, --agent-files, --agent-memory and --overwrite do not apply to it")
 		}
 		content, err := readSignInsFile(files[0])
 		if err != nil {
 			return err
 		}
 		return withControl(func(c *protocol.Client) error {
-			return importSignIns(c, content, *overwrite, *dryRun, *yes, os.Stdin, os.Stdout)
+			return importSignIns(c, content, *dryRun, *yes, os.Stdin, os.Stdout)
 		})
 	}
 	sections, err := onlySections(fs, *only)

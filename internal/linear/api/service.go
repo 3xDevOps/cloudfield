@@ -33,7 +33,7 @@ func (s *Service) Connect(ctx context.Context, member domain.MemberID, key strin
 	if err != nil {
 		return Status{}, err
 	}
-	if err := s.Save(member, key); err != nil {
+	if err := s.Keys.Put(member, key); err != nil {
 		return Status{}, err
 	}
 	return status, nil
@@ -44,9 +44,10 @@ func (s *Service) Check(ctx context.Context, key string) (Status, error) {
 	return s.Client.Viewer(ctx, key)
 }
 
-// Save keeps key as member's, unchecked; Connect checks it first.
-func (s *Service) Save(member domain.MemberID, key string) error {
-	return s.Keys.Put(member, key)
+// SaveNew keeps key, unchecked, for a member with no key; ErrConnected
+// for one with a key.
+func (s *Service) SaveNew(member domain.MemberID, key string) error {
+	return s.Keys.PutNew(member, key)
 }
 
 // Key returns member's saved key, or ErrNotConnected.

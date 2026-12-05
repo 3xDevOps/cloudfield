@@ -56,9 +56,6 @@ type LoginSignIns interface {
 	// LoginInUse lists the sessions on an added login, moving to it, or
 	// queued to start on it, each with the member who owns it.
 	LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error)
-	// HomeInUse is what mounts member's home, on any login, or member's
-	// default login.
-	HomeInUse(ctx context.Context, member domain.MemberID) (scheduler.HomeUse, error)
 	// RevokeLogin moves teammates' running sessions off a login its owner
 	// turned off for shares.
 	RevokeLogin(login domain.Account)

@@ -32,31 +32,33 @@ var (
 	importedLin   = signinfile.SignIn{Agent: signinfile.Linear, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"api_key": json.RawMessage(`"made-up-linear"`)}}
 )
 
-// The plan holds the file and whether each place held a sign-in: another
-// file with the same sign-ins, and a place signed in since the preview,
-// are refused with nothing written. An overwrite of a Codex login keeps no
-// selector that would choose another login.
+// The plan holds the file and each outcome: another file with the same
+// sign-ins, and a place signed in since the preview, are refused with
+// nothing written.
 func TestSignInsImportPlanHoldsTheFileAndEachPlace(t *testing.T) {
 	t.Parallel()
 	e := newImportEnv(t)
 	first, second := sealSignIns(t, importedCodex), sealSignIns(t, importedCodex)
 	codex := filepath.Join(e.home, signinfile.CodexFile)
 
-	preview := e.preview(t, first, true)
-	if _, err := e.confirm(second, true, preview.Plan); rpcCode(err) != protocol.CodeConflict {
+	preview := e.preview(t, first)
+	if _, err := e.confirm(second, preview.Plan); rpcCode(err) != protocol.CodeConflict {
 		t.Fatalf("another file under the first one's plan = %v, want a conflict", err)
 	}
 	pat := `{"personal_access_token":"made-up-pat"}`
 	writeFixture(t, e.home, signinfile.CodexFile, pat)
-	if _, err := e.confirm(first, true, preview.Plan); rpcCode(err) != protocol.CodeConflict {
+	if _, err := e.confirm(first, preview.Plan); rpcCode(err) != protocol.CodeConflict {
 		t.Fatalf("an import over a login signed in since the preview = %v, want a conflict", err)
 	}
 	if data, _ := os.ReadFile(codex); string(data) != pat || len(e.notices.notices()) != 0 {
 		t.Fatalf("~/%s = %s after refused imports, told %d", signinfile.CodexFile, data, len(e.notices.notices()))
 	}
 
-	preview = e.preview(t, first, true)
-	if _, err := e.confirm(first, true, preview.Plan); err != nil {
+	if err := os.Remove(codex); err != nil {
+		t.Fatal(err)
+	}
+	preview = e.preview(t, first)
+	if _, err := e.confirm(first, preview.Plan); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(codex)
@@ -65,30 +67,22 @@ func TestSignInsImportPlanHoldsTheFileAndEachPlace(t *testing.T) {
 	}
 }
 
-// The write rechecks each home place under its lock: one signed in or out
-// since the plan, or in use, is left as it is.
+// The write rechecks each home place under its lock: one signed in since
+// the plan is left as it is; an empty one, or a hosts.yml without a
+// github.com token, is written.
 func TestHomeSignInWriteRefusesAChangedPlace(t *testing.T) {
-	signedIn := []byte(`{"OPENAI_API_KEY":"made-up-here"}`)
-	for name, c := range map[string]struct {
-		current []byte
-		held    bool
-		inUse   string
-	}{
-		"signed in since":  {signedIn, false, ""},
-		"signed out since": {nil, true, ""},
-		"in use":           {signedIn, true, "in use by your sessions run-made-up"},
-	} {
-		if _, err := homeSignInWrite(importedCodex, signinfile.CodexFile, c.held, c.inUse)(c.current); err == nil {
-			t.Errorf("%s: written", name)
-		}
+	if _, err := homeSignInWrite(importedCodex, signinfile.CodexFile)([]byte(`{"OPENAI_API_KEY":"made-up-here"}`)); !errors.Is(err, errSignInChanged) {
+		t.Errorf("a Codex login signed in since = %v, want refused", err)
 	}
-	hosts := []byte("github.com:\n    user: other\n    oauth_token: made-up-here\n")
 	gh := signinfile.SignIn{Agent: signinfile.GitHub, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"oauth_token": json.RawMessage(`"made-up-gh"`)}}
-	if _, err := homeSignInWrite(gh, signinfile.GitHubFile, false, "")(hosts); !errors.Is(err, errSignInChanged) {
+	if _, err := homeSignInWrite(gh, signinfile.GitHubFile)([]byte("github.com:\n    user: other\n    oauth_token: made-up-here\n")); !errors.Is(err, errSignInChanged) {
 		t.Errorf("a gh login signed in since = %v, want refused", err)
 	}
-	if out, err := homeSignInWrite(importedCodex, signinfile.CodexFile, true, "")(signedIn); err != nil || !strings.Contains(string(out), "made-up-imported-key") {
-		t.Fatalf("an overwrite nothing mounts = %s, %v", out, err)
+	if out, err := homeSignInWrite(importedCodex, signinfile.CodexFile)(nil); err != nil || !strings.Contains(string(out), "made-up-imported-key") {
+		t.Fatalf("a write into an empty file = %s, %v", out, err)
+	}
+	if out, err := homeSignInWrite(gh, signinfile.GitHubFile)([]byte("ghe.example.com:\n    oauth_token: made-up-ghe\n")); err != nil || !strings.Contains(string(out), "made-up-gh\n") || !strings.Contains(string(out), "made-up-ghe") {
+		t.Fatalf("a gh write beside another host = %s, %v", out, err)
 	}
 }
 
@@ -101,13 +95,13 @@ func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	ctx := context.Background()
 	e := newImportEnv(t)
 	sealed := sealSignIns(t, importedCodex, importedWork, importedLin)
-	preview := e.preview(t, sealed, false)
+	preview := e.preview(t, sealed)
 	e.notices.then = func() {
 		if _, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleViewer, ""); err != nil {
 			t.Error(err)
 		}
 	}
-	if _, err := e.confirm(sealed, false, preview.Plan); rpcCode(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "nothing was imported") {
+	if _, err := e.confirm(sealed, preview.Plan); rpcCode(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "nothing was imported") {
 		t.Fatalf("an import by a member made a viewer meanwhile = %v, want denied", err)
 	}
 	if _, err := os.Stat(filepath.Join(e.home, signinfile.CodexFile)); !os.IsNotExist(err) || len(e.seam.added) != 0 {
@@ -133,36 +127,33 @@ func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 	} {
 		other := newImportEnv(t)
 		linear := sealSignIns(t, importedLin)
-		preview = other.preview(t, linear, false)
+		preview = other.preview(t, linear)
 		meanwhile := func() {
 			if err := c.meanwhile(other); err != nil {
 				t.Error(err)
 			}
 		}
 		other.linearCheck.Store(&meanwhile)
-		res, err := other.confirm(linear, false, preview.Plan)
+		res, err := other.confirm(linear, preview.Plan)
 		if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || !strings.Contains(res.SignIns[0].Reason, c.reason) {
 			t.Fatalf("an import by a member %s while Linear checked = %+v, %v; want Linear failed: %s...", name, res.SignIns, err, c.reason)
 		}
 		if _, err = other.keys.Get(other.member.ID); err == nil {
 			t.Fatalf("a member %s while Linear checked the key got it", name)
 		}
-		if other.spareDrops() != 0 {
-			t.Fatalf("a Linear-only import ended spares")
-		}
 	}
 
 	// A key saved while Linear checked the imported one is kept.
 	there := newImportEnv(t)
 	linear := sealSignIns(t, importedLin)
-	preview = there.preview(t, linear, false)
+	preview = there.preview(t, linear)
 	connect := func() {
 		if err := there.keys.Put(there.member.ID, "made-up-there"); err != nil {
 			t.Error(err)
 		}
 	}
 	there.linearCheck.Store(&connect)
-	res, err := there.confirm(linear, false, preview.Plan)
+	res, err := there.confirm(linear, preview.Plan)
 	if err != nil || len(res.SignIns) != 1 || res.SignIns[0].Outcome != protocol.SignInFailed || res.SignIns[0].Reason != errSignInChanged.Error() {
 		t.Fatalf("an import over a key saved while Linear checked = %+v, %v; want Linear failed as changed", res.SignIns, err)
 	}
@@ -172,7 +163,7 @@ func TestSignInsImportRechecksTheMemberBeforeWriting(t *testing.T) {
 }
 
 // A gh login whose token is kept only for a user who is not the active one
-// is a sign-in already here: an import without --overwrite keeps it.
+// is a sign-in already here, which an import keeps.
 func TestSignInsImportKeepsAnyGitHubToken(t *testing.T) {
 	t.Parallel()
 	e := newImportEnv(t)
@@ -180,11 +171,11 @@ func TestSignInsImportKeepsAnyGitHubToken(t *testing.T) {
 	writeFixture(t, e.home, signinfile.GitHubFile, hosts)
 	gh := signinfile.SignIn{Agent: signinfile.GitHub, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"oauth_token": json.RawMessage(`"made-up-gh"`), "user": json.RawMessage(`"octo-test"`)}}
 	sealed := sealSignIns(t, gh)
-	preview := e.preview(t, sealed, false)
-	if got := signInOutcomes(preview); !slices.Equal(got, []string{"github octo-test skip you are signed in here; --overwrite replaces it"}) {
+	preview := e.preview(t, sealed)
+	if got := signInOutcomes(preview); !slices.Equal(got, []string{"github octo-test skip you are signed in here; to import this one, run gh auth logout in cloudfield terminal first"}) {
 		t.Fatalf("an import over a kept gh token = %q", got)
 	}
-	if _, err := e.confirm(sealed, false, preview.Plan); err != nil {
+	if _, err := e.confirm(sealed, preview.Plan); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(e.home, signinfile.GitHubFile)); string(data) != hosts {

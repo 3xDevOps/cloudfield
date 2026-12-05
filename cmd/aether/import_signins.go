@@ -45,12 +45,12 @@ func readSignInsFile(path string) ([]byte, error) {
 // server's preview and, once confirmed, writes what the preview showed and
 // prints what happened to each sign-in. The write carries the preview's
 // plan, which the server refuses if it no longer holds.
-func importSignIns(c *protocol.Client, content []byte, overwrite, dryRun, yes bool, in io.Reader, out io.Writer) error {
+func importSignIns(c *protocol.Client, content []byte, dryRun, yes bool, in io.Reader, out io.Writer) error {
 	pass, err := readPassphrase("Passphrase (input hidden): ")
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberSignInsImportParams{Content: content, Passphrase: pass, Overwrite: overwrite, DryRun: true}
+	p := protocol.MemberSignInsImportParams{Content: content, Passphrase: pass, DryRun: true}
 	var preview protocol.MemberSignInsImportResult
 	if err = c.Call(protocol.MethodMemberSignInsImport, p, &preview); err != nil {
 		return err

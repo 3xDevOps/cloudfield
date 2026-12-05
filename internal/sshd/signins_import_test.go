@@ -32,29 +32,14 @@ type importedLogin struct {
 	recorded    memberhome.LoginIdentity
 }
 
-// importSeam answers what an import asks of the scheduler: the sessions on
-// the member's home or default login, and the added logins it imports,
-// refusing the names in kept as the scheduler refuses a login the member
-// has.
+// importSeam answers what an import asks of the scheduler: the added
+// logins it imports, refusing the names in kept as the scheduler refuses a
+// login the member has.
 type importSeam struct {
 	LoginSignIns
 	mu    sync.Mutex
-	use   scheduler.HomeUse
 	kept  map[string]bool
 	added []importedLogin
-	// asked counts HomeInUse calls; from the busyFrom-th on, a session
-	// run-made-up-late mounts the home too.
-	asked, busyFrom int
-}
-
-func (f *importSeam) HomeInUse(context.Context, domain.MemberID) (scheduler.HomeUse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.asked++
-	if f.busyFrom > 0 && f.asked >= f.busyFrom {
-		return scheduler.HomeUse{Sessions: map[domain.RunID]domain.MemberID{"run-made-up-late": "mem-made-up"}}, nil
-	}
-	return f.use, nil
 }
 
 func (f *importSeam) ImportLogin(_ context.Context, _ domain.MemberID, _, name string, credentials []byte, recorded memberhome.LoginIdentity, dryRun bool) (domain.AgentLogin, error) {
@@ -123,33 +108,20 @@ func newImportEnv(t *testing.T) *importEnv {
 // preview is the server's preview of importing content.
 const importPass = "made-up-passphrase-for-this-test"
 
-func (e *importEnv) preview(t *testing.T, content []byte, overwrite bool) protocol.MemberSignInsImportResult {
+func (e *importEnv) preview(t *testing.T, content []byte) protocol.MemberSignInsImportResult {
 	t.Helper()
 	var out protocol.MemberSignInsImportResult
-	if err := e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: content, Passphrase: importPass, Overwrite: overwrite, DryRun: true}, &out); err != nil {
+	if err := e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: content, Passphrase: importPass, DryRun: true}, &out); err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
 // confirm imports content with the plan of a preview.
-func (e *importEnv) confirm(content []byte, overwrite bool, plan string) (protocol.MemberSignInsImportResult, error) {
+func (e *importEnv) confirm(content []byte, plan string) (protocol.MemberSignInsImportResult, error) {
 	var out protocol.MemberSignInsImportResult
-	err := e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: content, Passphrase: importPass, Overwrite: overwrite, Plan: plan}, &out)
+	err := e.c.Call(protocol.MethodMemberSignInsImport, protocol.MemberSignInsImportParams{Content: content, Passphrase: importPass, Plan: plan}, &out)
 	return out, err
-}
-
-// spareDrops counts the calls that ended the spares of a member.
-func (e *importEnv) spareDrops() int {
-	e.runs.mu.Lock()
-	defer e.runs.mu.Unlock()
-	n := 0
-	for _, call := range e.runs.calls {
-		if strings.HasPrefix(call, "drop-spares:") {
-			n++
-		}
-	}
-	return n
 }
 
 func signInOutcomes(res protocol.MemberSignInsImportResult) []string {
@@ -205,11 +177,11 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		!strings.Contains(err.Error(), signinfile.ErrOpen.Error()) || strings.Contains(err.Error(), "made-up") {
 		t.Fatalf("a wrong passphrase = %v, want refused without it", err)
 	}
-	preview := to.preview(t, exported.Content, false)
+	preview := to.preview(t, exported.Content)
 	want := []string{
 		"claude default write ",
 		"claude work add ",
-		"codex default skip you are signed in here; --overwrite replaces it",
+		"codex default skip you are signed in here; to import this one, sign out of it there first",
 		"github octo-test write ",
 		"linear default connect ",
 	}
@@ -221,7 +193,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		t.Fatalf("a preview wrote: %v, added %+v, told %+v", err, to.seam.added, to.notices.notices())
 	}
 
-	res, err := to.confirm(exported.Content, false, preview.Plan)
+	res, err := to.confirm(exported.Content, preview.Plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,32 +246,26 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		t.Fatalf("audit = %q, want %q", got, wantAudit)
 	}
 
-	again := signInOutcomes(to.preview(t, exported.Content, false))
+	again := signInOutcomes(to.preview(t, exported.Content))
 	if want := []string{
-		"claude default skip you are signed in here; --overwrite replaces it",
+		"claude default skip you are signed in here; to import this one, sign out of it there first",
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
-		"codex default skip you are signed in here; --overwrite replaces it",
-		"github octo-test skip you are signed in here; --overwrite replaces it",
-		"linear default skip you connected Linear here; --overwrite replaces the key",
+		"codex default skip you are signed in here; to import this one, sign out of it there first",
+		"github octo-test skip you are signed in here; to import this one, run gh auth logout in cloudfield terminal first",
+		"linear default skip you connected Linear here; to import the key, Disconnect it in Settings, Connections, Linear first",
 	}; !slices.Equal(again, want) {
 		t.Fatalf("the same file again = %q, want %q", again, want)
 	}
 }
 
 // What the server would do is bound to the preview: a write whose plan no
-// longer holds is refused and writes nothing. --overwrite replaces a home
-// login in place only while no container mounts the member's logins.
-func TestSignInsImportOverwritesOnlyWhatNothingMounts(t *testing.T) {
+// longer holds is refused and writes nothing. A sign-in already at a home
+// login place is kept; an empty file there is written in place.
+func TestSignInsImportWritesOnlyAnEmptyPlace(t *testing.T) {
 	t.Parallel()
 	e := newImportEnv(t)
-	sealed, err := signinfile.Seal(signinfile.Payload{Format: signinfile.Format, ExportedAt: time.Now(), SignIns: []signinfile.SignIn{
-		{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}},
-	}}, importPass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	here := `{"claudeAiOauth":{"refreshToken":"made-up-here"},"mcpOAuth":{"srv":"made-up-kept"}}`
-	writeFixture(t, e.home, signinfile.ClaudeFile, here)
+	sealed := sealSignIns(t, signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}})
+	writeFixture(t, e.home, signinfile.ClaudeFile, "")
 	file := filepath.Join(e.home, signinfile.ClaudeFile)
 	// A container's mount of the file holds its inode as this does.
 	mount, err := os.Open(file)
@@ -307,58 +273,35 @@ func TestSignInsImportOverwritesOnlyWhatNothingMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = mount.Close() }()
-	stale := e.preview(t, sealed, true)
-	e.seam.mu.Lock()
-	e.seam.use = scheduler.HomeUse{
-		Sessions: map[domain.RunID]domain.MemberID{"run-made-up-own": e.member.ID, "run-made-up-mate": "mem-made-up-mate"},
-		SignIns:  []domain.LoginID{"lgn-made-up-signin"},
-		Spares:   1,
+	stale := e.preview(t, sealed)
+	here := `{"claudeAiOauth":{"refreshToken":"made-up-here"}}`
+	if err = os.WriteFile(file, []byte(here), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	e.seam.mu.Unlock()
-	if _, err = e.confirm(sealed, true, stale.Plan); rpcCode(err) != protocol.CodeConflict {
+	if _, err = e.confirm(sealed, stale.Plan); rpcCode(err) != protocol.CodeConflict {
 		t.Fatalf("an import whose plan changed = %v, want a conflict", err)
 	}
-	mounted := e.preview(t, sealed, true)
-	if got := signInOutcomes(mounted); !slices.Equal(got, []string{"claude default skip in use by your sessions run-made-up-own and the sign-in of your login lgn-made-up-signin and 1 of your teammates' sessions on your account; end them to overwrite it"}) {
-		t.Fatalf("an overwrite while sessions mount the login = %q", got)
+	kept := e.preview(t, sealed)
+	if got := signInOutcomes(kept); !slices.Equal(got, []string{"claude default skip you are signed in here; to import this one, sign out of it there first"}) {
+		t.Fatalf("an import over a sign-in here = %q", got)
 	}
-	if _, err = e.confirm(sealed, true, mounted.Plan); err != nil {
+	if _, err = e.confirm(sealed, kept.Plan); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(file); string(data) != here || len(e.notices.notices()) != 1 {
 		t.Fatalf("~/%s = %s after an import that skipped it", signinfile.ClaudeFile, data)
 	}
 
-	// A spare does not block the preview; the write ends it first.
-	e.seam.mu.Lock()
-	e.seam.use = scheduler.HomeUse{Spares: 1}
-	e.seam.mu.Unlock()
-	free := e.preview(t, sealed, true)
-	if got := signInOutcomes(free); !slices.Equal(got, []string{"claude default write "}) || e.spareDrops() != 0 {
-		t.Fatalf("an overwrite only a spare mounts = %q, %d spare drops; want a write and none dropped by a preview", got, e.spareDrops())
+	if err = os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	// A session that starts to mount the home after the plan is seen under
-	// the lock: the write leaves the login as it is.
-	e.seam.mu.Lock()
-	e.seam.use, e.seam.busyFrom = scheduler.HomeUse{}, e.seam.asked+2
-	e.seam.mu.Unlock()
-	late, err := e.confirm(sealed, true, free.Plan)
-	if err != nil || len(late.SignIns) != 1 || late.SignIns[0].Outcome != protocol.SignInFailed || !strings.HasSuffix(late.SignIns[0].Reason, ": in use by 1 of your teammates' sessions on your account; end them to overwrite it") {
-		t.Fatalf("an overwrite of a login mounted after the plan = %+v, %v; want it failed as in use", late.SignIns, err)
-	}
-	if data, _ := os.ReadFile(file); string(data) != here || e.spareDrops() != 1 {
-		t.Fatalf("~/%s = %s, %d spare drops; want it kept and the spares ended once", signinfile.ClaudeFile, data, e.spareDrops())
-	}
-	e.seam.mu.Lock()
-	e.seam.busyFrom = 0
-	e.seam.mu.Unlock()
-	free = e.preview(t, sealed, true)
-	if _, err = e.confirm(sealed, true, free.Plan); err != nil {
+	empty := e.preview(t, sealed)
+	if _, err = e.confirm(sealed, empty.Plan); err != nil {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(io.NewSectionReader(mount, 0, 1<<20))
-	if err != nil || !strings.Contains(string(data), "made-up-imported") || !strings.Contains(string(data), "made-up-kept") || strings.Contains(string(data), "made-up-here") {
-		t.Fatalf("the mounted ~/%s reads %s, %v; want the imported login written into the same file, its other fields kept", signinfile.ClaudeFile, data, err)
+	if err != nil || !strings.Contains(string(data), "made-up-imported") {
+		t.Fatalf("the mounted ~/%s reads %s, %v; want the imported login written into the same file", signinfile.ClaudeFile, data, err)
 	}
 }
 
