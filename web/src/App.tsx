@@ -14,6 +14,7 @@ import { ServerTooOldBanner } from '@/components/server-too-old-banner'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
 import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
@@ -57,16 +58,7 @@ export function App() {
   const [handed, setHanded] = useState(handedLink)
   useEffect(() => onHandedLink(setHanded), [])
   useEffect(() => onHandedLinkForgotten(() => setHanded(null)), [])
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useLeaveWarning(dirty)
   const theme = useStore((s) => s.theme)
   // A retry remounts the connection effect; a page reload would lose the
   // in-memory session token.

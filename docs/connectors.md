@@ -905,9 +905,19 @@ ways a person who may close the session, such as its owner or an admin,
 closes it: **Close session…** in the dashboard, or `cloudfield close <id>
 --outcome <outcome> --force`
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-A close whose own boot of the VM fails returns the server's error as it is.
-`aether_stop_session` reads `run.close_check` before an
-acknowledged close too, and `run.get` when a `boot_error` is there; when the
+`run.close` writes the outcome before it boots the stopped VM to commit
+its work. When that boot fails, `aether_stop_session` reads
+`run.close_check` and `run.get` again and, if the session is now stored
+as the outcome and holds that `boot_error`, answers `session <id> was
+closed as <outcome>, but booting its stopped VM to commit its work
+failed. ...`, with the same two ways
+and the boot error in full, and no close warnings. Otherwise it returns
+the server's error as it is: before Cloudfield has stopped the VM and
+stored the error, for a session whose removal is pending or that has no
+sandbox owner, whose error is no `boot_error`, for a relabel, and when
+either read fails. `aether_stop_session` reads
+`run.close_check` before an acknowledged close too, and `run.get` when a
+`boot_error` is there; when the
 warnings cannot be read, the close goes ahead as a plain one, which never
 gives a capture up. When the warnings cannot be read, a call
 without `acknowledge` fails with that error and ends nothing; a stop without
@@ -1197,7 +1207,14 @@ You see your own entries; a super admin sees everyone's. An admin also sees the
 entries in the workspaces they own, except another member's entries about a
 session they do not reach in every workspace, or one since deleted, and about a
 note from such a session or one since deleted. The `audit.list` RPC
-returns the same entries, at most 200 a page. The server keeps each member's
+returns the same entries, at most 200 a page; `"method"` narrows them to
+one method, `"security":true` to the security entries (a change that took
+effect; a sign-ins export, written once the file is sealed and before it is
+returned; or a sign-ins import, written before any login is added), and
+`"mine":true`
+to your own, also for an admin. Each entry carries `"security":true` when
+it is one. **Settings → Memory** reads your last sign-ins export and import
+this way, and says `unavailable` from a server that ignores the filters. The server keeps each member's
 newest 10,000 call entries and, apart from them, their newest 10,000 connector,
 account, member and Slack changes that took effect, so a flood of calls cannot
 push a security change out of the history. A call that changed nothing, such

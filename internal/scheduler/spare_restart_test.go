@@ -45,8 +45,10 @@ func TestARestartKeepsAReadySpareAndTheNextLaunchClaimsIt(t *testing.T) {
 	// lookup that is still due.
 	want := e.agentOf(t, rt.all(), first.ID).settled(t, strings.NewReplacer(string(first.ID), "RUN"))
 	sub := e.subscribe(t)
+	swept := e.awaitStartupSweep(t)
 	e.sched = e.restartACP(t)
 	withCoordination(t, e)
+	swept()
 	if !rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 0 {
 		t.Fatalf("the restart left the spare's VM halted %v after %d unhalts, want it halted and never run", rt.Halted(t.Context(), cid), rt.halts.unhalts.Load())
 	}
@@ -128,6 +130,7 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 			cid := e.cid(t, spare)
 			agent := rt.all()[len(rt.all())-1]
 			agents := agentsIn(rt, cid)
+			swept := e.awaitStartupSweep(t)
 			e.sched = e.restartAfter(t, func() {
 				if tc.down != nil {
 					tc.down(t, e, spare, cid)
@@ -136,6 +139,7 @@ func TestAClaimAfterARestartGivesItsTaskOnceBehindTheLaunch(t *testing.T) {
 			if kept := e.spare(); kept != spare {
 				t.Fatalf("the next server keeps spare %q, want %s", kept, spare)
 			}
+			swept()
 			if tc.up != nil {
 				tc.up(t, e, spare, cid)
 			}
@@ -207,14 +211,30 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 		t.Fatalf("the member keeps %d spares for subsessions, %v; want %d", len(pool), err, spareDepth)
 	}
 	vm := e.cid(t, pool[0])
+	swept := e.awaitStartupSweep(t)
 	e.sched = e.restartACP(t)
 	withCoordination(t, e)
+	swept()
 	if kept := e.subsessionSpares(t); !slices.Equal(kept, pool) {
 		t.Fatalf("the next server keeps %q for subsessions, want the pool %q as it was made", kept, pool)
 	}
-	now, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
-	if err != nil || !slices.Equal(runIDsOf(now), runIDsOf(made)) {
-		t.Fatalf("the next server has the spares %q, %v; want those the last one left, %q", runIDsOf(now), err, runIDsOf(made))
+	// Recovery removes, in the background, the spares the next server does
+	// not keep, such as the third of a kind past its burst. Each removal
+	// holds the member's cache lock before its row goes, and the claim
+	// below needs that lock free.
+	kept := e.spares(t)
+	slices.Sort(kept)
+	var now []domain.RunID
+	waitFor(t, "the spares the next server does not keep to go", func() bool {
+		rows, listErr := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		now = runIDsOf(rows)
+		slices.Sort(now)
+		return listErr == nil && slices.Equal(now, kept)
+	})
+	for _, run := range now {
+		if !slices.Contains(runIDsOf(made), run) {
+			t.Fatalf("the next server has the spare %s, want only those the last one left, %q", run, runIDsOf(made))
+		}
 	}
 	if got := e.reserveFor(t, two, e.child(two, "", "", movedBaseCommit)); got != pool[0] {
 		t.Fatalf("reserved %q for the second lead's subsession, want the spare made first, %s", got, pool[0])

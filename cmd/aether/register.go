@@ -49,6 +49,7 @@ var flagSubcommands = []string{
 	"workspace mirror adopt", "workspace mirror disable",
 	"profile push", "profile status", "profile rollback",
 	"member git", "member assistant", "member link",
+	"grant show", "grant set", "grant revoke", "grant ceiling",
 	"daemon run", "daemon install",
 	"server update", "gui build",
 }

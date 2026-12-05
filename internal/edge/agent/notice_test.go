@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -22,6 +21,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
@@ -670,34 +670,12 @@ func TestCrashLeftoversAreRemoved(t *testing.T) {
 	}
 }
 
-// TestDialErrorTextIsPrintable refuses a dial with text that would drive
-// a terminal or forge a log line, and with too much of it.
-func TestDialErrorTextIsPrintable(t *testing.T) {
-	for raw, want := range map[string]string{
-		"x\x1b[2J\r\nfake: connected": "x?[2J??fake: connected",
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusGone)
-			_ = json.NewEncoder(w).Encode(edgeproto.ErrorBody{Error: raw})
-		}))
-		_, _, err := dial(t.Context(), srv.URL+edgeproto.PathServerControl, nil, handshakeTimeout)
-		srv.Close()
-		var de *DialError
-		if !errors.As(err, &de) || de.Message != want {
-			t.Errorf("refusal %.20q: %v", raw, err)
-		}
+func TestTruncate(t *testing.T) {
+	if got := truncate(strings.Repeat("a", 5000), maxDialMessage); got != strings.Repeat("a", maxDialMessage-3)+"..." {
+		t.Errorf("truncate of 5000 bytes is %d bytes, want %d", len(got), maxDialMessage)
 	}
-}
-
-func TestPrintableText(t *testing.T) {
-	if got := printableText(strings.Repeat("a", 5000), maxDialMessage); got != strings.Repeat("a", maxDialMessage-3)+"..." {
-		t.Errorf("printableText of 5000 bytes is %d bytes, want %d", len(got), maxDialMessage)
-	}
-	if got := printableText(strings.Repeat("é", 600), 1023); !strings.HasSuffix(got, "é...") || len(got) > 1023 {
-		t.Errorf("printableText of 1200 bytes capped at 1023 is %d bytes ending %q", len(got), got[len(got)-8:])
-	}
-	if got := printableText("ok\u202egnp.exe\u2028fake: connected\u2029\u200b", 100); got != "ok?gnp.exe?fake: connected??" {
-		t.Errorf("printableText kept a format character or separator: %q", got)
+	if got := truncate(strings.Repeat("é", 600), 1023); !strings.HasSuffix(got, "é...") || len(got) > 1023 || !utf8.ValidString(got) {
+		t.Errorf("truncate of 1200 bytes capped at 1023 is %d bytes ending %q", len(got), got[len(got)-8:])
 	}
 }
 

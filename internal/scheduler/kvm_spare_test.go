@@ -216,9 +216,11 @@ func TestKVMARestartKeepsAHaltedSpareForTheNextLaunch(t *testing.T) {
 		return stopped
 	}
 	// The halted spare's guest answers nothing, and the stop does not ask it.
+	swept := e.awaitStartupSweep(t)
 	if stopped := restart("the spare kept"); stopped > 2*time.Second {
 		t.Fatalf("the server took %s to stop over a halted spare", stopped.Round(time.Millisecond))
 	}
+	swept()
 	if kept := e.spare(); kept != spare || !vms.Halted(t.Context(), cid) {
 		t.Fatalf("the next server keeps spare %q, halted %v; want %s as it waited", kept, vms.Halted(t.Context(), cid), spare)
 	}

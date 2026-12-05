@@ -343,3 +343,148 @@ func TestOnePublishAtATimePerSession(t *testing.T) {
 		t.Fatal("two publishes of one session indexed a pack at the same time")
 	}
 }
+
+// A diff watch whose publish was refused does not publish a reset back to
+// the HEAD it published over a member's push past that HEAD made since.
+func TestAWatchKeepsAMembersPushWhenARefusedHeadIsReset(t *testing.T) {
+	e, told, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "reset", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	first := commitRandom(t, checkout, "small.bin", 100)
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", ref) == first })
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	waitFor(t, func() bool { return told.tries() > 0 })
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, member)
+	runCheckoutGit(t, checkout, "reset", "--quiet", "--hard", first)
+	e.StopDiffWatch("run1")
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s after the reset, want the member's push %s", branch, tip, member)
+	}
+}
+
+// Cleanup of a stopped VM keeps the checkout when the branch it checked is
+// deleted before the publish of what the VM staged: the publish moves the
+// branch only from the tip cleanup checked.
+func TestAStoppedVMsCleanupKeepsTheCheckoutOfABranchDeletedMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed, reads := filepath.Join(dir, "armed"), filepath.Join(dir, "reads")
+	wrapper := filepath.Join(dir, "git")
+	if err = os.WriteFile(wrapper, []byte("#!/bin/sh\nexec '"+realGit+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "deleted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	script := "#!/bin/sh\nif [ -f '" + armed + "' ]; then case \" $* \" in *\" -C " + repo + " \"*\" rev-parse --verify --quiet " + ref + " \"*) echo >> '" + reads + "'; if [ \"$(wc -l < '" + reads + "')\" -eq 2 ]; then '" + realGit + "' -C '" + repo + "' update-ref -d " + ref + "; fi ;; esac; fi\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = e.writeRunMeta("run1", meta); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = os.WriteFile(armed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PublishKeptBranch(ctx, "run1"); err == nil {
+		t.Fatal("PublishKeptBranch after the branch was deleted = nil, want the checkout kept")
+	}
+	if got, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", ref).Output(); len(got) != 0 {
+		t.Fatalf("cleanup brought back the deleted %s at %s", branch, got)
+	}
+}
+
+// A VM's import packs no more than the share of the disk it holds: an
+// object the store keeps as a delta on a base the repository gained since
+// is packed whole, past what the import first sized, and the import then
+// holds more before it writes it.
+func TestAVMImportPacksNoMoreThanItHolds(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release, args := filepath.Join(dir, "started"), filepath.Join(dir, "release"), filepath.Join(dir, "args")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) if [ ! -f '" + started + "' ]; then echo \"$*\" > '" + args + "'; touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done; fi ;; esac\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 3<<20)
+	_, _ = rand.Read(data)
+	for i, size := range []int{len(data), len(data) - 1000} {
+		if err = os.WriteFile(filepath.Join(checkout, "data.bin"), data[:size], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runCheckoutGit(t, checkout, "add", "data.bin")
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "-m", "data "+strconv.Itoa(i))...)
+	}
+	runCheckoutGit(t, checkout, "repack", "-a", "-d", "-f", "-q")
+	runCheckoutGit(t, checkout, "push", "--quiet", repo, "HEAD~1:refs/heads/base-only")
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := make(chan error, 1)
+	go func() {
+		_, importErr := e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound)
+		imported <- importErr
+	}()
+	waitFor(t, func() bool { _, statErr := os.Stat(started); return statErr == nil })
+	e.vmReceiveMu.Lock()
+	reserved := e.vmReceiveReserved
+	e.vmReceiveMu.Unlock()
+	line, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-imported; err != nil {
+		t.Fatalf("importVMHead: %v", err)
+	}
+	_, after, _ := strings.Cut(string(line), "--max-input-size=")
+	limit, err := strconv.ParseInt(strings.Fields(after)[0], 10, 64)
+	if err != nil || limit > reserved {
+		t.Fatalf("the import's index-pack took %q while the import held %d bytes of the free disk, want no more", line, reserved)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}

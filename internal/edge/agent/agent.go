@@ -35,8 +35,11 @@ type SSH interface {
 	// ServeEdgeClaim serves one relayed connection whose claim grant the
 	// agent verified. attempt checks the claim code the client presents
 	// inside SSH and, when it matches, runs claim with the admin member
-	// the code names, empty for none.
-	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error)
+	// the code names, empty for none, and admit, which claim must call
+	// and see succeed right before it binds or admits the account: admit
+	// refuses without a live control connection, and destroys a code that
+	// names an admin.
+	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error)
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error
@@ -51,9 +54,16 @@ type Config struct {
 	// DataDir is the server data directory; the agent keeps its state in
 	// OpenState(DataDir).
 	DataDir string
-	// HostKey is the server's SSH host key. It derives the server id and
-	// signs enrollment.
+	// HostKey is the server's SSH host key. It derives the server id,
+	// signs enrollment, and signs the control messages to an edge that
+	// asks, unless it is a DSA key.
 	HostKey ssh.Signer
+	// Committed reports whether this start is committed: an update's
+	// trial start is not until it commits, and may still roll back. Once
+	// it is, the agent sends Signing on every connection whose messages
+	// it signs, and the edge refuses unsigned ones from then on. Nil is a
+	// start that is not a trial.
+	Committed func() bool
 	// SSH receives relayed connections and the edge's notices. Leave
 	// needs none.
 	SSH SSH
@@ -176,6 +186,10 @@ func New(cfg Config) (*Agent, error) {
 		relayed:          make(map[string]context.CancelFunc),
 		edgeState:        edgeState,
 	}, nil
+}
+
+func (a *Agent) committed() bool {
+	return a.cfg.Committed == nil || a.cfg.Committed()
 }
 
 // Run keeps the control connection until ctx is done, reconnecting with

@@ -3283,6 +3283,11 @@ CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
 		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
 END;
 `,
+	// v140: each checkout's latest run.diff of a session, read without
+	// walking back through the session's other snapshots.
+	`
+CREATE INDEX idx_events_run_diff_repo ON events (run_id, json_extract(payload, '$.repo'), seq) WHERE type = 'run.diff';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

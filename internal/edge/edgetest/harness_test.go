@@ -919,9 +919,9 @@ func (s *serverNode) start() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostKey, err := sshd.LoadOrCreateHostKey(hostKeyPath)
-	if err != nil {
-		t.Fatal(err)
+	hostKey := srv.HostKey()
+	if s.h.proxy != nil {
+		s.h.proxy.addServerKey(hostKey)
 	}
 	edgeURL := cmp.Or(s.edge, s.h.relayURL)
 	mcp := s.mcp

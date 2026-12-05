@@ -35,10 +35,11 @@ export default {
     globalThis[owner] = dispose
     process.once('exit', dispose)
 
-    function report() {
-      const working = busy.size > 0
+    // Resolves once the report has reached the server, or failed.
+    function report(prompted = false) {
+      const working = prompted || busy.size > 0
       const body = JSON.stringify({
-        ...(executionKnown ? { state: working ? 'working' : 'waiting' } : {}),
+        ...(executionKnown || prompted ? { state: working ? 'working' : 'waiting' } : {}),
         ...(executionKnown && !working ? { reason: idleReason ?? 'agent idle' } : {}),
         input_updates: [{ operation: 'replace', requests: [...pending.values()] }],
       })
@@ -61,6 +62,7 @@ export default {
           })
         })
       }).catch(warn)
+      return queue
     }
 
     function open(session, kind, id) {
@@ -139,6 +141,13 @@ export default {
         }
       })().catch(error => { if (!signal.aborted) warn(error) })
     }
+
+    // OpenCode awaits the prompt hook before it calls the model, so working
+    // reaches the server before a report the turn makes (#2106). Execution
+    // events alone can arrive after that report.
+    ctx.session.hook('prompt', async () => {
+      if (!lifetime.signal.aborted) await report(true)
+    }).catch(warn)
 
     void (async () => {
       for await (const event of ctx.event.subscribe({ signal: lifetime.signal })) {

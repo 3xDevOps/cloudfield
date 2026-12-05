@@ -9,14 +9,33 @@ import (
 
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
-// TestServerRecordedAsSigningIsRefusedUnsigned has the edge hold the
-// record that a server signs its control messages, as after its update,
-// while the server runs a release that sends them plain, as after its
-// rollback. The edge refuses it at its next enrollment, applies nothing,
-// and the server's status shows the reason with the ways back. Once the
-// edge's operator clears the record, the server connects again.
+// signsSince is when the edge records that serverID signs its control
+// messages, zero for never.
+func signsSince(t *testing.T, es *edgestore.Store, serverID string) time.Time {
+	t.Helper()
+	rows, err := es.ListServers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.ID == serverID {
+			return r.SignsSince
+		}
+	}
+	return time.Time{}
+}
+
+// TestServerRecordedAsSigningIsRefusedUnsigned has a server sign its
+// control messages, and the edge record it once the server's Signing
+// comes with its claim. The server then sends them plain, as a release
+// below the one that signs does after a rollback: the proxy takes
+// sign_frames out of the ready it passes, which such a release ignores.
+// The edge refuses it at its next enrollment, applies nothing, and the
+// server's status shows the reason with the ways back. Once the edge's
+// operator clears the record, the server connects again.
 func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -25,12 +44,21 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 	h.claimServer(al, s)
 	s.waitStatus("connected", live)
 
-	ctx := context.Background()
 	es := h.edgeStore()
-	since := time.Now()
-	if _, err := es.RecordSigning(ctx, s.id, since); err != nil {
-		t.Fatal(err)
-	}
+	var since time.Time
+	eventually(t, "the edge records the server signing", func() error {
+		if since = signsSince(t, es, s.id); since.IsZero() {
+			return errors.New("no record")
+		}
+		return nil
+	})
+	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
+		if r, ok := e.msg.(edgeproto.Ready); ok && e.fromEdge {
+			r.SignFrames = false
+			return r, true
+		}
+		return e.msg, true
+	})
 	h.stopEdge()
 	h.startEdge()
 	st := s.waitStatus("refused for unsigned messages", func(st edgeagent.Status) error {
@@ -50,7 +78,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 		t.Fatalf("owner after the refusal: %+v", owner)
 	}
 
-	if err := es.AcceptUnsigned(ctx, s.id); err != nil {
+	if err := es.AcceptUnsigned(context.Background(), s.id); err != nil {
 		t.Fatal(err)
 	}
 	s.waitStatus("connected after accept-unsigned", live)

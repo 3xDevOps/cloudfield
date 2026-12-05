@@ -594,6 +594,10 @@ func (s *Server) spawn(fn func()) {
 	}()
 }
 
+// HostKey is the host key the server presents, the one signer of it in
+// the process.
+func (s *Server) HostKey() ssh.Signer { return s.hostKey }
+
 // Addr returns the listening address, or nil before Serve has bound it.
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()

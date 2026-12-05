@@ -959,7 +959,7 @@ decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
 an added login's name), `account` and `fields`. `cloudfield import --logins`
 adds its Claude Code logins on another server ([Import sign-ins](#import-sign-ins)).
 
-Only you export your sign-ins, from the `cloudfield` CLI, and only with the
+Only you export your sign-ins, from the `cloudfield` CLI or the dashboard, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
 connected apps cannot, and no session tool offers it. The server cannot
 tell you from anything it takes for you, and that can export with a
@@ -1005,7 +1005,63 @@ export is in the audit history as a security entry with the encrypted file's
 SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
 the release the client gives when that is a release tag of at most 40
 bytes, and none of its content; a dry run and a refused
-export are recorded with no target.
+export are recorded with no target. **Settings → Memory** shows the
+newest such entry of an export and of an import as one line each:
+`Last sign-ins export: <time>, from a Cloudfield client at release <tag>`,
+or `from the dashboard this server hosts`. The dashboard of `cloudfield
+gui` and the desktop app is a `cloudfield` client here. It reads the lines
+when **Settings → Memory** opens, when an export or import dialog there
+closes, and on **Refresh** beside them; they are evidence of what the
+server recorded, not of what a given attempt did.
+
+In the dashboard, **Settings → Memory → Export…** has a **Sign-ins** box,
+off by default. Ticking it lists what the second file would hold, as
+`--logins` does, and asks for a passphrase: type one twice, or select
+**Make one for me**, which makes ten words in the browser and shows them
+until the dialog closes; its **Copy** never puts them in a notification.
+**Download both files** starts the readable export's download, then has
+the server make `cloudfield-logins-<YYYY-MM-DD>.age`, and **Save the
+sign-ins file** starts its download; a browser can refuse a second
+download from one click, so it has its own button, and saves again from
+the copy the dialog keeps until it closes. Each file's SHA-256 is checked
+first. With no readable section ticked, or nothing in them, **Make the
+sign-ins file** makes the sign-ins file alone. While the server makes the
+file, and once it is made, only **Done** closes the dialog: not Escape,
+the close button or a click outside it, and the browser asks before the
+page is closed or reloaded. Moving elsewhere in the dashboard meanwhile,
+Back included, closes the dialog and drops a file not yet saved. Whether
+that export went ahead, and so whether a notice was sent and an audit
+entry written, is then unknown: select **Refresh** beside the **Last
+sign-ins export** line once the server has answered, and export again
+for a new file.
+When the sign-ins file fails after the
+readable one, the dialog says so in the server's words and **Make the
+sign-ins file** asks for that file alone; when your sign-ins changed
+since the list, it lists them again first, and **List again** retries a
+list that failed; that refusal comes before any notice or audit entry. When no answer arrives, because the connection to the
+server failed or `cloudfield gui` stopped waiting, it says the server may
+have made the file and points to the **Last sign-ins export** line, whose
+time and caller are evidence, not proof that this attempt made it. A
+refusal after the server made the file, such as a failed audit write,
+says no file was returned. A file that arrives with the wrong SHA-256 is
+not saved. **Import…** takes
+the `.age` file too: it asks for the passphrase, shows the server's
+preview row by row, and adds only on **Import**. **Cancel** stops a
+preview; an import, once confirmed, stays until it answers, and the
+browser asks before the page is closed or reloaded. Moving elsewhere in
+the dashboard meanwhile closes the dialog without its result, and what
+the import did is then unknown: check **Settings → Agents**, and select
+**Refresh** beside the **Last sign-ins import** line. When no answer arrives, the outcome is reported as unknown, to
+check under **Settings → Agents** before importing again; a refusal,
+such as busy import slots, can be retried or previewed again. On a page that
+is not a secure context, plain HTTP other than localhost, the dashboard
+asks for no passphrase. Through `cloudfield gui`, each dialog is bound to the server the gateway
+reached when it opened: after a relink saved in a terminal, the gateway
+sends neither the file nor the passphrase and the dialog says to open it
+again, and a gateway that cannot name the server it reaches gets no
+passphrase. The passphrase stays in the dialog's own state,
+out of the address, browser storage and logs, and is gone when the dialog
+closes.
 
 #### Import sign-ins
 
@@ -1109,14 +1165,18 @@ each login is added or fails alone, and a failure undoes none before it.
 sign in again (`sign in again here: codex, github`), and fails naming how
 many failed, were added and were skipped.
 
-Only you import your sign-ins, as only you export them, with the right to
-launch sessions; viewers, the assistant and connected apps cannot, and no
+Only you import your sign-ins, as only you export them, from the
+`cloudfield` CLI or the dashboard, with the right to launch sessions; viewers, the assistant and connected apps cannot, and no
 session tool offers it. Whatever the server takes for you, as listed above,
 can also import a login of its own as one of your added logins, which can
 then run your sessions on its account. Each
 import is in the audit history with the file's SHA-256 as its target and
-none of its content: the one that added as a security entry, written before anything else, and a preview or a
-refused import as a plain entry.
+none of its content. A confirmed import is a security entry, written after
+its notice and before any login is added, so it does not prove a login
+was added: a member made a viewer meanwhile is then refused with nothing
+added. A preview, or an import the server refused before its notice, is
+a plain entry. An import `cloudfield gui` refused because its import
+slots were busy never reached the server and has no entry.
 
 ## Agent logins
 

@@ -57,13 +57,8 @@ func openHostStore(name string, args []string, usage string, open func(string) (
 		return nil, errors.New(usage)
 	}
 	path := server.StorePath(*o.dataDir)
-	v, err := store.ReadSchemaVersion(path)
-	if err != nil {
+	if err := currentSchema(path); err != nil {
 		return nil, err
-	}
-	if v < store.SchemaVersion() {
-		return nil, fmt.Errorf("the database at %s has schema version %d and this binary needs %d; update the server first, %s does not migrate a running server's database",
-			path, v, store.SchemaVersion(), name)
 	}
 	return open(path)
 }

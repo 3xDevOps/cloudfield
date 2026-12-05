@@ -126,8 +126,13 @@ join links. To move it, at a quiet time:
    control connection at the edge; the server dials again within 1 to 3
    seconds. Relayed connections already open stay open; a new one in that
    gap can fail with `server is not connected to the edge`. A status run in
-   those seconds can say `disconnected since <time>: ... reason = "replaced by
-   a newer connection of this server"`.
+   those seconds can say `disconnected since <time>: the edge closed the
+   control connection (status 1000): replaced by a newer connection of this
+   server`. For a claimed server the edge records
+   as signing ([Checking the connection](#checking-the-connection)), each
+   enrollment instead closes at the `ready`, before the edge counts it: the
+   running server's connection stays, and new relayed connections fail only
+   during the restart in step 3.
 3. Apply it. The restart ends every relayed connection, and new ones fail
    until the server is back:
 
@@ -170,6 +175,10 @@ An enrollment that proves the edge key can still record the first such proof,
 `signs.json` ([Checking the connection](#checking-the-connection)). Each enrollment replaces the running server's control connection at
 the edge, which the server dials again within seconds, and states the
 server's `edge-access`, so the edge's record of the server stays as it was.
+For a claimed server the edge records as signing, an enrollment closes at the
+`ready` and the edge does not count it, so the running server's connection
+stays. Either way, only the restart that applies the move ends relayed
+connections.
 
 | Check | Refusal |
 | --- | --- |
@@ -360,7 +369,53 @@ succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
 first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
-shows `ownership report refused: <reason>`.
+shows `ownership report refused: <reason>`. A claim while the server is not
+connected to the edge is refused by the edge with `server is not connected to
+the edge` and spends no attempt. A claim already open is served by the control
+connection enrolled when the server admits the account, which may have
+replaced the one the claim arrived on. If none is enrolled then, the claim is
+refused before anyone is admitted, with ``the claim failed on the server: the
+server is not connected to <edge url>; retry once `cloudfield-server edge
+status` shows it connected``. When the server finds no connection before it
+removes an `--admin` code, or for any other code, the claim spends one of the
+code's attempts and a retry uses the same code. When it finds none only after
+removing an `--admin` code, the error adds ``this code is used, so get a new
+one with `sudo cloudfield-server edge claim-code --admin <member id>` `` with
+the member the code named, and a retry needs that new code. The
+server destroys the code before it records the owner, so a server stopped in
+between keeps neither. The claiming account is then already an admin, except
+with a code from `claim-code --admin` (below), where a stop before the bind
+leaves it unbound. If `edge status` then shows no owner, run `sudo
+cloudfield-server edge claim-code --admin <member id>` with the id of the
+existing admin member: the one the claiming account became, or the one the
+`--admin` code named. Without `--admin` the command refuses and lists the
+admins.
+
+When the claim's connection ends before the server answers (EOF, a reset, an
+edge that stops and closes it with `server is not connected to the edge`, or
+no answer within the client's 20 second handshake limit), `cloudfield link
+--claim` (and the dashboard's claim form) prints that error, then `The claim
+was not confirmed. Claim again with the same code; if the claim code is
+refused, get a new one with sudo cloudfield-server edge claim-code.` The server spends the code when it reports
+the claim to the edge, before the edge has stored it, so the next run shows
+which case you are in:
+
+- It succeeds: the server never stored an owner, and the code still had
+  attempts left.
+- `server is not connected to the edge`: the server has not reconnected to the
+  edge yet. Wait a few seconds and run it again.
+- `server is already claimed; link it with: cloudfield link <server id>`: the
+  claim was stored. Run `cloudfield link <server id>`.
+- `claim code is wrong`, `claim code expired` or `claim code has no attempts
+  left`: the code is spent, or the edge never stored the claim and the server
+  dropped the owner when it reconnected. Run `sudo cloudfield-server edge
+  claim-code` and claim with the new code; once the failed claim made you a
+  member, it refuses without `--admin <member id>` and lists the admins.
+- `cloudfield link <server id>` is then refused with `server is connected to
+  the edge but not claimed`: the edge and the server disagree about the owner.
+  Run `sudo systemctl restart aether-server`, which reconnects the server and
+  leaves it without an owner on both sides, then claim with a code from `sudo
+  cloudfield-server edge claim-code --admin <member id>`.
 
 ### Checking the connection
 
@@ -471,13 +526,23 @@ its control messages keeps working as before, and `edge trust` removes this
 record with the rest of `signs.json`.
 
 In the other direction, the edge's `ready` asks the server to sign its own
-control messages (`sign_frames`). A server that does signs every message after
-the `ready` with its host key, numbered from 0, for the address it dialed, the
-`challenge`'s nonce, the protocol and a hash of the `challenge`, `hello` and
-`ready` of this connection. A server whose host key is DSA never signs: an
+control messages (`sign_frames`). This release does: it signs every message
+after the `ready` with its host key, the key its SSH server presents, numbered
+from 0, for the address it dialed, the `challenge`'s nonce, the protocol and a
+hash of the `challenge`, `hello` and `ready` of this connection. Its first
+message goes right after the `ready`: `signing` once the server's start has
+committed (below), else a `ping`. To an edge that does not ask, it sends every
+message plain, as before. A server whose host key is DSA never signs: an
 ssh-dss signature hashes with SHA-1, and the edge refuses a message signed with
 one with `frame <n>: edgeproto: server messages are not signed with DSA host
-keys ...`. Once a connection's first message comes signed, a later message that
+keys ...`. Such a server sends every message plain, the edge never records it,
+and `edge status` says so in one line; Cloudfield does not replace the key:
+
+```
+signing      this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change <data-dir>/ssh/host_ed25519_key
+```
+
+Once a connection's first message comes signed, a later message that
 is not signed, does not verify, or is not the next number closes the control
 connection without applying it, with status 1008 (policy violation) and the
 close reason `frame <n>: <reason>`. A connection whose first message is plain
@@ -511,10 +576,18 @@ logs:
 relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image), or once it is removed at the edge and claimed again
 ```
 
-and the server, in its log and after `disconnected since <time>:`:
+and the server, in its log and after `disconnected since <time>:`, from a
+release below the one that signs:
 
 ```
 control connection: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again"
+```
+
+This release signs, so it is not refused this way; it shows any close reason
+the edge gives as:
+
+```
+the edge closed the control connection (status 1008): unsigned; signed since <date>: update the server again, or edge operator: accept-unsigned, or remove and claim again
 ```
 
 Three ways back, for a server rolled back below the release that signs:
@@ -533,11 +606,23 @@ leave` on a refused server reports success, and the server forgets its owner,
 but the edge refuses the leave and keeps the server; remove it at the edge too.
 
 The edge holds no record until the `signing` message arrives, so that a server
-whose update rolls back is not locked out. An update commits once the new
-release serves, and its trial, up to three starts and the rollback, takes at
-most 8 minutes. Until the record exists, and for a server that never sends
+whose update rolls back is not locked out. The server sends it once its start
+has committed: at once on a start that is not an update's trial, and for a
+trial when the new release has bound its SSH listener and recovered its runs,
+the moment it would no longer roll back. It goes out as the first message of
+every connection after that, and on the connection already open with the next
+ping, at most 20 seconds after the commit. A trial that fails rolls back
+without having sent it; the trial, up to three starts and the rollback, takes
+at most 8 minutes, not counting time spent migrating the database. A start
+whose swap record cannot be read is treated as a possible trial and sends no
+`signing`. Until the record exists, and for a server that never sends
 `signing`, the edge accepts a connection whose messages are not signed, as
 before.
+
+The server's update checks do not cover this: `cloudfield server update
+--allow-downgrade` checks the release and the database schema, not whether the
+release signs, so it installs a release below this one without a warning, and
+the edge then refuses the server as above.
 
 ### Signing in and linking
 
@@ -836,7 +921,11 @@ the account they now use, or runs `cloudfield link --claim <code>`. The server b
 the account to that member, approves the device and becomes owned by that
 account. It creates no member and raises no role: a member who is not an admin is
 refused (`is collaborator, not an admin; the claim was refused`), as is an account
-bound to another member. Find the member id with `cloudfield member list`.
+bound to another member. Find the member id with `cloudfield member list`. The
+code is used up right before the server binds the account, so a claim that is
+refused or stops after that point needs a new code, and the claiming account
+may not be bound to the member yet. Run `claim-code --admin` again with the
+same member id; the person then claims with the new code as before.
 
 ### Ownership and deleting an account
 
@@ -2660,7 +2749,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 
 | Command | Effect |
 | --- | --- |
-| `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code |
+| `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code. The edge accepts a server's claim report that arrives within 60 seconds of granting the claim connection, and can record it after the removal. To keep a pending claim from being recorded, use `servers block`, which no claim passes |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
 | `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
