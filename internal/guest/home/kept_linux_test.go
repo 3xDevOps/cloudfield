@@ -270,19 +270,21 @@ func TestDoneBelowWaitsForTheOldestOperation(t *testing.T) {
 }
 
 // done-below arrives out of order, as concurrent calls do; an older, lower
-// one does not bring back what a higher one dropped.
+// one does not bring back what a higher one dropped, and its call, numbered
+// at or above the highest, runs.
 func TestKeptResultsFollowTheHighestDoneBelow(t *testing.T) {
 	k := newKept()
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
-	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
+	runs := 0
+	handler := func(context.Context, any) (any, error) { runs++; return &guestpb.HomeErrnoReply{}, nil }
 	for _, op := range []struct{ n, below string }{{"1", "1"}, {"2", "1"}, {"3", "3"}, {"4", "2"}} {
 		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+op.n, AttemptKey, "1", DoneBelowKey, op.below))
 		if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, one := k.results[1]; one || len(k.results) != 2 || k.below != 3 {
-		t.Errorf("kept %d results below %d, want 3 and 4 below 3", len(k.results), k.below)
+	if _, one := k.results[1]; one || len(k.results) != 2 || k.below != 3 || runs != 4 {
+		t.Errorf("kept %d results below %d after %d runs, want 3 and 4 below 3 after 4", len(k.results), k.below, runs)
 	}
 }
 

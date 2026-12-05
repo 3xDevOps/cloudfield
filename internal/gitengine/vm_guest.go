@@ -79,6 +79,24 @@ func (e *Engine) FinishWatch(key domain.RunID) {
 	e.stopDiffWatch(key, true)
 }
 
+// ForgetCheckoutHistory stops the diff watch of key's checkout without a
+// last snapshot and removes its snapshot store, for a checkout about to
+// move to another base: what was recorded of it counts from the old one.
+func (e *Engine) ForgetCheckoutHistory(key domain.RunID) error {
+	e.stopDiffWatch(key, false)
+	lock := e.snapshotLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	delete(e.captureIDs, key)
+	e.mu.Unlock()
+	return os.RemoveAll(store)
+}
+
 // StageCheckout writes a tree of key's whole checkout and returns it with
 // the commit HEAD names. For evidence it keeps the evidence bound; for a
 // commit it stages over a copy of the checkout's own index, as commitAll

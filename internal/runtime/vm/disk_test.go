@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -36,6 +37,17 @@ func launchDisks(t *testing.T, args []string) map[string]map[string]string {
 	return disks
 }
 
+// diskInCheckout puts the checkout of run-b on a disk in its directory.
+type diskInCheckout struct{}
+
+func (diskInCheckout) VMCheckoutDisk(_ context.Context, path, _ string, _, _ int) (string, guest.Checkout, bool, error) {
+	return filepath.Join(path, "disk.qcow2"), guest.Checkout{Key: "run-b"}, true, nil
+}
+
+func (diskInCheckout) VMCheckout(domain.RunID, int, int) (guest.Checkout, bool, error) {
+	return guest.Checkout{}, false, nil
+}
+
 // TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack launches a VM of
 // every kind and inspects each disk the engine hands Cloud Hypervisor: each
 // names its format, every disk but the server's qcow2 overlays is raw with
@@ -44,9 +56,7 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	h.browserSession()
-	h.engine.cfg.CheckoutDisks = func(_ context.Context, path, _ string, _, _ int) (string, guest.Checkout, bool, error) {
-		return filepath.Join(path, "disk.qcow2"), guest.Checkout{Key: "run-b"}, true, nil
-	}
+	h.engine.cfg.CheckoutDisks = diskInCheckout{}
 	spec := sessionSpec("run-b")
 	spec.User = "1000:1000"
 	spec.WorktreeHostPath, spec.WorktreeMountPath = t.TempDir(), "/workspace"

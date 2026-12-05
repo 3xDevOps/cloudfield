@@ -103,7 +103,8 @@ func (r *spareRuntime) Freeze(id runtime.ID) (bool, error) {
 
 // newSpareEnv's scheduler reads spare sessions, as the server's does, while
 // e.db is the handle every other service holds. Its host has 32 GiB, 24 GiB
-// of it available.
+// of it available. It keeps one spare of a kind, so a test follows that
+// one; withSparePool keeps as many as a server does.
 func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) {
 	t.Helper()
 	var sr *spareRuntime
@@ -112,6 +113,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 		return sr
 	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
+		cfg.spareDepth = 1
 	}}, opts...)...)
 	withCoordination(t, e)
 	return e, sr
@@ -128,18 +130,25 @@ func (e *testEnv) launchClaude(t *testing.T, task string, opts domain.LaunchOpti
 	return run
 }
 
-// spare is the run of a ready spare of the member, or "".
+// spare is the run of the member's spare a launch takes first, or "" while
+// they have none or one is still to be made or being made.
 func (e *testEnv) spare() domain.RunID {
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
-	if m := e.sched.members[e.member.ID]; m != nil {
-		for _, slot := range m.slots {
-			if slot.spare != nil && slot.spare.ready {
-				return slot.spare.run
-			}
+	m := e.sched.members[e.member.ID]
+	if m == nil {
+		return ""
+	}
+	var first domain.RunID
+	for _, slot := range m.slots {
+		if !slot.failed && len(slot.spares) < e.sched.spareDepthOf(slot) || slices.ContainsFunc(slot.spares, func(sp *spare) bool { return !sp.ready }) {
+			return ""
+		}
+		if len(slot.spares) > 0 {
+			first = slot.spares[0].run
 		}
 	}
-	return ""
+	return first
 }
 
 func (e *testEnv) waitSpare(t *testing.T) domain.RunID {
@@ -325,6 +334,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		return &domain.Run{MemberID: "m", AccountMemberID: "m", Mode: domain.LaunchACP, ACP: true}
 	}
 	codex, _ := harness.Lookup("codex")
+	openCode, _ := harness.Lookup("opencode")
 	effort := claude
 	effort.ACPEffortArgs = true
 	for name, c := range map[string]struct {
@@ -332,6 +342,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		opts      domain.LaunchOptions
 		profile   harness.Profile
 		parent    domain.RunID
+		ws        domain.Workspace
 		spareable bool
 	}{
 		"own login":                         {profile: claude, spareable: true},
@@ -339,22 +350,29 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude, spareable: true},
 		"instructions as the first message": {profile: codex, spareable: true},
 		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent", spareable: true},
-		"Standard":                          {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
-		"Background":                        {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
-		"from a session not its parent":     {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
-		"a launch that waited for room":     {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
-		"extra repository":                  {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
-		"added login":                       {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
-		"login billed per use":              {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
-		"requested account":                 {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
-		"Linear issue":                      {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
-		"effort set at the agent's start":   {profile: effort},
+		"launch where a setup script runs":  {profile: claude, ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}}, spareable: true},
+		"subsession where a setup script runs": {
+			opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent",
+			ws: domain.Workspace{Environment: domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}},
+		},
+		"Standard":                         {run: func(r *domain.Run) { r.Mode, r.ACP = domain.LaunchTUI, false }, profile: claude},
+		"Background":                       {run: func(r *domain.Run) { r.Mode = domain.LaunchHeadless }, profile: claude},
+		"from a session not its parent":    {opts: domain.LaunchOptions{FromCommit: testBaseCommit}, profile: claude},
+		"a launch that waited for room":    {opts: domain.LaunchOptions{ReservedRunID: "run-waited", Intent: true}, profile: claude},
+		"extra repository":                 {run: func(r *domain.Run) { r.Extras = []domain.RunRepo{{}} }, profile: claude},
+		"added login":                      {run: func(r *domain.Run) { r.AccountLogin = "work" }, profile: claude},
+		"login billed per use":             {run: func(r *domain.Run) { r.AccountLoginPerUse = true }, profile: claude},
+		"requested account":                {run: func(r *domain.Run) { r.RequestedAccountMemberID = "other" }, profile: claude},
+		"Linear issue":                     {run: func(r *domain.Run) { r.LinearIssueURL = "https://linear.app/acme/issue/ENG-1" }, profile: claude},
+		"effort set at the agent's start":  {profile: effort},
+		"model set on the agent's session": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: claude, spareable: true},
+		"model in the agent's environment": {run: func(r *domain.Run) { r.Model = "provider/model" }, profile: openCode},
 	} {
 		run := eligible()
 		if c.run != nil {
 			c.run(run)
 		}
-		if _, spareable := spareTargetOf(run, c.opts, c.profile, c.parent); spareable != c.spareable {
+		if _, spareable := spareTargetOf(run, &c.ws, c.opts, c.profile, c.parent != ""); spareable != c.spareable {
 			t.Errorf("%s: a spare stands in for the launch = %v, want %v", name, spareable, c.spareable)
 		}
 	}
@@ -405,13 +423,13 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, e *testEnv) domain.WorkspaceID{
-		"the base moved to a commit its checkout cannot take": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
+		"the base moved and something wrote to its checkout": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
 			e.base.mu.Lock()
 			e.base.result.Commit = movedBaseCommit
 			e.base.mu.Unlock()
 			e.git.mu.Lock()
 			defer e.git.mu.Unlock()
-			e.git.advanceErr = errors.New("not ahead of the spare's base")
+			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
@@ -457,6 +475,11 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			}
 			if len(rt.published) != 0 {
 				t.Fatalf("published the cache of %v", rt.published)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if len(e.git.switched) != 0 {
+				t.Fatalf("switched %v, want the missed spare's checkout left as it was", e.git.switched)
 			}
 		})
 	}

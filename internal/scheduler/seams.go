@@ -49,10 +49,10 @@ type GitEngine interface {
 	// which has no branch in the workspace's repository until a launch
 	// claims it.
 	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error)
-	// AdvanceSpareBase brings the checkout of spare session run, in its
-	// VM, the commits from its base up to commit, a descendant of it on
-	// its base branch.
-	AdvanceSpareBase(ctx context.Context, run domain.RunID, commit string) error
+	// SwitchSpareBase makes spare session run, whose checkout in its VM
+	// nothing has written to, the session a launch from commit on
+	// baseBranch would have made.
+	SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) error
 	// NameRunBranch makes spare session run the branch a launch of task
 	// reserves and returns its name. The branch in the checkout is the
 	// caller's to rename.
@@ -62,6 +62,9 @@ type GitEngine interface {
 	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error
 	CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error)
 	PublishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error)
+	// PublishKept publishes a kept checkout's commits as checkout cleanup
+	// does, never over a branch a member moved elsewhere or deleted.
+	PublishKept(ctx context.Context, run domain.RunID) error
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
