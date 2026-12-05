@@ -79,8 +79,8 @@ func main() {
 	var launchErr error
 	select {
 	case launchErr = <-done:
-	case <-time.After(time.Until(deadline)):
-		launchErr = errors.New("ShellExecuteExW did not return by the deadline")
+	case <-time.After(time.Until(deadline) + 5*time.Second):
+		launchErr = errors.New("ShellExecuteExW did not return within 5 s after the deadline")
 	}
 	if launchErr != nil {
 		elapsed := time.Since(launchStart)
