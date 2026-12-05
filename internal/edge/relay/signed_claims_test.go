@@ -130,13 +130,13 @@ func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
 			// first message verified: a claim before that finds none.
 			if tt.first == 0 {
 				firstBy := e.registration(id).firstBy
-				time.Sleep(time.Until(start.Add(limit / 2)))
+				time.Sleep(time.Until(firstBy.Add(-limit / 2)))
 				got := <-e.claimSoon(t, id, token)
 				got.want(t, edgeproto.RefusalNoFirstMessage)
-				// Not before the enrollment's end, and before a full wait
-				// started when the claim connection opened would end,
+				// Not before the enrollment's end, and well before a full
+				// wait started when the claim connection opened would end,
 				// limit/2 after it.
-				if after := time.Since(firstBy); after < 0 || after >= limit/2 {
+				if after := time.Since(firstBy); after < 0 || after >= limit/4 {
 					t.Fatalf("refused %s after the enrollment's end, want at it", after)
 				}
 				return
@@ -164,13 +164,17 @@ func TestClaimWaitsForTheFirstMessageWithinTheEnrollment(t *testing.T) {
 // the server reconnects, while the edge waits for the older one's first
 // message or after it sent the older one the open: it waits for the newer
 // connection's first message and, once that comes signed, opens there.
+// When it comes plain, the claim connection is refused as unsigned and
+// the newer connection is sent no open.
 func TestClaimWaitsForTheFirstMessageOfANewerConnection(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		opened bool
+		plain  bool
 	}{
-		{"during the wait", false},
-		{"during the attach", true},
+		{"during the wait", false, false},
+		{"during the attach", true, false},
+		{"during the attach, plain newer connection", true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -194,6 +198,12 @@ func TestClaimWaitsForTheFirstMessageOfANewerConnection(t *testing.T) {
 				t.Fatalf("claim answered %d %q before the newer connection's first message", got.status, got.text)
 			case <-time.After(200 * time.Millisecond):
 			}
+			if tt.plain {
+				noOpenBeforePong(t, newer)
+				(<-answer).want(t, edgeproto.RefusalClaimUnsigned)
+				noOpenBeforePong(t, newer)
+				return
+			}
 			newer.sendSigned(edgeproto.Pong{})
 			if open := nextOpen(t, newer); open.Kind != edgeproto.KindClaim {
 				t.Fatalf("the newer connection was sent %+v, want the claim's open", open)
@@ -210,6 +220,25 @@ func nextOpen(t *testing.T, s *signingServer) edgeproto.Open {
 	for {
 		if open, ok := recvT(t, s.ws).(edgeproto.Open); ok {
 			return open
+		}
+	}
+}
+
+// noOpenBeforePong sends s a plain ping and fails if the edge sends s an
+// open before the pong: the edge answers messages in order.
+func noOpenBeforePong(t *testing.T, s *signingServer) {
+	t.Helper()
+	data, err := edgeproto.EncodeControl(edgeproto.Ping{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write(data)
+	for {
+		switch m := recvT(t, s.ws).(type) {
+		case edgeproto.Pong:
+			return
+		case edgeproto.Open:
+			t.Fatalf("the newer connection was sent %+v before its first message", m)
 		}
 	}
 }
