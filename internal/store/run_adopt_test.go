@@ -1,0 +1,98 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// Every ownership move marks a session, a hand-back to its launcher
+// included, and only its owner's adopt clears the mark.
+func TestRunAdoptionMark(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	marked := func(step string, want bool) {
+		t.Helper()
+		got, err := db.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("%s: GetRun: %v", step, err)
+		}
+		if got.AdoptionNeeded != want {
+			t.Fatalf("%s: adoption needed = %v; want %v", step, got.AdoptionNeeded, want)
+		}
+	}
+	marked("launched", false)
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: run.ID,
+		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	marked("handed to bob", true)
+	if err := db.AdoptRun(ctx, run.ID, ada.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("adopt by the former owner = %v; want ErrNotFound", err)
+	}
+	marked("adopted by the former owner", true)
+	if err := db.AdoptRun(ctx, run.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	marked("adopted by bob", false)
+	if err := db.TransferRun(ctx, run.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	marked("handed back to its launcher", true)
+	if err := db.AdoptRun(ctx, run.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TransferRun(ctx, run.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	marked("handed to its own owner", false)
+}
+
+// The migration marks every session of an existing database that a
+// handoff moved, or whose owner is not its launcher, and leaves the rest.
+func TestRunAdoptionMigration(t *testing.T) {
+	t.Parallel()
+	const previous = 139
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, previous)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1), ('m2', 'Bob', ?, '#3cb44b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
+			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('r-own', 'w1', 'm1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-own', 'w', 1),
+			       ('r-received', 'w1', 'm2', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-received', 'w', 1),
+			       ('r-old', 'w1', 'm1', 'm1', NULL, 'a', 'claude', 'acp', 'running', 'b-old', 'w', 1),
+			       ('r-back', 'w1', 'm1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-back', 'w', 1);
+		INSERT INTO handoff_outbox (id, workspace_id, run_id, actor_id, from_member_id, to_member_id,
+		                            evidence_state, publication_state, created_at, updated_at)
+			VALUES ('h1', 'w1', 'r-back', 'm2', 'm2', 'm1', 'pending', 'pending', 1, 1);`,
+		testKey(t, ""), testKey(t, "")); err != nil {
+		t.Fatalf("seed rows: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw: %v", err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (migration from v%d): %v", previous, err)
+	}
+	defer func() { _ = db.Close() }()
+	for id, want := range map[domain.RunID]bool{"r-own": false, "r-received": true, "r-old": true, "r-back": true} {
+		r, err := db.GetRun(context.Background(), id)
+		if err != nil {
+			t.Fatalf("GetRun(%s): %v", id, err)
+		}
+		if r.AdoptionNeeded != want {
+			t.Errorf("session %s: adoption needed = %v; want %v", id, r.AdoptionNeeded, want)
+		}
+	}
+}

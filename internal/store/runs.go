@@ -172,7 +172,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -202,7 +202,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
@@ -707,7 +707,8 @@ func (d *DB) SetRunReview(ctx context.Context, id domain.RunID, review domain.Ru
 	return stamp, true, nil
 }
 
-// TransferRun reassigns a run's owner. Existence of the new owner is
+// TransferRun reassigns a run's owner and, unless the owner stays the same,
+// marks it as needing adoption. Existence of the new owner is
 // enforced by the runs.member_id REFERENCES members(id) foreign key
 // (foreign_keys pragma is on): a bogus member surfaces as ErrConflict
 // via mapConstraint rather than being silently accepted.
@@ -717,7 +718,7 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET member_id = ? WHERE id = ?`, to, id)); err != nil {
+	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2`, to, id)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return err
 		}
@@ -739,6 +740,17 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	return nil
+}
+
+// AdoptRun clears the run's adoption mark while member owns it; another
+// owner is ErrNotFound.
+func (d *DB) AdoptRun(ctx context.Context, id domain.RunID, member domain.MemberID) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET adoption_needed = 0 WHERE id = ? AND member_id = ?`, id, member))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: adopt session: %w", err)
+	}
+	return err
 }
 
 // SetRunMode updates only the run's launch mode and whether it runs over ACP.
