@@ -209,6 +209,7 @@ func TestSignedFrameOneSpelling(t *testing.T) {
 		"space after a colon":      strings.Replace(env, `"seq":`, `"seq": `, 1),
 		"trailing newline":         env + "\n",
 		"unknown field":            strings.Replace(env, `"seq":`, `"extra":1,"seq":`, 1),
+		"key member":               strings.Replace(env, `"seq":`, `"key":"host","seq":`, 1),
 		"duplicate seq":            strings.Replace(env, `"seq":3,`, `"seq":4,"seq":3,`, 1),
 		"duplicate frame":          strings.Replace(env, `"frame":`, `"frame":"e30=","frame":`, 1),
 		"duplicate type":           strings.Replace(env, `"type":"signed"`, `"type":"ping","type":"signed"`, 1),

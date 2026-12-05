@@ -29,6 +29,7 @@ const MaxFrameSize = (MaxControlMessageSize - frameEnvelopeOverhead) / 4 * 3
 
 type signedFrame struct {
 	Type  string `json:"type"`
+	Key   string `json:"key,omitempty"`
 	Seq   uint64 `json:"seq"`
 	Frame []byte `json:"frame"`
 	Sig   []byte `json:"sig"`
@@ -52,7 +53,7 @@ func frameMessage(serverID, origin string, nonce []byte, protocol int, seq uint6
 	return append(msg, frame...)
 }
 
-func checkFrame(serverID, origin string, nonce []byte, protocol int, frame []byte) error {
+func checkFrame(serverID, origin string, nonce []byte, protocol int, frame []byte, limit int) error {
 	switch {
 	case len(nonce) != NonceSize || !ValidServerID(serverID):
 		return errors.New("edgeproto: a frame is signed for a server id and the nonce it drew")
@@ -62,8 +63,8 @@ func checkFrame(serverID, origin string, nonce []byte, protocol int, frame []byt
 		return fmt.Errorf("edgeproto: a frame's protocol %d is out of range", protocol)
 	case len(frame) == 0:
 		return errors.New("edgeproto: the frame is empty")
-	case len(frame) > MaxFrameSize:
-		return fmt.Errorf("edgeproto: the frame is %d bytes, limit %d", len(frame), MaxFrameSize)
+	case len(frame) > limit:
+		return fmt.Errorf("edgeproto: the frame is %d bytes, limit %d", len(frame), limit)
 	}
 	return nil
 }
@@ -73,7 +74,7 @@ func checkFrame(serverID, origin string, nonce []byte, protocol int, frame []byt
 // protocol of the server serverID, which dialed origin and sent nonce as
 // Hello.NoticeNonce.
 func SignFrame(edgeKey ed25519.PrivateKey, serverID, origin string, nonce []byte, protocol int, seq uint64, frame []byte) ([]byte, error) {
-	if err := checkFrame(serverID, origin, nonce, protocol, frame); err != nil {
+	if err := checkFrame(serverID, origin, nonce, protocol, frame, MaxFrameSize); err != nil {
 		return nil, err
 	}
 	sig := ed25519.Sign(edgeKey, frameMessage(serverID, origin, nonce, protocol, seq, frame))
@@ -111,20 +112,14 @@ func VerifyFrame(edgeKey ed25519.PublicKey, serverID, origin string, nonce []byt
 	if !ValidEdgeKey(edgeKey) {
 		return nil, errors.New("edgeproto: the edge key is not an Ed25519 public key, or is of small order")
 	}
-	if len(envelope) > MaxControlMessageSize {
-		return nil, fmt.Errorf("edgeproto: signed frame is %d bytes, limit %d", len(envelope), MaxControlMessageSize)
+	f, err := decodeSignedFrame(envelope)
+	if err != nil {
+		return nil, err
 	}
-	var f signedFrame
-	if err := json.Unmarshal(envelope, &f); err != nil {
-		return nil, fmt.Errorf("edgeproto: decode signed frame: %w", err)
+	if f.Key != "" {
+		return nil, fmt.Errorf("edgeproto: an edge frame names a signing key %q; only a server frame does", f.Key)
 	}
-	// Go's decoder matches keys without case, keeps the last duplicate,
-	// and skips CR and LF in base64, so only SignFrame's own bytes name
-	// one frame.
-	if want, err := json.Marshal(f); err != nil || !bytes.Equal(envelope, want) || f.Type != SignedType {
-		return nil, errors.New("edgeproto: the signed frame is not in its signer's encoding")
-	}
-	if err := checkFrame(serverID, origin, nonce, protocol, f.Frame); err != nil {
+	if err := checkFrame(serverID, origin, nonce, protocol, f.Frame, MaxFrameSize); err != nil {
 		return nil, err
 	}
 	if f.Seq != seq {
@@ -134,4 +129,23 @@ func VerifyFrame(edgeKey ed25519.PublicKey, serverID, origin string, nonce []byt
 		return nil, errors.New("edgeproto: the frame is not signed by the edge key for this server, address, nonce and protocol")
 	}
 	return f.Frame, nil
+}
+
+// decodeSignedFrame decodes an envelope of either direction and refuses
+// any spelling but its signer's.
+func decodeSignedFrame(envelope []byte) (signedFrame, error) {
+	if len(envelope) > MaxControlMessageSize {
+		return signedFrame{}, fmt.Errorf("edgeproto: signed frame is %d bytes, limit %d", len(envelope), MaxControlMessageSize)
+	}
+	var f signedFrame
+	if err := json.Unmarshal(envelope, &f); err != nil {
+		return signedFrame{}, fmt.Errorf("edgeproto: decode signed frame: %w", err)
+	}
+	// Go's decoder matches keys without case, keeps the last duplicate,
+	// and skips CR and LF in base64, so only the signer's own bytes name
+	// one frame.
+	if want, err := json.Marshal(f); err != nil || !bytes.Equal(envelope, want) || f.Type != SignedType {
+		return signedFrame{}, errors.New("edgeproto: the signed frame is not in its signer's encoding")
+	}
+	return f, nil
 }
