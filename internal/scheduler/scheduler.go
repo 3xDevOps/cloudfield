@@ -234,6 +234,14 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	// owners serializes a handoff's transfer of a run with the first
+	// delivery of its launch's context pack (holdForLaunch). launchHolds
+	// are the releases of the holds launches took, kept until whoever
+	// gives that delivery takes them.
+	ownersMu    sync.Mutex
+	owners      map[domain.RunID]*ownerLock
+	launchHolds map[domain.RunID]func()
+
 	cfg Config
 	// frozenTTL is RunContainerTTL for a closed session's container that
 	// stays frozen with its memory.
@@ -474,6 +482,11 @@ type supervised struct {
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
 	task        string
+	// packed is the launch's reading of its workspace's knowledge switch,
+	// and launchPack the context pack its provision resolved, which its
+	// task or its Enhanced agent's first conversation carries.
+	packed     bool
+	launchPack *contextPack
 	// memberID identifies the persistent home the container mounts
 	// (domain.Run.HomeMember), shared by every live container of that member.
 	memberID domain.MemberID

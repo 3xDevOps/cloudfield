@@ -297,7 +297,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
-	argv, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, task, opts.Model, opts.Effort, extraRepos...)
+	// The launch reads its workspace once: the knowledge switch it finds
+	// decides both its command and the pack its provision resolves.
+	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	argv, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, sp == nil && s.packsIn(ws), task, opts.Model, opts.Effort, extraRepos...)
 	if err != nil {
 		return nil, err
 	}
@@ -307,10 +313,6 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	}
 	if _, accountErr := s.cfg.Store.GetMember(ctx, account); accountErr != nil {
 		return nil, accountErr
-	}
-	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
-	if err != nil {
-		return nil, err
 	}
 	// A reserved identity that already has a run is a replay: its base was
 	// captured on the original handoff, and a new fetch could fail or differ.
@@ -471,6 +473,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		launchMode:  run.Mode,
 		acp:         run.ACP,
 		harness:     run.Harness,
+		packed:      sp == nil && s.packsIn(ws),
 		status:      domain.RunProvisioning,
 		startedAt:   time.Now().UTC(),
 		done:        make(chan struct{}),
@@ -528,6 +531,20 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	}
 	if pinErr := s.pinLatestProfile(ctx, run); pinErr != nil {
 		return fmt.Errorf("pin profile: %w", pinErr)
+	}
+	// A launch that gives a pack gives its first delivery under the
+	// session's ownership, which it waits for before the member's cache
+	// lock so it never waits holding another lock.
+	s.mu.Lock()
+	packed := entry.packed
+	s.mu.Unlock()
+	if packed {
+		release, holdErr := s.holdForLaunch(ctx, run.ID)
+		if holdErr != nil {
+			return fmt.Errorf("wait for the session's ownership: %w", holdErr)
+		}
+		s.keepLaunchHold(run.ID, release)
+		defer s.dropLaunchHold(run.ID)
 	}
 	unlockCaches := sync.OnceFunc(s.lockRunCaches(run.HomeMember(), run.AccountMember()))
 	defer unlockCaches()
@@ -700,10 +717,38 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		native.IdleWake = true
 		native.Env = map[string]string{coordtransport.ManagedHooksEnv: "1"}
 	}
+	// A launch that gives its pack holds the session's ownership from
+	// before the member's cache lock. A failed start let go of it before
+	// destroying its container, so the start from an older image tries it
+	// again: it is under the cache lock, so it never waits.
+	s.mu.Lock()
+	packed := entry.packed && entry.accountSwap == nil
+	s.mu.Unlock()
+	owned := run
+	if packed {
+		release := s.takeLaunchHold(run.ID)
+		if release == nil {
+			var holdErr error
+			if release, holdErr = s.tryHoldOwnership(run.ID); holdErr != nil {
+				return nil, fmt.Errorf("hold the session's ownership: %w", holdErr)
+			}
+		}
+		s.keepLaunchHold(run.ID, release)
+		if !run.ACP {
+			var ownerErr error
+			if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+				return nil, ownerErr
+			}
+		}
+	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
-	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, run, profile, native)
+	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native)
 	if coordErr != nil {
 		return nil, coordErr
+	}
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv)
+	if taskErr != nil {
+		return nil, taskErr
 	}
 	if run.ACP {
 		// The session host reports both ends of every turn itself.
@@ -780,6 +825,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
+	if !run.ACP {
+		s.dropLaunchHold(run.ID)
+	}
 	driver := s.entryDriver(entry)
 	if driver == AgentDriver(s.acp) {
 		s.acp.startKeeperAhead(ctx, entry, cid)
@@ -814,8 +862,10 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 }
 
 // failContainer keeps a container whose destroy is uncertain as the run's
-// destroy-pending one.
+// destroy-pending one. A launch's hold of the session's ownership is let
+// go before the destroy, which no delivery follows.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
+	s.dropLaunchHold(entry.runID)
 	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
 	s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
 	s.spareVMEnded(entry.runID)
@@ -920,8 +970,11 @@ func (s *Scheduler) freshen(ctx context.Context, run *domain.Run) *domain.Run {
 
 // command resolves argv and profile for one launch by member in workspace on
 // account's shared account, with the profile from launchProfile. An acp
-// launch has no argv: the task travels over the protocol.
-func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {
+// launch has no argv: the task travels over the protocol. A task for an
+// agent with no instructions route carries the run instructions and
+// brief, unless packed, where the launch's context pack takes their
+// place once the session exists (taskPack).
+func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, packed bool, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {
 	if err = domain.ValidModel(model); err != nil {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", err)
 	}
@@ -956,14 +1009,34 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 	if model != "" && len(profile.ModelArgs) == 0 {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: agent %q has no model flag; launch it without a model", harnessName)
 	}
-	if task != "" && !profile.CarriesInstructions() {
-		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI()), extras, workspace, member)
+	if task != "" && !profile.CarriesInstructions() && !packed {
+		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI()),
+			&domain.Run{WorkspaceID: workspace, MemberID: member, Extras: extras}, false, nil)
 		if ierr != nil {
 			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
 		}
 		task = withInstructions(task, instructions)
 	}
 	return harness.Argv(argv, task, profile.LaunchArgs(model, effort)), profile, false, nil
+}
+
+// taskPack is argv with the run instructions and the context pack its
+// provision resolved in run's task, for a launch whose agent takes
+// them only there; otherwise argv as command built it.
+func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string) ([]string, error) {
+	s.mu.Lock()
+	pack := entry.launchPack
+	s.mu.Unlock()
+	if run.ACP || pack == nil || pack.channel != channelFirstMessage {
+		return argv, nil
+	}
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI()), run, true, pack)
+	if err != nil {
+		return nil, err
+	}
+	argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, true,
+		withInstructions(run.Task, text), run.Model, run.Effort, run.Extras...)
+	return argv, err
 }
 
 // createRun stores run under reserved when a caller minted its ID beforehand,
@@ -1013,7 +1086,7 @@ func (s *Scheduler) WakeRefusal(agent string, mode domain.LaunchMode) error {
 // has a command for mode, resolving it exactly as a launch would. The task
 // shapes only the prompt, so validation passes none and reads no brief.
 func (s *Scheduler) ValidateLaunch(ctx context.Context, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, model, effort string) error {
-	_, _, _, err := s.command(ctx, "", member, account, harnessName, mode, "", model, effort)
+	_, _, _, err := s.command(ctx, "", member, account, harnessName, mode, false, "", model, effort)
 	return err
 }
 
