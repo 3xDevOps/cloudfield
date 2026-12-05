@@ -626,8 +626,23 @@ func (e *Engine) importSize(ctx context.Context, repo, store, head string) (int6
 	if err != nil {
 		return 0, err
 	}
-	objects, err := filepath.Abs(filepath.Join(store, "objects"))
+	// An alternates file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git
+	// splits on ':', a character a data directory may hold.
+	objects := make([]string, 2)
+	for i, dir := range []string{repo, store} {
+		if objects[i], err = filepath.Abs(filepath.Join(dir, "objects")); err != nil {
+			return 0, err
+		}
+	}
+	scratch, err := os.MkdirTemp("", "cloudfield-import-size-")
 	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err = os.Mkdir(filepath.Join(scratch, "info"), 0o700); err != nil {
+		return 0, err
+	}
+	if err = os.WriteFile(filepath.Join(scratch, "info", "alternates"), []byte(strings.Join(objects, "\n")+"\n"), 0o600); err != nil {
 		return 0, err
 	}
 	var revs strings.Builder
@@ -635,7 +650,7 @@ func (e *Engine) importSize(ctx context.Context, repo, store, head string) (int6
 	for _, tip := range strings.Fields(tips) {
 		revs.WriteString("^" + tip + "\n")
 	}
-	env := append(e.gitEnv(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+objects)
+	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+scratch)
 	var sizes [2]int64
 	for i, arg := range []string{"--disk-usage", "--count"} {
 		out, listErr := e.gitInput(ctx, repo, env, []byte(revs.String()), "rev-list", "--objects", arg, "--stdin")
