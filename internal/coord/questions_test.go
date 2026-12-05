@@ -25,7 +25,7 @@ func withQuestions(wakes func(domain.RunID) bool) func(*Config) {
 
 func (h *coordHarness) questionsOn(on bool) {
 	h.t.Helper()
-	if err := h.db.SetWorkspaceQuestions(context.Background(), h.workspace, on); err != nil {
+	if err := h.db.SetWorkspaceQuestions(context.Background(), h.workspace, on, ""); err != nil {
 		h.t.Fatalf("set questions: %v", err)
 	}
 }
