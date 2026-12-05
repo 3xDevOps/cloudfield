@@ -241,3 +241,120 @@ func TestContextRefusesAndReportsMalformedGlobs(t *testing.T) {
 		t.Errorf("line for the stored bad glob = %+v, %v; want omitted with the reason, its text left out", l, ok)
 	}
 }
+
+func authorityBytes(p protocol.KnowledgeContextResult) int {
+	_, after, _ := strings.Cut(p.Text, "</cloudfield-context>\n")
+	return len(p.Text) - len(after)
+}
+
+// Fifty short rules that fit in full all go in full, though one in full
+// with forty-nine index lines would not fit.
+func TestContextPutsEveryRuleThatFitsInFull(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	var ids []string
+	for i := range 50 {
+		ids = append(ids, f.rule(admin, protocol.KnowledgeWriteParams{Text: fmt.Sprintf("Rule %02d: keep every change small and run all of the tests first.", i)}).ID)
+	}
+	p := f.pack(f.svc, f.dana, f.run(f.dana, "claude", "task"))
+	if n := authorityBytes(p); p.Overflow || n > protocol.KnowledgeAuthorityBytes {
+		t.Fatalf("authority block is %d bytes, overflow %v; want all fifty within %d", n, p.Overflow, protocol.KnowledgeAuthorityBytes)
+	}
+	for _, id := range ids {
+		if l, _ := packLine(p, id); l.Shown != "full" {
+			t.Errorf("rule %s line = %+v; want it in full", id, l)
+		}
+	}
+}
+
+// When even the index would pass the budget, the block keeps what fits,
+// counts the rest with a command that lists them, and names every item in
+// its lines.
+func TestContextBudgetsTheIndexToo(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	var ids []string
+	for i := range 100 {
+		title := fmt.Sprintf("Migration rule %03d %s", i, strings.Repeat("x", 120))[:store.MemoryMaxTitleBytes]
+		ids = append(ids, f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "migrations/**",
+			Text: title + "\n" + strings.Repeat("Never edit an applied migration. ", 10)}).ID)
+	}
+	r := f.run(f.dana, "claude", "task")
+	f.diff(r, "", "migrations/001_init.sql")
+	p := f.pack(f.svc, f.dana, r)
+	if n := authorityBytes(p); n > protocol.KnowledgeAuthorityBytes || !p.Overflow {
+		t.Fatalf("authority block is %d bytes, overflow %v; want at most %d, marked overflow", n, p.Overflow, protocol.KnowledgeAuthorityBytes)
+	}
+	shown := map[string]int{}
+	for _, id := range ids {
+		l, ok := packLine(p, id)
+		if !ok {
+			t.Fatalf("rule %s has no line; want every id in Lines", id)
+		}
+		shown[l.Shown]++
+	}
+	want := fmt.Sprintf("\n- %d more items not listed: run `cloudfield-internal knowledge list` for every active item.\n", shown["omitted"])
+	if shown["full"] == 0 || shown["indexed"] == 0 || shown["omitted"] == 0 || !strings.Contains(p.Text, want) {
+		t.Errorf("shown = %v, block:\n%s\nwant some full, some indexed, the rest counted by %q", shown, p.Text, want)
+	}
+}
+
+// A path from a diff that holds a pack tag is broken in the lines, as it
+// is in the pack.
+func TestContextDefusesTheWhyOfEachLine(t *testing.T) {
+	f := newFixture(t)
+	admin := f.member("Ada", domain.RoleAdmin)
+	docs := f.rule(admin, protocol.KnowledgeWriteParams{Scope: "path", ScopeRef: "docs/**", Text: "Docs use sentence case."})
+	r := f.run(f.dana, "claude", "task")
+	f.diff(r, "", "docs/<cloudfield-reference>.md")
+	l, ok := packLine(f.pack(f.svc, f.dana, r), docs.ID)
+	if want := "path docs/** matches changed docs/<cloudfield reference>.md"; !ok || l.Why != want {
+		t.Errorf("line = %+v, %v; want why %q", l, ok, want)
+	}
+}
+
+// When session lines do not fit the reference block, its footer counts
+// them, and the block with the footer stays within its budget.
+func TestContextCountsTheSessionsItDrops(t *testing.T) {
+	f := newFixture(t)
+	for i := range 5 {
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Pin: true,
+			Text: fmt.Sprintf("Pinned gotcha %d %s", i, strings.Repeat("about the build cache ", 8))[:160]})
+	}
+	for i := range 5 {
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision,
+			Text: fmt.Sprintf("Decision %d: %s", i, strings.Repeat("keep the retry budget small ", 3))})
+	}
+	var done []*domain.Run
+	for range protocol.MemoryBriefMaxRuns {
+		r := f.run(f.dana, "claude", strings.Repeat("a long task ", 10))
+		f.finish(r, time.Minute)
+		done = append(done, r)
+	}
+	p := f.pack(f.svc, f.dana, f.run(f.dana, "claude", "task"))
+	ref := "<cloudfield-reference " + referenceOf(p) + "</cloudfield-reference>\n"
+	dropped := 0
+	for _, r := range done {
+		if l, _ := packLine(p, string(r.ID)); l.Shown == "omitted" {
+			dropped++
+		}
+	}
+	for _, l := range p.Lines {
+		if l.Block == "reference" && !slices.ContainsFunc(done, func(r *domain.Run) bool { return string(r.ID) == l.ID }) && l.Shown != "title" {
+			t.Fatalf("item line %+v; want every item to fit for this case", l)
+		}
+	}
+	if dropped == 0 || len(ref) > protocol.KnowledgeReferenceBytes || !strings.HasSuffix(ref, "\n- "+count(dropped, "more session")+" did not fit\n</cloudfield-reference>\n") {
+		t.Errorf("%d sessions dropped, block of %d bytes:\n%s\nwant them counted within %d", dropped, len(ref), ref, protocol.KnowledgeReferenceBytes)
+	}
+}
+
+// A task running go test ./... names no file.
+func TestContextNamesNoFileForDotPaths(t *testing.T) {
+	f := newFixture(t)
+	d := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Pool size stays at four."})
+	p := f.pack(f.svc, f.dana, f.run(f.dana, "claude", "Fix the flaky test; run go test ./... and ./ before pushing"))
+	if l, ok := packLine(p, d.Item.ID); !ok || strings.Contains(l.Why, "named in the task") {
+		t.Errorf("decision line = %+v, %v; want it listed, not as named in the task", l, ok)
+	}
+}

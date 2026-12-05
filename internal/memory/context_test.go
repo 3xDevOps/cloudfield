@@ -250,7 +250,7 @@ func TestContextKeepsNotesAsReferenceData(t *testing.T) {
 }
 
 // Over its budget the reference block drops session lines first, then
-// items from the end, says how many items did not fit, and keeps the pins.
+// items from the end, counts both in its footer, and keeps the pins.
 func TestContextFitsTheReferenceBudget(t *testing.T) {
 	f := newFixture(t)
 	var pins, decisions []string
@@ -262,8 +262,12 @@ func TestContextFitsTheReferenceBudget(t *testing.T) {
 		decisions = append(decisions, f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision,
 			Text: fmt.Sprintf("Decision %d: %s", i, strings.Repeat("keep the retry budget small ", 3))}).Item.ID)
 	}
-	done := f.run(f.dana, "claude", strings.Repeat("a long task ", 10))
-	f.finish(done, time.Minute)
+	var done []*domain.Run
+	for range 3 {
+		r := f.run(f.dana, "claude", strings.Repeat("a long task ", 10))
+		f.finish(r, time.Minute)
+		done = append(done, r)
+	}
 	p := f.pack(f.svc, f.dana, f.run(f.dana, "claude", "task"))
 	ref := "<cloudfield-reference " + referenceOf(p) + "</cloudfield-reference>\n"
 	if len(ref) > protocol.KnowledgeReferenceBytes || !strings.HasSuffix(p.Text, ref) {
@@ -275,9 +279,14 @@ func TestContextFitsTheReferenceBudget(t *testing.T) {
 			omitted++
 		}
 	}
-	if l, _ := packLine(p, string(done.ID)); l.Shown != "omitted" || omitted == 0 || strings.Contains(ref, "Recent sessions") ||
-		!strings.Contains(ref, fmt.Sprintf("\n- %d more items did not fit\n", omitted)) {
-		t.Errorf("session line %+v, %d decisions omitted, block:\n%s\nwant the session dropped first, then decisions, counted", l, omitted, ref)
+	for _, r := range done {
+		if l, _ := packLine(p, string(r.ID)); l.Shown != "omitted" {
+			t.Errorf("session line %+v; want every session dropped before a decision", l)
+		}
+	}
+	if omitted == 0 || strings.Contains(ref, "Recent sessions") ||
+		!strings.HasSuffix(ref, fmt.Sprintf("\n- %d more items and 3 more sessions did not fit\n</cloudfield-reference>\n", omitted)) {
+		t.Errorf("%d decisions omitted, block:\n%s\nwant the sessions dropped first, then decisions, all counted", omitted, ref)
 	}
 	for _, id := range pins {
 		if l, _ := packLine(p, id); l.Shown != "title" {

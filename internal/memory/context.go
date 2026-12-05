@@ -105,6 +105,9 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 		out.Text += "\n" + ref.Text
 	}
 	out.Lines = append(out.Lines, ref.Lines...)
+	for i := range out.Lines {
+		out.Lines[i].Why = defuse(inline(out.Lines[i].Why, 0))
+	}
 	return out, nil
 }
 
@@ -204,13 +207,13 @@ func (sc *packScope) name(member domain.MemberID) string {
 }
 
 // namedFiles is the words of task that look like paths: holding a slash or
-// a dot, with surrounding quotes, brackets and sentence punctuation cut
-// and a leading ./ dropped.
+// a dot and more than dots and slashes, with surrounding quotes, brackets
+// and sentence punctuation cut and a leading ./ dropped.
 func namedFiles(task string) []string {
 	var out []string
 	for _, word := range strings.Fields(task) {
 		word = strings.TrimRight(strings.TrimLeft(word, "`'\"([{<"), "`'\")]}>,;:!?.")
-		if strings.ContainsAny(word, "/.") {
+		if strings.ContainsAny(word, "/.") && strings.Trim(word, "./") != "" {
 			out = append(out, strings.TrimPrefix(word, "./"))
 		}
 	}
@@ -218,9 +221,10 @@ func namedFiles(task string) []string {
 }
 
 // authorityBlock renders the active items at trust authority whose scope
-// covers the session, in full while the whole block stays within its
-// budget in priority order, and by id after. A path rule with a glob the
-// matcher refuses is listed as omitted, with the reason.
+// covers the session within its budget: the longest run in priority order
+// that fits in full, then as many of the rest by id as fit, then a count
+// of those left. A path rule with a glob the matcher refuses is listed as
+// omitted, with the reason.
 func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.KnowledgeContextResult {
 	type selected struct {
 		item                *store.KnowledgeItem
@@ -255,37 +259,80 @@ func authorityBlock(sc *packScope, found []*store.KnowledgeItem) protocol.Knowle
 	slices.SortStableFunc(items, func(a, b selected) int {
 		return cmp.Or(cmp.Compare(a.rank, b.rank), a.item.CreatedAt.Compare(b.item.CreatedAt), strings.Compare(a.item.ID, b.item.ID))
 	})
-	render := func(full int) string {
-		sections := map[string][]string{}
-		var index []string
-		for i, it := range items {
-			if i < full {
-				sections[kindOf(it.item)] = append(sections[kindOf(it.item)], it.entry)
+	const indexHeading, closing = "\n## Not shown (over budget)\n", "</cloudfield-context>\n"
+	opening := fmt.Sprintf("<cloudfield-context session=%q hash=%q>\n%s\n", string(sc.run.ID), out.Hash, authorityFrame)
+	heading := map[string]string{"rule": "\n## Rules\n", "directive": "\n## Directives (expire)\n", "decision": "\n## Decisions\n"}
+	more := func(n int) string {
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf("- %s not listed: run `%s knowledge list` for every active item.\n", count(n, "more item"), coordhooks.NewCLI)
+	}
+	n := len(items)
+	indexed := make([]int, n+1)
+	for i, it := range items {
+		indexed[i+1] = indexed[i] + len(it.indexed)
+	}
+	// An index line can outweigh the entry it stands for, so the cost of
+	// showing the first k in full is not monotonic in k: measure every k.
+	full, fullCost := 0, 0
+	perKind, cost := map[string]int{}, len(opening)+len(closing)
+	for k := 0; k <= n; k++ {
+		if k > 0 {
+			kind := kindOf(items[k-1].item)
+			if perKind[kind] == 0 {
+				cost += len(heading[kind])
 			} else {
-				index = append(index, it.indexed)
+				cost++
+			}
+			perKind[kind]++
+			cost += len(items[k-1].entry)
+		}
+		tail := 0
+		if k < n {
+			tail = len(indexHeading) + min(indexed[n]-indexed[k], len(more(n-k)))
+		}
+		if cost+tail <= protocol.KnowledgeAuthorityBytes {
+			full, fullCost = k, cost
+		}
+	}
+	listed := full
+	if full < n {
+		room := protocol.KnowledgeAuthorityBytes - fullCost - len(indexHeading)
+		for j := full; j <= n; j++ {
+			if indexed[j]-indexed[full]+len(more(n-j)) <= room {
+				listed = j
 			}
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "<cloudfield-context session=%q hash=%q>\n%s\n", string(sc.run.ID), out.Hash, authorityFrame)
-		for _, sec := range []struct{ kind, heading string }{{"rule", "Rules"}, {"directive", "Directives (expire)"}, {"decision", "Decisions"}} {
-			if len(sections[sec.kind]) > 0 {
-				b.WriteString("\n## " + sec.heading + "\n" + strings.Join(sections[sec.kind], "\n"))
+	}
+	var b strings.Builder
+	b.WriteString(opening)
+	for _, kind := range []string{"rule", "directive", "decision"} {
+		var entries []string
+		for _, it := range items[:full] {
+			if kindOf(it.item) == kind {
+				entries = append(entries, it.entry)
 			}
 		}
-		if len(index) > 0 {
-			b.WriteString("\n## Not shown (over budget)\n" + strings.Join(index, ""))
+		if len(entries) > 0 {
+			b.WriteString(heading[kind] + strings.Join(entries, "\n"))
 		}
-		b.WriteString("</cloudfield-context>\n")
-		return b.String()
 	}
-	full := 0
-	for full < len(items) && len(render(full+1)) <= protocol.KnowledgeAuthorityBytes {
-		full++
+	if full < n {
+		b.WriteString(indexHeading)
+		for _, it := range items[full:listed] {
+			b.WriteString(it.indexed)
+		}
+		b.WriteString(more(n - listed))
 	}
-	out.Text, out.Overflow = render(full), full < len(items)
+	b.WriteString(closing)
+	out.Text, out.Overflow = b.String(), full < n
 	for i, it := range items {
 		line := protocol.KnowledgeContextLine{ID: it.item.ID, Version: it.item.Version, Block: "authority", Shown: "full", Why: it.why}
-		if i >= full {
+		switch {
+		case i >= listed:
+			line.Shown = "omitted"
+		case i >= full:
 			line.Shown = "indexed"
 		}
 		out.Lines = append(out.Lines, line)
@@ -334,7 +381,8 @@ func entry(sc *packScope, item *store.KnowledgeItem) string {
 // coordhooks.MemoryRule: pinned notes, its own proposals, recorded
 // decisions and the sessions that finished lately. A member's own pins
 // show only when that member reads. It is empty when there is none, and
-// drops session lines, then items from the end, to fit its budget.
+// drops session lines, then items from the end, to fit its budget,
+// counting both.
 func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrief, proposals []*store.KnowledgeItem, decisions []rankedDecision) protocol.KnowledgeContextResult {
 	const refBlock = "reference"
 	type line struct {
@@ -382,14 +430,21 @@ func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrie
 		for _, l := range items[:shownItems] {
 			b.WriteString(l.text)
 		}
-		if hidden := len(items) - shownItems; hidden > 0 {
-			b.WriteString("- " + count(hidden, "more item") + " did not fit\n")
-		}
 		if shownRuns > 0 {
 			fmt.Fprintf(&b, "Recent sessions (%dh):\n", int(protocol.MemoryBriefWindow.Hours()))
 			for _, l := range runs[:shownRuns] {
 				b.WriteString(l.text)
 			}
+		}
+		var hidden []string
+		if n := len(items) - shownItems; n > 0 {
+			hidden = append(hidden, count(n, "more item"))
+		}
+		if n := len(runs) - shownRuns; n > 0 {
+			hidden = append(hidden, count(n, "more session"))
+		}
+		if len(hidden) > 0 {
+			b.WriteString("- " + strings.Join(hidden, " and ") + " did not fit\n")
 		}
 		b.WriteString("</cloudfield-reference>\n")
 		return b.String()
