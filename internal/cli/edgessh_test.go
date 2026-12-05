@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
@@ -69,31 +66,34 @@ func TestSelfPathNeverNamesCfd(t *testing.T) {
 }
 
 // macOS reports the path a binary was started by, so a start through a cfd
-// link off PATH must still save the real file.
-func TestSelfPathStartedAsCfdNamesTheRealFile(t *testing.T) {
-	if os.Getenv("CLI_TEST_SELFPATH") == "1" {
-		got, err := SelfPath()
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Println(got)
-		return
+// link off PATH saves the aether beside it, through the same directory: a
+// versioned install reached by a current link keeps working after the next
+// version replaces it.
+func TestSelfPathStartedAsCfdNamesTheAetherBesideIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a per-user Windows install has no symlinks")
 	}
-	dir := pathToThisBinary(t, "")
+	root := t.TempDir()
+	v1 := filepath.Join(root, "v1")
+	if err := os.Mkdir(v1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v1, "aether"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("aether", filepath.Join(v1, "cfd")); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(root, "current")
+	if err := os.Symlink("v1", current); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", t.TempDir())
-	link := filepath.Join(dir, "cfd")
-	if err := os.Symlink("aether", link); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(link, "-test.run=^TestSelfPathStartedAsCfdNamesTheRealFile$")
-	cmd.Env = append(os.Environ(), "CLI_TEST_SELFPATH=1")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if filepath.Base(got) == "cfd" || !sameFile(got, link) {
-		t.Errorf("started as %s: SelfPath = %q, want the file cfd runs", link, got)
+	executable = func() (string, error) { return filepath.Join(current, "cfd"), nil }
+	t.Cleanup(func() { executable = os.Executable })
+	want := filepath.Join(current, "aether")
+	if got, err := SelfPath(); err != nil || got != want {
+		t.Errorf("started as %s: SelfPath = %q, %v; want %q", filepath.Join(current, "cfd"), got, err, want)
 	}
 }
 

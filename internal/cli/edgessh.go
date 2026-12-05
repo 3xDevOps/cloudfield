@@ -89,13 +89,15 @@ func EdgeSSHCommand() (string, error) {
 	return shellquote.Quote(exe) + " edge-ssh", nil
 }
 
+var executable = os.Executable
+
 // SelfPath is this binary as a saved command should name it: by the PATH
 // entry cloudfield, else aether, when that entry is this binary. On Linux
 // os.Executable resolves symlinks, often to a versioned directory an upgrade
 // deletes, and a git, ssh or service configuration keeps the command for
 // good.
 func SelfPath() (string, error) {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return "", fmt.Errorf("cli: resolve the path of this binary: %w", err)
 	}
@@ -106,7 +108,12 @@ func SelfPath() (string, error) {
 	}
 	// On macOS os.Executable is the path the binary was started by, which
 	// may be the cfd link; what reads a saved command does not know cfd.
+	// The aether beside it keeps the directory as it was spelled, which an
+	// upgrade that swaps a linked directory does not invalidate.
 	if filepath.Base(exe) == "cfd" {
+		if sibling := filepath.Join(filepath.Dir(exe), "aether"); sameFile(sibling, exe) {
+			return sibling, nil
+		}
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			return real, nil
 		}
