@@ -377,9 +377,10 @@ func TestBackgroundRefusalAfterItsOwnEndSkipsAReplacement(t *testing.T) {
 	}
 }
 
-// A move that claimed the run before its agent's refusal had the reason
-// keeps the reason off the run.
-func TestBackgroundRefusalDuringAMoveSkipsTheRun(t *testing.T) {
+// The run's agent refused while a move holds the run, as the replacement a
+// move sent the task to does before the move lets go, or the agent a revoke
+// recheck claims and then leaves, ends the run saying how to sign in.
+func TestBackgroundRefusalWhileAMoveHoldsTheRunSaysHowToSignIn(t *testing.T) {
 	t.Parallel()
 	e, run, entry, release := refusalHeld(t)
 	unlock := e.sched.acp.lockOp(run.ID)
@@ -388,12 +389,12 @@ func TestBackgroundRefusalDuringAMoveSkipsTheRun(t *testing.T) {
 	e.sched.mu.Unlock()
 	release()
 	e.sched.mu.Lock()
-	reason := entry.failReason
 	entry.moving = false
 	e.sched.mu.Unlock()
 	unlock()
-	if reason != "" {
-		t.Fatalf("failure reason %q during the move; want none", reason)
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
 	}
 }
 
