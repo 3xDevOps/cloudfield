@@ -1279,12 +1279,23 @@ db=$(sudo readlink -e <database>) && echo "$db"
 
 If `ls` finds no such file, set `db=<database>`. If it shows a link and
 `readlink` prints nothing, stop: the link reaches nothing or itself.
-Otherwise:
+Otherwise check that the snapshot and the database's directory are on the
+same filesystem, so that `mv` renames instead of copying:
+
+```sh
+sudo stat -c %d <snapshot> "$(dirname "$db")"
+```
+
+If the two numbers differ, stop before removing anything: copy the
+snapshot beside the database with `sudo cp -n <snapshot> "$(dirname "$db")/"`,
+then run these steps again with that copy as `<snapshot>`. If they match:
 
 ```sh
 sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
 sudo mv <snapshot> "$db"
 ```
+
+If `mv` fails, the snapshot is still at `<snapshot>`.
 
 Then start the old binary:
 

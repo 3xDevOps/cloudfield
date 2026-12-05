@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 // maxTrialBoots is how many times the new binary may start without
@@ -142,10 +144,6 @@ func copyFile(src, dst string) error {
 		_ = out.Close()
 		return err
 	}
-	if err = out.Sync(); err != nil {
-		_ = out.Close()
-		return err
-	}
 	return out.Close()
 }
 
@@ -211,25 +209,18 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 // would leave cloudfield.db, which the server prefers, on the failed
 // migration. The WAL and shared-memory files belong to the migrated
 // database, so they go with it, under either name. The file a link reaches
-// may be on another filesystem than the snapshot, so the snapshot is first
-// staged beside it, and kept until the staged copy is in place.
+// may be on another filesystem than the snapshot, where no rename can put
+// it back, so that is refused before anything is removed.
 func restoreDatabase(db, snapshot string) error {
 	file, err := databaseFile(db)
 	if err != nil {
 		return err
 	}
-	src := snapshot
+	if err := canRename(snapshot, file); err != nil {
+		return fmt.Errorf("restore %s: nothing was changed: %w", db, err)
+	}
 	sides := []string{file + "-wal", file + "-shm"}
 	if file != db {
-		src = file + ".restore"
-		if err := os.Remove(src); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", src, err)
-		}
-		if err := os.Link(snapshot, src); err != nil {
-			if cerr := copyFile(snapshot, src); cerr != nil {
-				return fmt.Errorf("stage %s at %s: %w", snapshot, src, errors.Join(err, cerr))
-			}
-		}
 		sides = append(sides, db+"-wal", db+"-shm")
 	}
 	for _, side := range sides {
@@ -237,13 +228,31 @@ func restoreDatabase(db, snapshot string) error {
 			return fmt.Errorf("remove %s: %w", side, err)
 		}
 	}
-	if err := os.Rename(src, file); err != nil {
-		return fmt.Errorf("restore %s from %s: %w", file, src, err)
+	if err := os.Rename(snapshot, file); err != nil {
+		return fmt.Errorf("restore %s from %s: %w; the -wal and -shm files of the failed database were already removed; the snapshot is intact at %s, so a second attempt or the by-hand steps in docs/install.md can still restore it", file, snapshot, err, snapshot)
 	}
-	if src != snapshot {
-		if err := os.Remove(snapshot); err != nil {
-			return fmt.Errorf("remove %s after restoring %s: %w", snapshot, file, err)
-		}
+	return nil
+}
+
+// canRename reports why snapshot cannot be renamed onto file in one step.
+func canRename(snapshot, file string) error {
+	info, err := os.Lstat(snapshot)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("the snapshot %s is not a regular file", snapshot)
+	}
+	dir := filepath.Dir(file)
+	var d syscall.Stat_t
+	if err := syscall.Stat(dir, &d); err != nil {
+		return fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if info.Sys().(*syscall.Stat_t).Dev != d.Dev {
+		return fmt.Errorf("the snapshot %s and %s are on different filesystems, so the snapshot cannot be renamed onto %s. Copy it into %s, then put the database back by hand with the steps in docs/install.md", snapshot, dir, file, dir)
+	}
+	if err := unix.Access(dir, unix.W_OK); err != nil {
+		return fmt.Errorf("%s is not writable: %w", dir, err)
 	}
 	return nil
 }
