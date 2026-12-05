@@ -363,6 +363,28 @@ func TestThePruneKeepsAHeadTheRepositoryHad(t *testing.T) {
 	}
 }
 
+// A client may fast-forward the session branch to a commit the guest then
+// checks out from upstream; the server never published it, so the
+// branch naming it keeps nothing once the session publishes a reset.
+func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
+	r := newBaseReceive(t)
+	branch := "refs/heads/" + r.meta.Branch
+	gitOutput(t, r.repo, "update-ref", branch, r.base)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", r.base)
+	r.write(t, "y.txt", "pushed by a client\n")
+	r.commit(t, "add y.txt")
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	r.receive(t)
+	if err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	if out, err := exec.Command("git", "-C", r.store(t), "rev-list", "--objects", head).CombinedOutput(); err != nil {
+		t.Fatalf("the history of the snapshot's HEAD %s after the prune: %v: %s", head, err, out)
+	}
+}
+
 // A session whose HEAD is still its fork point wants and has the same
 // commit; the fork point is pinned every time, whatever order the lookup
 // takes.

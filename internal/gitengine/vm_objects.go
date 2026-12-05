@@ -228,18 +228,21 @@ func (e *Engine) fenceRepo(ctx context.Context, repo string) (func(), error) {
 // haves that repo already has: the store then reads such a tree or commit,
 // and all a wanted commit reaches, from repo instead of receiving it, and
 // everything a have commit reaches, its ancestors' trees too, the guest
-// leaves out. The session's published branch tip is not pinned as a wanted
-// commit: the store received it before publishing it, or pinned it then.
+// leaves out. The last head publishVMHead staged in the store is not
+// pinned as a wanted commit: that publish received it or pinned it before
+// staging it. The workspace branch is no such proof, as a client may
+// fast-forward it to a commit the store only borrows.
 func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID, meta runMeta, wants, haves []string) error {
 	release, err := e.fenceRepo(ctx, repo)
 	if err != nil {
 		return err
 	}
 	defer release()
-	published := ""
-	if _, ref, refErr := publishRefs(run, meta); refErr == nil {
-		published, _ = e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
 	}
+	published, _ := e.git(ctx, store, "rev-parse", "--verify", "--quiet", "refs/heads/"+meta.Branch)
 	// An id can be both: a session whose HEAD is still its fork point
 	// wants and has the same commit.
 	kinds := map[string]map[string]bool{"tree": {}, "commit": {}}
