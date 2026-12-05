@@ -3,6 +3,7 @@ package home
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sync"
@@ -223,11 +224,29 @@ func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
 	return &lockCall{run: t.run, mark: t.seq, ids: ids, h: h}
 }
 
-// begin counts a range call or LockRelease of id from the moment it is sent;
-// until it is answered, its owner may hold a lock, so its flush is forwarded.
-// Like releasing and beginFlock, it waits while a recovery runs, for a
-// non-waiting lock too.
-func (t *lockTable) begin(ctx context.Context, id lockID) (*lockCall, error) {
+// errFenced refuses a program's lock call through a fenced handle: the
+// program gets EIO and nothing is sent.
+var errFenced = errors.New("the handle's file was fenced")
+
+// begin counts a program's range call of id through h from the moment it
+// is sent; until it is answered, its owner may hold a lock, so its flush is
+// forwarded. Like releasing, releasingOwner and beginFlock, it waits while a
+// recovery runs, for a non-waiting lock too. After that wait, it refuses a
+// fenced h with errFenced, so no call begins through a handle a recovery
+// fenced while the call waited.
+func (t *lockTable) begin(ctx context.Context, id lockID, h uint64) (*lockCall, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.admitThrough(ctx, h); err != nil {
+		return nil, err
+	}
+	return t.beginRecord(id), nil
+}
+
+// releasingOwner counts a LockRelease of id, as begin a range call. It is
+// sent through a fenced handle too: what the service still holds of the
+// owner on the file ends with it.
+func (t *lockTable) releasingOwner(ctx context.Context, id lockID) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.admit(ctx); err != nil {
@@ -249,7 +268,8 @@ func (t *lockTable) beginRecord(id lockID) *lockCall {
 
 // releasing counts a Release of h, sent after every call through h was
 // answered, on each record h may be linked to and on h's flock, so a
-// recovery waits for it.
+// recovery waits for it. A Release of a fenced handle is never refused: it
+// ends what the service holds through the handle.
 func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -270,10 +290,12 @@ func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) 
 	return c, nil
 }
 
+// beginFlock counts a program's flock call through h, refusing a fenced h
+// as begin does.
 func (t *lockTable) beginFlock(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.admit(ctx); err != nil {
+	if err := t.admitThrough(ctx, h); err != nil {
 		return nil, err
 	}
 	return t.beginFileFlock(h), nil
@@ -804,6 +826,17 @@ func (t *lockTable) recovered() bool {
 // admit waits until no recovery runs. t.mu is held.
 func (t *lockTable) admit(ctx context.Context) error {
 	return t.wait(ctx, func() bool { return !t.recovering })
+}
+
+// admitThrough admits a program's lock call through h. t.mu is held.
+func (t *lockTable) admitThrough(ctx context.Context, h uint64) error {
+	if err := t.admit(ctx); err != nil {
+		return err
+	}
+	if f := t.files[h]; f != nil && f.fenced {
+		return errFenced
+	}
+	return nil
 }
 
 // wait releases t.mu until ready holds or ctx ends. t.mu is held.

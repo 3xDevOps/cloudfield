@@ -551,6 +551,8 @@ type sidecar struct {
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
+	// Spare is what the next server takes a spare session up by.
+	Spare *spareRecord `json:"spare,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -660,6 +662,7 @@ func (e *supervised) sidecar() sidecar {
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
 		WakeError:           wakeError,
+		Spare:               e.spare.record(),
 	}
 }
 

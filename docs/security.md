@@ -217,6 +217,10 @@ names.
   [Sysbox](environments.md#docker-inside-sessions) installed, runs and
   environments get their own Docker daemon, and root in the container maps to
   an unprivileged host user. Without Sysbox a session has no Docker.
+- A Root access or Default session's checkout is created with its own copy of
+  the repository's git objects; an Isolated session shares them read-only,
+  except on a server that is not root, where it gets its own copy too.
+  The copy costs disk per such session.
 - Sessions and environments start on `aether-agents`, a Docker bridge network the
   server creates with inter-container traffic off
   (`com.docker.network.bridge.enable_icc=false`). They reach the host and the

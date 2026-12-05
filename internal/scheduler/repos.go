@@ -56,21 +56,24 @@ func (s *Scheduler) captureExtras(ctx context.Context, bases BaseCapture, repos 
 
 // createCheckouts removes the checkouts it made when any fails, so a refused launch leaves none.
 func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *domain.Workspace) (checkout, branch string, err error) {
+	// On a server that is not root, sessions run as the server's own user, so
+	// isolated checkouts get their own object copy too.
+	copyObjects := run.Permission != domain.PermissionIsolated || serverUnprivileged
 	errs := make([]error, 1+len(run.Extras))
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		if run.Spare {
-			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.Origin)
+			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.Origin, copyObjects)
 			return
 		}
-		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, run.Task, ws.Origin)
+		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, run.Task, ws.Origin, copyObjects)
 	})
 	for i := range run.Extras {
 		extra := &run.Extras[i]
 		wg.Go(func() {
 			extraWS, extraErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 			if extraErr == nil {
-				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, run.Task, extraWS.Origin)
+				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, run.Task, extraWS.Origin, copyObjects)
 			}
 			if extraErr != nil {
 				extraErr = fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, extraErr)

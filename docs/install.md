@@ -92,10 +92,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   `cloudfield-server install` warns below this.
   With `session-runtime vm`, the server keeps each member who launches
   Enhanced sessions
-  [spare sessions](enhanced-sessions.md#spare-sessions) for 2 hours after
-  a launch, at most 16 at once, and makes one only while twice that memory
-  reserve plus 1 GiB stays available. A waiting spare uses no CPU. What a
-  spare holds once its agent has started is not measured. A started session VM with no agent held 139 to 140 MiB in the VM
+  [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
+  a launch, at most 24 at once, and makes one only while twice that memory
+  reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
+  server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
+  each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
@@ -1257,18 +1258,65 @@ server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
-new binary cannot start far enough to roll back, restore the old one by hand,
-running the two database lines only if
-`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
-that file exists. `<database>` and `<snapshot>` are the `database` and
-`snapshot` paths it shows:
+new binary cannot start far enough to roll back, restore the old one by hand:
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
-sudo rm -f <database>-wal <database>-shm
-sudo mv <snapshot> <database>
+```
+
+Put the database back too only if
+`sudo cat /var/lib/aether/server-update/swap.json` shows a `snapshot` and
+that file exists. `<database>` and `<snapshot>` are the `database` and
+`snapshot` paths it shows. `<database>` may be a link, such as `aether.db`
+pointing at `cloudfield.db`; the snapshot goes onto the file it reaches,
+and the link stays. First resolve it:
+
+```sh
+sudo ls -l <database>
+db=$(sudo readlink -e <database>) && echo "$db"
+```
+
+If `ls` finds no such file, set `db=<database>`. If it shows a link and
+`readlink` prints nothing, stop: the link reaches nothing or itself.
+Otherwise check that the snapshot and the database's directory are on the
+same filesystem, so that `mv` renames instead of copying:
+
+```sh
+sudo stat -c %d <snapshot> "$(dirname "$db")"
+```
+
+If the numbers differ, copy the snapshot to a new file in the database's
+directory, so the later `mv` is one rename, and go on only if the copy and
+the compare succeed. `mktemp` makes a file that does not exist yet, and
+`--preserve=mode,ownership` gives the copy the snapshot's mode and owner:
+
+```sh
+tmp=$(sudo mktemp -p "$(dirname "$db")" restore.XXXXXX) && sudo cp --preserve=mode,ownership <snapshot> "$tmp" && sudo cmp <snapshot> "$tmp"
+```
+
+If any of these fails, run `sudo rm -f "$tmp"` and stop: the database and
+the snapshot are untouched. Then remove the write-ahead files and rename the
+copy onto the database:
+
+```sh
+sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
+sudo mv "$tmp" "$db"
+```
+
+If the numbers match, rename the snapshot itself:
+
+```sh
+sudo rm -f <database>-wal <database>-shm "$db-wal" "$db-shm"
+sudo mv <snapshot> "$db"
+```
+
+If `mv` fails, the snapshot is still at `<snapshot>`.
+
+Then start the old binary:
+
+```sh
 sudo systemctl start aether-server
 ```
 

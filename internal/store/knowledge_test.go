@@ -257,6 +257,32 @@ func knowledgeIDs(t *testing.T, db *DB, q KnowledgeQuery) []string {
 	return ids
 }
 
+// The knowledge switch is off on a workspace that existed before it and on
+// a new one, and only its own setter turns it on.
+func TestWorkspaceKnowledgeSwitchStartsOff(t *testing.T) {
+	t.Parallel()
+	db := seedKnowledgeV130(t, "")
+	ctx := t.Context()
+	fresh := &domain.Workspace{Name: "fresh", BaseBranch: domain.DefaultBaseBranch}
+	if err := db.CreateWorkspace(ctx, fresh); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.WorkspaceID{"w1", fresh.ID} {
+		if ws, err := db.GetWorkspace(ctx, id); err != nil || ws.Knowledge {
+			t.Fatalf("workspace %s = %+v, %v; want the knowledge switch off", id, ws, err)
+		}
+	}
+	if err := db.SetWorkspaceKnowledge(ctx, "w1", true); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := db.GetWorkspace(ctx, "w1"); err != nil || !ws.Knowledge || ws.Questions {
+		t.Fatalf("w1 after turning knowledge on = %+v, %v; want knowledge on and questions untouched", ws, err)
+	}
+	if err := db.SetWorkspaceKnowledge(ctx, "missing", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetWorkspaceKnowledge on a missing workspace = %v, want ErrNotFound", err)
+	}
+}
+
 // Every write to memory lands on its item in the same transaction: an add,
 // a replacement, a pin and unpin, an outcome rewrite as a new version, a
 // removal and a member merge.
