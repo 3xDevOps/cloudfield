@@ -202,6 +202,19 @@ export function pushedEntry(route: Route, previous: Route): EntryState {
   return { depth, entered: same ? sessionEntry() ?? depth : depth }
 }
 
+let held = 0
+
+/** Back keeps the page while a write is pending whose result lives only in it; the release is idempotent. */
+export function holdRoute(): () => void {
+  held++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    held--
+  }
+}
+
 interface RouteStore {
   getState: () => { route: Route; navigate: (name: string, params?: Record<string, string>, options?: NavigateOptions) => void }
   subscribe: (listener: (state: { route: Route }, previous: { route: Route }) => void) => () => void
@@ -224,6 +237,11 @@ export function bindRouteToUrl(store: RouteStore, onAddress?: (query: URLSearchP
     if (state.route !== previous.route) sync(state.route, previous.route)
   })
   const pop = () => {
+    if (held > 0) {
+      const route = store.getState().route
+      window.history.pushState(pushedEntry(route, route), '', hrefFor(window.location.href, route))
+      return
+    }
     const query = new URLSearchParams(window.location.search)
     onAddress?.(query)
     // A card is opened once: the entry keeps only its route, so the route

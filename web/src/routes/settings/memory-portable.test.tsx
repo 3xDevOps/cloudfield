@@ -86,7 +86,7 @@ describe('export', () => {
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
     expect(within(dialog).getByText('Choose at least one section.')).toBeDefined()
-    expect(within(dialog).getByRole('button', { name: /^Download/ }).hasAttribute('disabled')).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Nothing to export yet' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('saves nothing when the file arrives damaged, and shows the server’s own refusal', async () => {

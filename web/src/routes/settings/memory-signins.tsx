@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type Api, codeUnavailable, readFileBase64 } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { makePassphrase } from '@/lib/passphrase'
+import { holdRoute } from '@/lib/url-state'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
 import { counted, escapeInvisible, quoted, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
@@ -33,10 +34,13 @@ export function insecurePage(): boolean {
   return window.isSecureContext === false
 }
 
-/** A lost reply, where the server may have done the write: no answer from it, only the transport's failure. */
+/** cloudfield gui's words when the call may have reached the server but no answer came back: the connection failed, or its watchdog stopped waiting. */
+const noAnswer = /^(?:(?:server|network) unreachable: |server did not answer )/
+
+/** No answer from the server, so it may have done the write; a refusal from the server or the gateway is definite. */
 export function outcomeUnknown(err: unknown): boolean {
   if (!(err instanceof ApiError)) return true
-  return err.code === undefined || (err.code === codeUnavailable && /^(server|network) unreachable: /.test(err.message))
+  return err.code === undefined || (err.code === codeUnavailable && noAnswer.test(errorSentence(err)))
 }
 
 /** A passphrase the person types twice, or one made for them and shown once. */
@@ -193,7 +197,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const [passphrase, setPassphrase] = useState('')
   const [preview, setPreview] = useState<MemberSignInsImportResult | null>(null)
   const [done, setDone] = useState<MemberSignInsImportResult | null>(null)
-  const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null)
+  const [error, setError] = useState<{ text: string; stale?: boolean; unknown?: boolean } | null>(null)
   const [busy, setBusy] = useState<'preview' | 'write' | null>(null)
   const previewAbort = useRef<AbortController | null>(null)
   const open = useRef(true)
@@ -205,6 +209,8 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
       open.current = false
     }
   }, [])
+
+  useEffect(() => (busy === 'write' ? holdRoute() : undefined), [busy])
 
   useEffect(() => {
     if (file.size > maxSignInsBytes) {
@@ -247,7 +253,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     } catch (err) {
       if (!open.current) return
       if (outcomeUnknown(err)) {
-        setError({ text: `${errorSentence(err)}. The reply was lost, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.` })
+        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
         onImported()
       } else {
         setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
@@ -298,7 +304,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
           <Callout
             tone="failed"
             role="alert"
-            actions={error.stale ? <Button size="sm" variant="secondary" onClick={() => { setPreview(null); void look() }}>Preview again</Button> : undefined}
+            actions={preview && !error.unknown ? <Button size="sm" variant="secondary" onClick={() => { setPreview(null); void look() }}>Preview again</Button> : undefined}
           >
             {error.text}
           </Callout>
@@ -309,7 +315,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
           ) : (
             <>
               <Button variant="secondary" disabled={busy === 'write'} onClick={close}>Cancel</Button>
-              {preview && <Button disabled={busy !== null || adds === 0 || error !== null} onClick={() => void run()}>{busy === 'write' ? 'Importing…' : adds === 0 ? 'Nothing to import' : `Import ${counted(adds, 'sign-in')}`}</Button>}
+              {preview && <Button disabled={busy !== null || adds === 0 || error?.stale || error?.unknown} onClick={() => void run()}>{busy === 'write' ? 'Importing…' : adds === 0 ? 'Nothing to import' : `Import ${counted(adds, 'sign-in')}`}</Button>}
             </>
           )}
         </DialogFooter>

@@ -31,8 +31,9 @@ type AuditListParams struct {
 // release in Client.
 // Target is the run, connector or member acted on. Outcome is ok,
 // or error with the protocol error code in Code. Security marks a
-// security entry: a change that took effect, or a sign-ins export or
-// import as it started.
+// security entry: a change that took effect, a sign-ins export once sealed
+// and before its file is returned, or a sign-ins import before any login
+// is added.
 type AuditEntry struct {
 	Seq         int64  `json:"seq"`
 	At          string `json:"at"`

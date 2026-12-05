@@ -1021,17 +1021,23 @@ the server make `cloudfield-logins-<YYYY-MM-DD>.age`, and **Save the
 sign-ins file** starts its download; a browser can refuse a second
 download from one click, so it has its own button, and saves again from
 the copy the dialog keeps until it closes. Each file's SHA-256 is checked
-first. The dialog cannot be closed while the server makes the file. When
-the sign-ins file fails after the readable one, the dialog says so in the
-server's words and **Make the sign-ins file** asks for that file alone;
-when your sign-ins changed since the list, it lists them again first, and
-**List again** retries a list that failed. When the reply is lost, it says
-the server may have made the file and points to the **Last sign-ins
-export** line. **Import…** takes the `.age` file too: it asks for the
-passphrase, shows the server's preview row by row, and adds only on
-**Import**. **Cancel** stops a preview; an import, once confirmed, stays
-until it answers, and a lost reply is reported as an unknown outcome, to
-check under **Settings → Agents** before importing again. On a page that
+first. With no readable section ticked, or nothing in them, **Make the
+sign-ins file** makes the sign-ins file alone. The dialog cannot be
+closed, by the browser's Back either, while the server makes the file or
+before you select **Done**. When the sign-ins file fails after the
+readable one, the dialog says so in the server's words and **Make the
+sign-ins file** asks for that file alone; when your sign-ins changed
+since the list, it lists them again first, and **List again** retries a
+list that failed. When no answer arrives, because the connection to the
+server failed or `cloudfield gui` stopped waiting, it says the server may
+have made the file and points to the **Last sign-ins export** line; a
+file that arrives with the wrong SHA-256 is not saved. **Import…** takes
+the `.age` file too: it asks for the passphrase, shows the server's
+preview row by row, and adds only on **Import**. **Cancel** stops a
+preview; an import, once confirmed, stays until it answers, Back
+included. When no answer arrives, the outcome is reported as unknown, to
+check under **Settings → Agents** before importing again; a refusal,
+such as busy import slots, can be retried or previewed again. On a page that
 is not a secure context, plain HTTP other than localhost, the dashboard
 asks for no passphrase. The passphrase stays in the dialog's own state,
 out of the address, browser storage and logs, and is gone when the dialog
