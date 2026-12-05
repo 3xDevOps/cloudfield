@@ -167,7 +167,7 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	if !ok {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
 	}
-	d := store.DelegateAction{Member: member, NeedKey: "question:" + q.ID, Call: method, At: time.Now()}
+	d := store.DelegateAction{Member: member, NeedKey: domain.QuestionNeed(q.ID), Call: method, At: time.Now()}
 	if p, passed := grants.PassOf(ctx); passed {
 		d.GrantID, d.GrantVersion = p.GrantID, p.GrantVersion
 		a.Through = fmt.Sprintf("Assistant under grant %s v%d", p.GrantID, p.GrantVersion)

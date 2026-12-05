@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -90,12 +91,32 @@ func (s *Service) questionsOn(ctx context.Context, run *domain.Run) (bool, error
 	return ws.Questions, nil
 }
 
-// questionChanged tells Needs you and pushes to read q's run again.
+// Events records a member's events. Satisfied by *memberevent.Recorder.
+type Events interface {
+	Record(ctx context.Context, e memberevent.Event) error
+}
+
+// questionChanged tells Needs you and pushes to read q's run again, and
+// records q as its owner's event: open, or settled once closed. The
+// question is already stored, so an event that cannot be recorded is
+// logged, not returned.
 func (s *Service) questionChanged(ctx context.Context, q *store.Question) {
-	_, err := s.cfg.Bus.Publish(context.WithoutCancel(ctx), events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+	ctx = context.WithoutCancel(ctx)
+	_, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
 		Payload: events.RunQuestionPayload{QuestionID: q.ID, State: q.State}})
 	if err != nil {
 		slog.Warn("coord: publish run.question", "question", q.ID, "error", err)
+	}
+	if s.cfg.Events == nil {
+		return
+	}
+	p := store.MemberEventPayload{Urgency: q.Urgency, InPerson: q.InPerson, Deadline: q.Deadline}
+	if q.State != protocol.QuestionOpen {
+		p.Settled = q.State
+	}
+	if err = s.cfg.Events.Record(ctx, memberevent.Event{Member: q.OwnerMemberID, NeedKey: domain.QuestionNeed(q.ID),
+		Kind: memberevent.KindQuestion, RunID: q.RunID, Payload: p}); err != nil {
+		slog.Warn("coord: record the question as its owner's event", "question", q.ID, "error", err)
 	}
 }
 
