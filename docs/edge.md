@@ -407,9 +407,11 @@ refused with `this claim code was already used by github account <subject>,
 whose claim the edge did not record, so only that account claims with it again;
 another account needs a new code from ...`.
 
-`edge leave`, and the owner removing the server at the edge, cancel the claim
-code and the waiting claim, which fails with `the claim no longer waits for the
-edge: ...; no owner is recorded`, and a later claim with that code is refused.
+`edge leave` cancels the claim code, and the owner removing the server at the
+edge cancels it once a claim used it, even one whose answer was lost: the edge
+may have recorded that claim. A waiting claim then fails with `the claim no
+longer waits for the edge: ...; no owner is recorded`, and a later claim with
+that code is refused.
 
 A claim is bound to the edge key pinned when it came in. `sudo
 cloudfield-server edge trust` pinning another key cancels the claim code and a

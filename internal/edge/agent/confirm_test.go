@@ -348,6 +348,33 @@ func TestRemovalAtTheEdgeCancelsTheWaitingClaim(t *testing.T) {
 	}
 }
 
+// The edge may record a claim whose answer is lost. The owner removing
+// the server at the edge after that cancels the claim code, though no
+// claim waits any more.
+func TestRemovalAfterALostAnswerCancelsTheCode(t *testing.T) {
+	sshd := newFakeSSH()
+	edge, a, ec := confirmingAgent(t, t.TempDir(), sshd, nil)
+	code := issueFor(t, a)
+	c, _ := openClaim(t, edge, sshd, a, ec, testOwner)
+	done := attemptAsync(c, code)
+	expect[edgeproto.Claimed](t, ec)
+	_ = ec.c.CloseNow()
+	if err := outcome(t, done); err == nil {
+		t.Fatal("the claim whose answer was lost succeeded")
+	}
+	ec = edge.nextControl(t)
+	ec.send(edgeproto.Unenroll{})
+	ec = edge.nextControl(t)
+	if rec, ok, err := a.state.ClaimCode(); err != nil || ok {
+		t.Fatalf("claim record after the removal: %+v, %v, %v", rec, ok, err)
+	}
+	c, _ = openClaim(t, edge, sshd, a, ec, testOwner)
+	ran := false
+	if err := c.attempt(code, func(string) error { ran = true; return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) || ran {
+		t.Fatalf("the removed claimant's code again: %v, admitted %v", err, ran)
+	}
+}
+
 // The control connection that carried the claim's report ends before the
 // edge answers: the answer is lost. The claimant is told to run the same
 // command again, the claim stops waiting with the code kept for that

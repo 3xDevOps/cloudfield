@@ -352,9 +352,10 @@ func (s *State) resolvePending(key ed25519.PublicKey, r edgeproto.ClaimResult) (
 }
 
 // forgetClaim forgets, under the state lock, the owner at the edge
-// holding key and, when all is set or a claim waits for that edge, the
-// claim record with its code: an answer to that claim applied at the
-// same time records nothing after them.
+// holding key and, when all is set or a claim used the code, the claim
+// record with its code: the edge may have recorded that claim before its
+// answer was lost, and an answer applied at the same time records
+// nothing after them.
 func (s *State) forgetClaim(key ed25519.PublicKey, all bool) error {
 	unlock, err := s.lock()
 	if err != nil {
@@ -366,7 +367,7 @@ func (s *State) forgetClaim(key ed25519.PublicKey, all bool) error {
 		return err
 	}
 	err = s.remove(keyDirFile(key, ownerFile))
-	if all || c.waiting(key) != nil {
+	if all || c.Claimant != nil {
 		err = errors.Join(err, s.remove(claimFile))
 	}
 	return err
