@@ -127,7 +127,7 @@ func TestGrantGateRefusesARevokedConnectorsTurn(t *testing.T) {
 			return nil, errors.New("it was revoked")
 		}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	gate := grantGate{Caller: &actionServer{}, s: s, m: m}
 	params := json.RawMessage(`{"run_id":"run-1"}`)
 	if _, perr := gate.Call(t.Context(), protocol.MethodRunPause, params); perr != nil {
@@ -178,7 +178,7 @@ func TestGrantTurnFindsTheConnectorsWaitingPrompt(t *testing.T) {
 func TestConnectorTurnSeesNoViewContext(t *testing.T) {
 	s := New(Config{Dir: filepath.Join(t.TempDir(), "assistant"), Store: newMemStore(), Host: &fakeHost{}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	m.mu.Lock()
 	m.view, m.viewSource = &protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "run", RunID: "run-1"}}, "prompt"
 	m.mu.Unlock()
@@ -204,7 +204,7 @@ func TestGrantGateRefusesWhatTheScopesDoNotCover(t *testing.T) {
 			return map[string][]string{protocol.MethodRunPause: {"write"}}[method]
 		}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	m.mu.Lock()
 	m.origin = ConnectorOrigin("ChatGPT", "con-1", "con-1", []string{"read", "write"})
 	m.mu.Unlock()
