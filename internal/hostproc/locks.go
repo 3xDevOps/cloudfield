@@ -70,6 +70,15 @@ type Target struct {
 	ino  uint64
 }
 
+// OldKernelError is NewTarget's error on a kernel older than Linux 5.14,
+// whose fdinfo names no inode. Release is the kernel's release from
+// sys/kernel/osrelease, empty when that cannot be read.
+type OldKernelError struct{ Release string }
+
+func (e *OldKernelError) Error() string {
+	return "hostproc: this kernel's fdinfo names no inode; naming lock holders needs Linux 5.14 or newer"
+}
+
 // MountID is the id of the mount f was opened through.
 func MountID(proc string, f *os.File) (string, error) {
 	mount, _, err := selfFdinfo(proc, f)
@@ -93,7 +102,8 @@ func NewTarget(proc string, f *os.File) (*Target, error) {
 		return nil, err
 	}
 	if ino == 0 {
-		return nil, errors.New("hostproc: this kernel's fdinfo names no inode; naming lock holders needs Linux 5.14 or newer")
+		release, _ := os.ReadFile(filepath.Join(proc, "sys", "kernel", "osrelease"))
+		return nil, &OldKernelError{Release: strings.TrimSpace(string(release))}
 	}
 	path := filepath.Join(proc, "self", "mountinfo")
 	info, err := os.Open(path)

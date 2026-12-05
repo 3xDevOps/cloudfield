@@ -3121,6 +3121,11 @@ ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 	`
 CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id, closed_at) WHERE state = 'defaulted';
 `,
+	// v135: the most live sessions, subsessions included, one member may
+	// own; 0 is no limit.
+	`
+ALTER TABLE server_run_limits ADD COLUMN max_live_sessions_per_member INTEGER NOT NULL DEFAULT 0 CHECK (max_live_sessions_per_member >= 0);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

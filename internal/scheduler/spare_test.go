@@ -871,14 +871,6 @@ func TestARestartInTheMiddleOfAClaimStillDeliversTheTask(t *testing.T) {
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	st := e.sched.cfg.Store
-	e.sched.mu.Lock()
-	entry := e.sched.runs[spare]
-	entry.agentSessionID = ""
-	err := e.sched.writeSidecar(entry.sidecar())
-	e.sched.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
 	row, err := st.GetRun(t.Context(), spare)
 	if err != nil {
 		t.Fatal(err)

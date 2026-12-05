@@ -355,6 +355,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	if sp == nil {
+		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
+			return nil, err
+		}
+	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run

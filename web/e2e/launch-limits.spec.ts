@@ -58,7 +58,7 @@ test('a limit that is not a whole number of GiB is shown to two decimals and sav
   await expect(settings.getByText(/Now: [\d.]+ CPUs, 11\.18 GiB memory, 4096 processes\./)).toBeVisible()
   await expect(settings.getByLabel('Memory (GiB)')).toHaveValue('11.18')
   await settings.getByLabel('Processes').fill('2048')
-  await settings.getByRole('button', { name: 'Save' }).click()
+  await settings.locator('#run-limits').getByRole('button', { name: 'Save' }).click()
   await expect(settings.getByText(/11\.18 GiB memory, 2048 processes\./)).toBeVisible()
   expect(await alice.api.rpc('server.run_limits')).toMatchObject({ limits: { memory_bytes: 12_000_000_000, pids: 2048 } })
 

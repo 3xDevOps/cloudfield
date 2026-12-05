@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -1146,12 +1147,18 @@ func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	s.superCancel()
 	s.mu.Unlock()
-	s.closeGitHubOAuth()
-	s.wg.Wait()
-	s.acp.shutdown()
-	s.appServer.shutdown()
-	s.flushPendingRunTitles()
-	return s.DetachDevelopmentTerminals()
+	step := func(name, waitsOn string, fn func()) {
+		_ = stoplog.Step("scheduler: "+name, waitsOn, func() error {
+			fn()
+			return nil
+		})
+	}
+	step("github sign-ins", "GitHub sign-ins under way to end", s.closeGitHubOAuth)
+	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, and the start of an Enhanced session's agent", s.wg.Wait)
+	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
+	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
+	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
+	return stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals)
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

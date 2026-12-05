@@ -65,9 +65,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
   descriptor information (`/proc/<pid>/fdinfo`) carries the file's inode. On
-  an older kernel the lookup answers `could not read the host's locks; the
-  server log has the cause`, and the server log says `hostproc: this kernel's
-  fdinfo names no inode; naming lock holders needs Linux 5.14 or newer`.
+  an older kernel the lookup answers `home.locks needs a host kernel of Linux
+  5.14 or newer; this host runs Linux <release>`, the release read from
+  `/proc/sys/kernel/osrelease`.
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
   and member environment is a container, unless they run in
