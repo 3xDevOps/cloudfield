@@ -1547,7 +1547,7 @@ The guest marks the first question of each count it asks over its diff watch; a 
 watch as a whole about that many per snapshot it may record, so a guest that
 marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree
 whose recursive expansion is enormous cannot burn a CPU core. The store
-borrows the workspace repository's objects, which hold the fork point. A moved HEAD is published by fetching it from that store into
+borrows the workspace repository's objects, which hold the fork point. A moved HEAD is published by copying its new objects from that store into
 the workspace repository, as for a checkout on the server's disk. While the
 VM is not running, the session's patch is its last recorded snapshot, also on
 a server switched back to `session-runtime docker`. The server never calls
@@ -1563,8 +1563,10 @@ it, and signed. `Install` then moves the staged objects into the checkout,
 adds the commit object, the only one the server sends, and makes it HEAD,
 moving HEAD only from the commit it was staged on. As on the server's disk,
 the commit has no bound on the checkout's size; its new objects, like a
-moved HEAD's, may take up to 4 GiB, and the server keeps 128 MiB of disk
-free. Each receive of a VM's objects reserves the disk it may write against
+moved HEAD's, are one pack of at most the workspace's publish bound, 512 MiB
+unless the workspace repository sets another
+([Push and publish bounds](teams.md#push-and-publish-bounds)), and the server
+keeps 128 MiB of disk free. Each receive of a VM's objects reserves the disk it may write against
 a server-wide counter, so several at once - and the second copy a published
 branch makes into the workspace repository - hold to that floor together
 rather than each spending the same free space.

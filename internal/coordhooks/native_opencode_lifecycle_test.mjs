@@ -399,6 +399,27 @@ for (const version of [1, 2]) {
     assert.equal(version === 1 ? h.prompts[0].path.id : h.prompts[0].sessionID, 'root')
   })
 
+  // The context helper only reads status; a failed or timed-out one must not
+  // fail the model call, and the mail it would have pointed at stays unread
+  // for the next call (#2121).
+  for (const [how, code] of [['exits non-zero', 1], ['times out', null]]) {
+    test(`V${version} a context helper that ${how} leaves the model call without context`, async t => {
+      const h = await harness(version)
+      t.after(() => h.cleanup())
+      await h.prompt()
+      await h.success()
+      const { draft, done } = await h.context()
+      h.pending('context')[0].fail(code)
+      await done
+      assert.equal(version === 1 ? draft.messages.length : draft.system.length, version === 1 ? 1 : 0)
+      assert.ok(h.errors.some(args => args.join(' ').includes('helper failed')), 'the failure was not logged')
+      const next = await h.context()
+      h.pending('context')[0].reply('Read aether-internal inbox.')
+      await next.done
+      assert.equal(version === 1 ? next.draft.messages.length : next.draft.system.length, version === 1 ? 2 : 1)
+    })
+  }
+
   test(`V${version} deletion cancels helper and discards in-flight trusted context`, async t => {
     const h = await harness(version)
     t.after(() => h.cleanup())

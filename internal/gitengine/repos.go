@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // Extra repositories are checkouts keyed by domain.RepoKey; the exported per-run
@@ -105,17 +106,19 @@ func (e *Engine) StopDiffWatch(run domain.RunID) {
 	}
 }
 
-// CommitAll still commits the extra repositories when the main checkout is
-// missing, and then reports ErrCheckoutNotFound unless an extra failed.
+// CommitAll commits the extra repositories even when the main one's commit
+// fails, such as a VM's at its workspace's bound, and when the main checkout
+// is missing reports ErrCheckoutNotFound unless an extra failed.
 func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	commit, err := e.commitAll(ctx, run, message, author, signingKey)
-	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
-		return "", err
-	}
-	if extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
+	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.commitAll(ctx, key, message, author, signingKey)
 		return keyErr
-	}); extraErr != nil {
+	})
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+		return "", errors.Join(err, extraErr)
+	}
+	if extraErr != nil {
 		return commit, extraErr
 	}
 	return commit, err
@@ -148,15 +151,14 @@ func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string
 // branch moves only from the tip checked, never over one a member moved
 // elsewhere or deleted. It fails, saying why, while a checkout holds
 // commits it cannot publish, and does nothing for a checkout that is gone.
-// A VM's publish has no bound and cleanup does not keep its checkout, so a
-// VM's HEAD is published as before the bound.
+// A running VM's HEAD, such as the one its final commit made, may not be
+// staged on the server yet, so it is published first, as before the bound.
 func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
 	one := func(key domain.RunID) error {
 		if e.IsVMCheckout(key) {
-			if _, err := e.publishRunBranch(ctx, key); err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+			if _, err := e.publishRunBranch(ctx, key); err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, guest.ErrVMNotRunning) {
 				return err
 			}
-			return nil
 		}
 		return e.PublishKeptBranch(ctx, key)
 	}
@@ -164,8 +166,7 @@ func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
 }
 
 // PublishKeptBranch publishes the kept checkout of run alone, not of its
-// extra repositories, as checkout cleanup does. A VM's checkout, which
-// cleanup does not keep, it leaves as it is.
+// extra repositories, as checkout cleanup does.
 func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error {
 	checkout, err := e.checkoutPath(run)
 	if err != nil {

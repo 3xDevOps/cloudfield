@@ -148,8 +148,11 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		}
 	}
 	// A branch that cannot be read leaves what was published unknown: the
-	// watch's first check reads it again before it publishes.
-	published := head
+	// watch's first check reads it again before it publishes. Inside a VM
+	// the branch is out of reach, so the watch reports its HEAD once, the
+	// fork point included, which a reset may have gone back to; the server
+	// tells a HEAD it published from one to publish.
+	published := ""
 	if e.cfg.Relay == nil {
 		var tipErr error
 		if published, tipErr = e.branchPublished(ctx, run, meta, head); tipErr != nil {
@@ -960,6 +963,13 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 	}
 	if err != nil {
 		w.warnPublish(err)
+		// The server may have staged the refused HEAD, so a return to the
+		// HEAD published before is reported too. On the server's disk nothing
+		// is staged, and a return to that HEAD publishes nothing: a member
+		// may have pushed past it since.
+		if w.e.cfg.Relay != nil {
+			w.lastHead = ""
+		}
 		return false
 	}
 	w.lastHead = head

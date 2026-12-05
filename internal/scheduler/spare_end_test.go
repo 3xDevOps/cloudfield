@@ -108,9 +108,12 @@ func TestThePoolsSweepEndsASpareAndNeverAClaimedOne(t *testing.T) {
 	}
 	e.sched.mu.Unlock()
 	e.sched.sweepSpares()
-	waitFor(t, "the VM of the spare past its kind's depth to go", func() bool {
+	waitFor(t, "the spare past its kind's depth to go", func() bool {
+		e.sched.mu.Lock()
+		_, live := e.sched.runs[pool[0]]
+		e.sched.mu.Unlock()
 		_, err := rt.get(cid)
-		return errors.Is(err, runtime.ErrNotFound)
+		return !live && errors.Is(err, runtime.ErrNotFound)
 	})
 	if got, kept := rt.ended.Load(), e.spares(t); got != 1 || !slices.Equal(kept, pool[1:]) {
 		t.Fatalf("the sweep ended %d VMs and left %q, want one ended and %q left", got, kept, pool[1:])

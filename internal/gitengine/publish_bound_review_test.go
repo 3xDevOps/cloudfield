@@ -458,3 +458,102 @@ func TestThePublishedTipStaysOutOfTheDiffHistory(t *testing.T) {
 		}
 	}
 }
+
+// A VM's import moves the branch only from the tip its caller checked: a
+// member's push that landed since, and does not hold the HEAD, stays.
+func TestAVMImportMovesTheBranchOnlyFromTheCheckedTip(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "data.bin", 1000)
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	have := runCheckoutGit(t, repo, "rev-parse", ref)
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, member)
+	if _, err = e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound); err == nil {
+		t.Fatal("importVMHead over a member's push since the check = nil, want the move refused")
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s, want the member's push %s", branch, tip, member)
+	}
+}
+
+// CommitAll commits every extra repository even when the main one's commit
+// fails.
+func TestCommitAllReachesExtrasWhenTheMainCommitFails(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	ctx := t.Context()
+	main, _, err := e.CreateRunCheckout(ctx, "ws1", "run-multi", "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, _, err := e.CreateRunCheckout(ctx, "ws1", domain.RepoKey("run-multi", 1), "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{main, extra} {
+		if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("unsaved\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// git cannot take the main checkout's index while this lock is there.
+	if err = os.WriteFile(filepath.Join(main, ".git", "index.lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.CommitAll(ctx, "run-multi", "wip", domain.GitIdentity{Name: "Test", Email: "test@example.com"}, nil); err == nil {
+		t.Fatal("CommitAll with the main checkout's index locked = nil, want its error")
+	}
+	status, err := exec.Command("git", "-C", extra, "status", "--porcelain").Output()
+	if err != nil || len(status) != 0 {
+		t.Fatalf("extra after CommitAll: status %q, %v; want committed", status, err)
+	}
+}
+
+// An import over the bound reserves no more of the disk than the bound
+// lets it write: past that, the bound refuses it.
+func TestAVMImportReservesNoMoreThanItsBoundLetsItWrite(t *testing.T) {
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "big.bin", 1_000_000)
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
+	imported := make(chan error, 1)
+	go func() {
+		_, importErr := e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, 20000)
+		imported <- importErr
+	}()
+	waitFor(t, func() bool { _, statErr := os.Stat(started); return statErr == nil })
+	e.vmReceiveMu.Lock()
+	reserved := e.vmReceiveReserved
+	e.vmReceiveMu.Unlock()
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-imported; !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("importVMHead of a 1 MB HEAD at a 20000-byte bound = %v, want the bound's refusal", err)
+	}
+	if reserved > 20000 {
+		t.Fatalf("the import held %d bytes of the free disk, want no more than the 20000 its bound lets it write", reserved)
+	}
+}
