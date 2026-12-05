@@ -412,12 +412,13 @@ func (h *harness) mustStart(parent domain.RunID, p protocol.ChildStartParams) pr
 	return out
 }
 
-// settle runs reconcile passes until launched goroutines finished.
+// settle runs reconcile passes until two in a row find no launch pending.
 func (h *harness) settle() {
 	h.t.Helper()
 	var launching []*domain.ChildReservation
 	var inflight int32
 	var held int
+	idle := false
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		h.svc.reconcile(h.ctx)
 		var err error
@@ -430,9 +431,13 @@ func (h *harness) settle() {
 		held = len(h.svc.inFlight)
 		h.svc.mu.Unlock()
 		if len(launching) == 0 && inflight == 0 && held == 0 {
-			h.svc.reconcile(h.ctx)
-			return
+			if idle {
+				return
+			}
+			idle = true
+			continue
 		}
+		idle = false
 		time.Sleep(20 * time.Millisecond)
 	}
 	h.t.Fatalf("subsessions still launching after 30s: %d launching, %d launches in the fake, %d held in flight", len(launching), inflight, held)
