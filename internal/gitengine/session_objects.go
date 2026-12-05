@@ -35,8 +35,8 @@ type sessionObjects struct {
 }
 
 // refuseUnheld refuses the first object unheld returns.
-func (e *Engine) refuseUnheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool, own ...string) error {
-	rest, err := e.unheld(ctx, s, dir, env, tips, sent, nil, own...)
+func (e *Engine) refuseUnheld(ctx context.Context, s sessionObjects, dir string, env []string, tips []string, sent map[string]bool) error {
+	rest, err := e.unheld(ctx, s, dir, env, tips, sent, nil)
 	if err != nil || len(rest) == 0 {
 		return err
 	}
@@ -210,8 +210,7 @@ func (e *Engine) packOwn(ctx context.Context, from string, env []string, to stri
 }
 
 // eachObject calls each with every object rev-list --objects lists for revs
-// in dir, read with env; with --missing=print in flags, an object dir lacks
-// comes as ?<id>.
+// in dir, read with env.
 func (e *Engine) eachObject(ctx context.Context, dir string, env, revs []string, each func(id string), flags ...string) error {
 	args := append([]string{"rev-list", "--objects", "--stdin"}, flags...)
 	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
@@ -233,7 +232,7 @@ func (e *Engine) eachObject(ctx context.Context, dir string, env, revs []string,
 	var readErr error
 	for {
 		line, lineErr := out.ReadString('\n')
-		if id, _, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); validObjectID(strings.TrimPrefix(id, "?")) {
+		if id, _, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); validObjectID(id) {
 			each(strings.Clone(id))
 		}
 		if lineErr != nil {
