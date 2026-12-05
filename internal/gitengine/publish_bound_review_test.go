@@ -113,7 +113,7 @@ func TestPublishReachesExtrasWhenTheMainPublishIsRefused(t *testing.T) {
 func TestAPublishWhosePackStopsArrivingEnds(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) sleep 30 ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) exec sleep 30 ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +132,8 @@ func TestAPublishWhosePackStopsArrivingEnds(t *testing.T) {
 	}()
 	select {
 	case err = <-done:
-		if err == nil {
-			t.Fatal("a publish whose pack never arrived succeeded")
+		if err == nil || !strings.Contains(err.Error(), "no pack bytes arrived for 300ms") {
+			t.Fatalf("a publish whose pack never arrived = %v, want it ended for no pack bytes", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a publish whose pack stopped arriving was still running after 10s")

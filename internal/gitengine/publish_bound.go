@@ -294,7 +294,13 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	// may take long; it ends once no byte has arrived for publishIdle.
 	packCtx, stopPack := context.WithCancel(ctx)
 	defer stopPack()
-	idle := time.AfterFunc(e.publishIdle, stopPack)
+	// indexing is set once the whole pack has arrived; overIndexing records
+	// it as the timer fires, before stopping the pack closes its stream.
+	var indexing, overIndexing atomic.Bool
+	idle := time.AfterFunc(e.publishIdle, func() {
+		overIndexing.Store(indexing.Load())
+		stopPack()
+	})
 	defer idle.Stop()
 	packCmd := exec.CommandContext(packCtx, e.cfg.GitPath, append(slices.Clone(config), "pack-objects", "--stdout", "-q")...)
 	packCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+pack)
@@ -311,7 +317,6 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
 	// Once the whole pack has arrived, index-pack's delta resolution has
 	// publishIndexing.
-	var indexing atomic.Bool
 	counted := &countingReader{r: stream, read: func(eof bool) {
 		if eof {
 			indexing.Store(true)
@@ -328,7 +333,7 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	indexErr := runInProcessGroup(indexCmd)
 	if indexErr != nil && packCtx.Err() != nil && ctx.Err() == nil {
 		_ = packCmd.Wait()
-		if indexing.Load() {
+		if overIndexing.Load() {
 			return fmt.Errorf("gitengine: receive objects of session %s: indexing the pack took longer than %s", run, e.publishIndexing)
 		}
 		return fmt.Errorf("gitengine: receive objects of session %s: no pack bytes arrived for %s", run, e.publishIdle)
