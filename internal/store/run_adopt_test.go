@@ -60,7 +60,7 @@ func TestRunAdoptionMark(t *testing.T) {
 // handoff moved, or whose owner is not its launcher, and leaves the rest.
 func TestRunAdoptionMigration(t *testing.T) {
 	t.Parallel()
-	const previous = 139
+	const previous = 140
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
