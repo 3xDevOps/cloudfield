@@ -38,9 +38,16 @@ sha_of() {
 
 # GUI_INTERRUPTS signals the installer the way a terminal delivers Ctrl-C
 # during a long build, before the stub logs anything. GUI_FAILS is a build
-# that errors.
+# that errors. STUB_KNOWS_CFD is a release with cfd, which links its names
+# beside itself at every start, as selfupdate.Link does; without it the stub
+# is v0.10.0, which makes no name at start.
 cat >"$fixtures/aether" <<'EOF'
 #!/bin/sh
+if [ "${STUB_KNOWS_CFD:-0}" = 1 ]; then
+	for name in cloudfield cfd; do
+		[ -e "${0%/*}/$name" ] || [ -L "${0%/*}/$name" ] || ln -s aether "${0%/*}/$name"
+	done
+fi
 if [ "${GUI_FAILS:-0}" = 1 ] && [ "${1:-}" = gui ]; then
 	echo "aether: gui build: npm ci failed" >&2
 	exit 1
@@ -325,7 +332,7 @@ if [ "${STUB_SUDO_FAILS:-0}" = 1 ]; then
 	echo "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper" >&2
 	exit 1
 fi
-case "${1:-}" in chown) exit 0 ;; esac
+case "${1:-}" in chown) exit 0 ;; -H) shift ;; esac
 if [ -n "${STUB_ROOT_DIR:-}" ]; then
 	chmod u+w "$STUB_ROOT_DIR"
 	status=0
@@ -731,6 +738,7 @@ links_are() {
 reset "a fresh install links the new names, and a rerun keeps them"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 links_are
+not_ran "aether version"
 not_printed "warning"
 not_printed "not Cloudfield's"
 ls -li "$bindir/cfd" "$bindir/cloudfield" "$bindir/cloudfield-server" >"$tmp/layout"
@@ -801,6 +809,47 @@ STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
 printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+
+# On macOS an older release started as cfd saves .../cfd for programs to
+# run, so only a release that knows cfd makes it, at its start.
+reset "macOS with a release before cfd makes no cfd and prints cloudfield"
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "aether version"
+[ ! -e "$bindir/cfd" ] && [ ! -L "$bindir/cfd" ] || fail "a cfd appeared beside a release that does not know it"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+not_printed "not Cloudfield's"
+
+reset "macOS with a release that knows cfd gets it from the binary"
+STUB_OS=Darwin STUB_KNOWS_CFD=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(readlink "$bindir/cfd")" = aether ] || fail "cfd is not a link to aether"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+
+reset "macOS: a cfd off PATH is made but not printed"
+(
+	unset AETHER_BIN_DIR
+	STUB_OS=Darwin STUB_KNOWS_CFD=1 sh "$script" --role client
+) >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(readlink "$home/.local/bin/cfd")" = aether ] || fail "$home/.local/bin/cfd is not a link to aether"
+printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+
+reset "macOS: the binary links a root-owned directory as the installer's sudo"
+chmod 0555 "$sysbin"
+(
+	unset AETHER_BIN_DIR
+	STUB_OS=Darwin STUB_KNOWS_CFD=1 STUB_ROOT_DIR="$sysbin" sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+ran "sudo -H $sysbin/aether version"
+[ "$(readlink "$sysbin/cfd")" = aether ] || fail "$sysbin/cfd is not a link to aether"
+
+for knows in 0 1; do
+	reset "macOS leaves another program's cfd alone (release knows cfd: $knows)"
+	printf 'not ours' >"$bindir/cfd"
+	STUB_OS=Darwin STUB_KNOWS_CFD=$knows sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+	[ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
+	[ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd was not said exactly once"
+	printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+done
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
 

@@ -856,6 +856,14 @@ for name in $order; do
 done
 replacing=no staged=no
 
+# On macOS a release before cfd, started through it, saves the path .../cfd
+# into a launchd unit and git's core.sshCommand. A release that knows cfd
+# links it whenever it starts, so on macOS only the binary makes cfd: one
+# start as the user who installed it, and an older release makes nothing.
+if [ "$os" = darwin ] && [ -x "${BIN_DIR}/aether" ]; then
+	${sudo:+$sudo -H} "${BIN_DIR}/aether" version >/dev/null </dev/null || true
+fi
+
 # The same relative links internal/selfupdate's Link makes on update.
 cfd_taken=no
 for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
@@ -869,6 +877,7 @@ for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
 		fi
 		continue
 	fi
+	[ "$os:${pair#*:}" != darwin:cfd ] || continue
 	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
 		say "warning: ${ln_err}; ${target} works as before"
 	fi

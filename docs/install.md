@@ -41,7 +41,7 @@ flowchart LR
 | Old name | New name | Note |
 | --- | --- | --- |
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
-| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the installer says so. |
+| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the installer says so. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
@@ -427,10 +427,15 @@ in `/usr/local/bin` that would run first.
 
 Beside `aether` and `aether-server` the script adds `cloudfield` and
 `cloudfield-server`, relative symlinks to them; the files keep the `aether`
-names. A name that already holds anything is left as it is. If the
-filesystem refuses the link, the script prints the `ln` error and the
-install still succeeds. `next:` names a command on this machine by its new
-name only where that link exists and its directory is on `PATH`.
+names. On Linux it adds `cfd` the same way. On macOS it runs the installed
+binary's `version` once, with the installer's `sudo` where it used one, and a
+release that knows `cfd` makes the link as it starts; an older release, which
+started as `cfd` would save that path into a launchd unit and git's
+`core.sshCommand`, makes none. A name that already holds anything is left
+as it is. If the filesystem refuses the link, the script prints the `ln`
+error and the install still succeeds. `next:` names a command on this
+machine by its new name only where that link exists and its directory is on
+`PATH`.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
