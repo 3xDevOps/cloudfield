@@ -469,7 +469,7 @@
   "group": "client",
   "release": "(main), after the R1 client rows; not tied to a stable release",
   "title": "docs: show cfd as the command",
-  "does": "Part (c), two pull requests. c1: about 1,200 lines in 35 files under docs/ and 113 lines in 14 other Markdown files, mechanical, except docs/agents.md, which the binary prints and CFD-2 b1 rewrites; one sentence says cfd comes with the first release carrying CFD-1 and that where cfd is not found or is another program the reader types cloudfield or the name the installer printed. c2: 62 lines in 34 files under web/src, the name taken from the gateway's update_command where cloudfield gui serves the page, for commands run on that machine only; cloudfield where the server serves it and in commands a member passes to an admin (cli-update-banner.tsx:208, update-banner.tsx:469).",
+  "does": "Part (c), two pull requests. c1: about 1,200 lines in 35 files under docs/ and 113 lines in 14 other Markdown files, mechanical, except docs/agents.md, which stays out of c1 and keeps cloudfield as the command it names (the binary prints it and CFD-2 b1 substitutes the proven name at print time; a later row may change the file once no supported install can lack cfd); one sentence says cfd comes with the first release carrying CFD-1 and that where cfd is not found or is another program the reader types cloudfield or the name the installer printed. c2: 62 lines in 34 files under web/src, the name taken from the gateway's update_command where cloudfield gui serves the page, for commands run on that machine only; cloudfield where the server serves it and in commands a member passes to an admin (cli-update-banner.tsx:208, update-banner.tsx:469).",
   "files": [
    "docs",
    "README.md",

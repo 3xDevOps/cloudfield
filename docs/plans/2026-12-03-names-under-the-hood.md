@@ -2487,7 +2487,15 @@ keeps each pull request small. Hints whose argument is or can be an
 them as `cloudfield.cmd` does). Server-side text keeps `cloudfield` (131
 lines in 68 files). 3 (CFD-3): c1 changes about 1,200 lines in 35 files under
 `docs/` and 113 lines in 14 other Markdown files, mechanically, except
-`docs/agents.md`, which the binary prints and b1 rewrites; c2 changes
+`docs/agents.md`, which stays out of c1 and keeps `cloudfield` as the command
+it names: the binary prints it, and b1 substitutes the name proven on that
+machine at print time (`cfd` where it is ours, else `cloudfield`, else
+`aether`). A static file cannot apply the proof rule, and its raw readers
+are agents that act on exactly what they read. `cloudfield` works on every
+install, while `cfd` does not exist on an install that has not updated yet,
+so a guide read raw from `main` must name the command that always works.
+When no supported install can lack `cfd` any more, a later row may change
+the file; that is not part of CFD-3. c2 changes
 62 lines in 34 files under `web/src`, taking the name from the gateway's
 `update_command` where `cloudfield gui` serves the page, for commands run
 on that machine only, and saying `cloudfield` where the server serves it
