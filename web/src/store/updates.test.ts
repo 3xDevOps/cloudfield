@@ -309,6 +309,14 @@ describe('commandName', () => {
     expect(commandName(s.getState().update)).toBe(name)
   })
 
+  it('names cloudfield for the Android app, whose commands are typed on another computer', async () => {
+    const s = store()
+    const status = updateStatus({ update_command: 'aether update' })
+    const client = fakeApi({ localUpdateCheck: vi.fn(async () => ({ ...status, cli: { ...status.cli, packaged: 'Android app' } })) })
+    await checkClient(s, client)
+    expect(commandName(s.getState().update)).toBe('cloudfield')
+  })
+
   it('names cloudfield where the server serves the page and no update.check runs', () => {
     expect(commandName(store().getState().update)).toBe('cloudfield')
   })

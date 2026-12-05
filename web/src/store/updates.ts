@@ -260,8 +260,11 @@ const proven = { 'cfd update': 'cfd', 'cloudfield update': 'cloudfield', 'aether
 
 /** The client command a person types on this machine: the name the local
  * gateway's update_command proves runs its binary. A page the server serves
- * has no update.check, and an older or failed probe sends none: `cloudfield`. */
+ * has no update.check, and an older or failed probe sends none: `cloudfield`.
+ * A packaged gateway (the Android app) has no shell, so its commands are
+ * typed on another computer: `cloudfield`. */
 export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' | 'aether' {
+  if (update?.cli.packaged) return 'cloudfield'
   const command = update?.update_command
   return (command && Object.hasOwn(proven, command) && proven[command]) || 'cloudfield'
 }

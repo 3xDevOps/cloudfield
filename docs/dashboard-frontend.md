@@ -29,9 +29,12 @@ This guide describes the dashboard's routes, store and components.
 A command the reader runs on their own machine names the client by
 `useCommandName` (`src/store/hooks.ts`): the name in the local gateway's
 `update.check` `update_command` (`cfd`, `cloudfield` or `aether`, whichever
-that gateway proved runs its binary), else `cloudfield`. A page the server
-serves, and a command the reader hands to an admin or runs on another
-computer, say `cloudfield`; hints that take an `aether://` link say `aether`.
+that gateway proved runs its binary; `aether` is its fallback), else
+`cloudfield`. A page the server serves, the Android app's page, and a command
+the reader hands to an admin or runs on another computer, say `cloudfield`;
+hints that take an `aether://` link say `aether`. The manual update command
+is the gateway's whole `update_command`, `aether update` when it reports
+none.
 
 ## Runtime boundary and commands
 
@@ -9618,7 +9621,7 @@ that runs a newer release than a client refuses that client
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
   followed by what makes it take effect: *Then restart `cloudfield gui` and
-  reload this page.*, or in the desktop shell *Then quit and reopen the
+  reload this page.* (with the `useCommandName` name in place of `cloudfield`), or in the desktop shell *Then quit and reopen the
   desktop app.*, because the running gateway keeps the binary it started
   with. A client that cannot update itself gets neither button nor
   command, only the line and release link the client row shows; a
@@ -9628,7 +9631,7 @@ that runs a newer release than a client refuses that client
   - under the desktop shell, the gateway relaunches and the page comes
     back on the new version;
   - in a browser tab, the gate says *Cloudfield X is installed.*, says to
-    restart `cloudfield gui`, and offers **Reload**.
+    restart `cloudfield gui` (by the same name), and offers **Reload**.
 
   A later `update.check` that reached the server (`server_version` set, no
   `server_error`) and reports `client_update_required: false` ends the
