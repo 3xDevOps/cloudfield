@@ -144,7 +144,7 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	}
 	coldIs := strings.NewReplacer(string(cold.ID), "RUN", string(one.ID), "LEAD")
 	claimedIs := strings.NewReplacer(string(spare), "RUN", string(two.ID), "LEAD")
-	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, coldIs), agent.heard(t, claimedIs)
+	want, got := e.agentOf(t, rt.all(), cold.ID).settled(t, coldIs), agent.settled(t, claimedIs)
 	if !slices.Equal(got, want) || !strings.Contains(strings.Join(got, "\n"), "LEAD") {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold subsession's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
