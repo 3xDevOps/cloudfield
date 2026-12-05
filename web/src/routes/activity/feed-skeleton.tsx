@@ -45,14 +45,14 @@ export function MessageSkeleton({ label }: { label: string }) {
             <Skeleton className="size-3.5 rounded-chip" />
           </span>
           <div className={messageHeader}>
-            <span className={cn(messageParticipants, 'flex h-5 items-center')}>
+            <span className={cn(messageParticipants, 'flex h-lh items-center')}>
               <Skeleton className="h-3 w-56 max-w-full" />
             </span>
-            <span className={cn(messageMeta, 'h-4')}>
+            <span className={cn(messageMeta, 'h-lh')}>
               <Skeleton className="h-3 w-28" />
             </span>
           </div>
-          <span className="col-start-2 flex h-5 items-center">
+          <span className="col-start-2 flex h-lh items-center">
             <Skeleton className={cn('h-3', width)} />
           </span>
         </div>
