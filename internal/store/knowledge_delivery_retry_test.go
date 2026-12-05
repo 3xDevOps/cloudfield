@@ -206,7 +206,9 @@ func TestRecordAgainReportsItsCommitError(t *testing.T) {
 	ws := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
-	recordPack(t, db, run, KnowledgeLaunch, "h1", "pack v1")
+	if _, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1"}); err != nil {
+		t.Fatal(err)
+	}
 	gen, err := db.MarkKnowledgeResolve(ctx, run, "rule kn-1 activated")
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +217,7 @@ func TestRecordAgainReportsItsCommitError(t *testing.T) {
 		CREATE TRIGGER commit_probe_fail AFTER UPDATE ON knowledge_resolves BEGIN INSERT INTO commit_probe VALUES ('m-missing'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "attempt:h1:" + MemoryHash("pack v1"), Hash: "h1", Body: "pack v1", Resolve: gen})
+	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1", Resolve: gen})
 	if d != nil || err == nil || !strings.Contains(err.Error(), "record context pack for session "+string(run)) || !strings.Contains(err.Error(), "commit") {
 		t.Errorf("record again with a failing commit = %+v, %v; want no delivery and the commit error naming the session", d, err)
 	}

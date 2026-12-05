@@ -145,6 +145,10 @@ WHERE r.status NOT IN (` + terminalStatuses + `)
 	AND (k.run_id IS NOT NULL OR d.file_state IN ('pending', 'failed') OR d.notice_state = 'owed'
 		OR (d.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM knowledge_packs p WHERE p.delivery_id = d.id)))`
 
+// knowledgeAttemptQuery repeats idx_knowledge_deliveries_attempt's WHERE,
+// which SQLite needs to use that partial index.
+const knowledgeAttemptQuery = `SELECT id FROM knowledge_deliveries WHERE run_id = ? AND attempt = ? AND attempt <> '' ORDER BY id DESC LIMIT 1`
+
 func scanKnowledgeDelivery(row interface{ Scan(...any) error }) (*KnowledgeDelivery, error) {
 	var (
 		d                KnowledgeDelivery
@@ -250,8 +254,7 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 	}
 	if p.Attempt != "" {
 		var gave int64
-		err = tx.QueryRowContext(ctx, `SELECT id FROM knowledge_deliveries WHERE run_id = ? AND attempt = ? AND attempt <> '' ORDER BY id DESC LIMIT 1`,
-			p.RunID, p.Attempt).Scan(&gave)
+		err = tx.QueryRowContext(ctx, knowledgeAttemptQuery, p.RunID, p.Attempt).Scan(&gave)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
