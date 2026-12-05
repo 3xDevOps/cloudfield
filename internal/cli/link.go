@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -24,17 +25,32 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
-// SelfCommand is the name a message gives for the command that runs this
-// binary on this machine: selfupdate.CommandName of the running file.
-func SelfCommand() string {
+var selfFile = sync.OnceValues(func() (string, error) {
 	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
+	if err != nil {
+		return "", err
 	}
+	return filepath.EvalSymlinks(self)
+})
+
+var selfCommand = sync.OnceValue(func() string {
+	self, err := selfFile()
 	if err != nil {
 		return "aether"
 	}
 	return selfupdate.CommandName(self)
+})
+
+// SelfCommand is the name a message gives for the command that runs this
+// binary on this machine: selfupdate.CommandName of the running file, as
+// the first call in the process finds it.
+func SelfCommand() string { return selfCommand() }
+
+// SelfRunsAs reports whether name runs this binary on this machine, by
+// selfupdate.RunsAs.
+func SelfRunsAs(name string) bool {
+	self, err := selfFile()
+	return err == nil && selfupdate.RunsAs(self, name)
 }
 
 // LinkCommand is the `<name> link` command that links cfg's server
