@@ -648,7 +648,7 @@ func (e *Engine) presentObjects(ctx context.Context, store string, ids []string)
 		return nil, nil
 	}
 	// A missing object prints "<id> missing", which is not an object id.
-	out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "cat-file", "--batch-check=%(objectname)")
+	out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "cat-file", "--batch-check=%(objectname)")
 	if err != nil {
 		return nil, err
 	}

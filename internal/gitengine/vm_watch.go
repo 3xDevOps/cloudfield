@@ -653,7 +653,7 @@ func (e *Engine) importSize(ctx context.Context, repo, store, head string) (int6
 	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+scratch)
 	var sizes [2]int64
 	for i, arg := range []string{"--disk-usage", "--count"} {
-		out, listErr := e.gitInput(ctx, repo, env, []byte(revs.String()), "rev-list", "--objects", arg, "--stdin")
+		out, listErr := e.gitInput(ctx, repo, env, []byte(revs.String()), "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--objects", arg, "--stdin")
 		if listErr != nil {
 			return 0, listErr
 		}
