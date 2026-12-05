@@ -372,9 +372,6 @@ func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
 		if run != nil && run.MemberID != c.Member {
 			return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " is another member's"), nil
 		}
-		if run != nil && run.AdoptionNeeded {
-			return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " was handed to you and you have not adopted it"), nil
-		}
 		if run != nil {
 			workspaces = run.ExtraWorkspaces()
 		}

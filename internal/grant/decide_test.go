@@ -284,7 +284,7 @@ func TestDecideUnattended(t *testing.T) {
 		{"restricted", protocol.MethodEnvSave, `{"workspace_id":"ws-1"}`, false, nil, Refuse, "env.save is never granted"},
 		{"another member's session by the card", protocol.MethodQuestionAnswer, answer, true, nil, Refuse, "another member's session"},
 		{"another member's session by its owner", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.MemberID = "m2" }, Refuse, "session run-1 is another member's"},
-		{"session received and not adopted", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.AdoptionNeeded = true }, Refuse, "you have not adopted it"},
+		{"session received and not adopted", protocol.MethodRunKill, own, false, func(f *fakeStore) { f.run.AdoptionNeeded = true }, Park, "no running turn"},
 		{"paused", protocol.MethodQuestionAnswer, answer, false,
 			func(f *fakeStore) { f.pause = &store.Pause{PausedAt: now, Via: "phone"} }, Refuse, "paused at 2026-12-05T03:20:00Z from phone"},
 		{"revoked", protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Refuse, "is revoked"},
