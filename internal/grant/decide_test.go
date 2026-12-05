@@ -289,6 +289,8 @@ func TestDecideUnattended(t *testing.T) {
 		{"revoked", protocol.MethodQuestionAnswer, answer, false, func(f *fakeStore) { f.authority.Grant.Revoked = true }, Refuse, "is revoked"},
 		{"launch with a revoked extra workspace", protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`, false,
 			func(f *fakeStore) { f.revokedIn = []domain.WorkspaceID{"ws-2"} }, Refuse, "your grant in workspace ws-2 is revoked"},
+		{"launch naming a session as well", protocol.MethodRunLaunch, `{"workspace_id":"ws-2","run_id":"run-1","question_id":"q-1"}`, false,
+			func(f *fakeStore) { f.revokedIn = []domain.WorkspaceID{"ws-2"} }, Refuse, "your grant in workspace ws-2 is revoked"},
 		{"session whose extra workspace is revoked", protocol.MethodRunInject, own, false, func(f *fakeStore) {
 			f.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
 			f.revokedIn = []domain.WorkspaceID{"ws-2"}

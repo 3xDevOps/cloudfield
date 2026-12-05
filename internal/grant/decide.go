@@ -353,28 +353,33 @@ func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
 	if pause != nil {
 		return refuse(paused(pause).Reason), nil
 	}
-	run, workspace, err := d.target(ctx, c.Params)
-	if errors.Is(err, store.ErrNotFound) {
-		return refuse(err.Error()), nil
-	}
-	if err != nil {
-		return refuse(err.Error()), err
-	}
-	if run != nil && run.MemberID != c.Member {
-		return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " is another member's"), nil
-	}
+	var run *domain.Run
+	var workspace domain.WorkspaceID
 	var workspaces []domain.WorkspaceID
-	if workspace != "" {
-		workspaces = append(workspaces, workspace)
-	}
-	if run != nil {
-		workspaces = append(workspaces, run.ExtraWorkspaces()...)
-	} else if c.Method == protocol.MethodRunLaunch {
+	if c.Method == protocol.MethodRunLaunch {
 		if p, perr := protocol.DecodeParams[protocol.RunLaunchParams](c.Params); perr == nil {
+			workspace = domain.WorkspaceID(p.WorkspaceID)
 			for _, id := range p.ExtraWorkspaceIDs {
 				workspaces = append(workspaces, domain.WorkspaceID(id))
 			}
 		}
+	} else {
+		run, workspace, err = d.target(ctx, c.Params)
+		if errors.Is(err, store.ErrNotFound) {
+			return refuse(err.Error()), nil
+		}
+		if err != nil {
+			return refuse(err.Error()), err
+		}
+		if run != nil && run.MemberID != c.Member {
+			return refuse("no running turn of your Assistant asked for it, and session " + string(run.ID) + " is another member's"), nil
+		}
+		if run != nil {
+			workspaces = run.ExtraWorkspaces()
+		}
+	}
+	if workspace != "" {
+		workspaces = append([]domain.WorkspaceID{workspace}, workspaces...)
 	}
 	for _, ws := range workspaces {
 		var a *store.Authority
