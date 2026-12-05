@@ -273,7 +273,9 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // which the caller delivers. A losing answer returns the question as it
 // stands and store.ErrQuestionClosed; an answer whose mail would pass
 // protocol.CoordMaxBodyBytes fails store.ErrAnswerTooLong before anything
-// changes.
+// changes. The mail of an answer a grant passed names the member's
+// Assistant and the grant, which a.Through holds, and says it is not the
+// member's consent for restricted actions (the liaison plan's reply rule).
 func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
 	q, err := s.Question(ctx, a.ID)
 	if err != nil {
@@ -287,7 +289,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		return ' '
 	}, a.Text)
 	who := a.ByName
-	if a.Through != "" {
+	switch {
+	case a.Delegate != nil && a.Delegate.GrantID != "":
+		who += "'s " + a.Through
+	case a.Through != "":
 		who += " through " + a.Through
 	}
 	if a.OptionID != "" {
@@ -304,7 +309,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if q.State == protocol.QuestionDefaulted {
 		to = protocol.QuestionAnsweredLate
 	}
-	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now()}
+	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
 	if q.Source != store.QuestionFromNeedsInput {
 		quoted := quoteQuestion(q.Text)
 		switch {
@@ -318,6 +323,14 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		default:
 			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered by %s:", q.ID, quoted, who), shown)
 			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. %s answered:", q.RunID, q.ID, quoted, who), shown)
+		}
+		if a.Delegate != nil && a.Delegate.GrantID != "" {
+			consent := fmt.Sprintf("\nThis is not %s's consent for releases, credentials, repository settings or other restricted actions.", cleanCoordText(a.ByName, protocol.CoordMaxBodyBytes))
+			for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
+				if m != nil {
+					m.Body += consent
+				}
+			}
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {

@@ -495,6 +495,21 @@ auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
 
+With an `answer.questions` grant, the assistant answers a question your own
+session asked, picking one of its options, without a card, in a turn that is
+running. Until you hold a grant or have paused, its `question.answer` call is
+refused with `the Assistant answers a session's question only for a member who
+uses grants`. The session gets the answer as inbox mail:
+`Your question q-… ("…") was answered: Ada's Assistant under grant <id> v<n>
+chose option merge: "Merge now"`, then `This is not Ada's consent for
+releases, credentials, repository settings or other restricted actions.` An
+answer the grant does not cover waits on a card, and once you approve it the
+mail names you. A question asked `in_person` is refused to the assistant,
+card or not. The assistant answers each question once: a second answer is
+refused with `your Assistant's answer to question q-… is already done since
+<time>`. An answer a server restart cut off is marked uncertain and never
+sent again.
+
 ## See what it did
 
 Each action appears in the conversation as a card. The card names the action
