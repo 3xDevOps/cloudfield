@@ -742,7 +742,12 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want st
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, false)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return "", err
+	}
+	// The branch moves only from the tip the session published, or forward.
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, store, before))
 }
 
 // publishCheckout publishes the HEAD of run's checkout on the server's disk

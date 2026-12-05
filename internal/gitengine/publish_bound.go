@@ -32,6 +32,10 @@ const publishIdleTimeout = 2 * time.Minute
 // pack once the whole pack has arrived.
 const publishIndexingTimeout = 10 * time.Minute
 
+// errNotForward marks a publish refused because the branch is at a tip the
+// session did not publish and its HEAD does not descend from.
+var errNotForward = errors.New("gitengine: the branch is not at the session's tip")
+
 // errPackTooLarge marks a receive refused at the workspace's bound.
 var errPackTooLarge = errors.New("gitengine: pack exceeds the workspace's bound")
 
@@ -488,7 +492,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	// The workspace repository, which now holds head's objects, is what
 	// decides a fast-forward.
 	if fastForward && before != "" && !e.isAncestor(ctx, repo, before, head) {
-		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD %s is not a fast-forward of %s in the workspace repository", run, head, before)
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its HEAD %s is not a fast-forward of %s in the workspace repository", run, errNotForward, head, before)
 	}
 	// Recorded before the move, so a crash between the two cannot leave the
 	// branch at a tip the session's store does not name as its own.

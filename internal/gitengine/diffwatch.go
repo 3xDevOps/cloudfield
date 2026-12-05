@@ -963,6 +963,12 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 		// check's.
 		_, err = w.e.publishRunBranch(context.WithoutCancel(ctx), w.run, head)
 	}
+	if errors.Is(err, errNotForward) {
+		// The branch stays where it is; the next HEAD is published from it.
+		w.warnPublish(err)
+		w.lastHead = head
+		return true
+	}
 	if err != nil {
 		w.warnPublish(err)
 		// The server may have staged the refused HEAD, so a return to the

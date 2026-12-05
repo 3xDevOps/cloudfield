@@ -588,7 +588,8 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	// The branch moves only from the tip the caller checked: a push that
 	// landed since, other than one past this head, fails the move. The pack
 	// writes no more than the import holds.
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, false, true)
+	forward := !e.publishedBySession(ctx, store, have)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, true)
 	if grant < limit && errors.Is(err, errPackTooLarge) {
 		// The pack writes whole an object the store keeps as a delta on a
 		// base the repository gained since, past what the import was sized
@@ -600,7 +601,7 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 		if grant += more; grant < limit {
 			return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, limit)
 		}
-		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, false, true)
+		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, true)
 	}
 	if limit < bound && errors.Is(err, errPackTooLarge) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
