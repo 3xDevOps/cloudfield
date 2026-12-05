@@ -148,11 +148,19 @@ var agentsQuotes = []string{
 	"keeps naming `cloudfield agent login`",
 	"prints the\n`cloudfield device approve` command",
 	"prints\n`cloudfield agent logins remove: nothing was removed`",
+	"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
+	"the teammate runs `cloudfield link <host>:2222`; **Human:** run the\n`cloudfield member approve <member-id>` it prints",
 }
 
+// agentsElsewhere are the sections of docs/agents.md whose commands run on
+// another device, which may have no cfd of ours.
+var agentsElsewhere = []string{"## Add another laptop\n"}
+
 // agentsGuide is docs/agents.md with the commands the reader types, in
-// code spans and sh blocks, called name. Text blocks and agentsQuotes
-// quote what someone else prints or types and stay as written.
+// code spans and sh blocks, called name, and the CLI's error prefix in
+// text blocks too. The rest of text blocks, agentsQuotes and
+// agentsElsewhere quote what someone else prints or types and stay as
+// written.
 func agentsGuide(guide, name string) string {
 	if name == "cloudfield" {
 		return guide
@@ -167,18 +175,25 @@ func agentsGuide(guide, name string) string {
 	}
 	const span = "`cloudfield"
 	var b strings.Builder
-	inFence, sh, next := false, false, 0
+	inFence, sh, elsewhere, next := false, false, false, 0
 	for _, line := range strings.SplitAfter(guide, "\n") {
 		start := next
 		next += len(line)
+		if !inFence && strings.HasPrefix(line, "## ") {
+			elsewhere = slices.Contains(agentsElsewhere, line)
+		}
 		switch {
 		case strings.HasPrefix(line, "```"):
 			sh = !inFence && strings.TrimSpace(line[3:]) == "sh"
 			inFence = !inFence
 			b.WriteString(line)
+		case elsewhere:
+			b.WriteString(line)
 		case inFence:
 			if rest, ok := strings.CutPrefix(line, "cloudfield "); ok && sh {
 				line = name + " " + rest
+			} else if !sh && strings.HasPrefix(line, "cloudfield: ") {
+				line = name + strings.TrimPrefix(line, "cloudfield")
 			}
 			b.WriteString(line)
 		default:

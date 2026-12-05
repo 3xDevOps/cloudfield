@@ -94,12 +94,20 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if _, errOut := run(tc.path, "sessions", "--nope"); !strings.Contains(errOut, "; see "+tc.name+" sessions --help\n") {
 				t.Errorf("sessions --nope printed %q, want the help command naming %s", errOut, tc.name)
 			}
+			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, `else the clone's "cloudfield" remote on`) {
+				t.Errorf("daemon install --help =\n%s\nwant the remote named cloudfield", out)
+			}
 			guide, _ := run(tc.path, "help", "agents")
 			for _, want := range []string{
 				"`" + tc.name + " status`\nkeeps naming `cloudfield agent login`",
 				"\n" + tc.name + " agent login claude --as work    # add a login named work\n",
 				"run `cloudfield help agents` (use `aether` wherever",
 				"prints the\n`cloudfield device approve` command",
+				"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
+				"## Add another laptop\n\nInstall the CLI there (step 1), then:\n\n```sh\ncloudfield login --json\ncloudfield servers\n",
+				"Then run `cloudfield link <server id>` again.",
+				"\n" + tc.name + ": cli: terminal: terminal: at most 6 tabs\nthe sign-in runs",
+				"\n" + tc.name + ": rpc error -32003: ",
 			} {
 				if !strings.Contains(guide, want) {
 					t.Errorf("help agents lacks %q", want)
@@ -119,6 +127,11 @@ func TestAgentsGuideFindsEveryQuote(t *testing.T) {
 	for _, quote := range agentsQuotes {
 		if !strings.Contains(string(guide), quote) {
 			t.Errorf("docs/agents.md no longer contains %q", quote)
+		}
+	}
+	for _, section := range agentsElsewhere {
+		if !strings.Contains(string(guide), "\n"+section) {
+			t.Errorf("docs/agents.md no longer has the section %q", section)
 		}
 	}
 	if got := agentsGuide(string(guide), "cloudfield"); got != string(guide) {
