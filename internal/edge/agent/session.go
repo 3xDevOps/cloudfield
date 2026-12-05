@@ -936,22 +936,54 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 	}
 }
 
-// Leave tells the edge the operator removed this server, then forgets the
-// owner and the claim code. The pinned edge key is kept.
-func (a *Agent) Leave(ctx context.Context) error {
+// ErrLeaveRefused is an edge's refusal of a leave: it keeps the server and
+// its owner.
+var ErrLeaveRefused = errors.New("the edge kept this server")
+
+// Leave tells the edge the operator removed this server and waits up to
+// wait for the edge to close the connection. Unless the edge refused, with
+// ErrLeaveRefused, it then forgets the owner and the claim code; answered
+// is false when the edge did not close the connection in time. The
+// pinned edge key is kept.
+func (a *Agent) Leave(ctx context.Context, wait time.Duration) (answered bool, err error) {
 	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
-		return cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+		return false, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
 	e.pin.close()
 	defer cancel()
+	defer c.CloseNow() //nolint:errcheck // the connection is done either way
 	s := &session{c: c, signer: e.signer}
-	if err := s.send(edgeproto.Unenroll{}); err != nil {
-		_ = c.CloseNow()
-		return cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+	if err = s.send(edgeproto.Unenroll{}); err != nil {
+		return false, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
 	}
-	_ = c.Close(websocket.StatusNormalClosure, "")
-	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
+	if answered, err = leaveAnswer(ctx, c, wait); err != nil {
+		return true, cleaned{fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)}
+	}
+	return answered, errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
+}
+
+// leaveAnswer reads c until the edge closes it or wait passes, and
+// returns whether it closed. A close with status 1008 (policy violation)
+// is the edge's refusal; an edge that applied the leave, and one from
+// before refusals, close it otherwise.
+func leaveAnswer(ctx context.Context, c *websocket.Conn, wait time.Duration) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		_, _, err := c.Read(ctx)
+		if err == nil {
+			continue
+		}
+		var closed websocket.CloseError
+		if !errors.As(err, &closed) {
+			return false, nil
+		}
+		if closed.Code == websocket.StatusPolicyViolation {
+			return true, fmt.Errorf("%w: %w", ErrLeaveRefused, edgeClosed{closed})
+		}
+		return true, nil
+	}
 }
 
 // maxDialMessage bounds the refusal text a DialError and a Timing keep.

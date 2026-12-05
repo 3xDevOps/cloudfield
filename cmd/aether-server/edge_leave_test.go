@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/coder/websocket"
+)
+
+// leavingEdge enrolls any server as claimed, with plain messages, and
+// answers its Unenroll with the close answer, or not at all when answer is
+// nil.
+func leavingEdge(answer *websocket.CloseError) http.HandlerFunc {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow() //nolint:errcheck // test edge
+		ctx := r.Context()
+		nonce := make([]byte, edgeproto.NonceSize)
+		_, _ = rand.Read(nonce)
+		write := func(m edgeproto.Message) bool {
+			data, encErr := edgeproto.EncodeControl(m)
+			return encErr == nil && c.Write(ctx, websocket.MessageText, data) == nil
+		}
+		if !write(edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: "http://" + r.Host}) {
+			return
+		}
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		m, err := edgeproto.DecodeControl(data)
+		hello, ok := m.(edgeproto.Hello)
+		if err != nil || !ok {
+			return
+		}
+		key, err := hello.PublicKey()
+		if err != nil {
+			return
+		}
+		if !write(edgeproto.Ready{ServerID: edgeproto.ServerID(key), State: edgeproto.StateClaimed, EdgeKey: priv.Public().(ed25519.PublicKey)}) {
+			return
+		}
+		if _, _, err = c.Read(ctx); err != nil {
+			return
+		}
+		if answer != nil {
+			_ = c.Close(answer.Code, answer.Reason)
+			return
+		}
+		_, _, _ = c.Read(ctx)
+	}
+}
+
+// edge leave on a server with a DSA host key, whose leave the edge
+// refuses, prints the edge's reason and the ways to remove the server,
+// and keeps edge-url. A leave the edge applies prints left; one it does
+// not answer within the wait does as before and says so.
+func TestEdgeLeaveAnswers(t *testing.T) {
+	refused := &websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: DSA host key signs no control messages (sign_frames)"}
+	applied := &websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "server is no longer enrolled at this edge"}
+	for _, row := range []struct {
+		name     string
+		dsa      bool
+		answer   *websocket.CloseError
+		left     bool
+		want     []string
+		wantNone string
+	}{
+		{"refused", true, refused, false, []string{
+			"the edge kept this server: the edge closed the control connection (status 1008): leave refused: DSA host key signs no control messages (sign_frames)",
+			"edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames), " +
+				"and this server's host key, <key>, is DSA, which never signs them; a new host key is a new server id, so leaving with one does not remove this server. " +
+				"To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove <id>`",
+			"to stop using the edge without telling it, run:",
+		}, "left "},
+		{"applied", false, applied, true, []string{"left <url>; members keep direct and tailnet access\n"}, "did not answer"},
+		{"no answer", false, nil, true, []string{"left <url>; members keep direct and tailnet access\n" +
+			"the edge did not answer within 200ms, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n"}, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			edge := httptest.NewServer(leavingEdge(row.answer))
+			defer edge.Close()
+			dir := t.TempDir()
+			if row.dsa {
+				writeDSAHostKey(t, dir)
+			}
+			id, err := serverID(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, _ := withConfig(t, dir, edge.URL)
+			var out bytes.Buffer
+			err = edgeLeave(&out, dir, edge.URL, edgeproto.PolicyAccount, path, 200*time.Millisecond)
+			if (err == nil) != row.left {
+				t.Fatalf("edge leave = %v, want left %v", err, row.left)
+			}
+			got := out.String()
+			if err != nil {
+				got += err.Error()
+			}
+			t.Logf("edge leave printed:\n%s", got)
+			r := strings.NewReplacer("<key>", server.HostKeyPath(dir), "<id>", id, "<url>", edge.URL)
+			for _, want := range row.want {
+				if !strings.Contains(got, r.Replace(want)) {
+					t.Errorf("edge leave lacks %q:\n%s", r.Replace(want), got)
+				}
+			}
+			if row.wantNone != "" && strings.Contains(got, row.wantNone) {
+				t.Errorf("edge leave holds %q:\n%s", row.wantNone, got)
+			}
+			values, err := serversetup.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := values["edge-url"] == edge.URL; kept == row.left {
+				t.Errorf("edge-url = %q after edge leave, want kept %v", values["edge-url"], !row.left)
+			}
+		})
+	}
+}

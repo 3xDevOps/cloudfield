@@ -1115,7 +1115,8 @@ func (r *Relay) leaveTurn(serverID string, t *serverTurn) {
 
 // leave removes reg's server at the server's request. A registration that
 // another enrollment replaced removes nothing: that enrollment already
-// told the server its claim.
+// told the server its claim. A claimed server is removed only from a
+// connection whose messages are signed.
 func (r *Relay) leave(reg *registration) error {
 	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
 	defer cancel()
@@ -1126,12 +1127,17 @@ func (r *Relay) leave(reg *registration) error {
 	defer release()
 	r.mu.Lock()
 	current, claimed := r.servers[reg.id] == reg, reg.claimed
-	if current {
+	refusal := unsignedLocked(reg)
+	kept := claimed && refusal != ""
+	if current && !kept {
 		r.dropClaimsLocked(reg.id)
 	}
 	r.mu.Unlock()
 	if !current {
 		return errReplaced
+	}
+	if kept {
+		return leaveRefused(reg.id, refusal)
 	}
 	r.CloseServer(reg.id)
 	if !claimed {

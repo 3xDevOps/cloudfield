@@ -2,14 +2,19 @@ package edgetest
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 // claimRead is the relay's view of the edge's account service, telling
@@ -49,6 +54,65 @@ func (h *harness) helloAs(s stormServer) *rawAgent {
 	a.send(edgeproto.Hello{Version: ch.Version, HostKey: s.signer.PublicKey().Marshal(), Signature: sig,
 		AgentVersion: "v0.0.0-leave", Name: s.name, AccessPolicy: edgeproto.PolicyAccount})
 	return a
+}
+
+// TestLeaveNeedsSignedMessages has the edge receive `cloudfield-server edge
+// leave`'s Unenroll as a plain message. The edge keeps the claimed
+// server and its owner, and the leave returns the edge's refusal and
+// keeps the server's owner: first at the connection, the edge having
+// recorded that the server signs, then, the record cleared as for a
+// server claimed before it signed, at the Unenroll. Passed as sent, the
+// same leave removes the server.
+func TestLeaveNeedsSignedMessages(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	s := h.newServer(edgeproto.PolicyAccount)
+	al := h.login(alice)[0]
+	h.claimServer(al, s)
+	es := h.edgeStore()
+	eventually(t, "the edge records the claimed server signing", func() error {
+		if signsSince(t, es, s.id).IsZero() {
+			return errors.New("no record")
+		}
+		return nil
+	})
+	s.stop()
+	hostKey, err := sshd.LoadOrCreateHostKey(filepath.Join(s.dir, "ssh", "host_ed25519_key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: s.dir, HostKey: hostKey, AccessPolicy: s.policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.proxy.setPlainToEdge(t, true)
+	for _, want := range []string{"unsigned; signed since", "leave refused: control messages not signed (sign_frames)"} {
+		_, err := leaver.Leave(context.Background(), waitTimeout)
+		if !errors.Is(err, edgeagent.ErrLeaveRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("plain leave = %v, want refused with %q", err, want)
+		}
+		t.Logf("plain leave: %v", err)
+		if owner := h.edgeOwner(s.id); owner == nil || owner.Login != alice.Login {
+			t.Fatalf("edge owner after a plain leave: %+v", owner)
+		}
+		if owner, err := s.state().Owner(); err != nil || owner == nil {
+			t.Fatalf("server owner after a refused leave: %+v, %v", owner, err)
+		}
+		if err := es.AcceptUnsigned(context.Background(), s.id); err != nil && !errors.Is(err, edgestore.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+
+	h.proxy.setPlainToEdge(t, false)
+	if answered, err := leaver.Leave(context.Background(), waitTimeout); err != nil || !answered {
+		t.Fatalf("signed leave = %v, %v", answered, err)
+	}
+	if _, err := es.Server(context.Background(), s.id); !errors.Is(err, edgestore.ErrNotFound) {
+		t.Fatalf("edge record after a signed leave: %v, want none", err)
+	}
+	if owner, err := s.state().Owner(); err != nil || owner != nil {
+		t.Fatalf("server owner after a signed leave: %+v, %v", owner, err)
+	}
 }
 
 // TestLeaveDuringAReconnect has `cloudfield-server edge leave` ask to

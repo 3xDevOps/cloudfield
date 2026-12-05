@@ -302,10 +302,30 @@ func (e signingWriteError) reason() string {
 	return cause.Error() + " (signing not recorded)"
 }
 
+// leaveRefusedError closes a connection whose leave the edge did not
+// apply. The server tells it from an applied leave by the close status.
+type leaveRefusedError struct{ reason string }
+
+func (e leaveRefusedError) Error() string { return "leave refused: " + e.reason }
+
+// leaveRefused logs that the edge kept claimed server serverID, which
+// asked to leave on a connection whose messages are not signed for
+// refusal, and returns the error that closes the connection.
+func leaveRefused(serverID string, refusal edgeproto.Refusal) error {
+	err := leaveRefusedError{"control messages not signed (sign_frames)"}
+	if refusal == edgeproto.RefusalClaimDSA {
+		err = leaveRefusedError{"DSA host key signs no control messages (sign_frames)"}
+	}
+	slog.Warn("relay: kept a server that asked to leave: the edge removes a server at its request only on a connection whose control messages are signed",
+		"server", serverID, "reason", err.reason)
+	return err
+}
+
 // closeStatus is the status a server's control channel closes with for
-// cause: a message that is not the next one the server signed is refused.
+// cause: a message that is not the next one the server signed, and a
+// leave the edge did not apply, are refused.
 func closeStatus(cause error) websocket.StatusCode {
-	if errors.As(cause, new(badFrame)) {
+	if errors.As(cause, new(badFrame)) || errors.As(cause, new(leaveRefusedError)) {
 		return websocket.StatusPolicyViolation
 	}
 	return websocket.StatusNormalClosure

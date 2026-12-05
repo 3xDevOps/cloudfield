@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net"
@@ -70,6 +71,10 @@ type fakeEdge struct {
 	signReady  func(f frameSigner, frame []byte) ([]byte, error)
 	// askSigned asks the server, in the ready, to sign its messages.
 	askSigned bool
+	// leaveClose is the close an Unenroll gets, the relay's close of an
+	// applied leave when unset; silentLeave leaves the connection open.
+	leaveClose  *websocket.CloseError
+	silentLeave bool
 
 	mu      sync.Mutex
 	tickets map[string]string
@@ -294,6 +299,13 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		select {
 		case ec.msgs <- m:
 		default:
+		}
+		if _, ok := m.(edgeproto.Unenroll); ok && !e.silentLeave {
+			answer := websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "server is no longer enrolled at this edge"}
+			if e.leaveClose != nil {
+				answer = *e.leaveClose
+			}
+			_ = c.Close(answer.Code, answer.Reason)
 		}
 	}
 }
@@ -988,8 +1000,8 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Leave(context.Background()); err != nil {
-		t.Fatal(err)
+	if answered, err := a.Leave(context.Background(), waitFor); err != nil || !answered {
+		t.Fatalf("leave = %v, %v; want answered", answered, err)
 	}
 	expect[edgeproto.Unenroll](t, edge.nextControl(t))
 	if owner, _ := state.Owner(); owner != nil {
@@ -997,6 +1009,56 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	}
 	if _, ok, _ := state.ClaimCode(); ok {
 		t.Error("claim code kept after leave")
+	}
+}
+
+// An edge that closes the leave's connection with a policy violation kept
+// the server: Leave returns its reason and keeps the owner and the claim
+// code.
+func TestLeaveRefusedKeepsTheOwner(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.leaveClose = &websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: control messages not signed (sign_frames)"}
+	dir := t.TempDir()
+	state := OpenState(dir)
+	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
+	setOwner(t, state, edge.pub, owner)
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.Leave(context.Background(), waitFor)
+	if !errors.Is(err, ErrLeaveRefused) || !strings.Contains(err.Error(), "(status 1008): leave refused: control messages not signed (sign_frames)") {
+		t.Fatalf("leave = %v, want the edge's refusal", err)
+	}
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	if got, err := state.Owner(); err != nil || got == nil || *got != owner {
+		t.Errorf("owner = %+v, %v; want %+v kept", got, err, owner)
+	}
+	if _, ok, _ := state.ClaimCode(); !ok {
+		t.Error("claim code removed after a refused leave")
+	}
+}
+
+// An edge that does not answer within the wait gets today's leave: the
+// owner is forgotten, and Leave says the edge did not answer.
+func TestLeaveTheEdgeDoesNotAnswer(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.silentLeave = true
+	dir := t.TempDir()
+	state := OpenState(dir)
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	start := time.Now()
+	answered, err := a.Leave(context.Background(), 200*time.Millisecond)
+	if err != nil || answered {
+		t.Fatalf("leave = %v, %v; want done and not answered", answered, err)
+	}
+	if took := time.Since(start); took > waitFor {
+		t.Errorf("leave took %s, want about its wait", took)
+	}
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	if owner, _ := state.Owner(); owner != nil {
+		t.Error("owner kept after a leave the edge did not answer")
 	}
 }
 
@@ -1013,7 +1075,7 @@ func TestLeavePrintsEachCleanupErrorOnItsOwnLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := a.Leave(context.Background())
+	_, err := a.Leave(context.Background(), waitFor)
 	expect[edgeproto.Unenroll](t, edge.nextControl(t))
 	if err == nil {
 		t.Fatal("leave succeeded with the edge state and claim code paths unwritable")
