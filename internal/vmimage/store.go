@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/sys/unix"
 
@@ -167,30 +166,21 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	img, id, served, cleanup, err := s.source(ctx, ref)
 	a, aliased := runtime.ImageAliasOf(s.Aliases, ref)
-	cause, legacy := err, ""
-	if aliased && err != nil {
+	id, served, err := s.fetch(ctx, ref, ref)
+	var unread sourceError
+	if aliased && errors.As(err, &unread) {
+		cause := err
+		var legacy string
 		if legacy, err = a.LegacyAtDigest(); err == nil {
-			img, id, served, cleanup, err = s.source(ctx, legacy)
+			id, served, err = s.fetch(ctx, legacy, ref)
 		}
 		if err != nil {
-			return fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+			return fmt.Errorf("%w; the old name at the same digest failed too: %w", cause, err)
 		}
-	}
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		err = fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
-		if legacy != "" {
-			err = fmt.Errorf("%w; %s was used instead and failed: %w", cause, legacy, err)
-		}
-		return err
-	}
-	if legacy != "" {
 		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
+	} else if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -207,19 +197,29 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 	return s.writeTags(tags)
 }
 
-// source resolves ref and reads its config, whose digest is the base id; a
-// registry serves the config blob only on that read.
-func (s *Store) source(ctx context.Context, ref string) (v1.Image, string, string, func(), error) {
-	img, served, cleanup, err := s.resolve(ctx, ref)
+// sourceError is a failure to read an image from where it comes from, as
+// opposed to a failure to build its disk.
+type sourceError struct{ error }
+
+func (e sourceError) Unwrap() error { return e.error }
+
+// fetch builds the base disk of src, whose config digest is its id, unless
+// one exists, and tags it ref.
+func (s *Store) fetch(ctx context.Context, src, ref string) (id, served string, err error) {
+	img, served, cleanup, err := s.resolve(ctx, src)
 	if err != nil {
-		return nil, "", "", nil, err
+		return "", "", sourceError{err}
 	}
+	defer cleanup()
 	digest, err := img.ConfigName()
 	if err != nil {
-		cleanup()
-		return nil, "", "", nil, fmt.Errorf("vmimage: image %s: %w", ref, err)
+		return "", "", sourceError{fmt.Errorf("vmimage: image %s: %w", src, err)}
 	}
-	return img, digest.String(), served, cleanup, nil
+	id = digest.String()
+	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
+		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
+	}
+	return id, served, nil
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;

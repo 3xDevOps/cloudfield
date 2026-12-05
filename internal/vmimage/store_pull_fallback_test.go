@@ -80,10 +80,10 @@ func TestStorePullsTheLegacyNameAtTheDigestWhenTheNewNameFails(t *testing.T) {
 	}
 }
 
-// A registry that serves a manifest but refuses its config blob fails that
-// pull too: the store falls back past a refused new name, and names both
-// refusals when the twin's blob is refused as well.
-func TestStoreFallsBackWhenTheConfigBlobIsRefused(t *testing.T) {
+// A registry that serves a manifest but refuses its config blob or a layer
+// fails that pull too: the store falls back past a refused new name, and
+// names both refusals when the twin's blob is refused as well.
+func TestStoreFallsBackWhenABlobIsRefused(t *testing.T) {
 	needTools(t, "mkfs.ext4")
 	img := testImage(t, goruntime.GOARCH, standardLayers(t)...)
 	digest, err := img.Digest()
@@ -94,11 +94,28 @@ func TestStoreFallsBackWhenTheConfigBlobIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, refused := range [][]string{{"cloudfield-standard"}, {"cloudfield-standard", "aether-standard"}} {
+	layers, err := img.Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lower, err := layers[0].Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		blob    string
+		refused []string
+	}{
+		{config.String(), []string{"cloudfield-standard"}},
+		{config.String(), []string{"cloudfield-standard", "aether-standard"}},
+		{lower.String(), []string{"cloudfield-standard"}},
+		{lower.String(), []string{"cloudfield-standard", "aether-standard"}},
+	} {
+		refused := tc.refused
 		reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for _, repo := range refused {
-				if r.Method == http.MethodGet && r.URL.Path == "/v2/3xdevops/"+repo+"/blobs/"+config.String() {
+				if r.Method == http.MethodGet && r.URL.Path == "/v2/3xdevops/"+repo+"/blobs/"+tc.blob {
 					http.Error(w, "blob refused for "+repo, http.StatusForbidden)
 					return
 				}
