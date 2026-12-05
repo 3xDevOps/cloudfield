@@ -162,3 +162,16 @@ func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) 
 	e.CreatedAt, e.HandledAt = decodeTime(createdAt), decodeTimePtr(handledAt)
 	return &e, nil
 }
+
+// dropTransferredEvents settles the earlier owner's open and inbox events
+// for a run that now belongs to to: the run is no longer theirs, so nothing
+// of theirs may wake on it.
+func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE run_id = ? AND member_id <> ? AND state IN (?, ?)`,
+		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox)
+	return err
+}

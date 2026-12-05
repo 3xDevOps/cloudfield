@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestMemberEventOncePerNeed(t *testing.T) {
@@ -104,5 +106,44 @@ func TestMemberEventMigrationOnAnExistingDatabase(t *testing.T) {
 	}
 	if _, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: "m-missing", NeedKey: "card:c1:failed", Kind: "card", State: MemberEventDigest}); err == nil {
 		t.Error("an event of a member that does not exist was recorded")
+	}
+}
+
+// A session handed to another member takes its earlier owner's open and
+// inbox events off their queue, by either transfer path; the new owner's
+// events stay.
+func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	byHandoff := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	byTransfer := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	for _, e := range []*MemberEvent{
+		{MemberID: ada.ID, RunID: byHandoff.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen},
+		{MemberID: ada.ID, RunID: byTransfer.ID, NeedKey: "question:q-2", Kind: "question", State: MemberEventInbox},
+		{MemberID: bob.ID, RunID: byTransfer.ID, NeedKey: "question:q-3", Kind: "question", State: MemberEventOpen},
+	} {
+		if _, err := db.RecordMemberEvent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: byHandoff.ID,
+		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TransferRun(ctx, byTransfer.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	for member, want := range map[domain.MemberID]int{ada.ID: 0, bob.ID: 1} {
+		if open, err := db.OpenMemberEvents(ctx, member); err != nil || len(open) != want {
+			t.Fatalf("open events of %s after the handoffs = %+v, %v; want %d", member, open, err, want)
+		}
+	}
+	var dropped int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE member_id = ? AND state = ? AND handled_at IS NOT NULL`,
+		ada.ID, MemberEventDropped).Scan(&dropped); err != nil || dropped != 2 {
+		t.Fatalf("Ada's dropped events = %d, %v; want both", dropped, err)
 	}
 }
