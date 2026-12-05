@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -77,6 +78,8 @@ type Config struct {
 	// now, or why it no longer acts for them, such as a revocation. Nil keeps
 	// the scopes a connector turn's prompt was sent with.
 	ConnectorGrant func(ctx context.Context, member domain.MemberID, connectorID string) ([]string, error)
+	// Grants is what the members' grants to their Assistant are read from.
+	Grants grant.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -108,11 +111,13 @@ type Service struct {
 	closing bool
 
 	watches Watches
+	grants  *grant.Decider
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member)}
+	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+		grants: &grant.Decider{Store: cfg.Grants, Scopes: cfg.ConnectorScopes, Now: time.Now}}
 }
 
 type member struct {

@@ -80,7 +80,7 @@ func (s *Service) passByRule(ctx, conv context.Context, m *member, c protocol.As
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your rule %q covers it.", c.Method, r.Wording)); err != nil {
 		return fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil)
 	return nil
 }
 

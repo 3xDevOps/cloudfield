@@ -1,0 +1,234 @@
+// Package grant decides whether a member's grant lets their delegate make
+// a call without asking, as docs/plans/2026-12-04-assistant-liaison.md
+// (Grants, Enforcement) sets out.
+package grant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// Kind is what a decision lets the caller do.
+type Kind int
+
+const (
+	// Rules: no grant passes the call; an approval rule, auto-approval or a
+	// card decides it, as without grants.
+	Rules Kind = iota
+	// CardOnly: a connector turn whose scopes, as they are now, do not
+	// cover the method; only a card passes it.
+	CardOnly
+	// Pass: the grant covers the call; it runs without a card.
+	Pass
+)
+
+// Origin is the turn a call came from. Running is false when no queued
+// turn runs: nothing vouches for the call, so no grant passes it.
+type Origin struct {
+	Name      string
+	Connector bool
+	Scopes    []string
+	Running   bool
+}
+
+// Call is one call of member's delegate. Confirmed marks a call the
+// approver judges, as opposed to a reversible one; OtherMember is the
+// card's mark of a call on another member's session or account.
+type Call struct {
+	Origin      Origin
+	Member      domain.MemberID
+	Method      string
+	Params      json.RawMessage
+	Confirmed   bool
+	OtherMember bool
+}
+
+// Decision is Decide's answer. A Pass names the capability, the grant
+// version and the need the call answers.
+type Decision struct {
+	Kind         Kind
+	Reason       string
+	Capability   store.GrantCapability
+	GrantID      string
+	GrantVersion int
+	NeedKey      string
+}
+
+// Store is what Decide reads.
+type Store interface {
+	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*store.Authority, error)
+	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	QuestionByID(ctx context.Context, id string) (*store.Question, error)
+}
+
+// Decider decides calls. Scopes names the connector scopes, any one of
+// which lets a connector call a method.
+type Decider struct {
+	Store  Store
+	Scopes func(method string) []string
+	Now    func() time.Time
+}
+
+// restricted is never granted (the plan's restricted list, as the
+// Assistant's methods reach it).
+var restricted = []string{
+	protocol.MethodTemplateLaunch, protocol.MethodEnvSave, protocol.MethodLaunchDefaultsSet, protocol.MethodRunProtect,
+	protocol.MethodRunHandoff, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
+	protocol.MethodAssistantRemember, protocol.MethodAssistantForget,
+}
+
+var capabilities = map[string]store.GrantCapability{
+	protocol.MethodQuestionAnswer:  store.CapAnswerQuestions,
+	protocol.MethodRunInputRespond: store.CapAnswerPermissions,
+	protocol.MethodRunInject:       store.CapActMessage,
+	protocol.MethodRunRoomPost:     store.CapActMessage,
+	protocol.MethodRunLaunch:       store.CapActLaunch,
+	protocol.MethodRunRelaunch:     store.CapActLaunch,
+	protocol.MethodRunModeSwitch:   store.CapActSteer,
+	protocol.MethodRunPause:        store.CapActSteer,
+	protocol.MethodRunResume:       store.CapActSteer,
+	protocol.MethodRunKill:         store.CapActClose,
+	protocol.MethodRunClose:        store.CapActClose,
+	protocol.MethodRunArchive:      store.CapActClose,
+	protocol.MethodRunPRCreate:     store.CapActPRCreate,
+	protocol.MethodRunPRMerge:      store.CapMergeWhen,
+	protocol.MethodWatchCreate:     store.CapObserve,
+	protocol.MethodWatchUpdate:     store.CapObserve,
+	protocol.MethodWatchDelete:     store.CapObserve,
+}
+
+// released are the capabilities a grant may pass so far: decision D1
+// gives R2 observe and answering questions, and observe gates no call.
+var released = []store.GrantCapability{store.CapAnswerQuestions}
+
+// Capability is the capability a grant needs for method; restricted is
+// true for a method no grant passes, and ok false for one no capability
+// names. A confirmed watch.create or watch.update relays, which is
+// act.message.
+func Capability(method string, confirmed bool) (c store.GrantCapability, isRestricted, ok bool) {
+	if slices.Contains(restricted, method) {
+		return "", true, false
+	}
+	c, ok = capabilities[method]
+	if confirmed && (method == protocol.MethodWatchCreate || method == protocol.MethodWatchUpdate) {
+		c = store.CapActMessage
+	}
+	return c, false, ok
+}
+
+// Covers reports whether a call of method from o may pass without a card
+// as far as connector scopes go: any turn not from a connector, or one
+// whose connector holds one of the scopes method needs, which scopes names
+// (none for a method no connector may call).
+func Covers(o Origin, method string, scopes func(method string) []string) bool {
+	if !o.Connector {
+		return true
+	}
+	return scopes != nil && slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(o.Scopes, s) })
+}
+
+// Decide is the effective authority for c: not paused, the grant's current
+// version (not revoked, not expired), the ceiling, the released
+// capabilities and, in a connector turn, the connector's live scopes. The
+// member's role stays the handler's. An error leaves the call to Rules.
+func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
+	if !Covers(c.Origin, c.Method, d.Scopes) {
+		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
+	}
+	capability, isRestricted, ok := Capability(c.Method, c.Confirmed)
+	switch {
+	case isRestricted:
+		return rules(c.Method + " is never granted"), nil
+	case !ok:
+		return rules("no capability names " + c.Method), nil
+	case !slices.Contains(released, capability):
+		return rules(string(capability) + " is not granted in this release"), nil
+	case c.OtherMember:
+		return rules("another member's session is never granted"), nil
+	case !c.Origin.Running:
+		return rules("no running turn vouches for the call"), nil
+	}
+	p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](c.Params)
+	if err != nil || p.QuestionID == "" {
+		return rules("the call names no question"), nil
+	}
+	if p.OptionID == "" || p.Text != "" {
+		return rules("a grant answers only with one of the question's options"), nil
+	}
+	q, err := d.Store.QuestionByID(ctx, p.QuestionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return rules("question " + p.QuestionID + " not found"), nil
+	}
+	if err != nil {
+		return rules(""), fmt.Errorf("grant: read question %s: %w", p.QuestionID, err)
+	}
+	if q.InPerson {
+		return rules("question " + q.ID + " is for a person"), nil
+	}
+	run, err := d.Store.GetRun(ctx, q.RunID)
+	if errors.Is(err, store.ErrNotFound) {
+		return rules("session " + string(q.RunID) + " not found"), nil
+	}
+	if err != nil {
+		return rules(""), fmt.Errorf("grant: read session %s: %w", q.RunID, err)
+	}
+	// A handoff changes MemberID, never HomeMemberID: a received session
+	// stays outside every grant.
+	if run.MemberID != c.Member || run.HomeMemberID != c.Member {
+		return rules("session " + string(run.ID) + " is not the member's own"), nil
+	}
+	a, err := d.Store.DelegateAuthority(ctx, c.Member, run.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return rules("workspace " + string(run.WorkspaceID) + " not found"), nil
+	}
+	if err != nil {
+		return rules(""), fmt.Errorf("grant: read the grant in %s: %w", run.WorkspaceID, err)
+	}
+	g := a.Grant
+	switch {
+	case g == nil:
+		return rules("no grant in workspace " + string(run.WorkspaceID)), nil
+	case a.Pause != nil:
+		return rules("paused at " + a.Pause.PausedAt.UTC().Format(time.RFC3339) + " from " + a.Pause.Via), nil
+	case g.Revoked:
+		return rules("the grant is revoked"), nil
+	case g.ExpiresAt != nil && !d.Now().Before(*g.ExpiresAt):
+		return rules("the grant expired at " + g.ExpiresAt.UTC().Format(time.RFC3339)), nil
+	case !slices.Contains(g.Capabilities, capability):
+		return rules("the grant does not hold " + string(capability)), nil
+	case !slices.Contains(a.Ceiling.Capabilities, capability):
+		return rules("the workspace's ceiling does not allow " + string(capability)), nil
+	}
+	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version, NeedKey: "question:" + q.ID}, nil
+}
+
+func rules(reason string) Decision { return Decision{Kind: Rules, Reason: reason} }
+
+type passKey struct{}
+
+// Passed is a call a grant passed, as its audit entry records it.
+type Passed struct {
+	Origin       string
+	NeedKey      string
+	GrantID      string
+	GrantVersion int
+}
+
+// WithPass marks ctx as carrying a call p passed.
+func WithPass(ctx context.Context, p Passed) context.Context {
+	return context.WithValue(ctx, passKey{}, p)
+}
+
+// PassOf returns the pass WithPass put on ctx.
+func PassOf(ctx context.Context) (Passed, bool) {
+	p, ok := ctx.Value(passKey{}).(Passed)
+	return p, ok
+}

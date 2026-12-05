@@ -59,6 +59,9 @@ const (
 	auditApprovalCard = "card"
 )
 
+// ApprovalGrant is the audit approval of a call a grant passed.
+const ApprovalGrant = "grant"
+
 // ErrUnknownCapability refuses a capability name GrantCapabilities lacks.
 var ErrUnknownCapability = errors.New("store: unknown grant capability")
 
@@ -123,6 +126,15 @@ type Pause struct {
 	Device   string
 }
 
+// Authority is member's grant in a workspace, nil when there is none, and,
+// with a grant, the workspace's ceiling and the member's Pause (nil when
+// not paused), read together.
+type Authority struct {
+	Grant   *Grant
+	Ceiling *Ceiling
+	Pause   *Pause
+}
+
 // DelegateGrantStore keeps grants, ceilings and Pause. Every change is
 // recorded in the same transaction as a security audit entry.
 type DelegateGrantStore interface {
@@ -146,6 +158,9 @@ type DelegateGrantStore interface {
 	PauseDelegates(ctx context.Context, member domain.MemberID, w GrantWriter) (*Pause, error)
 	// ResumeDelegates ends member's Pause and reports whether there was one.
 	ResumeDelegates(ctx context.Context, member domain.MemberID, w GrantWriter) (bool, error)
+	// DelegateAuthority reads what member's delegate may do in workspace,
+	// ErrNotFound for a workspace that does not exist.
+	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error)
 }
 
 var _ DelegateGrantStore = (*DB)(nil)
@@ -476,4 +491,41 @@ func (d *DB) ResumeDelegates(ctx context.Context, member domain.MemberID, w Gran
 		return false, fmt.Errorf("store: commit resume: %w", err)
 	}
 	return true, nil
+}
+
+func (d *DB) DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error) {
+	a, err := d.delegateAuthority(ctx, member, workspace)
+	if err != nil {
+		return nil, fmt.Errorf("store: delegate authority: %w", err)
+	}
+	return a, nil
+}
+
+func (d *DB) delegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error) {
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// getCeiling returns the default ceiling for any id, so a missing
+	// workspace is refused first.
+	var one int
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM workspaces WHERE id = ?`, workspace).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	a := &Authority{}
+	if a.Grant, err = getGrant(ctx, tx, member, workspace); errors.Is(err, ErrNotFound) {
+		return &Authority{}, tx.Commit()
+	} else if err != nil {
+		return nil, err
+	}
+	if a.Ceiling, err = getCeiling(ctx, tx, workspace); err != nil {
+		return nil, err
+	}
+	if a.Pause, err = getPause(ctx, tx, member); err != nil {
+		return nil, err
+	}
+	return a, tx.Commit()
 }
