@@ -263,7 +263,7 @@ func TestClaimCutOffSaysItWasNotConfirmed(t *testing.T) {
 			}
 			cause, ok := strings.CutSuffix(err.Error(), "\n"+claimAdvice)
 			if !ok || !strings.HasPrefix(cause, "ssh handshake with "+EdgeHost(w.serverID())+": ssh: handshake failed: ") ||
-				!(tc.name == "reset" && connReset(err) || strings.HasSuffix(cause, tc.cause)) || strings.Contains(cause, "\n") {
+				(tc.name != "reset" || !connReset(err)) && !strings.HasSuffix(cause, tc.cause) || strings.Contains(cause, "\n") {
 				t.Fatalf("claim cut off: %q, want the connection error ending in %q, then %q", err, tc.cause, claimAdvice)
 			}
 		})
