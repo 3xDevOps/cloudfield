@@ -16,7 +16,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// paddingGuest is packingGuest whose pack also holds the objects pad names,
+// paddingGuest is packingGuest that, as the guest does, leaves out a have
+// its checkout lacks, and whose pack also holds the objects pad names,
 // which no want reaches.
 type paddingGuest struct {
 	packingGuest
@@ -29,7 +30,9 @@ func (g paddingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStr
 		revs.WriteString(id + "\n")
 	}
 	for _, id := range req.GetHaves() {
-		revs.WriteString("^" + id + "\n")
+		if exec.Command("git", "-C", g.checkout, "cat-file", "-e", id).Run() == nil {
+			revs.WriteString("^" + id + "\n")
+		}
 	}
 	list := exec.Command("git", "-C", g.checkout, "rev-list", "--objects", "--no-object-names", "--stdin")
 	list.Stdin = strings.NewReader(revs.String())
@@ -163,5 +166,32 @@ func TestEvidenceChargesEachObjectItsOverhead(t *testing.T) {
 	}
 	if want := fmt.Sprintf("sent 3 objects counting %d bytes", total); !strings.Contains(err.Error(), want) {
 		t.Fatalf("refusal %q does not say %q", err, want)
+	}
+}
+
+// The store's last snapshot tree names notes.txt, but the guest lacks that
+// tree, so it sends notes.txt again, which the tree reaches only through
+// that have.
+func TestEvidenceAcceptsWhatAHaveTheGuestLacksReaches(t *testing.T) {
+	r, _ := paddedReceive(t, 0)
+	r.receive(t)
+	store := r.store(t)
+	notes := gitOutput(t, r.checkout, "rev-parse", "HEAD:notes.txt")
+	cmd := exec.Command("git", "-C", store, "mktree")
+	cmd.Stdin = strings.NewReader("100644 blob " + notes + "\tnotes.txt\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := strings.TrimSpace(string(out))
+	gitOutput(t, store, "update-ref", snapshotPublishedRef, last)
+	r.write(t, "more.txt", "after the last snapshot\n")
+	r.commit(t, "more")
+	tree, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, store)
+	if err != nil {
+		t.Fatalf("evidence from a guest that lacks the last snapshot tree %s: %v", last, err)
+	}
+	if got := gitOutput(t, store, "cat-file", "-p", tree+":more.txt"); got != "after the last snapshot" {
+		t.Fatalf("more.txt of the received tree reads %q", got)
 	}
 }
