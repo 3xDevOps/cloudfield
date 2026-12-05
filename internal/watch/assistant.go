@@ -54,7 +54,27 @@ const followKeyPrefix = "assistant:"
 // the run or wrote to it, so only the next one is news. A live assistant
 // watch on the run's default conditions without the key, such as one
 // aether_watch made an assistant watch, is that watch too.
+//
+// On the member's own live run in a workspace where their grant observes,
+// the watch is held: it does not expire, and neither a new watch nor a
+// renewal takes the run's need as seen, since the assistant did not start
+// it. followGranted releases it when that stops holding.
 func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain.RunID) (protocol.WatchResult, error) {
+	held, err := s.granted(ctx, member, run)
+	if err != nil {
+		return protocol.WatchResult{}, err
+	}
+	res, err := s.follow(ctx, member, run, held)
+	if err != nil || !held || res.Watch.State == protocol.WatchDone {
+		return res, err
+	}
+	if err = s.store.HoldWatch(ctx, res.Watch.ID); err != nil {
+		return protocol.WatchResult{}, err
+	}
+	return res, nil
+}
+
+func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain.RunID, held bool) (protocol.WatchResult, error) {
 	conditions, err := s.normalize(protocol.WatchTargetRun, nil)
 	if err != nil {
 		return protocol.WatchResult{}, err
@@ -75,13 +95,13 @@ func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain
 			Target:         protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: string(run)},
 			Source:         protocol.WatchSourceAssistant,
 			IdempotencyKey: key,
-		}, true)
+		}, !held)
 		if err != nil {
 			return res, err
 		}
 		switch res.Watch.State {
 		case protocol.WatchExpired:
-			return s.renew(ctx, member, res.Watch.ID)
+			return s.renew(ctx, member, res.Watch.ID, !held)
 		case protocol.WatchDone:
 			r, err := s.store.GetRun(ctx, run)
 			if err != nil {
@@ -98,8 +118,9 @@ func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain
 }
 
 // renew restarts member's expired assistant watch id for DefaultExpiry,
-// taking the need its run stands in now as seen, as a new watch would.
-func (s *Service) renew(ctx context.Context, member domain.MemberID, id string) (protocol.WatchResult, error) {
+// with baseline taking the need its run stands in now as seen, as a new
+// watch would.
+func (s *Service) renew(ctx context.Context, member domain.MemberID, id string, baseline bool) (protocol.WatchResult, error) {
 	for range 4 {
 		w, err := s.owned(ctx, member, id)
 		if err != nil {
@@ -110,8 +131,10 @@ func (s *Service) renew(ctx context.Context, member domain.MemberID, id string) 
 		}
 		now := s.now()
 		w.State, w.EndedAt, w.UpdatedAt, w.ExpiresAt, w.NextCheckAt = protocol.WatchActive, nil, now, now.Add(DefaultExpiry), &now
-		if err = s.baseline(ctx, w); err != nil {
-			return protocol.WatchResult{}, err
+		if baseline {
+			if err = s.baseline(ctx, w); err != nil {
+				return protocol.WatchResult{}, err
+			}
 		}
 		err = s.store.UpdateWatch(ctx, w)
 		if errors.Is(err, store.ErrConflict) {

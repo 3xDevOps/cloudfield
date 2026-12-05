@@ -279,6 +279,17 @@ func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapa
 	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version}
 }
 
+// Observes is whether a lets the delegate observe at now: a grant that is
+// not paused, revoked or expired holds a capability the ceiling allows.
+// Observe is the least capability, so any of them observes.
+func Observes(a *store.Authority, now time.Time) bool {
+	g := a.Grant
+	if g == nil || a.Pause != nil || g.Revoked || g.ExpiresAt != nil && !now.Before(*g.ExpiresAt) {
+		return false
+	}
+	return slices.ContainsFunc(g.Capabilities, func(c store.GrantCapability) bool { return slices.Contains(a.Ceiling.Capabilities, c) })
+}
+
 // stopped decides a call a rule or auto-approval could pass: CardOnly
 // while the member is paused or their grant in any workspace the call acts
 // in is revoked, else Rules. A store fault leaves it to a card.

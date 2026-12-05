@@ -1,0 +1,182 @@
+package watch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// keepEvents closes the wake batches that are due, follows the runs
+// grants cover, and once every sweepEvery records the needs that have no
+// event yet.
+func (s *Service) keepEvents(ctx context.Context) {
+	if s.events == nil {
+		return
+	}
+	if err := s.events.CloseBatches(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("watch: close due wake batches", "error", err)
+	}
+	if err := s.followGranted(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("watch: follow the sessions grants cover", "error", err)
+	}
+	if now := s.now(); now.Sub(s.swept) >= sweepEvery {
+		s.swept = now
+		if err := s.sweep(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("watch: sweep for needs with no event", "error", err)
+		}
+	}
+}
+
+// granted is whether run is member's own live run, not one they received
+// and have not adopted, in a workspace where their grant observes.
+func (s *Service) granted(ctx context.Context, member domain.MemberID, id domain.RunID) (bool, error) {
+	if s.events == nil {
+		return false, nil
+	}
+	run, err := s.store.GetRun(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("session %s: %w", id, err)
+	}
+	return s.covers(ctx, member, run, s.events.Observes)
+}
+
+type observer func(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
+
+func (s *Service) covers(ctx context.Context, member domain.MemberID, run *domain.Run, observes observer) (bool, error) {
+	if run.MemberID != member || run.AdoptionNeeded || run.Status.Terminal() {
+		return false, nil
+	}
+	return observes(ctx, member, run.WorkspaceID)
+}
+
+// followGranted releases each held watch whose run a grant no longer
+// covers, to expire DefaultExpiry from now as a renewed watch would, and
+// follows every run a grant covers that has no held watch.
+func (s *Service) followGranted(ctx context.Context) error {
+	type scope struct {
+		member domain.MemberID
+		ws     domain.WorkspaceID
+	}
+	seen := map[scope]bool{}
+	observes := func(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
+		k := scope{member, ws}
+		if ok, read := seen[k]; read {
+			return ok, nil
+		}
+		ok, err := s.events.Observes(ctx, member, ws)
+		if err == nil {
+			seen[k] = ok
+		}
+		return ok, err
+	}
+	held, err := s.store.HeldWatches(ctx)
+	if err != nil {
+		return err
+	}
+	type follow struct {
+		member domain.MemberID
+		run    domain.RunID
+	}
+	kept := map[follow]bool{}
+	var errs []error
+	for _, w := range held {
+		run, rerr := s.store.GetRun(ctx, w.RunID)
+		ok := false
+		switch {
+		case errors.Is(rerr, store.ErrNotFound):
+		case rerr != nil:
+			errs = append(errs, fmt.Errorf("session %s: %w", w.RunID, rerr))
+			continue
+		default:
+			if ok, rerr = s.covers(ctx, w.MemberID, run, observes); rerr != nil {
+				errs = append(errs, rerr)
+				continue
+			}
+		}
+		if ok {
+			kept[follow{w.MemberID, w.RunID}] = true
+			continue
+		}
+		if _, rerr = s.store.ReleaseWatch(ctx, w.ID, s.now().Add(DefaultExpiry)); rerr != nil {
+			errs = append(errs, rerr)
+		}
+	}
+	members, err := s.store.DelegateEngagedMembers(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, m := range members {
+		runs, err := s.store.ListLiveRunsOwnedBy(ctx, m)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, run := range runs {
+			if kept[follow{m, run.ID}] {
+				continue
+			}
+			ok, err := observes(ctx, m, run.WorkspaceID)
+			if err == nil && ok {
+				_, err = s.Follow(ctx, m, run.ID)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("follow session %s for %s: %w", run.ID, m, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sweep records, for each member who uses grants, an event for each open
+// question of theirs and each need of their own live runs that has none,
+// through the recorder and need keys the watch path and coord use, so the
+// two cannot make two events of one need.
+func (s *Service) sweep(ctx context.Context) error {
+	members, err := s.store.DelegateEngagedMembers(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, m := range members {
+		questions, err := s.store.MemberOpenQuestions(ctx, m)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		for _, q := range questions {
+			if err = s.events.Record(ctx, memberevent.QuestionEvent(q)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		runs, err := s.store.ListLiveRunsOwnedBy(ctx, m)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		for _, listed := range runs {
+			run, needs, _, merr := s.matchedNeeds(ctx, listed)
+			if merr != nil {
+				errs = append(errs, merr)
+				continue
+			}
+			r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
+			for _, n := range needs {
+				if n.input != nil {
+					r.inputs[n.key] = n.input
+				}
+				e, ok := s.eventOf(m, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key})
+				if !ok {
+					continue
+				}
+				if err = s.events.Record(ctx, e); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

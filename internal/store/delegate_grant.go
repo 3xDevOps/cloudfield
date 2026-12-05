@@ -164,6 +164,8 @@ type DelegateGrantStore interface {
 	// DelegateEngaged reports whether member has a grant in any workspace,
 	// revoked or not, or a Pause: whether grants decide anything for them.
 	DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error)
+	// DelegateEngagedMembers lists every member DelegateEngaged holds for.
+	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
 }
 
 var _ DelegateGrantStore = (*DB)(nil)
@@ -540,4 +542,24 @@ func (d *DB) DelegateEngaged(ctx context.Context, member domain.MemberID) (bool,
 		return false, fmt.Errorf("store: delegate engaged: %w", err)
 	}
 	return engaged, nil
+}
+
+func (d *DB) DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT member_id FROM delegate_grants UNION SELECT member_id FROM delegate_pauses ORDER BY member_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: delegate engaged members: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []domain.MemberID
+	for rows.Next() {
+		var m domain.MemberID
+		if err = rows.Scan(&m); err != nil {
+			return nil, fmt.Errorf("store: delegate engaged members: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: delegate engaged members: %w", err)
+	}
+	return out, nil
 }

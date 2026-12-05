@@ -37,6 +37,9 @@ const (
 	// DefaultExpiry and MaxExpiry bound a watch's life.
 	DefaultExpiry = 14 * 24 * time.Hour
 	MaxExpiry     = 90 * 24 * time.Hour
+	// sweepEvery is how often housekeeping records the needs of members
+	// who use grants that have no event yet.
+	sweepEvery = time.Hour
 	// maxBackoff caps the wait between failing evaluations.
 	maxBackoff = 15 * time.Minute
 	// maxPushAttempts bounds the pushes of one notice.
@@ -56,6 +59,12 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
 	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
+	HoldWatch(ctx context.Context, id string) error
+	ReleaseWatch(ctx context.Context, id string, expires time.Time) (bool, error)
+	HeldWatches(ctx context.Context) ([]*store.Watch, error)
+	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
+	ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error)
+	MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*store.Question, error)
 }
 
 // Runs is what the scheduler knows about a live run that its row does not.
@@ -98,8 +107,9 @@ type Config struct {
 	// Grants decides the relays of the Assistant's watches; nil keeps no
 	// grants.
 	Grants *grant.Decider
-	// Events records the needs the watches Follow makes find; nil records
-	// none.
+	// Events records the needs the watches Follow makes find, and has
+	// housekeeping close wake batches, follow the runs grants cover and
+	// sweep for needs with no event; nil does none of it.
 	Events Events
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
@@ -148,6 +158,9 @@ type Service struct {
 	// unsaved holds watches whose startup check failed and whose retry
 	// could not be saved; housekeep retries them until one is.
 	unsaved map[string]bool
+	// swept is when housekeep last swept for needs with no event; only
+	// housekeep reads or writes it.
+	swept time.Time
 }
 
 // New builds the service; call Start to begin.
@@ -496,6 +509,7 @@ func (s *Service) housekeep(ctx context.Context) {
 	for _, id := range unsaved {
 		s.recheck(ctx, id)
 	}
+	s.keepEvents(ctx)
 	s.deliverDue(ctx)
 	s.deliverAssistant(ctx)
 	s.deliverWaits(ctx)

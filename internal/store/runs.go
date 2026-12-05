@@ -285,6 +285,15 @@ func (d *DB) ListActiveRuns(ctx context.Context) ([]*domain.Run, error) {
 		runSnapshotQuery(d.runTable(), `runs.status IN (`+placeholders+`)`)+` ORDER BY runs.created_at, runs.rowid`, args...)
 }
 
+// ListLiveRunsOwnedBy returns member's runs whose status is non-terminal
+// and that they need not adopt.
+func (d *DB) ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error) {
+	placeholders, args := liveStatusArgs()
+	return d.listRuns(ctx, "list live sessions of a member",
+		runSnapshotQuery(d.runTable(), `runs.member_id = ? AND runs.adoption_needed = 0 AND runs.status IN (`+placeholders+`)`)+
+			` ORDER BY runs.created_at, runs.rowid`, append([]any{member}, args...)...)
+}
+
 // liveStatusArgs returns the SQL placeholders and arguments for every
 // non-terminal run status.
 func liveStatusArgs() (string, []any) {
