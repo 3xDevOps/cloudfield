@@ -18,9 +18,9 @@ type lockID struct {
 	node, owner uint64
 }
 
-// lockCall is a call out that can change records. Its answer's lock_seq is
-// above mark, the highest heard when it was sent, since the service decided
-// it after that answer.
+// lockCall is a call out that can change records or a flock. Its answer's
+// lock_seq is above mark, the highest heard when it was sent, since the
+// service decided it after that answer.
 type lockCall struct {
 	run  string
 	mark uint64
@@ -43,8 +43,11 @@ const (
 	stepSet stepKind = iota
 	// stepEnd is a LockRelease: the record ends.
 	stepEnd
-	// stepRelease ends the record if h is linked to it.
+	// stepRelease unlinks h, ending the record at its last link.
 	stepRelease
+	// stepOnlyOther is a refused non-waiting flock: the service dropped the
+	// open file's flock only if it was of another type than the one asked.
+	stepOnlyOther
 )
 
 // lockStep is one change, at key 2*lock_seq.
@@ -56,13 +59,9 @@ type lockStep struct {
 	h          uint64
 }
 
-// releaseEndsRecord is the service's link rule (locks.released): a Release
-// of any handle linked to a record ends it. #1938 changes the service to
-// unlink the handle and end the record at its last link; then this is false.
-const releaseEndsRecord = true
-
 // lockState is what the guest believes the service holds for one record:
-// its ranges and the handles linked to it, any of whose Release ends it.
+// its ranges and the handles linked to it; the Release of its last link ends
+// it, as locks.released does. An open file's flock is the range [0, 0].
 type lockState struct {
 	ranges []lockRange
 	links  []uint64
@@ -84,9 +83,13 @@ func (s lockState) apply(st lockStep) lockState {
 	case stepRelease:
 		if i := slices.Index(s.links, st.h); i >= 0 {
 			s.links = slices.Delete(slices.Clone(s.links), i, i+1)
-			if releaseEndsRecord || len(s.links) == 0 {
+			if len(s.links) == 0 {
 				s = lockState{}
 			}
+		}
+	case stepOnlyOther:
+		if len(s.ranges) > 0 && s.ranges[0].typ != st.typ {
+			s = lockState{}
 		}
 	}
 	return s
@@ -135,6 +138,10 @@ type lockRecord struct {
 	held
 }
 
+type lockedFile struct {
+	flock held
+}
+
 // lockTable is what the VM's programs believe they hold through the mount,
 // kept so the guest can take it again when the service lost it.
 type lockTable struct {
@@ -144,10 +151,20 @@ type lockTable struct {
 	// seq is the highest lock_seq heard from run.
 	seq     uint64
 	records map[lockID]*lockRecord
+	// files has an entry from opened until the handle's Release ran or was
+	// given up; every flock call goes through such a handle, since a Release
+	// is sent after every call through it was answered.
+	files map[uint64]*lockedFile
 }
 
 func newLockTable() *lockTable {
-	return &lockTable{records: map[lockID]*lockRecord{}}
+	return &lockTable{records: map[lockID]*lockRecord{}, files: map[uint64]*lockedFile{}}
+}
+
+func (t *lockTable) opened(h uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.files[h] = &lockedFile{flock: held{out: map[*lockCall]struct{}{}}}
 }
 
 func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
@@ -181,6 +198,14 @@ func (t *lockTable) releasing(h uint64) *lockCall {
 			r.out[c] = struct{}{}
 		}
 	}
+	return c
+}
+
+func (t *lockTable) beginFlock(h uint64) *lockCall {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.call(nil, h)
+	t.files[h].flock.out[c] = struct{}{}
 	return c
 }
 
@@ -222,6 +247,10 @@ func (t *lockTable) newRun(run string) (lost bool) {
 		clear(r.out)
 		r.done(nil)
 		t.settle(id, r)
+	}
+	for _, f := range t.files {
+		clear(f.flock.out)
+		f.flock.done(nil)
 	}
 	return lost
 }
@@ -279,15 +308,16 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 	return lost, stale
 }
 
-// released ends c, the Release of c.h. Only an answer of 0 with a number
-// releases; EBUSY, a refusal at the kept bound, changes nothing and the
-// caller sends the Release again. ESTALE means the service holds the id for
-// another file: an Open of another client rebound it, which ended the
-// records as a Release does, at a point no number gives. The table
-// places the program's close just after the call's mark and reports
-// a loss: the service may lack a range taken through another handle after
-// that mark, which a retake of what is believed takes again, or still hold
-// one the table ended, until it ends that record.
+// released ends c, the Release of c.h; the file is forgotten once the
+// Release ran. Only an answer of 0 with a number releases; EBUSY, a refusal
+// at the kept bound, changes nothing and the caller sends the Release again.
+// ESTALE means the service holds the id for another file: an Open of
+// another client rebound it, which ended the records as a Release does, at
+// a point no number gives. The table places the program's close just after
+// the call's mark and reports a loss: the service may lack a range taken
+// through another handle after that mark, which a retake of what is
+// believed takes again, or still hold one the table ended, until it ends
+// that record.
 func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -311,18 +341,61 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 		r.done(c)
 		t.settle(id, r)
 	}
+	if key != 0 {
+		delete(t.files, c.h)
+	}
 	return lost, stale
 }
 
-// failed ends c, which got no answer (EIO: the call's time limit, or a
-// repeat refused as lost) and whose error the program got: what the program
-// believes is what it held before c, and so is the table. Within the same
-// run the service may have run c, so the table reports a loss: a retake of
-// what is believed takes again what c may have unlocked or downgraded, and
-// downgrades what it may have upgraded; a range c may have taken stays on
-// the service until it ends that record. A new run holds nothing and was
-// reported. It is for calls whose error the program receives: Lock calls. A
-// given-up LockRelease or Release is not ended with it.
+// lostUnlock, lostFlockUnlock and lostRelease end c, a call that will get
+// no answer, whose program was told it ran: the unlock of start to end (a
+// LockRelease is that of 0 to offsetMax), the flock unlock of c.h, or the
+// Release of c.h. A lock call gets no answer when the service refuses its
+// repeat as lost, when the transport gives it up, or when the run changes;
+// the caller ends each such call before it calls newRun. What the program
+// gave up leaves what the table holds, placed just after c's mark: the
+// service ran it after that, if at all, possibly after answers numbered
+// later, so each reports a loss.
+func (t *lockTable) lostUnlock(c *lockCall, start, end uint64) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, start: start, end: end, typ: unix.F_UNLCK})
+}
+
+func (t *lockTable) lostFlockUnlock(c *lockCall) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f := t.files[c.h]
+	f.flock.add(lockStep{key: 2*c.mark + 1, typ: unix.F_UNLCK})
+	f.flock.done(c)
+	return true
+}
+
+func (t *lockTable) lostRelease(c *lockCall) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.files, c.h)
+	return t.gaveUp(c, lockStep{key: 2*c.mark + 1, kind: stepRelease, h: c.h})
+}
+
+// gaveUp adds st to the records of c and ends c. t.mu is held.
+func (t *lockTable) gaveUp(c *lockCall, st lockStep) (lost bool) {
+	for _, id := range c.ids {
+		if r := t.records[id]; r != nil {
+			r.add(st)
+			r.done(c)
+			t.settle(id, r)
+			lost = true
+		}
+	}
+	return lost
+}
+
+// failed ends c, a Lock call that will get no answer, as lostUnlock ends
+// one, but whose error the program got: what the program believes is what
+// it held before c, and so is the table. The service may have run c, so
+// the table reports a loss. A LockRelease or Release given up is ended by
+// lostUnlock or lostRelease.
 func (t *lockTable) failed(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -330,6 +403,12 @@ func (t *lockTable) failed(c *lockCall) (lost bool) {
 		if r := t.records[id]; r != nil {
 			r.done(c)
 			t.settle(id, r)
+			lost = c.run == t.run
+		}
+	}
+	if f := t.files[c.h]; f != nil {
+		if _, out := f.flock.out[c]; out {
+			f.flock.done(c)
 			lost = c.run == t.run
 		}
 	}
@@ -343,9 +422,38 @@ func (t *lockTable) settle(id lockID, r *lockRecord) {
 	}
 }
 
+// flocked ends a flock call through c.h with its answer (#1858's rules),
+// except EINPROGRESS to a wait, as ranged.
+func (t *lockTable) flocked(c *lockCall, a lockAnswer, wait bool, typ int16) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lost, stale = t.answered(c, a)
+	if !stale && a.errno == unix.EINPROGRESS {
+		return lost, stale
+	}
+	f := t.files[c.h]
+	switch {
+	case stale || a.seq == 0:
+	case a.errno == 0:
+		f.flock.add(lockStep{key: 2 * a.seq, typ: typ, h: c.h})
+	case !wait:
+		f.flock.add(lockStep{key: 2 * a.seq, kind: stepOnlyOther, typ: typ})
+	}
+	f.flock.done(c)
+	return lost, stale
+}
+
 // holds reports whether the VM holds or waits for a lock. t.mu is held.
 func (t *lockTable) holds() bool {
-	return len(t.records) > 0
+	if len(t.records) > 0 {
+		return true
+	}
+	for _, f := range t.files {
+		if len(f.flock.out) > 0 || len(f.flock.now().ranges) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // holding reports whether the guest renews its lease and stamps its calls.
