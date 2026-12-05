@@ -58,6 +58,7 @@ func TestKVMHandleSurvivesANewServiceRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unix.Unmount(mnt, unix.MNT_DETACH) })
+	hostLocks := startHostLocker(t, filepath.Join(share, "a.txt"))
 	fa, fb := openRW(t, filepath.Join(mnt, "0", "a.txt")), openRW(t, filepath.Join(mnt, "0", "b.txt"))
 
 	r.mu.Lock()
@@ -94,8 +95,7 @@ func TestKVMHandleSurvivesANewServiceRun(t *testing.T) {
 	if err := fcntlLock(fa, unix.F_SETLK, unix.F_WRLCK); err != nil {
 		t.Fatalf("a write lock through a descriptor opened before the new run = %v, want it taken", err)
 	}
-	if locked, release := hostLock(t, "fcntl", filepath.Join(share, "a.txt")); locked {
-		release()
+	if hostLocks.took("fcntl") {
 		t.Error("a host process took the lock the reopened handle holds")
 	}
 	if _, err := fa.WriteAt([]byte("A"), 0); err != nil {
