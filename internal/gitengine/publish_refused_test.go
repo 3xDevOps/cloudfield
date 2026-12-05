@@ -210,3 +210,34 @@ func TestARetryOfAnExtraRepositoryTellsTheOwnerWorkspace(t *testing.T) {
 		t.Fatal("no branch event")
 	}
 }
+
+// A retry moves a branch a member pushed to only when the session's HEAD is
+// a fast-forward of it in the workspace repository: what the checkout's
+// object directory says of the two commits does not decide it.
+func TestARetryChecksTheFastForwardInTheWorkspaceRepository(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	refusal := refusedPublish(t, e, repo)
+	checkout, err := e.checkoutPath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + refusal.Branch
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, member)
+	runCheckoutGit(t, checkout, "reset", "--quiet", "--hard", "HEAD~1")
+	next := commitRandom(t, checkout, "next.bin", 100)
+	head := commitRandom(t, checkout, "last.bin", 100)
+	runCheckoutGit(t, checkout, "fetch", "--quiet", repo, ref)
+	writeParents(t, checkout, member, next)
+	if _, err = exec.Command("git", "-C", checkout, "merge-base", "--is-ancestor", member, head).Output(); err != nil {
+		t.Fatalf("the checkout's object directory does not give %s %s as an ancestor: %v", head, member, err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RetryRefusedPublish(ctx, refusal, "ws1"); err == nil {
+		t.Fatal("RetryRefusedPublish = nil, want the member's push left in place")
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s after the retry, want the member's push %s", refusal.Branch, tip, member)
+	}
+}
