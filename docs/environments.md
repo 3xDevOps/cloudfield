@@ -37,8 +37,24 @@ In your environment `sudo` needs no password; in a session it depends on the ses
 [permission tier](security.md#permission-tiers).
 
 The server uses the image tagged for its own release, from
-`ghcr.io/3xdevops/aether-standard:<tag>`. An admin can point it elsewhere with
-`--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
+`ghcr.io/3xdevops/cloudfield-standard:<tag>` when the release's signed manifest
+(`aether-release.json`) lists that image, and from
+`ghcr.io/3xdevops/aether-standard:<tag>` when it does not, as every release
+before the `cloudfield-*` images does. The server reads the manifest once at
+start; when it cannot (`serve` logs `session images keep their aether-*
+names`, or `CLOUDFIELD_NO_UPDATE_CHECK` is set) it uses the `aether-standard`
+name. The manifest lists both names at one digest, and only those two
+release images get a second local tag: Docker tags the `cloudfield-*` image it
+pulls or finds at that digest as its `aether-*` name, and takes a missing
+`cloudfield-*` name from a local `aether-*` image at that digest instead of
+pulling it; the session VM image store tags the `aether-*` name when it pulls
+the `cloudfield-*` one at that digest. So a start that cannot read the
+manifest finds the image on the host without a pull. The tag is local and
+never pushed. A change of name between starts keeps your environment and its
+unsaved changes. A container keeps the name it started from; the hourly
+cleanup keeps both names while either is used and removes them together. An
+admin can point the server elsewhere with `--standard-image`; a pinned image
+is used and fingerprinted by its own name only, and gets no second tag. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).
 
@@ -429,6 +445,41 @@ pressure](failure-handling.md#recover-from-disk-pressure) and [Recover from
 memory pressure](failure-handling.md#recover-from-memory-pressure) have the
 thresholds and what to do.
 
+### Live sessions per member
+
+`max_live_sessions_per_member` is checked when a member starts or reopens a
+session: it refuses one that would give them more live sessions than the
+limit. Live means queued, provisioning, running or needing attention,
+subsessions included, in every workspace, paused or asleep or not. A
+handoff is not checked: it moves a session and adds no load, so it can take
+the member who receives it over the limit. A finished session,
+one that only keeps its sandbox, and a
+[spare session](enhanced-sessions.md#spare-sessions) do not count. It is
+`0`, no limit, on a new server and after an upgrade. Lowering it stops
+nothing that runs: a member over it is refused with
+`<member> has 9 live sessions, more than the limit of 8; close 2 or ask a
+super admin`: the number to close leaves them one under the limit.
+
+A super admin sets it in **Settings → Server → Live sessions per member**,
+which calls `server.live_session_limit`. The row suggests the most live
+sessions any member owns now; at that value a member who has that many can
+start no more until one closes. No
+role, launch option, preference or grant raises it for one member; a super
+admin's own sessions count too.
+
+At the limit, a launch, and a relaunch of a closed session, is refused with
+`-32002`:
+
+```text
+Ada has 8 live sessions, the limit; close one or ask a super admin
+```
+
+A launch that asked to wait for room is refused all the same. A subsession
+waits instead, as it does for room
+([coordination.md](coordination.md#subsessions)): it starts once the member
+is under the limit. The count and the new session are written in one
+transaction, so two launches at one below the limit never both start.
+
 ## Sessions in virtual machines
 
 `--session-runtime` (config key `session-runtime`) defaults to `docker`. With
@@ -592,7 +643,9 @@ What changes:
 - The agent's program loads from a read-only disk the server builds for
   each version the home holds ([vm-guest.md](vm-guest.md#agent-programs)).
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
-  about 1 GB per member. A version's disk is deleted once a newer one
+  about 1 GB per member who has them installed; a session that runs
+  another member's installation on a shared account attaches that member's
+  disks. A version's disk is deleted once a newer one
   exists and no VM uses it, and the newest once no VM has used it for 7
   days.
 - No ownership pass runs over the home: every file in it shows as the
@@ -771,8 +824,9 @@ session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec
 `/workspace` as the session's user, which is never root. A session with
 extra repos (`cloudfield session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
-workspace variables, your `$HOME` and tool caches, `AETHER_RUN_ID` and
-`AETHER_WORKSPACE_ID`.
+workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
+`CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
+the same value.
 
 Install system packages with `sudo`, for example `sudo apt-get install -y
 libpq-dev`. In a Default session that `sudo` runs without asking anyone, since no

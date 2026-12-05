@@ -157,10 +157,11 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   // Stable handlers, so a hover or a keystroke does not re-render every row.
   const togglePin = useCallback(async (item: MemoryItem) => {
     try {
-      const { item: next } = item.pinned_at ? await client.memoryUnpin(workspaceID, item.id) : await client.memoryPin(workspaceID, item.id)
+      const { item: next, warnings } = item.pinned_at ? await client.memoryUnpin(workspaceID, item.id) : await client.memoryPin(workspaceID, item.id)
       glide('pin')
       patch(next)
       refresh()
+      for (const warning of warnings ?? []) toast.warning(warning)
     } catch (error) {
       toast.error(message(error))
     }

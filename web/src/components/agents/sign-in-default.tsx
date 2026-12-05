@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { label } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
-import { LoginFacts, NothingAdded, StepBody } from '@/components/agents/sign-in-parts'
+import { LoginFacts, NothingAdded, signInCommand, type SignInKind, SignInKindChoice, StepBody } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -31,6 +31,7 @@ type Ended = { agent: AgentInfo } | { error: string }
 /**
  * Signs an agent's default login in as `cloudfield agent login` does: its login_command runs in a fresh Environment terminal tab
  * as `<login_command>; exit`, so nothing typed after the agent exits reaches a shell. The login it saves is read back from agent.list.
+ * An agent with a console_login_command first asks which account to sign in to, and runs that command for the Console.
  */
 export function DefaultSignIn({ target, client }: { target: SignInTarget; client: Api }) {
   const { agents } = useAgentList(client)
@@ -55,6 +56,15 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const [attached, setAttached] = useState(false)
   const input = useRef<SignInInput | null>(null)
   const name = agent ? label(agent) : target.agent
+  const [chosen, setChosen] = useState<SignInKind | null>(null)
+  // The command Start ran, so nothing read afterwards changes what the terminal types or the heading names.
+  const [startedCommand, setStartedCommand] = useState<string | null>(null)
+  const defaultKind = loginsOn ? logins.logins?.find((item) => item.id === 'default')?.kind : undefined
+  // The preselection is the default login's kind; until it is read nothing is checked, so Start waits for a read or a pick.
+  const kindRead = !loginsOn || logins.logins !== null
+  const kind = chosen ?? (!kindRead ? null : defaultKind === 'console' || defaultKind === 'api_key' ? 'console' : 'subscription')
+  const choosing = !!agent?.console_login_command && startedCommand === null
+  const command = startedCommand ?? (agent && (agent.console_login_command ? kind && signInCommand(agent, kind) : signInCommand(agent, 'subscription')))
   const steps = ['Sign in', 'Done']
 
   useEffect(() => {
@@ -83,6 +93,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
 
   const again = () => {
     setTab(loginTab(target.agent))
+    setStartedCommand(null)
     setExited(false)
     setAttached(false)
     setEnded(null)
@@ -91,9 +102,9 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const header = (
     <DialogHeader>
       <DialogTitle>Sign in to {name}{target.mode === 'again' && ' again'}</DialogTitle>
-      {agent?.login_command && !ended && (
+      {command && !ended && (
         <DialogDescription>
-          Runs <span className="font-code">{agent.login_command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
+          Runs <span className="font-code">{command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
         </DialogDescription>
       )}
     </DialogHeader>
@@ -113,7 +124,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     const read = 'agent' in ended ? ended.agent : null
     const failure = 'error' in ended ? ended.error
       : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
-        : read!.login_found === false ? `${agent?.login_command} ended, but no login was found in your home` : null
+        : read!.login_found === false ? `${command} ended, but no login was found in your home` : null
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
     return (
       <>
@@ -144,16 +155,43 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     )
   }
 
+  if (choosing) {
+    return (
+      <>
+        {header}
+        <StepIndicator steps={steps} current={0} />
+        <StepBody>
+          {!kindRead && logins.error !== null && (
+            <Callout tone="failed" role="alert" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={() => void logins.reload()}>Retry</Button>}>
+              <span className="font-code"><ServerText text={logins.error} /></span>
+              <p className="text-ui-sm text-text">Your default login&apos;s kind is unknown: pick one below, or read the logins again.</p>
+            </Callout>
+          )}
+          {kindRead || logins.error !== null
+            ? <SignInKindChoice value={kind} onChange={setChosen} use="default" />
+            : <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>}
+        </StepBody>
+        <div className={dialogFooterClass}>
+          <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
+          <Button disabled={!kind || !command} onClick={() => {
+            setChosen(kind)
+            setStartedCommand(command!)
+          }}>Start sign-in</Button>
+        </div>
+      </>
+    )
+  }
+
   return (
     <>
       {header}
       <StepIndicator steps={steps} current={0} />
-      {agent?.login_command ? (
+      {command ? (
         <SignInTerminal
           key={attempt}
           agent={{ name: target.agent, display_name: name }}
           socket={() => client.terminalSocket(tab)}
-          initialLine={`${agent.login_command}; exit\r`}
+          initialLine={`${command}; exit\r`}
           input={input}
           paste={claude}
           onAttached={() => setAttached(true)}

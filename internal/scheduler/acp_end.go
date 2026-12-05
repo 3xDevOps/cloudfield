@@ -426,19 +426,21 @@ func (d *acpDriver) letGo(run domain.RunID) *acpRun {
 
 // shutdown detaches every session from its keeper without recording or
 // reporting its end: the adapter, its turn and its requests run on, and the
-// next server process reattaches and adopts them.
+// next server process reattaches and adopts them. A halted VM's keeper is
+// not asked: it answers nothing.
 func (d *acpDriver) shutdown() {
 	d.mu.Lock()
 	d.closed = true
 	type detaching struct {
+		run  domain.RunID
 		r    *acpRun
 		sess *acphost.Session
 	}
 	var all []detaching
-	for _, r := range d.runs {
+	for run, r := range d.runs {
 		r.stopping = true
 		if r.session != nil {
-			all = append(all, detaching{r, r.session})
+			all = append(all, detaching{run, r, r.session})
 		}
 	}
 	d.mu.Unlock()
@@ -455,7 +457,10 @@ func (d *acpDriver) shutdown() {
 				// a cancel or answer written from here on fails with
 				// acpkeeper.ErrDetached, and the next server delivers it.
 				x.sess.Detach()
-				if err := x.r.keeper.Detach(ctx); err != nil {
+				if d.s.runHalted(ctx, x.run) {
+					// Closing the connection ends the session.
+					x.r.release()
+				} else if err := x.r.keeper.Detach(ctx); err != nil {
 					slog.Warn("scheduler: detach from the agent's keeper", "error", err)
 				}
 			}

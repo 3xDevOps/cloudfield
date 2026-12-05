@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -54,6 +55,7 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
+	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	store.PushStore
 }
 
@@ -64,12 +66,18 @@ type Runs interface {
 	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 }
 
+// Control is who controls a run, for whom its questions wait.
+type Control interface {
+	Status(run string) (control.Snapshot, bool)
+}
+
 // Config wires the service. Store, Bus, Runs, Budgets and KeyPath are
-// required.
+// required. Without Control, a run's questions wait on its owner.
 type Config struct {
 	Store   Store
 	Bus     events.Bus
 	Runs    Runs
+	Control Control
 	Budgets Budgets
 	// KeyPath is the server's VAPID key file, created on first use.
 	KeyPath string
@@ -101,12 +109,20 @@ type Need struct {
 // Clear whenever the run is read needing nothing. Either is called again
 // after retry while it fails and the run stays as it was. Notice is a
 // member's news of a workspace, after their devices, called again after
-// retry while it fails and the news still stands.
+// retry while it fails with other than Final and the news still stands.
 type Sink interface {
 	Need(ctx context.Context, run *domain.Run, n Need) error
 	Clear(ctx context.Context, run domain.RunID) error
 	Notice(ctx context.Context, member domain.MemberID, n Notice) error
 }
+
+// Final wraps a Sink error that trying again cannot cure, such as a Slack
+// link that no longer works: a retried notice gives up on it, and Inform
+// reports it.
+type Final struct{ Err error }
+
+func (f Final) Error() string { return f.Err.Error() }
+func (f Final) Unwrap() error { return f.Err }
 
 type noSink struct{}
 
@@ -119,6 +135,7 @@ type Service struct {
 	store   Store
 	bus     events.Bus
 	runs    Runs
+	control Control
 	budgets Budgets
 	key     *vapidKey
 	client  *http.Client
@@ -203,6 +220,7 @@ func New(cfg Config) (*Service, error) {
 		store:   cfg.Store,
 		bus:     cfg.Bus,
 		runs:    cfg.Runs,
+		control: cfg.Control,
 		budgets: cfg.Budgets,
 		key:     key,
 		client:  cfg.Client,
@@ -234,7 +252,7 @@ func (s *Service) Start(ctx context.Context) error {
 	sub, err := s.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
-		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards,
+		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -510,7 +528,7 @@ func (s *Service) offer(ctx context.Context, run *domain.Run, n *need, offered m
 	if !started && s.routed(ctx, run, n) {
 		return false
 	}
-	payload, err := json.Marshal(notification{Title: RunTitle(run), Body: n.body, Run: string(run.ID)})
+	payload, err := json.Marshal(message{notification: notification{Title: RunTitle(run), Body: n.body, Run: string(run.ID)}, URL: n.url})
 	if err != nil {
 		slog.Warn("push: encode notification", "run", run.ID, "error", err)
 		return false
@@ -560,6 +578,9 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	if !n.since.IsZero() && n.since.Before(now) {
 		route = max(route, RouteOf(prefs, kind, n.since))
 	}
+	if n.digest && route == RouteNow {
+		route = RouteDigest
+	}
 	if route != RouteNow {
 		if err = s.queueNeed(ctx, run, n, kind, route == RouteOvernight); err == nil {
 			return true
@@ -604,10 +625,19 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 			break
 		}
 	}
+	// A question follows the agent's own requests and the run's status,
+	// and comes before a finished run's notice.
+	if !held {
+		if n, err = s.asked(ctx, run, n); err != nil {
+			return nil, nil, false, err
+		}
+	}
 	if n == nil {
 		return run, nil, held, nil
 	}
-	n.member = run.MemberID
+	if n.member == "" {
+		n.member = run.MemberID
+	}
 	n.key = string(n.member) + "|" + n.key
 	reaches, err := s.reachesRun(ctx, n.member, run)
 	if err != nil || !reaches {

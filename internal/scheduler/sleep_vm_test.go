@@ -97,7 +97,7 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 	return r.commands[id]
 }
 
-func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
+func (r *saveRuntime) SavedMemory(context.Context, runtime.ID) (uint64, error) { return 0, nil }
 
 func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
 	r.mu.Lock()

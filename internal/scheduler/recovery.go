@@ -111,6 +111,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		// normal recovery, otherwise a natural exit leaves the row stranded.
 		s.startSupervision(entry)
 	}
+	if err = s.cfg.Store.CheckLiveSessionLimit(ctx, old.MemberID); err != nil {
+		return nil, err
+	}
 	if old.HomeMemberID == "" && old.MemberID != old.AccountMember() {
 		return nil, fmt.Errorf("%w: session %s predates the narrowed account share, and its container still mounts the account owner's whole home; it stays closed, so launch a new session",
 			ErrInvalidTransition, run)
@@ -207,9 +210,16 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// Re-read so a stale snapshot cannot clobber metadata. The sidecar's
 	// closing report and turn end are cleared on disk before the row reopens,
 	// so a crash after promotion cannot re-arm the reopened run with them.
+	// The limit is read again here, after any wait for a sleep or for
+	// admission, so a refusal from the row's own check below is rare; that
+	// refusal puts back what this clears.
+	if err = s.cfg.Store.CheckLiveSessionLimit(ctx, fresh.MemberID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	s.mu.Lock()
 	sameEntry := s.runs[run] == entry
+	reported, idleReason, idleShown, agentReport, parkedAt, relaunchedAt := entry.reported, entry.idleReason, entry.idleShown, entry.agentReport, entry.parkedAt, entry.relaunchedAt
 	var clearErr error
 	if sameEntry {
 		entry.reported = ""
@@ -224,9 +234,6 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	}
 	if clearErr != nil {
 		return nil, fmt.Errorf("scheduler: relaunch: clear the reported outcome: %w", clearErr)
-	}
-	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
-		return nil, err
 	}
 	// archiveMu serializes this re-read-then-promote against SetArchived
 	// so the two can never interleave. s.mu does the same against Seen, so
@@ -271,6 +278,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		runningRow.ArchivedAt = nil
 	}
 	if updateErr := s.cfg.Store.UpdateRun(ctx, &runningRow); updateErr != nil {
+		// A row the limit refused stays closed, as the session was before.
+		if limit := (*store.LiveSessionLimitError)(nil); errors.As(updateErr, &limit) && s.runs[run] == entry {
+			entry.reported, entry.idleReason, entry.idleShown, entry.agentReport, entry.parkedAt, entry.relaunchedAt = reported, idleReason, idleShown, agentReport, parkedAt, relaunchedAt
+			if restoreErr := s.writeSidecar(entry.sidecar()); restoreErr != nil {
+				updateErr = errors.Join(updateErr, fmt.Errorf("scheduler: restore the closed session's sidecar after a failed relaunch: %w", restoreErr))
+			}
+		}
 		if wasArchived {
 			// No restore was published, so clients still show the run as
 			// archived; put the original timer back to match.
@@ -418,6 +432,11 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		return joinRollback(unseenErr, unopenedErr)
 	}
 
+	// Only a relaunch the row took ends the waits: a refused one leaves
+	// them as the closed session had them.
+	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
+		return nil, rollback(err)
+	}
 	if paused && asleep {
 		if !reserved {
 			return nil, rollback(retainedTransitionError())
@@ -1091,7 +1110,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			}
 			if captureErr := s.captureFinishEvidence(ctx, r.ID, r.Status, identity); captureErr != nil {
 				logEvidenceFailure(r.ID, captureErr)
-				s.persistEvidencePending(r.ID, identity)
+				s.persistEvidencePending(r.ID, identity, captureErr)
 				owner.lifecycleMu.Unlock()
 				continue
 			}
@@ -1314,6 +1333,11 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: load run before recovery snapshot", "run", run, "error", err)
@@ -1377,7 +1401,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 		logEvidenceFailure(run, err)
 	}
 	if err != nil {
-		s.persistEvidencePending(run, identity)
+		s.persistEvidencePending(run, identity, err)
 	}
 	return err
 }

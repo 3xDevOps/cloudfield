@@ -115,6 +115,11 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		return fmt.Errorf("store: create session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !r.Spare && !r.Status.Terminal() {
+		if err := liveSessionLimit(ctx, tx, r.MemberID); err != nil {
+			return fmt.Errorf("store: create session: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status,
 		                   reason, branch, worktree, protected, created_at, started_at,
@@ -412,6 +417,11 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: update session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !r.Status.Terminal() {
+		if err = reopenWithinLimit(ctx, tx, r.ID); err != nil {
+			return fmt.Errorf("store: update session: %w", err)
+		}
+	}
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
 	}
@@ -721,6 +731,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	}
 	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE questions SET owner_member_id = ? WHERE run_id = ?`, to, id); err != nil {
+		return fmt.Errorf("store: transfer session questions: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)

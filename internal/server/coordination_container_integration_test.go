@@ -237,7 +237,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	}
 }
 
-// assertRealizedMounts reads the four coordination binds back off the live
+// assertRealizedMounts reads the five coordination binds back off the live
 // container. The bridge source must be the staged copy of the very binary
 // the server was told to stage, named by its own content hash.
 func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run, user string) bool {
@@ -248,10 +248,11 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	}
 	staged := filepath.Join(e.dataDir, "runtime", "bin", "aether-server-"+fileDigest(t, e.serverBinary))
 	want := map[string]string{
-		coordtransport.BinaryPath:        resolved(t, staged),
-		coordtransport.CLIPath:           resolved(t, staged),
-		coordtransport.CloudfieldCLIPath: resolved(t, staged),
-		coordtransport.MountDir:          resolved(t, e.coordDir(run)),
+		coordtransport.BinaryPath:           resolved(t, staged),
+		coordtransport.CloudfieldBinaryPath: resolved(t, staged),
+		coordtransport.CLIPath:              resolved(t, staged),
+		coordtransport.CloudfieldCLIPath:    resolved(t, staged),
+		coordtransport.MountDir:             resolved(t, e.coordDir(run)),
 	}
 	realized := make(map[string]container.MountPoint, len(insp.Container.Mounts))
 	for _, m := range insp.Container.Mounts {

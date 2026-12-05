@@ -45,24 +45,43 @@ func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() 
 // lock the VM holds or a call waits for, as one change of the lock state:
 // one lock_seq and a new generation. It reads the time once it holds s.mu:
 // a tick's own value is when it was due, and a time read before the lock
-// misses a stall spent waiting for it.
+// misses a stall spent waiting for it. A lapse first waits for the calls
+// the gate let through, and holds off the later ones, which then meet the
+// new generation; it reads the time again after that wait, which a freeze
+// of the monitor can stretch.
 func (s *server) tick(now func() time.Time) {
 	s.mu.Lock()
+	s.silent++
+	due := s.lapseDue(now)
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.lapseDue(now) {
+		return
+	}
+	held := len(s.locks.records) + len(s.locks.flocks)
+	s.locks.close()
+	s.lockSeq++
+	s.lockGen++
+	slog.Warn("home: released the locks of a guest not heard from", "locks", held, "after", LockLease)
+}
+
+// lapseDue reads the time, takes a gap over leaseStall since it last did
+// for a stall of the service, and reports whether the lease has run out
+// with a lock held or waited for. s.mu is held.
+func (s *server) lapseDue(now func() time.Time) bool {
 	at := now()
 	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
 		s.notBefore = at.Add(LockRenewInterval)
 	}
 	s.lastTick = at
-	s.silent++
 	held := len(s.locks.records) + len(s.locks.flocks)
-	if s.silent < lapseTicks || at.Before(s.notBefore) || held == 0 && s.waiting.Load() == 0 {
-		return
-	}
-	s.locks.close()
-	s.lockSeq++
-	s.lockGen++
-	slog.Warn("home: released the locks of a guest not heard from", "locks", held, "after", LockLease)
+	return s.silent >= lapseTicks && !at.Before(s.notBefore) && (held != 0 || s.waiting.Load() != 0)
 }
 
 // renew starts the silence again and returns the generation of the locks.

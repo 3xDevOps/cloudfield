@@ -1,11 +1,16 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -498,8 +503,16 @@ func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
 // SnapshotFile writes a consistent copy of the database at db to path,
 // which must not exist, without opening it as a store. An update takes one
 // once the server has closed the store and before a release migrates the
-// schema, so a rollback can restore it.
+// schema, so a rollback can restore it. The server is down while it runs,
+// so where the filesystem clones files the copy shares the database's
+// blocks. Anywhere else, or while another process has the database open,
+// SQLite writes every page of it again.
 func SnapshotFile(db, path string) error {
+	cloneErr := cloneSnapshot(db, path)
+	if cloneErr == nil {
+		return nil
+	}
+	slog.Info("store: copying the whole database for the snapshot, because it could not be cloned", "database", db, "error", cloneErr)
 	conn, err := sql.Open("sqlite", "file:"+url.PathEscape(db)+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return fmt.Errorf("store: open %s: %w", db, err)
@@ -509,6 +522,55 @@ func SnapshotFile(db, path string) error {
 		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
 	}
 	return nil
+}
+
+// cloneSnapshot clones the database file to path while it holds the
+// database to itself, with the write-ahead log emptied into the file
+// first. The clone gets its name only once it is on disk, so a snapshot
+// that exists is whole.
+func cloneSnapshot(db, path string) (err error) {
+	pool, err := sql.Open("sqlite", "file:"+url.PathEscape(db)+"?mode=rw&_pragma=busy_timeout(5000)&_pragma=locking_mode(EXCLUSIVE)")
+	if err != nil {
+		return err
+	}
+	defer pool.Close() //nolint:errcheck // nothing was written
+	ctx := context.Background()
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close() //nolint:errcheck // nothing was written
+	var busy, logged, checkpointed int
+	if err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logged, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return errors.New("the write-ahead log could not be emptied")
+	}
+	tmp := path + ".clone"
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if out, cerr := exec.Command("cp", "--reflink=always", "--", db, tmp).CombinedOutput(); cerr != nil {
+		return fmt.Errorf("%w: %s", cerr, bytes.TrimSpace(out))
+	}
+	if err = syncPath(tmp); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncPath(filepath.Dir(path))
+}
+
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // ReadSchemaVersion reads the schema version of the database at path

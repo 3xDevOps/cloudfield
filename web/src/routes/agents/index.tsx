@@ -225,7 +225,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           signIn={signIn}
                           client={client}
                           agent={loginAgent}
-                          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id })}
+                          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })}
                           onCancelled={() => void logins.reload()}
                         />
                       )}

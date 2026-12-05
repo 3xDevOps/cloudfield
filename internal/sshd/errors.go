@@ -61,6 +61,9 @@ func rpcError(err error) *protocol.Error {
 	if errors.As(err, &typed) && typed != nil {
 		return typed
 	}
+	if limit := (*store.LiveSessionLimitError)(nil); errors.As(err, &limit) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: limit.Error()}
+	}
 	if errors.Is(err, permissions.ErrNoAccess) {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: store.ErrNotFound.Error()}
 	}
@@ -85,7 +88,8 @@ func rpcError(err error) *protocol.Error {
 		case errors.Is(err, store.ErrNotFound):
 			code = protocol.CodeNotFound
 		case errors.Is(err, scheduler.ErrSignedOut), errors.Is(err, scheduler.ErrNoStartLogin), errors.Is(err, scheduler.ErrEnvironmentPays),
-			errors.Is(err, scheduler.ErrNoAddedLogins):
+			errors.Is(err, scheduler.ErrNoAddedLogins),
+			errors.Is(err, scheduler.ErrNoConsoleSignIn):
 			code = protocol.CodeInvalidState
 		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse),
 			errors.Is(err, scheduler.ErrRunShellTabLimit), errors.Is(err, scheduler.ErrAgentInstallRunning),

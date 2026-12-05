@@ -349,7 +349,7 @@ unavailable identity service is reported as `-32004`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/` and any other non-API path | the SPA (fallback to `index.html`) |
-| `POST` | `/api/v1/<rpc.method>` | any control-channel method, dispatched through the shared webgate |
+| `POST` | `/api/v1/<rpc.method>` | any control-channel method but `knowledge.*` ([knowledge.md](knowledge.md)), dispatched through the shared webgate |
 | `GET` | `/api/v1/run/<run_id>/patch` | `run.patch` |
 | `GET` | `/api/runs/<run_id>/terminal-history` | non-dashboard compatibility stream of the complete retained raw ANSI archive |
 | `POST` | `/api/runs/<run_id>/terminal-history` | legacy form compatibility for that raw archive; not a dashboard action |
@@ -1141,6 +1141,13 @@ is deleted
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 Any other value, or any value for a session whose sandbox removal is
 pending, closes as a close without it, which fails while the boot fails.
+A close that needs that boot waits for it until 20 seconds after the
+boot or the close started, whichever was first, inside the gateway's
+60-second call limit and the connector's 40-second tool limit; past that
+it fails with `Cloudfield is
+booting the VM to commit its work, and gives up by <time>` while the boot
+goes on on the server
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1571,11 +1578,12 @@ The dashboard also calls these methods through the same route:
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
+| `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or reopen one (a handoff is not checked), and how many the member with the most owns now. A launch or relaunch past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin` ([environments.md](environments.md#live-sessions-per-member)) |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cloudfield agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cloudfield agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cloudfield agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
 | `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
@@ -1662,9 +1670,9 @@ empty fields omitted.
 | `memory.show` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"chain":[MemoryItem]}`; `chain` holds the notes it replaced and was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | `{"workspace_id":"...","member_id":"..."}` (`member_id` optional, default the caller) | `{"text":"<team-memory workspace=..."}`: the brief a new session of that member gets now, `""` when there is nothing to brief |
 | `memory.add` | `{"workspace_id":"...","kind":"decision"\|"convention"\|"gotcha"\|"preference","text":"...","files":["..."],"supersedes":"note-...","scope":"workspace"\|"member","pin":false}` (only `workspace_id`, `kind` and `text` required) | `{"item":MemoryItem,"duplicate":false,"similar":[MemoryItem],"warnings":["..."]}`; with `duplicate` the item is the live note that already holds the text; up to 3 `similar` live notes; `warnings`, omitted when empty, names what failed after the note was stored |
-| `memory.pin` | `{"workspace_id":"...","id":"note-...","scope":"workspace"\|"member"}` (`scope` optional, default the note's own) | `{"item":MemoryItem}` |
-| `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem}` |
-| `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."]}`, the notes deleted, sorted |
+| `memory.pin` | `{"workspace_id":"...","id":"note-...","scope":"workspace"\|"member"}` (`scope` optional, default the note's own) | `{"item":MemoryItem,"warnings":["..."]}`; `warnings`, omitted when empty, names what failed after the change was stored |
+| `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"warnings":["..."]}`; `warnings`, omitted when empty, names what failed after the change was stored |
+| `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."],"warnings":["..."]}`, the notes deleted, sorted; `warnings`, omitted when empty, names what failed after they were deleted |
 
 A refusal for the role, a secret or a brief tag is `-32001`; a pin past
 its budget and pinning or replacing a replaced note are `-32003`; a bad
@@ -1726,9 +1734,25 @@ target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
 member still pending approval, or the gateway's busy 503 below.
 
+`member.signins.export` builds the caller's [sign-ins file](privacy.md#sign-ins),
+encrypted with `passphrase`, of at least 15 characters (`-32602` with
+fewer). It needs the right to launch sessions and refuses a connector, an
+app relaying for the member and the assistant (`-32001`). Before it returns
+a file it notifies the member on their devices and in Slack. When the
+devices cannot be looked up it returns an error and no file; when Slack
+refuses, it returns the file with Slack's error in `slack_error`. A dry
+run returns `inventory`, a digest of what it lists; an export whose
+sign-ins no longer match the `inventory` it sends is refused (`-32003`).
+While
+the server encrypts another sign-ins file, the call waits for it. It
+writes its security entry in the audit history before it returns the file,
+with the file's SHA-256 as the target and, from the CLI, the client's
+release tag as `client` when it gives one of at most 40 bytes, and returns no file when that write fails. `passphrase` is never recorded.
+
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
@@ -1946,9 +1970,10 @@ root lock coordinates its own operations, not arbitrary processes in the shared
 HOME, which can still write between the final check and rename.
 
 `home.tree`, `home.read`, `home.write`, `home.mkdir`, `home.rename`,
-`home.remove`, `home.upload`, and `home.download` address any path in that
-same home, not one agent's directory. The dashboard's **Files** view calls
-them for its **Home** tree. They require **Launch** and take no member
+`home.remove`, `home.upload`, `home.download`, and `home.locks` address
+any path in that same home, not one agent's directory. The dashboard's
+**Files** view calls all but `home.locks` for its **Home** tree. They
+require **Launch** and take no member
 selector. Paths are slash-separated and relative to the home; an absolute
 path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 
@@ -1962,8 +1987,11 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 | `home.remove` | Deletes a file or symlink, or a directory with everything in it. The home itself is refused. |
 | `home.upload` | Writes one file of arbitrary bytes up to 64 MiB, creating missing parent directories. An existing file is replaced only with `"overwrite":true` and keeps its mode; a new file is `0644`. |
 | `home.download` | Returns one regular file up to 64 MiB as base64. |
+| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cloudfield home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff or on the caller's shared account, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
 
-A credential file is listed and never served. `home.read`, `home.download`,
+A credential file is listed and never served; `member.signins.export`
+([privacy.md](privacy.md#sign-ins)) returns named fields of some of them,
+encrypted to the member's passphrase. `home.read`, `home.download`,
 and `home.write` refuse it with `-32001` and a message such as
 `.claude/.credentials.json is a credential file; read it in the Environment terminal`.
 A path is a credential file when any of its components is one of the
@@ -1973,7 +2001,31 @@ in `.pub`; or when it is
 `.config/gh/hosts.yml`, `.git-credentials`, or `.netrc`. `home.rename`
 refuses a credential file, and a folder holding one of those fixed paths,
 with the same code, since a renamed copy would be readable. `home.remove`
-and `home.upload` work on a credential file. The lock keeps credential bytes
+and `home.upload` work on a credential file, except a path a session mounts
+a login over: each agent's login paths, its `CredentialPaths`
+([adapters.md](adapters.md)) and those of the server-wide definitions
+(`--agent-definitions`), such as `.claude/.credentials.json` or
+`.codex/auth.json`; `.claude/.claude.json`,
+`.claude/.config.json`, and `.config/anthropic`. Replacing or deleting one
+by rename or unlink detaches the mounts over it, so a running session goes on
+with whatever the home then holds there; that holds in a shell too, the
+Environment terminal included, wherever the path is not mounted. `home.write`, `home.upload` over an
+existing one, `home.rename`, and `home.remove` of one, or of a folder holding
+one such as `.claude`, are refused with `-32001` and a message such as
+`.claude/.credentials.json is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal`.
+On Docker Engine 26.0 or newer the terminal mounts
+`.claude/.credentials.json`, `.gemini/oauth_creds.json`,
+`.claude/.claude.json` and a non-empty `.claude/.config.json` over
+themselves, so deleting or renaming one there fails with "Device or resource
+busy". A delete or rename of one of those, or a delete of a folder holding
+one, ends after `onto another login` instead: for Claude Code's with `To
+change that login, run cloudfield agent login claude`
+([agents.md](agents.md)), and for Gemini's with no step, since `cloudfield
+agent login gemini` starts Gemini, which offers a sign-in only when it has no
+login.
+`home.read` of one returns `writable` false. `config.write` refuses
+`.claude/.config.json` with the same message after `config: `, and
+`cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes
 out of the browser and is not a boundary against the member, whose terminal
 reads the same home
 ([security.md](security.md#agent-configuration-and-files)).
@@ -2141,6 +2193,13 @@ after the same line-ending conversion that checked it out. A linked worktree
 (`git worktree add`) inside the checkout is another checkout of the
 repository, not a change: its directory is left out of all of them and of
 `files.tree`, whatever the checkout's ignore rules say.
+
+No git process the server runs on a checkout runs a program that the
+checkout or a repository inside it configures. The stats compare a tracked
+repository inside the checkout by the commit it has checked out, not by
+changes inside it, and leave out one `.gitmodules` marks `ignore = all`,
+as git's diff does. Staging refuses an index that holds a gitlink at a path
+that is not in canonical form, or at stage 0 and in conflict at once.
 
 A `run.diff` stat set lists every changed path, each with a `status` of
 `added`, `deleted` or `modified`, but reads at most 128 MiB of
@@ -2733,13 +2792,14 @@ the server snapshot from loading.
 - `repo.push` refuses with `-32002` (invalid state), naming the next step,
   when the repository has no commits, has no local branch named `<base>`
   (the message names the branch that is checked out instead), has no
-  `aether` remote yet, or has an `aether` remote pointing at a different
-  workspace than the one asked for - the branch would come from one
-  workspace and the objects would land in another. A failed `ls-remote`,
-  fetch or push answers `-32603` carrying git's own output: an unreachable
-  server or a key git could not use fails the compare before any push, and
-  a push the server rejected for branch protection fails after it. The one
-  push failure that is not an error is the non-fast-forward rejection above.
+  `aether` or `cloudfield` remote for this server, or has that remote
+  pointing at a different workspace than the one asked for - the branch
+  would come from one workspace and the objects would land in another. A
+  failed `ls-remote`, fetch or push answers `-32603` carrying git's own
+  output: an unreachable server or a key git could not use fails the
+  compare before any push, and a push the server rejected for branch
+  protection fails after it. The one push failure that is not an error is
+  the non-fast-forward rejection above.
 - `repo.fast-forward` resolves the `behind` state: it compares exactly as
   `repo.push` does, then advances the local branch to the workspace's tip.
   Fast-forward only - it writes no merge commit and never rewrites commits

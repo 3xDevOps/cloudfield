@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 )
 
 // plantFromRun is a "claude" argv that prints the login it finds, then
@@ -439,7 +440,7 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 			t.Errorf("the assistant's sign-in holds %s", key)
 		}
 		for name := range inner {
-			if !slices.Contains(assistantLoginKeys[".claude/.credentials.json"]["claudeAiOauth"], name) {
+			if !slices.Contains(signinfile.Fields[signinfile.ClaudeFile]["claudeAiOauth"], name) {
 				t.Errorf("the assistant's sign-in holds claudeAiOauth.%s", name)
 			}
 		}

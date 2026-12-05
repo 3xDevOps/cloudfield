@@ -15,8 +15,9 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory, without connecting to its agent. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
+| A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
@@ -42,7 +43,7 @@ shown beside the status says why it is there.
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database, without its free pages ([The database file](#the-database-file)), into `server-update/`, and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
 | `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
@@ -586,11 +587,11 @@ also untags from the server's own image store under `<data-dir>/vm/images`,
 which no other server uses, every default standard tag nothing of this server
 uses, and every such default browser tag when the browser image is the release
 default; the list does not govern that store. A server lists its build's
-default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it. A server
+default `ghcr.io/3xdevops/cloudfield-standard:<tag>` (`aether-standard` for a release whose manifest lacks it) while it runs on it, and keeps the same tag under the other name. A server
 started with another `--standard-image` lists no tag of that default, so a
 test server started with `--standard-image busybox:1.36` leaves a real
 server's standard images alone. A server lists its build's default
-`ghcr.io/3xdevops/aether-browser:<tag>` once Docker has created a session's
+`ghcr.io/3xdevops/cloudfield-browser:<tag>` (or `aether-browser`) once Docker has created a session's
 browser companion from it, and only when the browser image is the release
 default. A companion in a session VM runs from the browser disk the VM booted
 with and lists nothing, and resuming a paused companion lists nothing either,
@@ -724,9 +725,10 @@ through.
 
 `aether.db` does not shrink when rows are deleted or rewritten. SQLite
 overwrites what they held with zeros (`secure_delete`), keeps their pages in
-the file as free pages and fills them before it grows the file. The copy an
-update takes of the database leaves them out; a copy of the file itself
-does not.
+the file as free pages and fills them before it grows the file. A copy of
+the file keeps them, and so does the clone an update takes of the database
+([A server stop that takes long](#a-server-stop-that-takes-long)); the full
+copy it writes where it cannot clone leaves them out.
 
 A `run.overlap` event records the files a session shares with other open
 sessions, each time they change
@@ -918,7 +920,8 @@ most about 41 seconds to a stop, within the `TimeoutStopSec=90` of
 `aether-server.service`. Before those steps the stop waits for the agent of
 an Enhanced session launched just before it to start, which takes seconds
 and gives up after 1 minute; a start that hangs that long while guests are
-frozen takes the stop past 90 seconds, and systemd kills the server. The next server adopts each agent as after a kill
+frozen takes the stop past its 75 seconds, and the server exits as if killed
+([A server stop that takes long](#a-server-stop-that-takes-long)). The next server adopts each agent as after a kill
 ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)). The
 server that starts, after a stop or a crash, never lets a frozen VM run to
 take its session up. It takes the session up asleep, marked to wake, and
@@ -1180,6 +1183,74 @@ An error ending in `rollback incomplete: <error>` means a file could not be
 put back, and the server exits without starting either binary. A binary that
 cannot start at all cannot roll itself back either. Restore the previous
 binaries by hand as described in [install.md](install.md#upgrading).
+
+## A server stop that takes long
+
+Nobody reaches the server from the moment it begins to stop until the next
+one serves. A stop takes a few seconds. The server logs each step of it
+with its time, in the order the steps run:
+
+```text
+INFO stop: step done step=terminals took=0s
+INFO stop: step done step=ssh took=0s
+INFO stop: step done step="scheduler: enhanced agents" took=0s
+INFO stop: step done step="event log" took=0s
+INFO stop: step done step=store took=27ms
+```
+
+A step still running after 3 seconds is logged then, with what it waits
+on, and again when it ends:
+
+```text
+WARN stop: still in a step step="scheduler: enhanced agents" waits_on="each agent's keeper to confirm the detach, and each session's connection to close" after=3s
+WARN stop: slow step done step="scheduler: enhanced agents" took=9.005s waits_on="each agent's keeper to confirm the detach, and each session's connection to close"
+```
+
+Read them with `journalctl -u aether-server -g 'stop:'`.
+
+| Step | Waits on | Bound |
+| --- | --- | --- |
+| `serve loops` | The SSH listener, the scheduler's loop and its VM watchers, the edge link and the dashboard listener to return | The stop's 75 seconds |
+| `terminals` | Every kept terminal's attachment to close, and its transcript to be written | 5 seconds for a guest that does not answer |
+| `dashboard listener` | Open dashboard requests | 5 seconds |
+| `ssh` | The handler of every client connection to return | 22 seconds for a `cloudfield ssh` command in a guest that does not answer |
+| `assistant` | Each member's assistant to stop | 10 seconds |
+| `scheduler: github sign-ins` | GitHub sign-ins under way to end | The stop's 75 seconds |
+| `scheduler: background work` | What the scheduler started on its own: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, the start of an Enhanced session's agent | 1 minute for an agent that is starting |
+| `scheduler: enhanced agents` | Each agent's keeper to confirm the detach, and each connection to close | 9 seconds |
+| `scheduler: codex app-servers` | Each app-server's connection to close | 5 seconds |
+| `scheduler: session titles` | The store to take titles not yet written | The stop's 75 seconds |
+| `scheduler: session terminals` | Each session terminal's attachment to close | The stop's 75 seconds |
+| `scheduler` | The six steps above | Theirs |
+| `signing`, `adapters`, `service <name>`, `egress proxy`, `event bus`, `container runtime client` | Their own connections and background work to return | The stop's 75 seconds |
+| `git engine` | Diff watchers, evidence prunes and checkout preparations to finish | The stop's 75 seconds |
+| `event log`, `store` | SQLite to write the write-ahead log into `aether.db` and close | The stop's 75 seconds |
+| `database snapshot` | Only in an update whose release migrates the database: the copy a rollback restores | None: it runs after the 75 seconds, and a full copy takes what the database's size takes |
+| `new binary check` | Only in an update under systemd: the new `aether-server` to print its version | 30 seconds |
+
+A bound in the table is the step's own, for a guest that does not answer.
+The whole stop has 75 seconds from the signal, or from the moment an update
+begins it, to the end of `store`. A stop still running then logs `stop: not
+finished in time`, writes the stack of every goroutine to the journal, which
+names what it waited on, and waits no longer: a stop for an update goes on
+to the snapshot and the restart, and any other stop exits with status 1.
+Either way the process ends as if killed. The bound is below the unit's `TimeoutStopSec=90`, so the
+stacks are written before systemd kills the process. The next server takes
+up sessions, agents, terminals and spare sessions as after a kill
+([What happens when](#what-happens-when)): terminal output and session titles
+the stop had not yet written are lost, as a kill loses them.
+
+The database snapshot is the one step whose time grows with the host. Where
+the data directory clones files (XFS with reflink, which session VMs need
+anyway), the snapshot is a clone of `aether.db` that shares its blocks, made
+while the server holds the database to itself with the write-ahead log
+written into it: 14 ms for 64 MB and 22 ms for 4 GB in testing. Anywhere
+else, or while another process has the database open, SQLite writes every
+page again, and the server says so: `store: copying the whole database for
+the snapshot, because it could not be cloned`. That copy took 16 seconds for
+4 GB on a local NVMe disk in testing; older servers always made it, and on a
+host with a 13.7 GB database every update that migrated kept the server down
+for 1.5 to 3 minutes.
 
 ## Launch and mirror failures
 
@@ -1604,8 +1675,11 @@ load while the launch attaches. On that line `keeper_exec_ms`,
 each since the one before it, and overlap those two; `keeper_wait_ms`,
 before them, is what the start still waited for the keeper after
 `agent_prep_ms`. A [spare session](enhanced-sessions.md#spare-sessions)
-starts its keeper the same way; the launch that takes the spare over starts
-none.
+starts its keeper the same way, and its `agent start` line ends at
+`initialize_ms`: a spare's agent opens no conversation. The launch that
+takes the spare over starts no keeper, and its `agent start` line has
+`agent_prep_ms` and then goes on at `session_new_ms`, with no keeper part
+and no `initialize_ms`.
 
 | Part | What it covers |
 | --- | --- |
@@ -1655,19 +1729,23 @@ adapter started to answer), `models`, `modes`, `agents` and `register`; a
 restored one's include `resume-transcript`, `session-ready` and `replay`.
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
-logs neither line. It logs one of these, a claim or a miss with what
-differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the agent having the task.
-Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
-checkout to the launch's base, 0 when that had not moved. `waited` is how
-long the spare was ready before the launch:
+logs one of these, a claim or a miss with what differed. After a miss the
+launch's own `launch steps` line follows. After a claim an `agent start`
+line follows, for the conversation the spare's agent opens then.
+A claim's `took` runs from finding the spare to the launch returning. Of it,
+`compare` is checking that the spare is the session the launch would
+start, `resume` the start of the spare's vCPUs, `base` bringing its
+checkout to the launch's base, 0 when that had not moved, and `session`
+making the session the launcher's: its branch, its row and the name of the
+branch in its checkout. `waited` is how long the spare was ready before the
+launch:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration>
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
@@ -1772,6 +1850,39 @@ restarted while sending it shows **The continuation prompt may not have been
 delivered** and sends nothing again: send the session a message if it waits.
 One whose conversation went on before the prompt was sent shows **Continuation
 prompt not sent**.
+
+## A lock in your home does not come free
+
+An agent that waits on a `flock` or `fcntl` lock on a file in your home, such
+as a SQLite database, waits for whoever holds it. Run
+`cloudfield home locks <path>` with the path relative to your home
+([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)):
+
+- A session holds the lock until the process that took it lets go or exits.
+  A `paused` session's processes do not run: resume it with
+  `cloudfield resume <session-id>` so they can let go, or end it for good
+  with `cloudfield kill <session-id>`, which removes its sandbox.
+- A session shown with a closed status (`completed`, `merged`, `abandoned`,
+  `failed`, `interrupted`) still holds the lock while its sandbox is kept
+  paused: closing a Standard session on a Docker host keeps its container
+  paused with its memory, 7 days by default
+  ([What stays after a session ends](#what-stays-after-a-session-ends)).
+  **Free sandbox…** removes that sandbox.
+- `unknown holder` is a lock the server cannot name: another member's
+  Environment terminal, a session not related to you, a process outside every
+  session, a `flock` whose taker has exited, an OFD lock a container session
+  holds, or a lock the server could not read within its limits. Only its
+  kind, mode and range are shown.
+- A session in a virtual machine, and the Environment terminal on a server
+  whose sessions run in VMs, hold their locks only inside the VM: the command
+  lists none of them, and they do not block your other sessions
+  ([vm-guest.md](vm-guest.md#the-file-service)).
+- `cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14
+  or newer; this host runs Linux <release>` means the server's host cannot
+  name lock holders until its kernel is upgraded
+  ([install.md](install.md#server-prerequisites)).
+- `cloudfield: rpc error -32603: could not read the host's locks; the server
+  log has the cause` needs an admin, who reads the cause in the server log.
 
 ## Raise file-watch limits
 
@@ -2110,7 +2221,12 @@ sessions first
 ([Recover from disk pressure](#recover-from-disk-pressure)). A server
 restart or update leaves sleeping VMs asleep; the next use wakes them. A VM
 asleep in memory stays paused in memory across it, and its
-`--vm-unload-after` runs on from its sleep. The new server holds no
+`--vm-unload-after` runs on from its sleep. The stop does not wait for it:
+a paused guest answers nothing, so the server closes its connection to the
+agent without asking the guest, as a kill of the server does. On a
+bare-metal test host a stop over 1, 5 and 20 such VMs took 10, 24 and 47 ms
+(`TestKVMServerStopDoesNotWaitOnHaltedVMs`); asking each guest first took
+9 seconds whatever their number. The new server holds no
 connection into it, so its next wake runs it again and reattaches to its
 agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
@@ -2191,7 +2307,11 @@ failure the periodic tries stop:
   in 6 tries, ... Last error: <error>`, and the session shows `Evidence
   preservation failed; cleanup stopped retrying and keeps the sandbox until
   the session is deleted`. Such a session cannot be relaunched. **Free
-  sandbox…** tries the capture once more and returns its error. **Delete
+  sandbox…** tries the capture once more and returns its error. A close
+  tries it too, except inside the last failed boot's backoff, which a
+  server restart forgets: then it boots nothing and fails with `... a
+  close after <time> boots the VM to commit it again`; nothing boots it
+  before a person closes or deletes again. **Delete
   run** (`cloudfield delete <session-id>`) makes that try too, and removes
   the VM and what it holds whether the try works or fails. A try the host
   is too short of memory to boot the VM for is not made: the delete fails
@@ -2224,7 +2344,32 @@ without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
 hold writes its disks do not, and a VM the disk guard holds only has its
-vCPUs started. One such boot runs at a time on the server. It passes the
+vCPUs started. The boot runs on the server, not in the call that needs it,
+one on the server at a time, and holds its session from its start until
+it has recorded its outcome and stopped the VM: no other close, kill,
+release, delete, acknowledged close, periodic retry or checkout cleanup
+acts on the session meanwhile. A call that needs the session waits until
+20 seconds after the boot started, or after the call started when that
+is earlier; past that, the call fails with `Cloudfield is booting the VM
+to commit its work, and gives up by <time>` (or that it is about to boot
+it, is committing the work, or waits for another session's boot, each
+with when that gives up) and the boot goes on. A call after the boot ended
+sees its outcome: a failure the caller did not wait for is the next
+capture's error. The checkout cleanup leaves a session whose boot runs for
+its next pass. Until the boot's VM is stopped, the VM serves its checkout
+only to the boot's own commit, so a `files.write` or file sync to it fails
+as for a stopped VM, and the memory guard does not freeze it. The boot
+gives up 90 seconds after it started, the VM runtime's wait for a booting
+or restored guest: that covers its wait for another session's boot, the
+memory check, the wait for the VM's lock and the guest's helper. A boot
+that timed out waiting for its guest is a failed boot like any other; one
+that timed out before it booted, waiting for another session's boot or
+for memory, waits for the next try. The commit and publication after the
+boot get 60 seconds, as a finishing session's do, and the stop after them
+30 seconds, its wait for the VM's lock and power-off included. A boot that
+committed the work leaves no boot error: the session shows `Evidence
+preservation failed; cleanup will retry` until a capture succeeds. A
+server shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A
@@ -2316,6 +2461,39 @@ less free, or less than what they may write plus 128 MiB, with
 that error; a refused store waits for the next start, and the server logs
 `server: share diff history with workspace repositories`.
 
+A push, a session's publish, a mirror refresh, a file save or an evidence
+capture can leave loose objects in the workspace repository, and the server
+turns off the `git gc` that git would start after a fetch or push. Instead the
+server compacts the workspace repositories when it starts, before it starts
+its services, the scheduler, SSH or the dashboard, so nothing writes into a
+repository while it is compacted, and at most once a day: before it packs
+anything it writes the time to `repos/.compacted` in the data directory, and a
+start within 24 hours of it skips compaction (a missing, unreadable or future
+time means it runs). It spends at most 10 seconds in all, so it never adds
+more than about 15 seconds to a start (10 seconds, then `SIGKILL` 5 seconds
+after `SIGTERM` if git has not stopped). Each repository with 6,700 or more
+loose objects gets one pack, the repository with the most loose objects first,
+of up to 10,000 of them or 32 MiB of their content, reachable or not, made
+with `git pack-objects --window=0` in a scratch directory under `repos/` and
+moved in once complete and written to disk; the server then deletes the loose
+files of the objects the new pack's index lists. An object larger than 32 MiB
+stays loose, and so does an object whose loose file has more than one link: it
+is neither counted nor packed until its other links are gone. A pack that a
+stopped start moved in without its index is removed at the next start,
+whatever the time in `repos/.compacted`. It deletes no object, packs no refs
+and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))
+deletes objects, and its `git gc` folds the packs together; it too keeps
+the loose files of objects it keeps that have more than one link. The remaining
+loose objects, and repositories the 10 seconds did not reach, wait for the
+next day's start; the server logs
+`gitengine: the start's compaction time is spent; a later day's start compacts the rest`
+or
+`gitengine: compaction of a workspace repository stopped; a later day's start retries it`
+when that happens. On an 8-CPU host at load 3 to 5, a server whose workspace
+repository held 100,000 loose objects began answering on its SSH address 7.0
+to 7.2 seconds after it started, against 0.9 to 1.2 seconds before this
+compaction existed, and 0.1 seconds on a second start the same day.
+
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup
 is still retrying counts only while its container exists: Cloudfield asks Docker
@@ -2329,7 +2507,12 @@ commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
 When that boot fails, the close fails with its error, such as
 `scheduler: capture evidence: scheduler: boot the stopped VM to commit its
 work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
-close after it while the boot fails. The session, and the `cleanup_pending`
+close after it while the boot fails. A guest whose helper never answers
+fails the boot after 90 seconds with `... did not answer: ... context
+deadline exceeded`; a close that waited 20 seconds for it fails first with
+`Cloudfield is booting the VM to commit its work, and gives up by <time>`,
+and the boot's error is stored when it fails, on the session's sidecar
+when no sandbox owner holds it. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
 first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.

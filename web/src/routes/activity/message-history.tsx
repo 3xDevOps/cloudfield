@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import type { RunMessage } from '@/lib/types'
-import { FeedSkeleton } from '@/routes/activity/feed-skeleton'
+import { MessageSkeleton } from '@/routes/activity/feed-skeleton'
 import { VirtualList } from '@/routes/activity/virtual-list'
 import { useStore } from '@/store'
 import { loadMessagePage, type MessageScope, messageScopeKey, scopeMessages, useMessageList } from '@/store/messages'
@@ -98,7 +98,7 @@ export function MessageHistory({
       </div>
       {error && <Callout tone="failed" role="alert" className="m-3">{error}</Callout>}
       <div ref={scroller} role="region" aria-label="Agent messages" className="min-h-0 flex-1 overflow-y-auto">
-        {waiting && <FeedSkeleton label="Loading agent messages" />}
+        {waiting && <MessageSkeleton label="Loading agent messages" />}
         {loaded && shown.length === 0 && !error && (
           <EmptyState icon={<MessageSquare />} title={messages.length === 0 ? 'No agent messages yet' : 'No messages match'}>
             {messages.length === 0

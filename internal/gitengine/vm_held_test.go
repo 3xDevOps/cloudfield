@@ -174,7 +174,7 @@ func TestPinHeldTreesWaitsForARunningPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- e.pinHeldTrees(context.Background(), repo, run, []string{tree}) }()
+	go func() { done <- e.pinBorrowed(context.Background(), repo, run, []string{tree}, nil) }()
 	select {
 	case err := <-done:
 		release()
@@ -272,7 +272,7 @@ func TestARestartSeedsOnlyWhatThePinNames(t *testing.T) {
 	e, repo, blob, run := heldRepoWithBlob(t)
 	ctx := context.Background()
 	tree := gitOutput(t, repo, "rev-parse", "refs/heads/research^{tree}")
-	if err := e.pinHeldTrees(ctx, repo, run, []string{tree}); err != nil {
+	if err := e.pinBorrowed(ctx, repo, run, []string{tree}, nil); err != nil {
 		t.Fatal(err)
 	}
 	kept, err := e.pinnedObjects(ctx, repo, heldPinRoot+string(run))
@@ -434,5 +434,208 @@ func TestRemovingAVMCheckoutForgetsItsPinCache(t *testing.T) {
 	defer e.mu.Unlock()
 	if kept := e.heldPins[run]; kept != nil {
 		t.Fatalf("the pin cache of a removed VM checkout kept %d objects", len(kept))
+	}
+}
+
+// recordedBeforeHeldPins is a workspace ws whose branch feature has tree
+// tree, and a diff history of run in a VM that recorded that tree as a
+// server before held pins did: the store borrows the tree from ws and
+// nothing in ws pins it. The engine returned stands for the server after a
+// restart.
+func recordedBeforeHeldPins(t *testing.T, run domain.RunID) (e *Engine, repo, tree string) {
+	t.Helper()
+	old := newUnitEngine(t)
+	repo = filepath.Join(old.cfg.ReposDir, "ws.git")
+	gitOutput(t, t.TempDir(), "init", "-q", "--bare", repo)
+	work := t.TempDir()
+	gitOutput(t, work, "init", "-q")
+	commit := func(path, content string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(work, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, path), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitOutput(t, work, "add", "-A")
+		gitOutput(t, work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", path)
+	}
+	commit("README", "base\n")
+	gitOutput(t, work, "push", "-q", repo, "HEAD:refs/heads/main")
+	base := gitOutput(t, work, "rev-parse", "HEAD^{tree}")
+	commit("src/feature.go", "package feature\n")
+	gitOutput(t, work, "push", "-q", repo, "HEAD:refs/heads/feature")
+	tree = gitOutput(t, work, "rev-parse", "HEAD^{tree}")
+	addRecordedStore(t, old, repo, run, base, tree)
+	e, err := New(old.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	return e, repo, tree
+}
+
+func addRecordedStore(t *testing.T, e *Engine, repo string, run domain.RunID, base, tree string) string {
+	t.Helper()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, t.TempDir(), "init", "-q", "--bare", store)
+	if _, err = borrowObjects(store, filepath.Join(repo, "objects"), run); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "update-ref", "refs/aether/base", base)
+	if _, err = e.retainSnapshot(context.Background(), store, tree); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// forcePushUnrelated rewrites feature to unrelated history and expires
+// every reflog, so only a pin still reaches the tree feature had.
+func forcePushUnrelated(t *testing.T, repo string) {
+	t.Helper()
+	work := t.TempDir()
+	gitOutput(t, work, "init", "-q")
+	if err := os.WriteFile(filepath.Join(work, "other"), []byte("unrelated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, work, "add", "other")
+	gitOutput(t, work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "unrelated")
+	gitOutput(t, work, "push", "-q", "--force", repo, "HEAD:refs/heads/feature")
+	gitOutput(t, repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+}
+
+func TestThePruneKeepsATreeRecordedBeforeHeldPins(t *testing.T) {
+	e, repo, tree := recordedBeforeHeldPins(t, "ses1")
+	forcePushUnrelated(t, repo)
+	if err := e.pruneEvidence(context.Background(), "ws"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("ses1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", store, "ls-tree", "-r", tree)
+	if out, lsErr := cmd.CombinedOutput(); lsErr != nil || !strings.Contains(string(out), "src/feature.go") {
+		t.Fatalf("the recorded tree after the prune: %v\n%s", lsErr, out)
+	}
+	if _, err = exec.Command("git", "-C", store, "cat-file", "-p", tree+":src/feature.go").Output(); err != nil {
+		t.Fatalf("a file of the recorded tree after the prune: %v", err)
+	}
+}
+
+func TestPinRecordedTreesPinsOnceAndLeavesSharedHistories(t *testing.T) {
+	e, repo, tree := recordedBeforeHeldPins(t, "ses1")
+	ctx := context.Background()
+	// A removed checkout's history holds its own copy beyond the fork
+	// point, which it borrows under refs/aether/sessions/.
+	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
+	addRecordedStore(t, e, repo, "ses2", base, tree)
+	gitOutput(t, repo, "update-ref", historyPinRoot+"ses2", base)
+	if err := e.PinRecordedTrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pin := gitOutput(t, repo, "rev-parse", heldPinRoot+"ses1")
+	if listed := gitOutput(t, repo, "ls-tree", pin); !strings.Contains(listed, tree) {
+		t.Fatalf("held pin of ses1 = %s, want the recorded tree %s", listed, tree)
+	}
+	if ok, err := e.refExists(ctx, repo, heldPinRoot+"ses2"); err != nil || ok {
+		t.Fatalf("a shared history got a held pin: %v, %v", ok, err)
+	}
+	if err := e.PinRecordedTrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	again, err := New(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Close() }()
+	if err = again.PinRecordedTrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, repo, "rev-parse", heldPinRoot+"ses1"); got != pin {
+		t.Fatalf("a second pass moved the held pin from %s to %s", pin, got)
+	}
+}
+
+func TestPinRecordedTreesPinsAHistoryWhoseDetachFailed(t *testing.T) {
+	e, repo, tree := recordedBeforeHeldPins(t, "ses1")
+	// A detach that failed after its fork-point pin leaves the pin, the
+	// checkout and the store still borrowing.
+	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
+	gitOutput(t, repo, "update-ref", historyPinRoot+"ses1", base)
+	checkout, err := e.checkoutPath("ses1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(checkout, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PinRecordedTrees(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := e.git(context.Background(), repo, "rev-parse", "--verify", "--quiet", heldPinRoot+"ses1")
+	if err != nil || !strings.Contains(gitOutput(t, repo, "ls-tree", pin), tree) {
+		t.Fatalf("held pin of a history whose detach failed: %q, %v; want the recorded tree %s", pin, err, tree)
+	}
+}
+
+func TestPinRecordedTreesKeepsNoPinCache(t *testing.T) {
+	e, _, _ := recordedBeforeHeldPins(t, "ses1")
+	if err := e.PinRecordedTrees(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	kept, cached := e.heldPins["ses1"]
+	e.mu.Unlock()
+	if cached {
+		t.Fatalf("the pass kept the pin cache of a session that received nothing: %d objects", len(kept))
+	}
+}
+
+func TestAPassThatMissedAHistoryLeavesThePruneToPinIt(t *testing.T) {
+	e, repo, _ := recordedBeforeHeldPins(t, "ses2")
+	ctx := context.Background()
+	piped := func(input string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	blob := piped("package other\n", "hash-object", "-w", "--stdin")
+	other := piped("100644 blob "+blob+"\tother.go\n", "mktree")
+	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
+	store := addRecordedStore(t, e, repo, "ses3", base, other)
+	alternates := filepath.Join(store, "objects", "info", "alternates")
+	saved, err := os.ReadFile(alternates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unreadable alternates file stands for a history discovery could
+	// not open, such as on EMFILE.
+	if err = os.Remove(alternates); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(alternates, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PinRecordedTrees(ctx); err == nil {
+		t.Fatal("PinRecordedTrees with an unreadable history = nil, want its error")
+	}
+	if err = os.Remove(alternates); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(alternates, saved, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.pruneEvidence(ctx, "ws"); err != nil {
+		t.Fatal(err)
+	}
+	if out, catErr := exec.Command("git", "-C", store, "cat-file", "-p", other+":other.go").CombinedOutput(); catErr != nil {
+		t.Fatalf("the tree of the history discovery missed, after the prune: %v\n%s", catErr, out)
 	}
 }

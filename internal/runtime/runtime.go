@@ -74,6 +74,14 @@ type InitPIDRuntime interface {
 	InitPID(context.Context, ID) (int, error)
 }
 
+// CgroupRuntime optionally names the cgroup v2 path of a container's own
+// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// container runs in it or below it. The namer Cgroups returns asks a
+// daemon at most once, its failure included.
+type CgroupRuntime interface {
+	Cgroups(context.Context) func(ID) (string, error)
+}
+
 // MemoryEventsRuntime optionally reports out-of-memory kills inside a
 // container whose own kernel does the killing, where its host cgroup cannot
 // see them. ok is false for a container its host cgroup accounts for.
@@ -102,7 +110,8 @@ type MemoryUseRuntime interface {
 // Inspect reports it exited and Wait returns; Stop or Start discards the
 // saved state. Saves reports whether a container can be saved at all, and
 // SavedMemory the memory a Restore loads back, 0 for one not saved, once a
-// save or restore under way has finished; with an error, the most it may.
+// save or restore under way has finished, or an error once ctx ends first;
+// with an error, the most it may.
 // Restore of a container that holds no saved state fails with ErrNotSaved.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
@@ -111,7 +120,7 @@ type SaveRuntime interface {
 	Saves(ID) bool
 	Save(context.Context, ID) error
 	Restore(context.Context, ID) error
-	SavedMemory(ID) (uint64, error)
+	SavedMemory(context.Context, ID) (uint64, error)
 	SetCommand(context.Context, ID, []string) error
 }
 
@@ -166,9 +175,26 @@ var ErrNotSaved = errors.New("it has no saved state")
 // CaptureRuntime optionally starts a stopped session container with a main
 // process that does nothing in place of its command, and without its setup
 // script, so the server can make the session's final commit before the
-// container is removed. Stop ends it as any start.
+// container is removed. Stop ends it as any start. From BootForCapture
+// until EndCapture the container serves only a caller whose context
+// ForCapture marked, and is never frozen.
 type CaptureRuntime interface {
 	BootForCapture(context.Context, ID) error
+	EndCapture(ID)
+}
+
+type captureKey struct{}
+
+// ForCapture marks ctx as the capture's own, which a container booted for
+// capture serves.
+func ForCapture(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureKey{}, true)
+}
+
+// IsForCapture reports whether ForCapture marked ctx.
+func IsForCapture(ctx context.Context) bool {
+	marked, _ := ctx.Value(captureKey{}).(bool)
+	return marked
 }
 
 // Mount is one additional mount into a run container. Host paths are
@@ -222,11 +248,18 @@ const (
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,
-// which the session sees at Target.
+// which the session sees at Target. A session that runs another home's
+// program instead names that home in Owner, and in Dirs the directories of
+// it the session sees, each relative to Owner, with the path it sees it at;
+// a program in none of them gets no disk. Home and Target stay the
+// session's own even then: a server from before Owner boots the session's
+// VM with what they name.
 type Program struct {
 	Home       string
 	Target     string
 	Executable string
+	Owner      string            `json:",omitempty"`
+	Dirs       map[string]string `json:",omitempty"`
 }
 
 // ContainerInfo is immutable metadata captured from a live or stopped

@@ -76,6 +76,9 @@ func deviceChange(method string, params any, verb string) error {
 			return err
 		}
 		fmt.Printf("%s device %s %q of member %s\n", verb, res.Device.ID, res.Device.Label, res.Device.MemberID)
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
+		}
 		return nil
 	})
 }

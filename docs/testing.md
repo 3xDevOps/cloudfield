@@ -468,6 +468,7 @@ and asserts what the release does there today:
 | `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
 | `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
+| `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases, which need `migrate-names`, the start guards, the restore steps or
@@ -475,7 +476,9 @@ a machine, are added by the rows that implement them.
 
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access
-for the image builds. It does not change the machine's kernel settings,
+for the image builds and for `update-through-alias-released`, which
+fetches `v0.9.0`'s `install.sh` and both releases from GitHub inside its
+container. It does not change the machine's kernel settings,
 clock, devices or consoles, and loads no kernel module itself (Docker inside
 the container may make the kernel load the netfilter modules it needs, as
 Docker on the machine does): the images mask the units that would
@@ -505,8 +508,9 @@ rel=$(mktemp -d) &&
 ```
 
 `CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
-versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` and
-`layout-h`'s `old-manual-rollback` skip;
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand`,
+`update-through-alias-released` and `layout-h`'s `old-manual-rollback`
+skip;
 without the first two, the whole test skips, which is what CI's
 integration jobs do. With them set and no Docker daemon answering, it fails.
 
@@ -676,6 +680,29 @@ insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked. Memory stays
 short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 4 and 8 seconds apart, so only the periodic retry can land the wake.
+`TestIntegrationRealCodexEnhancedUsageLimit`
+(`internal/server/realagents_usagelimit_integration_test.go`) answers an
+Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
+the mock's `limit` step. The real adapter returns it from `session/prompt` as
+a `usageLimitExceeded` error, and the run must end needing you with the reason
+`Usage limit reached on Ada's account; no other account is shared to fall back
+on`. The suite has no second Codex login, so it does not show the session
+moving to one.
+`TestIntegrationRealCodexEnhancedSession`
+(`internal/server/realagents_codex_integration_test.go`) reads what the real
+Enhanced Codex adapter offers without a model: its sign-in methods must be
+`api-key` and `chat-gpt-device-code` (the session's keeper sets
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must hold three
+exact ids of the catalog Codex bundles, since the mock answers no `/models`.
+It then switches the session to the `read-only` mode, after which the session
+must still hold the whole option list, and the mock's `escalated` step asks
+Codex to run a command outside its sandbox: the session must wait on an
+approval titled by the command while the run needs you, and allowing it once
+must run the command. In `TestIntegrationRealAgents` an Enhanced session's
+`subagent` turn must also leave the newest snapshot of the call that launched
+the subagent holding the whole prompt: Claude Code's launch call, and Codex's
+`spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
+sessions.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
@@ -1927,12 +1954,13 @@ To rerun only the failed jobs of a session: `gh run rerun <session-id> --failed`
 You can work on Cloudfield from inside a Cloudfield run (an agent's container on
 a Cloudfield server). Two things differ there.
 
-A session sets `AETHER_*` variables (`AETHER_RUN_ID`, `AETHER_HARNESS`,
-`AETHER_WORKSPACE_ID` and others) that some tests read. `internal/coordcli`
-fails with them set. Unset them for the test command:
+A session sets `CLOUDFIELD_*` and `AETHER_*` variables (`CLOUDFIELD_RUN_ID`,
+`CLOUDFIELD_HARNESS`, `CLOUDFIELD_WORKSPACE_ID` and others, each also under
+its `AETHER_` name) that some tests read. `internal/coordcli` fails with them
+set. Unset both names for the test command:
 
 ```sh
-env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make test
+env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make test
 ```
 
 The Docker suites need a Docker daemon inside the session. On a server with

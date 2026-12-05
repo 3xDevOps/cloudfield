@@ -291,6 +291,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
         savedTiles: { ...s.savedTiles, [identityKey]: tiles },
         paletteLaunchTask: '',
         paletteLaunchLinear: null,
+        paletteLaunchFollowUp: null,
         launchDraft: inMemoryDraft ?? restored.draft,
         launchDraftError: inMemoryDraft ? null : storageError
           ? `Could not remove launch draft from this browser: ${storageError}`

@@ -23,6 +23,9 @@ type LinearService interface {
 	Teams(ctx context.Context, member domain.MemberID) ([]api.Team, error)
 	Issues(ctx context.Context, member domain.MemberID, f api.IssuesFilter) ([]api.Issue, error)
 	Issue(ctx context.Context, member domain.MemberID, identifier string) (api.Issue, error)
+	// Key is member's saved key, for the sign-ins export alone;
+	// api.ErrNotConnected when they saved none.
+	Key(member domain.MemberID) (string, error)
 }
 
 func init() {

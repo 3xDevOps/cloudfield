@@ -611,6 +611,35 @@ func (s *Scheduler) answerReached(run domain.RunID, sent time.Time) error {
 	return nil
 }
 
+// inputAnswered marks run's open needs-input question superseded, with the
+// questions setting on, once a working report cleared the question it
+// showed: an answer typed into a Standard run's terminal reaches no server
+// method, and a session that then ends must not list it as unanswered.
+func (s *Scheduler) inputAnswered(ctx context.Context, run domain.RunID, ws domain.WorkspaceID) error {
+	questions, ok := s.cfg.Store.(store.QuestionStore)
+	if !ok {
+		return nil
+	}
+	w, err := s.cfg.Store.GetWorkspace(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("scheduler: read the workspace of answered session %s: %w", run, err)
+	}
+	if !w.Questions {
+		return nil
+	}
+	closed, err := questions.SupersedeNeedsInputQuestions(ctx, run, "")
+	if err != nil {
+		return fmt.Errorf("scheduler: settle the answered question of %s: %w", run, err)
+	}
+	for _, q := range closed {
+		if _, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+			Payload: events.RunQuestionPayload{QuestionID: q.ID, State: q.State}}); err != nil {
+			return fmt.Errorf("scheduler: announce the answered question %s: %w", q.ID, err)
+		}
+	}
+	return nil
+}
+
 // turnEnded must be called with s.mu held.
 func (e *supervised) turnEnded() bool {
 	return turnEnd(e.agentReport)

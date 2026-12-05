@@ -186,7 +186,7 @@ Marking a pull request ready runs the integration and dashboard end-to-end
 suites once. The merge queue runs those and the pull request jobs on every change before it reaches `main`,
 and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
-Cloudfield session, unset its `AETHER_*` variables before testing, or some
+Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
 tests fail
 ([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
 
@@ -429,7 +429,7 @@ and commit what it writes. The launcher's background colour is
 ## Android shell
 
 `android/` is a Kotlin WebView app that loads a server's dashboard or, in
-Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
+Cloudfield Edge mode, the local gateway of the `cloudfield` CLI it carries
 ([docs/install.md](docs/install.md#android-app)). It builds in containers
 pinned by digest, so it needs Docker and no Android SDK:
 

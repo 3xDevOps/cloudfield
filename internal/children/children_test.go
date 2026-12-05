@@ -1635,3 +1635,126 @@ func TestReservationNoLaunchHoldsReturnsToTheQueue(t *testing.T) {
 		t.Fatalf("reservation left launching = %+v, %v; want it started", child, err)
 	}
 }
+
+// A subsession of a member at their live session limit waits as one the
+// server has no room for, with the limit's words, and starts once the
+// limit allows it.
+func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	if err := h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	h.mail.db = h.db
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "one more"})
+	h.settle()
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if err != nil || child.State != domain.ChildQueued || child.Error != want {
+		t.Fatalf("subsession at the limit = %+v, %v; want it queued with %q", child, err, want)
+	}
+	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, "is waiting to start: "+want) {
+		t.Fatalf("notices = %+v; want one waiting notice with the limit", h.mail.sent)
+	}
+
+	if err = h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	if child, err = h.db.GetChild(h.ctx, domain.RunID(c.RunID)); err != nil || child.State != domain.ChildStarted {
+		t.Fatalf("subsession once the limit allows it = %+v, %v; want it started", child, err)
+	}
+}
+
+// A subsession waiting on its owner's live session limit takes no retry
+// that another member's subsession, waiting for room, needs: it is not
+// tried while its owner is at the limit, and starts once they are under.
+func TestSubsessionAtTheLimitLeavesOthersTheirRetry(t *testing.T) {
+	h := newHarness(t)
+	cy := h.member("Cy", domain.RoleAdmin)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(cy.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.mail.db = h.db
+	adaParent := h.run(h.ada.ID, domain.LaunchACP, "ada parent")
+	adaOther := h.run(h.ada.ID, domain.LaunchACP, "ada other")
+	cyParent := h.run(cy.ID, domain.LaunchACP, "cy parent")
+	if err := h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	adaChild := h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada child"})
+	h.settle()
+	h.runs.mu.Lock()
+	h.runs.full = errNoRoom
+	h.runs.mu.Unlock()
+	cyChild := h.mustStart(cyParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "cy child"})
+	h.settle()
+	state := func(id string) *domain.ChildReservation {
+		t.Helper()
+		c, err := h.db.GetChild(h.ctx, domain.RunID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if a, c := state(adaChild.RunID), state(cyChild.RunID); a.State != domain.ChildQueued || c.State != domain.ChildQueued {
+		t.Fatalf("before room returns: ada %s (%q), cy %s (%q); want both queued", a.State, a.Error, c.State, c.Error)
+	}
+
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	h.settle()
+	if c := state(cyChild.RunID); c.State != domain.ChildStarted {
+		t.Fatalf("cy's subsession once there is room = %s (%q); want started while ada waits on her limit", c.State, c.Error)
+	}
+	if got := h.runs.tried(); got != 3 {
+		t.Fatalf("launch attempts = %d; want 3: ada's first, cy's first and cy's retry, none for ada at her limit", got)
+	}
+
+	if _, err := h.db.UpdateRunStatus(h.ctx, adaOther.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	if a := state(adaChild.RunID); a.State != domain.ChildStarted {
+		t.Fatalf("ada's subsession once she is under her limit = %s (%q); want started", a.State, a.Error)
+	}
+}
+
+// A subsession waiting for room whose owner reaches their limit meanwhile
+// shows the limit as what it waits on, without being tried.
+func TestSubsessionWaitingForRoomShowsTheLimitItReached(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.mail.db = h.db
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	if err := h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 3); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.mu.Lock()
+	h.runs.full = errNoRoom
+	h.runs.mu.Unlock()
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "one more"})
+	h.settle()
+	if err := h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	tried := h.runs.tried()
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if err != nil || child.State != domain.ChildQueued || child.Error != want {
+		t.Fatalf("subsession whose owner reached the limit = %+v, %v; want it queued with %q", child, err, want)
+	}
+	if got := h.runs.tried(); got != tried {
+		t.Fatalf("launch attempts = %d, want %d: none while its owner is at the limit", got, tried)
+	}
+}

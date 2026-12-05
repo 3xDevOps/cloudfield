@@ -53,6 +53,9 @@ var configIgnores = withDefaultIgnores(map[string][]string{
 		"plugins/cache/", "plugins/marketplaces/", "plugins/synced/",
 		"skills/synced/", "plugins/.trash/", "plugins/plugin-directory-cache-*.json",
 		"telemetry/",
+		// The legacy account config sessions mount; replacing it on the
+		// server detaches their mounts.
+		".config.json",
 	},
 	// Codex's state databases carry a schema version in their names.
 	"codex": {
