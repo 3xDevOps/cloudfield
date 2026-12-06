@@ -354,7 +354,9 @@ project's edge, who runs `aether-edge accounts delete`.
 An [enhanced session](enhanced-sessions.md), and a background session over ACP, records its agent session on your server
 in `<data-dir>/transcripts/<run_id>.items.jsonl`: the prompts members send, the
 agent's messages and thoughts, tool call inputs, command output and diffs,
-permission requests and their answers. Whatever the agent or a tool prints,
+permission requests and their answers. The run instructions that go with a
+prompt (the role card with the context pack or the team memory brief) reach
+the agent but are not part of the transcript. Whatever the agent or a tool prints,
 a secret included, can land there. Anyone with **View** on the session can read
 it through the dashboard; answering or messaging the agent needs the `steer`
 permission and the session's control lease. The log and terminal recordings persist

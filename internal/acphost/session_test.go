@@ -1540,21 +1540,31 @@ func TestConnectionLossMidTurn(t *testing.T) {
 	}
 }
 
+// A block RecordAs marks reaches the agent as it would unmarked, and the
+// transcript and a notice about its prompt record the text it names.
 func TestQueuedPromptFailsWhenTheConnectionCloses(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	started := make(chan struct{})
+	var sent json.RawMessage
+	held := func(text string) []acp.ContentBlock {
+		return append(textPrompt(text), RecordAs(acp.TextBlock("\n\nheld"), ""))
+	}
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		sent = call.params.Prompt
 		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "working"}})
 		close(started)
 		<-call.ctx.Done()
 		return nil, acp.NewRequestCancelled(nil)
 	}
 	s, _ := startMock(t, m, Config{})
-	if _, err := s.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+	if _, err := s.Prompt(context.Background(), held("first"), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	<-started
-	if r, err := s.Prompt(context.Background(), textPrompt("second"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+	if want, _ := json.Marshal([]acp.ContentBlock{acp.TextBlock("first"), acp.TextBlock("\n\nheld")}); string(sent) != string(want) {
+		t.Fatalf("agent received %s, want %s", sent, want)
+	}
+	if r, err := s.Prompt(context.Background(), held("second"), false, nil); err != nil || r.Outcome != OutcomeQueued {
 		t.Fatalf("second: %+v %v", r, err)
 	}
 	_ = m.stdout.Close()

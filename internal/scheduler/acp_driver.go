@@ -308,7 +308,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	}
 	defer release()
 	if instructions.text != "" {
-		blocks = append(blocks, acp.TextBlock("\n\n"+instructions.text))
+		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
@@ -1491,13 +1491,19 @@ func (d *acpDriver) lateRefusal(entry *supervised, r *acpRun, sess *acphost.Sess
 // taskBlocks is the first prompt of an agent with no system prompt: the
 // task with the instructions it needs in one text block or, with the
 // context pack, the task and the instructions each in a block of its
-// own, so the recorded message shows where each came from. The transcript
-// joins blocks as they are, so the second opens with a blank line.
+// own. The transcript records the task alone.
 func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 	if !packed || task == "" || instructions == "" {
-		return []acp.ContentBlock{acp.TextBlock(withInstructions(task, instructions))}
+		return []acp.ContentBlock{acphost.RecordAs(acp.TextBlock(withInstructions(task, instructions)), task)}
 	}
-	return []acp.ContentBlock{acp.TextBlock(task), acp.TextBlock("\n\n" + instructions)}
+	return []acp.ContentBlock{acp.TextBlock(task), instructionsBlock(instructions)}
+}
+
+// instructionsBlock carries run instructions held for a later prompt to
+// the agent, opening with a blank line after the prompt's text; the
+// transcript does not record it.
+func instructionsBlock(instructions string) acp.ContentBlock {
+	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")
 }
 
 func (d *acpDriver) current(run domain.RunID) *acpRun {

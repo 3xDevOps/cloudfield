@@ -75,7 +75,7 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 	defer release()
 	blocks := []acp.ContentBlock{acp.TextBlock(swap.Continuation)}
 	if instructions.text != "" {
-		blocks = append(blocks, acp.TextBlock("\n\n"+instructions.text))
+		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
 	started, err := sess.PromptIdle(ctx, blocks, settle)
 	if !started && ctx.Err() == nil {
