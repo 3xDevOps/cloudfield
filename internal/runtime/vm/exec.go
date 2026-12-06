@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,9 +125,6 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	// Docker's no-new-privileges covers every process of a session without
 	// sudo, so the image's own setuid sudo cannot skip the approval shim.
 	spec.NoNewPrivileges = !rec.Sudo
-	if len(spec.Argv) > 0 && spec.Argv[0] == coordtransport.CLIPath {
-		spec.Argv = append([]string{rec.cli()}, spec.Argv[1:]...)
-	}
 	spec.Env = overrideEnv(rec.Env, spec.Env)
 	if spec.Dir == "" {
 		spec.Dir = rec.WorkingDir
@@ -138,21 +134,6 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		return nil, nil, err
 	}
 	return p, p.Attach(true), nil
-}
-
-// cli is the path the server runs the staged CLI as in the VM: the new one
-// only where the record mounts it as it mounts the old one, which the guest
-// bound at boot or failed it. A VM an older server created has only the old
-// path, and a record of a VM on a host lists no mounts.
-func (r *record) cli() string {
-	at := func(p string) int {
-		return slices.IndexFunc(r.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == p })
-	}
-	o, n := at(coordtransport.CLIPath), at(coordtransport.CloudfieldCLIPath)
-	if o >= 0 && n >= 0 && r.Mounts[n].HostPath == r.Mounts[o].HostPath && r.Mounts[n].Kind == r.Mounts[o].Kind {
-		return coordtransport.CloudfieldCLIPath
-	}
-	return coordtransport.CLIPath
 }
 
 // spawnManaged is spawn for a process of a managed execution, named kind and

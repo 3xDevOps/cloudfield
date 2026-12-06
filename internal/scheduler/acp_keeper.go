@@ -37,19 +37,16 @@ type keeperRecord struct {
 const keeperUser = "0"
 
 // keeperCLI is the path a keeper runs as in the container or session VM
-// info describes: the new one only where the server put it there, in a
-// container a read-only bind from the source of the old path's bind, in a
-// VM a mount of its stored record. A container or VM an older server made
-// has only the old path, and an image or a workspace mount may put
-// something else at the new one.
+// info describes: the new one only where Docker's inspect reports a
+// read-only bind there from the source of the old path's bind, which only
+// this server's own mounts make. An older server's container has no bind
+// there, and an image volume is not a bind. A VM's info has no binds:
+// nothing records whether a VM's guest helper has the new name, so a VM,
+// on this machine or a host, keeps the old one.
 func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
-	if s.sessionVMs() {
-		if slices.Contains(info.MountTargets, coordtransport.CloudfieldCLIPath) {
-			return coordtransport.CloudfieldCLIPath
-		}
-		return coordtransport.CLIPath
-	}
-	if source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldCLIPath]; ok && source == info.ReadOnlyBinds[coordtransport.CLIPath] {
+	old, okOld := info.ReadOnlyBinds[coordtransport.CLIPath]
+	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldCLIPath]
+	if okOld && ok && source == old {
 		return coordtransport.CloudfieldCLIPath
 	}
 	return coordtransport.CLIPath

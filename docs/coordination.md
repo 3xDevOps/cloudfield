@@ -53,19 +53,20 @@ was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
 shared by containers of every age, so every file written into it calls
 `/usr/local/bin/aether-internal`.
 
-The server runs a keeper, of an Enhanced session's agent or of a development
-terminal, and the bridge to it as `/usr/local/bin/cloudfield-internal` only
-where it finds its own mount at that path: in a container, a read-only bind
-from the same host file as the bind at `/usr/local/bin/aether-internal`; in a
-micro VM, a mount in its stored record. Everywhere else it runs
-`/usr/local/bin/aether-internal`, and so does the bridge to a keeper in a
-container it cannot inspect; a new keeper does not start there. In a micro VM
-the same rule covers every command the server starts with
-`/usr/local/bin/aether-internal` as its program, including the `dev-exec`
-wrapper around the commands above; in a container that wrapper runs as
-`/usr/local/bin/aether-internal`. The SFTP subsystem and SSH port forwarding
-run `/usr/local/bin/aether-internal` inside that wrapper in both. `ps` can
-show both names.
+In a Docker session, the server runs a keeper, of an Enhanced session's agent
+or of a development terminal, and the bridge to it as
+`/usr/local/bin/cloudfield-internal` only where `docker inspect` shows the
+server's own read-only bind at that path from the same host file as the bind at
+`/usr/local/bin/aether-internal`. This holds also for a Docker container a
+server kept after it switched to micro VMs. A container without that bind, one
+whose image declares a volume there, and one the server cannot inspect get
+`/usr/local/bin/aether-internal`. Micro VM sessions keep
+`/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
+version when the VM is created. Everything else the server
+starts from these two paths, including the `dev-exec` wrapper, the SFTP
+subsystem, SSH port forwarding and the agent hooks, runs
+`/usr/local/bin/aether-internal`.
+`ps` in a Docker session can show both names.
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role
