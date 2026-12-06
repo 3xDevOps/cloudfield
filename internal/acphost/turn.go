@@ -52,9 +52,9 @@ type queuedPrompt struct {
 	// noticed says NoticeQueued recorded the notice that the prompt waits
 	// behind a turn; it travels with the prompt as at does.
 	noticed bool
-	// warnings is the session's warnings when the prompt reached it: its
-	// turn clears only a warning set before then.
-	warnings int
+	// shown is the session's shown when the prompt reached it: its turn
+	// clears only a warning a state carried before then.
+	shown int
 }
 
 // Queued is a prompt that waited for a turn to end when its session was
@@ -95,7 +95,7 @@ func (s *Session) Requeue(prompts []Queued) bool {
 		return false
 	}
 	for _, q := range prompts {
-		q.prompt.warnings = s.warnings
+		q.prompt.shown = s.shown
 		s.queue = append(s.queue, q.prompt)
 	}
 	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
@@ -146,7 +146,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
-	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), warnings: s.warnings}
+	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown}
 	if !steer || !s.conn.Info().Steering {
 		s.queue = append(s.queue, q)
 		s.mu.Unlock()
@@ -361,7 +361,7 @@ func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(erro
 }
 
 func (s *Session) startQueuedLocked(q queuedPrompt, delivered func(error)) *turnAck {
-	if q.warnings != s.warnings {
+	if q.shown != s.warnings {
 		return s.beginTurnLocked(q.blocks, delivered, q.tag)
 	}
 	return s.startTurnLocked(q.blocks, delivered, q.tag)

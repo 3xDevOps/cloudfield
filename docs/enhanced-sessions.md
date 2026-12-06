@@ -1156,10 +1156,11 @@ prints, a secret included, can be in it
   the turn's end or the next change in its background work, not the moment
   it happens, and stays beside whatever reason the session shows, a
   question or outcome the agent reported included, until a message you sent
-  after it starts a turn or an autonomous turn starts. A message you sent
-  before it, queued behind the turn, keeps it through its own turn, as does
-  a turn the server starts, such as the [report reminder](#report-reminder)
-  or a wake for mail.
+  after it was shown starts a turn or an autonomous turn starts. A message
+  you sent before it was shown, such as a follow-up queued behind the turn
+  that raised it, keeps it and shows it through its own turn, as does a turn
+  the server starts, such as the [report reminder](#report-reminder) or a
+  wake for mail.
   The dashboard shows it on a line of its own, with a warning icon in the
   warning colour, under the session's header, under the state in the
   sidebar row's hover box and under **Last reason** in Details;

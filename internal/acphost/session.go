@@ -156,7 +156,7 @@ type TurnState struct {
 	Failed error
 	// Warning says what the session could not record for the member to see
 	// since the last Prompt or autonomous turn started; a PromptIdle turn,
-	// and the turn of a prompt queued before the warning, keeps it.
+	// and the turn of a prompt queued before a state carried it, keeps it.
 	Warning string
 	// TurnStartedAt is when the turn the state belongs to started, before
 	// its prompt reached the agent: the state's callback can run after the
@@ -327,9 +327,10 @@ type Session struct {
 	idleStop string
 	holdIdle bool
 	// warning is what each state reports as TurnState.Warning; warnings
-	// counts the warnings set, which a queued prompt is told apart by.
-	warning  string
-	warnings int
+	// counts the warnings set, and shown the count a state last carried,
+	// which a queued prompt is told apart by.
+	warning         string
+	warnings, shown int
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.

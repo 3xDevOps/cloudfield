@@ -1021,6 +1021,67 @@ func TestUnrecordedDismissalOutlastsAMessageQueuedBeforeIt(t *testing.T) {
 	}
 }
 
+// A message sent while the turn that raised the warning still runs, before
+// any state showed it, keeps it; one sent after a state showed it clears it.
+func TestUnrecordedDismissalOutlastsAFollowUpBeforeItShows(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	raised, followedUp, secondStarted, queuedAfter := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var s *Session
+	prompts := 0
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		switch prompts++; prompts {
+		case 1:
+			s.log.mu.Lock()
+			err := s.log.f.Close()
+			s.log.mu.Unlock()
+			if err != nil {
+				t.Error(err)
+			}
+			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
+			close(raised)
+			<-followedUp
+		case 2:
+			close(secondStarted)
+			<-queuedAfter
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-raised
+	waitFor(t, "the warning", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.warning != ""
+	})
+	if r, err := s.Prompt(context.Background(), textPrompt("follow-up"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("follow-up: %+v %v", r, err)
+	}
+	close(followedUp)
+	<-secondStarted
+	if r, err := s.Prompt(context.Background(), textPrompt("after"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("after: %+v %v", r, err)
+	}
+	close(queuedAfter)
+	rec.waitIdle(t)
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the async question was answered %s, want cancel", res)
+	}
+	const warning = "Codex dismissed questions that could not be recorded for you to see: file already closed"
+	rec.mu.Lock()
+	var warnings []string
+	for _, st := range rec.turns {
+		warnings = append(warnings, st.Warning)
+	}
+	rec.mu.Unlock()
+	if want := []string{"", warning, "", ""}; !slices.Equal(warnings, want) {
+		t.Fatalf("states %v warned %q, want %q", rec.states, warnings, want)
+	}
+}
+
 // A marker under other keys or of another type leaves the form a question
 // for a person.
 func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {

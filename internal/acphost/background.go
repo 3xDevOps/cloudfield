@@ -553,6 +553,9 @@ func (s *Session) stateLocked(st TurnState) {
 	s.reported.Failed = nil
 	if s.cfg.OnState != nil {
 		st.TurnStartedAt, st.Turn, st.Warning = s.turnAt.UTC(), s.turn, s.warning
+		if s.warning != "" {
+			s.shown = s.warnings
+		}
 		s.callback(func() { s.cfg.OnState(st) })
 	}
 }
