@@ -384,66 +384,77 @@ func (e *Engine) sessionHolds(ctx context.Context, run domain.RunID, store, chec
 	if len(ids) == 0 {
 		return held, nil
 	}
-	scratch, err := e.ownObjectsScratch(ctx, run, store, checkout, len(ids[0]))
+	scratch, release, err := e.ownObjectsScratch(ctx, run, store, checkout, len(ids[0]))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer func() { release(); _ = os.RemoveAll(scratch) }()
 	return held, e.hashObjects(ctx, scratch, ids, held)
 }
 
-// ownObjectsScratch is a new scratch repository, which the caller removes,
-// of the object files of store and of checkout, when there is one, linked
-// in without what either borrows, for ids of idLength hex digits.
-func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store, checkout string, idLength int) (string, error) {
+// ownObjectsScratch is a new scratch repository, which the caller removes
+// after release, of the object files of store and of checkout, when there
+// is one, linked in without what either borrows, for ids of idLength hex
+// digits.
+func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store, checkout string, idLength int) (string, func(), error) {
 	scratch, err := e.scratchBeside(run, "held")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	format := "sha1"
 	if idLength == 64 {
 		format = "sha256"
 	}
+	release := func() {}
 	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, scratch); err == nil {
-		err = e.linkOwnObjects(ctx, run, store, checkout, scratch)
+		release, err = e.linkOwnObjects(ctx, run, store, checkout, scratch)
 	}
 	if err != nil {
 		_ = os.RemoveAll(scratch)
-		return "", err
+		return "", nil, err
 	}
-	return scratch, nil
+	return scratch, release, nil
 }
 
 // linkOwnObjects links into scratch's objects the object files of store
 // and, when there is a checkout, of run's checkout reader, brought up to
-// date first, within snapshotTimeout: its callers may hold
-// repoMaintenanceMu.
-func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) error {
+// date first, within snapshotTimeout, which includes the wait for the
+// reader: its callers may hold repoMaintenanceMu. The scratch's pack files
+// stay open until release, so no write lease delays a git reading them.
+func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) (release func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
+	copies := objectCopies{dir: filepath.Join(scratch, "copies"), pins: e.newFilePins()}
+	defer func() {
+		if err != nil {
+			copies.pins.release()
+		}
+	}()
 	dirs := []string{filepath.Join(store, "objects")}
 	if checkout != "" {
 		locks := e.storeLocksOf(run)
-		locks.alternates.Lock()
+		if err = locks.alternates.LockContext(ctx); err != nil {
+			return nil, fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+		}
 		defer locks.alternates.Unlock()
-		reader, err := e.checkoutReader(ctx, run, checkout)
-		if err != nil {
-			return err
+		reader, readerErr := e.checkoutReader(ctx, run, checkout)
+		if readerErr != nil {
+			return nil, readerErr
 		}
 		dirs = append(dirs, reader)
 	}
-	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
 	for _, dir := range dirs {
-		objects, err := os.OpenRoot(dir)
-		if err == nil {
-			err = linkCheckoutObjects(ctx, objects, filepath.Join(scratch, "objects"), &copies)
+		objects, openErr := os.OpenRoot(dir)
+		if openErr == nil {
+			openErr = linkCheckoutObjects(ctx, objects, filepath.Join(scratch, "objects"), &copies)
 			_ = objects.Close()
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("gitengine: link the objects of %s: %w", dir, err)
+		if openErr != nil && !errors.Is(openErr, fs.ErrNotExist) {
+			err = fmt.Errorf("gitengine: link the objects of %s: %w", dir, openErr)
+			return nil, err
 		}
 	}
-	return nil
+	return copies.pins.release, nil
 }
 
 // ownObjects marks in held the ids found in objects itself, as loose files

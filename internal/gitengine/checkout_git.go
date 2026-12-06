@@ -203,11 +203,37 @@ const checkoutIndexPrefix = "checkout-index-"
 // waiting for either; a removal also holds repoMaintenanceMu, which can
 // delay another run's capture by one git.
 type storeLocks struct {
-	alternates sync.Mutex
+	alternates ctxMutex
 	copies     sync.RWMutex
-	// readerFiles, under alternates, holds open each pack file of the run's
+	// readerPins, under alternates, holds open each pack file of the run's
 	// checkout reader (checkoutReader).
-	readerFiles map[string]*os.File
+	readerPins *filePins
+}
+
+// ctxMutex is a mutex whose waiter can give up when its context ends.
+type ctxMutex chan struct{}
+
+func (m ctxMutex) Lock() { m <- struct{}{} }
+
+func (m ctxMutex) Unlock() { <-m }
+
+func (m ctxMutex) TryLock() bool {
+	select {
+	case m <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// LockContext takes m, or returns ctx's error once ctx ends first.
+func (m ctxMutex) LockContext(ctx context.Context) error {
+	select {
+	case m <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e *Engine) storeLocksOf(run domain.RunID) *storeLocks {
@@ -218,7 +244,7 @@ func (e *Engine) storeLocksOf(run domain.RunID) *storeLocks {
 	}
 	locks := e.runStoreLocks[run]
 	if locks == nil {
-		locks = &storeLocks{}
+		locks = &storeLocks{alternates: make(ctxMutex, 1)}
 		e.runStoreLocks[run] = locks
 	}
 	return locks
@@ -342,10 +368,14 @@ func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
 // removing them, the store that holds them or the checkout they copy. It
 // takes the run's alternates lock first, which checkoutIndexCopy holds from
 // seeding a copy to read-locking it, then the copies write lock, which waits
-// for the gits reading a copy.
+// for the gits reading a copy. It also closes the files the run's checkout
+// reader holds open, which the reader's next update opens again.
 func (e *Engine) holdIndexCopies(run domain.RunID) (unlock func()) {
 	locks := e.storeLocksOf(run)
 	locks.alternates.Lock()
+	if locks.readerPins != nil {
+		locks.readerPins.release()
+	}
 	locks.copies.Lock()
 	return func() {
 		locks.copies.Unlock()

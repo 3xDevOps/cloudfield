@@ -881,8 +881,12 @@ func (e *Engine) requireSnapshotTree(ctx context.Context, store, id string) erro
 // removed checkout and is left as it is: a checkout read racing that removal
 // must not point it at objects that are about to go.
 func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
 	locks := e.storeLocksOf(run)
-	locks.alternates.Lock()
+	if err := locks.alternates.LockContext(ctx); err != nil {
+		return "", fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+	}
 	defer locks.alternates.Unlock()
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err

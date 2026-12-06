@@ -2551,23 +2551,29 @@ brings up to date before each read with copies of the checkout's loose
 objects and hard links to its pack files, which it keeps open. A pack file
 it cannot hard-link, as when the checkout is on another
 filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies into `checkout-reader/copies/`,
-once per file however many names the file has; each copy needs its size plus
-128 MiB, and more than 256 MiB, free on that disk beyond other writes in
-progress. Otherwise snapshots, diffs and publishes of the session fail with
-`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds. Files the checkout
-no longer holds leave the reader before anything is copied. One update stops
-after 30 seconds, failing that operation, and the next goes on from there,
+the server's user does not own, it copies too. Copies go into
+`checkout-reader/copies/`, once per file however many names the file has;
+each needs what it still has to write plus 128 MiB free on that disk beyond
+other writes in progress. Otherwise snapshots, diffs and publishes of the
+session fail with `snapshot input exceeds storage limit: the disk of
+<folder> has <n> bytes free`; free space on that disk and the next one
+succeeds. Files the checkout
+no longer holds leave the reader before anything is copied. One update, with
+its wait for another update of the same session, stops after 30 seconds,
+failing that operation, and the next goes on from there,
 inside a copy too. A file with as many names as its filesystem allows
 (`too many links`), an `objects/pack` of more than 65,536 files, and
-more than 256 packs fail the operation with that error; `git repack -ad` in
-the checkout joins packs. A pack or loose object that another process holds
+more than 64 packs fail the operation with that error; `git repack -ad` in
+the checkout joins packs. The server holds at most 8,192 files of all
+checkout readers open; past that an update fails with `the server already
+holds 8192 files of checkout readers open, its limit`. A pack or loose object that another process holds
 a lease on is left out of that update, and an operation that needs it fails
 naming the missing object. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
-`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. When
-it cannot rewrite that file it logs `gitengine: cannot point a diff history at
+`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
+alternates file it cannot read is logged as `gitengine: cannot read the
+alternates of a diff history` and left as it is. When it cannot rewrite one
+that names the checkout it logs `gitengine: cannot point a diff history at
 its checkout reader; removing its alternates` with `run=<run-id>` and the
 error, and removes the file: until the session's next snapshot or diff
 rewrites it, git reading that history fails with its own missing-object

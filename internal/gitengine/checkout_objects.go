@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
@@ -50,8 +51,13 @@ const listBatch = 256
 // maxPackFolderFiles bounds the files a checkout's objects/pack may hold.
 const maxPackFolderFiles = 1 << 16
 
-// maxReaderPacks bounds the packs a checkout reader holds open.
-const maxReaderPacks = 256
+// maxReaderPacks bounds the packs a checkout reader holds open; git's
+// automatic gc joins packs past 50.
+const maxReaderPacks = 64
+
+// maxHeldFiles bounds the files of checkout readers the server holds open
+// at once (filePins).
+const maxHeldFiles = 8192
 
 // objectCopies is what one operation has copied of a checkout's objects
 // that it could not link, across all of its passes, within
@@ -59,38 +65,71 @@ const maxReaderPacks = 256
 // reserve instead, released once it is written. dir holds each copy once,
 // named by the file it was copied from (copyKey), and every object file
 // copied from that file is a link to it; a copy cut short stays there as a
-// partial file the next copy of the same file goes on from. With held set,
-// loose objects are copied, not linked, and every pack file of dst is kept
-// open in held, by its path, from before git can read it, so no other
-// process can take a write lease on it; a file another process holds a
-// lease on is left out.
+// partial file, one per file copied from (parts, by copyKey), the next copy
+// of the same file goes on from. With copyLoose set, loose objects are
+// copied, not linked. With pins set, every pack file of dst is kept open in
+// pins from before git can read it, so no other process can take a write
+// lease on it; a file another process holds a lease on is left out.
 type objectCopies struct {
-	bytes   int64
-	reserve func(size int64) (release func(), err error)
-	dir     string
-	held    map[string]*os.File
+	bytes     int64
+	reserve   func(size int64) (release func(), err error)
+	dir       string
+	parts     map[string]string
+	copyLoose bool
+	pins      *filePins
 }
 
-// hold opens dst into c.held when c keeps pack files open.
+// filePins are files kept open by path, counted in total, which all of the
+// server's pins share and maxHeldFiles bounds.
+type filePins struct {
+	files map[string]*os.File
+	total *atomic.Int64
+}
+
+func (e *Engine) newFilePins() *filePins {
+	return &filePins{files: make(map[string]*os.File), total: &e.heldFiles}
+}
+
+// release closes every file p holds.
+func (p *filePins) release() {
+	for path := range p.files {
+		p.close(path)
+	}
+}
+
+func (p *filePins) close(path string) {
+	if f := p.files[path]; f != nil {
+		_ = f.Close()
+		delete(p.files, path)
+		p.total.Add(-1)
+	}
+}
+
+// hold opens dst into c.pins when c keeps pack files open.
 func (c *objectCopies) hold(dst string) error {
-	if c.held == nil || c.held[dst] != nil || !strings.HasPrefix(filepath.Base(dst), "pack-") {
+	if c.pins == nil || c.pins.files[dst] != nil || !strings.HasPrefix(filepath.Base(dst), "pack-") {
 		return nil
 	}
+	if c.pins.total.Add(1) > maxHeldFiles {
+		c.pins.total.Add(-1)
+		return fmt.Errorf("gitengine: the server already holds %d files of checkout readers open, its limit", maxHeldFiles)
+	}
 	f, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.EAGAIN) {
-		return errLeasedFile
-	} else if err != nil {
+	if err != nil {
+		c.pins.total.Add(-1)
+		if errors.Is(err, syscall.EAGAIN) {
+			return errLeasedFile
+		}
 		return err
 	}
-	c.held[dst] = f
+	c.pins.files[dst] = f
 	return nil
 }
 
 // drop removes path, closing it first when c holds it open.
 func (c *objectCopies) drop(path string) error {
-	if f := c.held[path]; f != nil {
-		_ = f.Close()
-		delete(c.held, path)
+	if c.pins != nil {
+		c.pins.close(path)
 	}
 	return removeFile(path)
 }
@@ -123,8 +162,8 @@ const checkoutReaderDir = "checkout-reader"
 // folder. What the checkout no longer holds leaves first (pruneReader), then
 // what it holds is linked (linkCheckoutObjects); work done before the
 // deadline stays for the next call. Loose objects are copied and pack files
-// held open (objectCopies.held) until they leave the reader. A copy takes free disk as a VM receive
-// does (reserveCopy). A store that borrows a workspace repository's objects
+// held open (objectCopies.pins) until they leave the reader. A copy takes
+// free disk (reserveCopy). A store that borrows a workspace repository's objects
 // already holds the history on its own, so its objects folder is returned
 // instead. The caller holds run's alternates lock.
 func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout string) (string, error) {
@@ -145,10 +184,10 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects")
 	locks := e.storeLocksOf(run)
-	if locks.readerFiles == nil {
-		locks.readerFiles = make(map[string]*os.File)
+	if locks.readerPins == nil {
+		locks.readerPins = e.newFilePins()
 	}
-	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies"), held: locks.readerFiles}
+	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies"), copyLoose: true, pins: locks.readerPins}
 	if err = os.MkdirAll(dst, 0o700); err == nil {
 		err = pruneReader(ctx, objects, dst, &copies)
 	}
@@ -163,8 +202,9 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 
 // retireCheckoutAlternates points every snapshot store whose alternates name
 // its checkout's objects, as an earlier server wrote them, at its checkout
-// reader, which the next operation on the store fills. A store it cannot
-// point there loses its alternates instead, so git reading it fails rather
+// reader, which the next operation on the store fills. A store whose
+// alternates it cannot read is left as it is; one it cannot point there
+// loses its alternates instead, so git reading it fails rather
 // than read the checkout, until scratchObjects rewrites them; that store
 // does not stop the start.
 func (e *Engine) retireCheckoutAlternates() error {
@@ -180,14 +220,17 @@ func (e *Engine) retireCheckoutAlternates() error {
 		store := filepath.Join(e.cfg.CheckoutsDir, entry.Name())
 		alternates := filepath.Join(store, "objects", "info", "alternates")
 		data, err := os.ReadFile(alternates)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && filepath.Clean(strings.TrimSpace(string(data))) != filepath.Join(e.cfg.CheckoutsDir, key, ".git", "objects") {
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				slog.Warn("gitengine: cannot read the alternates of a diff history", "run", key, "error", err)
+			}
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(string(data))) != filepath.Join(e.cfg.CheckoutsDir, key, ".git", "objects") {
 			continue
 		}
 		reader := filepath.Join(store, checkoutReaderDir, "objects")
-		if err == nil {
-			err = os.MkdirAll(reader, 0o700)
-		}
-		if err == nil {
+		if err = os.MkdirAll(reader, 0o700); err == nil {
 			_, err = borrowObjects(store, reader, domain.RunID(key))
 		}
 		if err == nil {
@@ -256,7 +299,11 @@ func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *obje
 			return statErr
 		}
 		if part, ok := strings.CutSuffix(file.Name(), ".part"); ok {
-			if partWanted(objects, dst, packs, part) {
+			if key, wanted := partWanted(objects, dst, packs, part); wanted && copies.parts[key] == "" {
+				if copies.parts == nil {
+					copies.parts = make(map[string]string)
+				}
+				copies.parts[key] = file.Name()
 				return nil
 			}
 		} else if linkCount(info) > 1 {
@@ -266,13 +313,14 @@ func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *obje
 	})
 }
 
-// partWanted reports whether a partial copy, named by partName, is of a file
-// the checkout holds now, unchanged, that dst does not have yet.
-func partWanted(objects *os.Root, dst string, packs map[string]string, part string) bool {
+// partWanted reports the key of a partial copy, named by partName, and
+// whether it is of a file the checkout holds now, unchanged, that dst does
+// not have yet.
+func partWanted(objects *os.Root, dst string, packs map[string]string, part string) (key string, wanted bool) {
 	folder, rest, _ := strings.Cut(part, ".")
 	cut := strings.LastIndexByte(rest, '.')
 	if cut < 0 {
-		return false
+		return "", false
 	}
 	name, key := rest[:cut], rest[cut+1:]
 	src := folder + "/" + name
@@ -280,18 +328,18 @@ func partWanted(objects *os.Root, dst string, packs map[string]string, part stri
 		src = "pack/" + packs[name]
 	}
 	if _, err := os.Lstat(filepath.Join(dst, folder, name)); !errors.Is(err, fs.ErrNotExist) {
-		return false
+		return key, false
 	}
 	info, err := objects.Lstat(src)
 	if err != nil || !info.Mode().IsRegular() {
-		return false
+		return key, false
 	}
 	have, err := copyKey(info)
-	return err == nil && have == key
+	return key, err == nil && have == key
 }
 
-// partName is the partial copy's name, in a copies folder, of the file to
-// become dst, copied from the file key names.
+// partName is the name, in a copies folder, of the partial copy of the file
+// key names, started for the file to become dst.
 func partName(dst, key string) string {
 	return filepath.Base(filepath.Dir(dst)) + "." + filepath.Base(dst) + "." + key + ".part"
 }
@@ -363,25 +411,24 @@ func eachOpenEntry(ctx context.Context, dir *os.File, fn func(fs.DirEntry) error
 	}
 }
 
-// reserveCopy is objectCopies.reserve for copies into dir: each takes its
-// size from the free disk, as a VM receive does (reserveVMReceive). Its
-// error names the free disk when that is short.
+// reserveCopy is objectCopies.reserve for copies into dir: each takes from
+// the free disk, beside VM receives' reservations, the bytes it still has
+// to write, and is refused when that would leave less than maxVMPackBytes
+// free. Its error names the free disk.
 func (e *Engine) reserveCopy(dir string) func(int64) (func(), error) {
 	return func(size int64) (func(), error) {
-		grant, err := e.reserveVMReceive(dir, size)
-		if err == nil && grant == size {
-			return func() { e.releaseVMReceive(grant) }, nil
-		}
-		e.releaseVMReceive(grant)
-		free, freeErr := disk.Free(dir)
-		if freeErr != nil {
-			return nil, fmt.Errorf("%w: cannot inspect the free disk of %s: %w", ErrSnapshotStorageLimit, dir, freeErr)
+		free, err := disk.Free(dir)
+		if err != nil {
+			return nil, fmt.Errorf("%w: cannot inspect the free disk of %s: %w", ErrSnapshotStorageLimit, dir, err)
 		}
 		e.vmReceiveMu.Lock()
-		reserved := e.vmReceiveReserved
-		e.vmReceiveMu.Unlock()
-		return nil, fmt.Errorf("%w: the disk of %s has %d bytes free, %d of them held for writes in progress; copying %d bytes of an object file of the checkout, which cannot be hard-linked, needs %d bytes free beyond those writes",
-			ErrSnapshotStorageLimit, dir, free, reserved, size, max(size, maxVMPackBytes+1)+maxVMPackBytes)
+		defer e.vmReceiveMu.Unlock()
+		if int64(free)-e.vmReceiveReserved-size < maxVMPackBytes {
+			return nil, fmt.Errorf("%w: the disk of %s has %d bytes free, %d of them held for writes in progress; copying %d bytes of an object file of the checkout into its reader needs %d bytes free beyond those writes",
+				ErrSnapshotStorageLimit, dir, free, e.vmReceiveReserved, size, size+maxVMPackBytes)
+		}
+		e.vmReceiveReserved += size
+		return func() { e.releaseVMReceive(size) }, nil
 	}
 }
 
@@ -391,10 +438,9 @@ func (e *Engine) dropCheckoutReader(run domain.RunID, store string) error {
 	locks := e.storeLocksOf(run)
 	locks.alternates.Lock()
 	defer locks.alternates.Unlock()
-	for _, f := range locks.readerFiles {
-		_ = f.Close()
+	if locks.readerPins != nil {
+		locks.readerPins.release()
 	}
-	locks.readerFiles = nil
 	reader := filepath.Join(store, checkoutReaderDir)
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if data, err := os.ReadFile(alternates); err == nil && strings.TrimSpace(string(data)) == filepath.Join(reader, "objects") {
@@ -488,7 +534,7 @@ func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 			}
 			made = true
 		}
-		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies, copies.held == nil)
+		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies, !copies.copyLoose)
 		changed = changed || gone
 		if errors.Is(linkErr, errLeasedFile) {
 			return nil
@@ -556,7 +602,7 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 		return false, err
 	}
 	packs := completePacks(listed)
-	if copies.held != nil && len(packs) > maxReaderPacks {
+	if copies.copyLoose && len(packs) > maxReaderPacks {
 		return false, fmt.Errorf("gitengine: the checkout holds %d packs, more than the %d its reader takes; git repack -ad in the checkout joins them", len(packs), maxReaderPacks)
 	}
 	for base, id := range packs {
@@ -610,10 +656,14 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 	if gone, err = linkOrCopy(ctx, in, dst, copies, link); err != nil || gone {
 		return gone, err
 	}
-	if err = copies.hold(dst); err == nil && objectLinked != nil {
+	if err = copies.hold(dst); err != nil {
+		_ = removeFile(dst)
+		return false, err
+	}
+	if objectLinked != nil {
 		objectLinked(name)
 	}
-	return false, err
+	return false, nil
 }
 
 // linkOrCopy links in to dst, or, when link is false or the link is
@@ -651,7 +701,13 @@ func linkOrCopy(ctx context.Context, in *os.File, dst string, copies *objectCopi
 	if err = os.MkdirAll(copies.dir, 0o700); err != nil {
 		return false, err
 	}
-	part := filepath.Join(copies.dir, partName(dst, key))
+	if copies.parts[key] == "" {
+		if copies.parts == nil {
+			copies.parts = make(map[string]string)
+		}
+		copies.parts[key] = partName(dst, key)
+	}
+	part := filepath.Join(copies.dir, copies.parts[key])
 	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return false, err
@@ -661,7 +717,9 @@ func linkOrCopy(ctx context.Context, in *os.File, dst string, copies *objectCopi
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(part, whole)
+		if err = os.Rename(part, whole); err == nil {
+			delete(copies.parts, key)
+		}
 	}
 	if err == nil {
 		if err = os.Link(whole, dst); errors.Is(err, fs.ErrExist) {

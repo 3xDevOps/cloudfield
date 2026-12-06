@@ -94,6 +94,8 @@ func (e *Engine) ForgetCheckoutHistory(key domain.RunID) error {
 	e.mu.Lock()
 	delete(e.captureIDs, key)
 	e.mu.Unlock()
+	unlock := e.holdIndexCopies(key)
+	defer unlock()
 	return os.RemoveAll(store)
 }
 

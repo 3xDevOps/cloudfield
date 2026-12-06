@@ -770,6 +770,11 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want st
 	if err != nil {
 		return "", err
 	}
+	// The store's published tip is read through its alternates, so they
+	// name the up-to-date checkout reader first.
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
+		return "", err
+	}
 	// The branch moves only from the tip the session published, or forward.
 	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, run, meta, store, before))
 }
