@@ -2323,10 +2323,16 @@ over the changed files the size check listed, at most 1,000 files or 16 MiB a
 batch, then one `git add -A` stages removals, nested repositories and anything
 that changed since the listing. The staging index keeps every batch that
 finished, so the next attempt continues where a cut-short one stopped; a
-refusal for size discards it. Only an attempt that runs to its end records a
+refusal for size discards it. The size check counts what cut-short attempts
+staged too, and a file they staged that an ignore rule now names is unstaged
+before `git add -A`. Only an attempt that runs to its end records a
 tree. In a VM session the server computes the file stats from the tree, so the
-VM computes none; the server's copy of the snapshot's objects ends only after
-2 minutes without progress, and its other steps get 30 seconds each.
+VM computes none. The server's copy of the snapshot's objects ends only after
+2 minutes without progress; each of its other steps gets 30 seconds: the wait
+for repository maintenance before the copy, indexing the copied objects,
+checking the tree, its size and what it reaches, checking the base, and each
+step of recording it. The VM gives up on a snapshot the server has neither
+acknowledged nor copied anything of for 10 minutes, and tries again.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the

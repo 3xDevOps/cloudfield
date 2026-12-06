@@ -1,0 +1,253 @@
+package gitengine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+)
+
+// unackedRelay is a server that never acknowledges a snapshot with a tree.
+// While copying is set it copies the snapshot's objects every 200 ms, and
+// acknowledges once copying has run that long.
+type unackedRelay struct {
+	snapshotRelay
+	e       *Engine
+	copying time.Duration
+	sent    chan struct{}
+	ended   chan error
+}
+
+func (r *unackedRelay) Snapshot(ctx context.Context, run domain.RunID, payload events.RunDiffPayload) error {
+	if payload.Tree == "" {
+		return nil
+	}
+	select {
+	case r.sent <- struct{}{}:
+	default:
+	}
+	for until := time.Now().Add(r.copying); time.Now().Before(until); {
+		if err := r.e.PackObjects(ctx, run, []string{payload.Tree}, nil, io.Discard); err != nil {
+			r.end(err)
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			r.end(ctx.Err())
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if r.copying > 0 {
+		r.end(nil)
+		return nil
+	}
+	<-ctx.Done()
+	r.end(ctx.Err())
+	return ctx.Err()
+}
+
+func (r *unackedRelay) end(err error) {
+	select {
+	case r.ended <- err:
+	default:
+	}
+}
+
+// unackedWatch starts a VM watch of a new checkout whose server is relay,
+// with ackIdle as the engine's wait for an acknowledgement, and writes a
+// file for it to snapshot.
+func unackedWatch(t *testing.T, name string, ackIdle, copying time.Duration) (*Engine, domain.RunID, *unackedRelay) {
+	t.Helper()
+	run := domain.RunID("run-" + name)
+	e, checkout := gitFilesCheckout(t, domain.WorkspaceID("ws-"+name), run)
+	relay := &unackedRelay{e: e, copying: copying, sent: make(chan struct{}, 8), ended: make(chan error, 8)}
+	e.cfg.Relay = relay
+	e.cfg.QuietPeriod = 50 * time.Millisecond
+	e.ackIdle = ackIdle
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	if err := e.WatchCheckout(t.Context(), domain.WorkspaceID("ws-"+name), run); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-relay.sent:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch sent no snapshot")
+	}
+	return e, run, relay
+}
+
+// A VM's watch gives up on a snapshot the server neither acknowledges nor
+// copies, and lets go of the snapshot lock.
+func TestAVMWatchGivesUpOnASilentServer(t *testing.T) {
+	e, run, relay := unackedWatch(t, "silent", time.Second, 0)
+	defer e.stopDiffWatch(run, false)
+	select {
+	case <-relay.ended:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the watch still waits for an acknowledgement 20 s into a 1 s wait")
+	}
+	lock := e.snapshotLock(run)
+	for deadline := time.Now().Add(10 * time.Second); !lock.TryLock(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the snapshot lock is still held after the watch gave up")
+		}
+	}
+	lock.Unlock()
+}
+
+// A server that keeps copying the snapshot's objects is waited for past
+// the wait for an acknowledgement.
+func TestAVMWatchWaitsForAServerThatKeepsCopying(t *testing.T) {
+	e, run, relay := unackedWatch(t, "copying", time.Second, 3*time.Second)
+	defer e.stopDiffWatch(run, false)
+	select {
+	case err := <-relay.ended:
+		if err != nil {
+			t.Fatalf("the watch gave up on a server copying its snapshot: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the snapshot never ended")
+	}
+}
+
+// A stop that takes no last snapshot ends the one waiting for the server.
+func TestANonFinalStopEndsTheSnapshotItWaitsFor(t *testing.T) {
+	e, run, _ := unackedWatch(t, "stop", time.Hour, 0)
+	stopped := make(chan struct{})
+	go func() {
+		e.stopDiffWatch(run, false)
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(20 * time.Second):
+		t.Fatal("stopping the watch still waits 20 s for a snapshot the server never acknowledges")
+	}
+}
+
+// FinishWatch keeps its deadline while another holds the snapshot lock,
+// as a commit does.
+func TestFinishWatchEndsWhileTheSnapshotLockIsHeld(t *testing.T) {
+	run := domain.RunID("run-finish-locked")
+	e, checkout := gitFilesCheckout(t, "ws-finish-locked", run)
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = time.Hour, time.Hour, time.Hour
+	if err := e.StartDiffWatch(t.Context(), "ws-finish-locked", run); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	released := make(chan struct{})
+	go func() {
+		select {
+		case <-released:
+		case <-time.After(time.Minute):
+		}
+		lock.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	start := time.Now()
+	e.FinishWatch(ctx, run)
+	took := time.Since(start)
+	close(released)
+	if took > 20*time.Second {
+		t.Fatalf("FinishWatch with a 1 s context took %s while the snapshot lock was held", took)
+	}
+}
+
+// A snapshot whose HEAD and base step is cut short publishes nothing, and
+// retries with a history gap, rather than measure the change from the fork
+// point.
+func TestABaseStepCutShortPublishesNothing(t *testing.T) {
+	run := domain.RunID("run-base-cut")
+	e, checkout := gitFilesCheckout(t, "ws-base-cut", run)
+	relay := &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+	e.cfg.Relay = relay
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case " $* " in *" merge-base "*) [ -e %[1]s/slow ] && touch %[1]s/ran && exec /bin/sleep 60 ;; esac`, dir))
+	writeGitFile(t, filepath.Join(dir, "slow"), "")
+	e.snapshotStep = 2 * time.Second
+	w := &diffWatch{e: e, run: run, checkout: checkout, base: meta.Base, baseBranch: "main", ctx: t.Context()}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	w.snapshot()
+	if _, err = os.Stat(filepath.Join(dir, "ran")); err != nil {
+		t.Fatal("the base step never reached git merge-base")
+	}
+	select {
+	case payload := <-relay.diffs:
+		t.Fatalf("a snapshot whose base step was cut short published %+v", payload)
+	default:
+	}
+	if !w.dirty || !w.historyGap {
+		t.Fatalf("after the cut-short base step dirty = %t, history gap = %t; want both, to retry", w.dirty, w.historyGap)
+	}
+	if err = os.Remove(filepath.Join(dir, "slow")); err != nil {
+		t.Fatal(err)
+	}
+	w.snapshot()
+	select {
+	case payload := <-relay.diffs:
+		if payload.Tree == "" || !payload.HistoryGap || payload.Base != meta.Base {
+			t.Fatalf("the retry published %+v, want a tree with a history gap measured from %s", payload, meta.Base)
+		}
+	default:
+		t.Fatal("the retry published nothing")
+	}
+}
+
+// The server's checks of a VM's snapshot around the copy of its objects
+// each end with their step.
+func TestTheServerChecksAVMSnapshotInSteps(t *testing.T) {
+	check := func(t *testing.T, r *baseReceive, payload events.RunDiffPayload, want string) {
+		t.Helper()
+		r.e.snapshotStep = time.Second
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.e.checkVMSnapshot(r.e.steps(context.Background()), baseRun, r.meta, r.store(t), payload, "")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("checkVMSnapshot = %v, want an error with %q", err, want)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("checkVMSnapshot still runs 20 s into 1 s steps")
+		}
+	}
+	t.Run("the wait for repository maintenance", func(t *testing.T) {
+		r := newBaseReceive(t)
+		release, err := r.e.fenceRepo(t.Context(), r.repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+		check(t, r, events.RunDiffPayload{Tree: tree, Head: gitOutput(t, r.checkout, "rev-parse", "HEAD")}, "wait for the maintenance")
+	})
+	t.Run("the base check", func(t *testing.T) {
+		r := newBaseReceive(t)
+		dir := t.TempDir()
+		useGitWrapper(t, r.e, filepath.Join(dir, "git"), `case " $* " in *" merge-base "*) exec /bin/sleep 60 ;; esac`)
+		head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+		tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+		check(t, r, events.RunDiffPayload{Tree: tree, Head: head, Base: head}, "not between its fork point and HEAD")
+	})
+}

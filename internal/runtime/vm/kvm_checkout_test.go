@@ -410,7 +410,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
 	start := time.Now()
 	// 31 seconds on the KVM test host; CI's nested VMs are slower.
-	waitDiff(t, h.diffs, "big.bin", 3*time.Minute)
+	h.waitWholeChange(t, key, files, 3*time.Minute)
 	snapshot := time.Since(start)
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
 	start = time.Now()
@@ -508,7 +508,7 @@ func TestKVMGitServiceSnapshotsALargerChangeSet(t *testing.T) {
 	start := time.Now()
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
 	edited := time.Since(start)
-	waitDiff(t, h.diffs, "big.bin", 5*time.Minute)
+	h.waitWholeChange(t, key, files, 5*time.Minute)
 	t.Logf("%d edited files and a 100 MiB file: edits took %s; the snapshot with big.bin arrived %s after they began", files, edited, time.Since(start))
 
 	start = time.Now()
@@ -616,6 +616,38 @@ func TestKVMHelperOutlivesConnectionsHungUpAtBirth(t *testing.T) {
 	code, _, errOut, err := h.e.exec(t.Context(), key, []string{"/bin/sh", "-c", "true"}, "/workspace")
 	if rebooted := h.e.rebooted(key); rebooted || err != nil || code != 0 {
 		t.Fatalf("after the hang-ups: rebooted %t, exec %d %v %s%s", rebooted, code, err, errOut, h.e.logTail(key))
+	}
+}
+
+// waitWholeChange waits for a run.diff of key whose tree, as the server
+// recorded it, holds all of big.bin's 100 MiB and the line "changed" added
+// to each of the files under src, as the tests' edit writes them.
+func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, within time.Duration) {
+	t.Helper()
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	git := func(args ...string) string {
+		out, _ := exec.Command("git", append([]string{"-C", store}, args...)...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	timeout := time.After(within)
+	for {
+		select {
+		case ev := <-h.diffs:
+			tree := ev.Payload.(events.RunDiffPayload).Tree
+			if ev.RunID != domain.RunID(key) || tree == "" || git("cat-file", "-s", tree+":big.bin") != strconv.Itoa(100<<20) {
+				continue
+			}
+			last := fmt.Sprintf("src/%d/f%d.txt", (files-1)%200, files-1)
+			if git("cat-file", "-p", tree+":"+last) != fmt.Sprintf("file %d\nchanged", files-1) {
+				continue
+			}
+			stats := strings.Split(git("diff", "--numstat", "--no-renames", "refs/aether/base", tree, "--", "src"), "\n")
+			if len(stats) == files && !slices.ContainsFunc(stats, func(line string) bool { return !strings.HasPrefix(line, "1\t0\t") }) {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no run.diff whose tree holds all of big.bin and the %d edited files", files)
+		}
 	}
 }
 

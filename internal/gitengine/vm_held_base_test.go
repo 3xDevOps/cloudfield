@@ -181,7 +181,7 @@ func (r *baseReceive) receive(t *testing.T) string {
 	t.Helper()
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if _, err := r.e.checkVMSnapshot(context.Background(), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, ""); err != nil {
+	if _, err := r.e.checkVMSnapshot(sameContext(context.Background()), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return tree
@@ -278,7 +278,7 @@ func TestThePruneKeepsWhatAReceiveBeforeBasePinsBorrowed(t *testing.T) {
 	// and nothing pinned the fork point.
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(sameContext(context.Background()), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
@@ -345,7 +345,7 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	}
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(sameContext(context.Background()), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)

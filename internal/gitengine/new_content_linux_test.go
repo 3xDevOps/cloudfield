@@ -74,7 +74,7 @@ func (e *Engine) preflight(t *testing.T, ctx context.Context, run domain.RunID, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.checkCaptureBounds(ctx, run, checkout, index, held, 1<<20, ErrEvidenceStorageLimit, true)
+	_, err = e.checkCaptureBounds(ctx, run, checkout, index, held, 1<<20, ErrEvidenceStorageLimit, true, nil)
 	return err
 }
 

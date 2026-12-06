@@ -303,7 +303,7 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if err = e.pinBorrowed(ctx, held.repo, run, meta, []string{tree}, haves); err != nil {
 			return "", err
 		}
-		err = e.receiveVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes, MaxEvidenceInputBytes, nil, ErrEvidenceStorageLimit, func(env []string, sent *sentPack) error {
+		err = e.receiveVMObjects(sameContext(ctx), run, store, []string{tree}, haves, maxVMPackBytes, MaxEvidenceInputBytes, nil, ErrEvidenceStorageLimit, func(env []string, sent *sentPack) error {
 			return check(env, sent, held)
 		})
 		var over *packOverBound
@@ -315,5 +315,5 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return tree, e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, MaxEvidenceInputBytes, ErrEvidenceStorageLimit, check)
+	return tree, e.receiveVMCounted(sameContext(ctx), run, meta, store, []string{tree}, haves, MaxEvidenceInputBytes, ErrEvidenceStorageLimit, check)
 }

@@ -132,7 +132,7 @@ func TestSnapshotRefusesObjectsItsTreeAndHeadDoNotReach(t *testing.T) {
 	r, pad := paddedReceive(t, 4096)
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	_, err := r.e.checkVMSnapshot(context.Background(), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, "")
+	_, err := r.e.checkVMSnapshot(sameContext(context.Background()), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, "")
 	if !errors.Is(err, ErrInvalidObjectID) {
 		t.Fatalf("snapshot padded with blob %s: %v, want %v", pad, err, ErrInvalidObjectID)
 	}

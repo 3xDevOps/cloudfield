@@ -158,7 +158,7 @@ func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base
 			return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, err)
 		}
 	}
-	if _, err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false); err != nil {
+	if _, err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false, nil); err != nil {
 		return Patch{}, err
 	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {

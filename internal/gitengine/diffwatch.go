@@ -26,6 +26,12 @@ var newWatcher = fsnotify.NewWatcher
 const snapshotTimeout = 30 * time.Second
 const diffWarnInterval = time.Minute
 
+// vmAckIdleTimeout bounds how long a VM's watch waits for the server to
+// acknowledge a snapshot while the server copies none of its objects: more
+// than the 14 snapshot steps, 7 minutes, the server spends on a snapshot
+// besides the copy and its wait for the run's snapshot lock.
+const vmAckIdleTimeout = 10 * time.Minute
+
 // watcher is a running watch of one checkout: a diffWatch on the server's
 // disk, or a vmWatch of a checkout in a VM.
 type watcher interface {
@@ -82,6 +88,9 @@ type diffWatch struct {
 	// caller gives up on the last snapshot.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// packed is when, in unix nanos, the server last copied objects of the
+	// snapshot the watch is publishing to it.
+	packed atomic.Int64
 	// final is written before done closes and read by loop after it.
 	final    bool
 	done     chan struct{}
@@ -314,6 +323,9 @@ func (w *diffWatch) stop(final bool) {
 		w.final = final
 		close(w.done)
 	})
+	if !final {
+		w.cancel()
+	}
 	<-w.finished
 }
 
@@ -736,7 +748,7 @@ func (w *diffWatch) loop() {
 			if w.ignoreRefreshPending && !w.ignoreRefreshAt.After(now) {
 				w.ignoreRefreshPending = false
 				w.ignoreRefreshAt = time.Time{}
-				ctx, cancel := w.e.steps(w.ctx)()
+				ctx, cancel := w.e.steps(w.ctx).start()
 				w.reconcileIgnoreState(ctx)
 				cancel()
 				// The ignore/index transition can reveal a path whose
@@ -752,7 +764,7 @@ func (w *diffWatch) loop() {
 					w.lastEvent = now
 					w.dirty = true
 				}
-				ctx, cancel := w.e.steps(w.ctx)()
+				ctx, cancel := w.e.steps(w.ctx).start()
 				if w.checkHead(ctx) {
 					w.headDirty = false
 					w.headRetryAt = time.Time{}
@@ -836,7 +848,7 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 // since the last snapshot.
 func (w *diffWatch) snapshot() {
 	step := w.e.steps(w.ctx)
-	ctx, cancel := step()
+	ctx, cancel := step.start()
 	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
 	if headErr != nil {
 		head = ""
@@ -854,13 +866,23 @@ func (w *diffWatch) snapshot() {
 		headSubject = w.subject
 	}
 	base := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
+	baseErr := ctx.Err()
 	cancel()
+	// A base read cut short is the fork point, which would charge upstream
+	// changes to the run.
+	if baseErr != nil {
+		w.warnSnapshot(fmt.Errorf("gitengine: read HEAD and base: %w", baseErr))
+		w.historyGap = true
+		w.dirty = true
+		w.lastEvent = time.Now()
+		return
+	}
 	// In a VM the server computes the file set from the tree and drops the
 	// one sent.
 	var files []events.FileDiffStat
 	var truncated bool
 	if w.e.cfg.Relay == nil {
-		ctx, cancel = step()
+		ctx, cancel = step.start()
 		var err error
 		files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base)
 		cancel()
@@ -873,12 +895,10 @@ func (w *diffWatch) snapshot() {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
-		// A VM's server acknowledges once it recorded the snapshot, which
-		// its own limits bound.
 		if w.e.cfg.Relay != nil {
-			return w.e.publishRunDiff(w.ctx, w.run, payload)
+			return w.publishToServer(payload)
 		}
-		publishCtx, done := step()
+		publishCtx, done := step.start()
 		defer done()
 		return w.e.publishRunDiff(publishCtx, w.run, payload)
 	}
@@ -929,9 +949,49 @@ func (w *diffWatch) snapshot() {
 		}
 		w.historyGap = false
 	}
-	ctx, cancel = step()
+	ctx, cancel = step.start()
 	w.checkHead(ctx)
 	cancel()
+}
+
+// publishToServer sends a VM's snapshot to the server, which acknowledges
+// it once recorded. It gives up once the server neither acknowledged it nor
+// copied any of the snapshot's objects for the engine's ackIdle.
+func (w *diffWatch) publishToServer(payload events.RunDiffPayload) error {
+	ctx, cancel := context.WithCancelCause(w.ctx)
+	defer cancel(nil)
+	w.packed.Store(time.Now().UnixNano())
+	go func() {
+		for {
+			idle := time.Since(time.Unix(0, w.packed.Load()))
+			if idle >= w.e.ackIdle {
+				cancel(fmt.Errorf("gitengine: the server neither acknowledged the snapshot nor copied any of it for %s", w.e.ackIdle))
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(w.e.ackIdle - idle):
+			}
+		}
+	}()
+	err := w.e.publishRunDiff(ctx, w.run, payload)
+	if cause := context.Cause(ctx); err != nil && cause != nil {
+		return fmt.Errorf("%w: %w", cause, err)
+	}
+	return err
+}
+
+// packProgress returns a mark of progress for the run's watch: the server
+// is copying objects of the snapshot the watch publishes.
+func (e *Engine) packProgress(run domain.RunID) func() {
+	e.mu.Lock()
+	w, _ := e.watches[run].(*diffWatch)
+	e.mu.Unlock()
+	if w == nil {
+		return func() {}
+	}
+	return func() { w.packed.Store(time.Now().UnixNano()) }
 }
 
 // publishRunDiff publishes run.diff for the checkout key under the scope

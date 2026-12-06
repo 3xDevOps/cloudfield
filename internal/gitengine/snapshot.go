@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -61,15 +60,15 @@ func (e *Engine) snapshotStorePath(run domain.RunID) (string, error) {
 	return path + snapshotStoreSuffix, nil
 }
 
-func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
+func (e *Engine) snapshotLock(run domain.RunID) ctxMutex {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.snapshotLocks == nil {
-		e.snapshotLocks = make(map[domain.RunID]*sync.Mutex)
+		e.snapshotLocks = make(map[domain.RunID]ctxMutex)
 	}
 	lock := e.snapshotLocks[run]
 	if lock == nil {
-		lock = &sync.Mutex{}
+		lock = make(ctxMutex, 1)
 		e.snapshotLocks[run] = lock
 	}
 	return lock
@@ -89,8 +88,10 @@ func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
 // file that is only stat-dirty counts nothing. keepIDs keeps the blob ids it
 // read for the next capture of run; only a caller holding run's snapshot
 // lock sets it, so a checkout removal, which deletes them under that lock,
-// cannot race a write. It returns the regular files it found.
-func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool) ([]treeEntry, error) {
+// cannot race a write. staged, the content index holds that a failed
+// attempt staged (stagedSince), counts beside the files. It returns the
+// regular files it found.
+func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool, staged []treeEntry) ([]treeEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -167,27 +168,38 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	if total > free {
 		return nil, fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
 	}
-	if total <= limit {
+	kept := total
+	for _, entry := range staged {
+		kept += entry.size
+	}
+	if kept <= limit {
 		return files, nil
 	}
-	e.mu.Lock()
-	known := e.captureIDs[run]
-	e.mu.Unlock()
-	format, err := e.checkoutObjectFormat(checkout)
-	if err != nil {
-		return nil, err
-	}
-	need, found, ids, err := e.newFileBytes(ctx, root, held, format, files, limit, known)
+	need, found, err := e.lackedEntries(ctx, held, staged)
 	if err != nil {
 		return nil, unanswered(err, limitErr, limit)
 	}
-	if keepIDs {
+	if need <= limit {
 		e.mu.Lock()
-		e.captureIDs[run] = ids
+		known := e.captureIDs[run]
 		e.mu.Unlock()
+		format, formatErr := e.checkoutObjectFormat(checkout)
+		if formatErr != nil {
+			return nil, formatErr
+		}
+		listed, listedFound, ids, listErr := e.newFileBytes(ctx, root, held, format, files, limit-need, known)
+		if listErr != nil {
+			return nil, unanswered(listErr, limitErr, limit)
+		}
+		if keepIDs {
+			e.mu.Lock()
+			e.captureIDs[run] = ids
+			e.mu.Unlock()
+		}
+		need, found = need+listed, append(found, listedFound...)
 	}
 	if need > limit {
-		return nil, newContentError(limitErr, held, need, limit, found, true)
+		return nil, newContentError(limitErr, held, need, limit, largest(found), true)
 	}
 	return files, nil
 }
@@ -448,42 +460,6 @@ func (e *Engine) writeSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	return tree, err
 }
 
-// stageBatchFiles and stageBatchBytes bound one batch of stageBatches.
-const (
-	stageBatchFiles = 1000
-	stageBatchBytes = 16 << 20
-)
-
-// stepContext starts one step of a snapshot: its context and the cancel
-// that ends it.
-type stepContext func() (context.Context, context.CancelFunc)
-
-// steps gives each step under ctx the engine's snapshot step.
-func (e *Engine) steps(ctx context.Context) stepContext {
-	return func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(ctx, e.snapshotStep)
-	}
-}
-
-// sameContext runs every step under ctx, for a caller whose deadline bounds
-// the whole capture.
-func sameContext(ctx context.Context) stepContext {
-	return func() (context.Context, context.CancelFunc) { return ctx, func() {} }
-}
-
-// sequence returns next, which ends the step before and starts another,
-// and end, which ends the last one.
-func (step stepContext) sequence() (next func() context.Context, end func()) {
-	cancel := context.CancelFunc(func() {})
-	next = func() context.Context {
-		cancel()
-		var ctx context.Context
-		ctx, cancel = step()
-		return ctx
-	}
-	return next, func() { cancel() }
-}
-
 // stageSnapshotTreeLocked stages the checkout into the run's snapshot store
 // and retains the tree, refusing with limitErr when the content the
 // workspace repository lacks passes limit; fresh reports that the tree had
@@ -501,7 +477,7 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 	if held.none() {
 		// Counting every file needs no staging index, so a refusal leaves
 		// the store untouched.
-		if _, err = e.checkCaptureBounds(next(), run, checkout, "", held, limit, limitErr, false); err != nil {
+		if _, err = e.checkCaptureBounds(next(), run, checkout, "", held, limit, limitErr, false, nil); err != nil {
 			return "", false, err
 		}
 	}
@@ -513,7 +489,7 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 	if err = e.initSnapshotStore(ctx, run, checkout, store); err != nil {
 		return "", false, err
 	}
-	index, err := e.scratchIndex(ctx, store, checkout, run)
+	index, base, err := e.keptIndex(ctx, store, checkout, run)
 	if err != nil {
 		return "", false, err
 	}
@@ -523,8 +499,10 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 		}
 		// Discard the refused staging index, but never prune objects: legacy
 		// recorded intervals may predate the durable per-tree catalog.
-		if removeErr := os.Remove(index); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			resultErr = errors.Join(resultErr, removeErr)
+		for _, path := range []string{index, base} {
+			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				resultErr = errors.Join(resultErr, removeErr)
+			}
 		}
 	}()
 	// Every writer holds snapshotLock, so an index lock here is stale:
@@ -534,7 +512,11 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 	}
 	var files []treeEntry
 	if !held.none() {
-		if files, err = e.checkCaptureBounds(next(), run, checkout, index, held, limit, limitErr, true); err != nil {
+		staged, stagedErr := e.stagedSince(next(), store, base, index)
+		if stagedErr != nil {
+			return "", false, stagedErr
+		}
+		if files, err = e.checkCaptureBounds(next(), run, checkout, index, held, limit, limitErr, true, staged); err != nil {
 			return "", false, err
 		}
 	}
@@ -543,6 +525,9 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 		return "", false, err
 	}
 	if err = e.stageBatches(step, checkout, index, files); err != nil {
+		return "", false, err
+	}
+	if err = e.dropIgnored(next(), checkout, store, base, index); err != nil {
 		return "", false, err
 	}
 	// git add -A also stages what no batch did: removals, nested
@@ -576,41 +561,10 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 	if fresh, err = e.retainSnapshot(next(), store, tree); err != nil {
 		return "", false, err
 	}
+	if err = os.Remove(base); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", false, fmt.Errorf("gitengine: settle the staging index of session %s: %w", run, err)
+	}
 	return tree, fresh, nil
-}
-
-// stageBatches stages files into index with git update-index, at most
-// stageBatchFiles files or stageBatchBytes bytes a batch, a larger file
-// alone. Each batch is a step that writes the index as it ends, so what it
-// staged stays for a later attempt when a later step fails. A batch git
-// refuses, as for a path that changed kind since the listing, is left to
-// git add -A; one cut short by its step ends the attempt.
-func (e *Engine) stageBatches(step stepContext, checkout, index string, files []treeEntry) error {
-	if len(files) == 0 {
-		return nil
-	}
-	next, end := step.sequence()
-	defer end()
-	gitDir := filepath.Dir(index)
-	call, err := e.worktreeGit(next(), checkout, gitDir, index, filepath.Join(gitDir, "objects"))
-	if err != nil {
-		return err
-	}
-	for len(files) > 0 {
-		var input []byte
-		n, size := 0, uint64(0)
-		for n < len(files) && n < stageBatchFiles && (n == 0 || size+files[n].size <= stageBatchBytes) {
-			size += files[n].size
-			input = append(append(input, files[n].path...), 0)
-			n++
-		}
-		files = files[n:]
-		ctx := next()
-		if _, _, err = e.runGitWith(ctx, call, input, 0, "update-index", "--add", "--remove", "-z", "--stdin"); err != nil && ctx.Err() != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // storeLooseObjects is the size of each loose object in store, by id.
@@ -718,7 +672,9 @@ func (e *Engine) writeWatchSnapshot(step stepContext, run domain.RunID, checkout
 // context from step.
 func (e *Engine) recordWatchSnapshot(step stepContext, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
 	lock := e.snapshotLock(run)
-	lock.Lock()
+	if err := lock.LockContext(step.ctx); err != nil {
+		return "", fmt.Errorf("gitengine: wait for the snapshot lock of session %s: %w", run, err)
+	}
 	defer lock.Unlock()
 	next, end := step.sequence()
 	defer end()

@@ -41,7 +41,7 @@ func batchWrapper(t *testing.T, e *Engine) string {
 echo "$*" >> "$d/calls"
 case " $* " in
 *" add -A"*) [ -e "$d/hold" ] && exec /bin/sleep 60 ;;
-*" update-index --add --remove -z --stdin"*)
+*" update-index --add --remove --ignore-skip-worktree-entries -z --stdin"*)
 	p=$PATH
 	PATH=/usr/bin:/bin
 	n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
@@ -481,4 +481,201 @@ func TestFinishWatchEndsWithItsContext(t *testing.T) {
 		t.Fatal("the snapshot lock is still held after FinishWatch returned")
 	}
 	lock.Unlock()
+}
+
+// storeRefs lists the refs of the run's snapshot store.
+func storeRefs(t *testing.T, e *Engine, run domain.RunID) string {
+	t.Helper()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.git(t.Context(), store, "for-each-ref", "--format=%(refname) %(objectname)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// treeHolds reports whether tree in the run's store names path.
+func treeHolds(t *testing.T, e *Engine, run domain.RunID, tree, path string) bool {
+	t.Helper()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.git(t.Context(), store, "ls-tree", "-r", "--name-only", "-z", tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.Contains(strings.Split(out, "\x00"), path)
+}
+
+// An attempt whose final git add -A fails writes no tree from what its
+// batches staged, and moves no ref.
+func TestAFailedGitAddWritesNoTree(t *testing.T) {
+	run := domain.RunID("run-add-fails")
+	e, checkout := gitFilesCheckout(t, "ws-add-fails", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 1200 {
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("bulk/f%d.txt", i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	before := storeRefs(t, e, run)
+	plain := copyIndex(t, e, run)
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	e.snapshotStep = 3 * time.Second
+	if tree, err := snapshotOnce(t, e, run, checkout); err == nil || tree != "" {
+		t.Fatalf("an attempt whose git add -A was cut short = %q, %v; want it to fail", tree, err)
+	}
+	if batches := batchesRun(t, dir); len(batches) < 2 {
+		t.Fatalf("batches = %v, want the two of 1,200 files to have run before git add -A", batches)
+	}
+	if strings.Contains(calls(t, dir), "write-tree") {
+		t.Fatal("an attempt whose git add -A failed wrote a tree")
+	}
+	if after := storeRefs(t, e, run); after != before {
+		t.Fatalf("an attempt whose git add -A failed moved the store's refs:\n%s\nwant\n%s", after, before)
+	}
+	if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want {
+		t.Fatalf("tree after the failed attempt = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// A skip-worktree entry keeps the content its index stages, as git add -A
+// leaves it, when its file is listed for a batch.
+func TestStagingInBatchesLeavesSkipWorktreeEntries(t *testing.T) {
+	run := domain.RunID("run-skip")
+	e, checkout := gitFilesCheckout(t, "ws-skip", run)
+	writeOld(t, filepath.Join(checkout, "cfg.txt"), []byte("orig\n"))
+	gitFileTest(t, checkout, "add", "cfg.txt")
+	gitFileTest(t, checkout, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-q", "-m", "cfg")
+	gitFileTest(t, checkout, "update-index", "--skip-worktree", "cfg.txt")
+	writeOld(t, filepath.Join(checkout, "cfg.txt"), []byte("local only change\n"))
+	writeOld(t, filepath.Join(checkout, "new.txt"), []byte("new\n"))
+	dir := batchWrapper(t, e)
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(batchPaths(t, dir, 1), "cfg.txt") {
+		t.Fatalf("the first batch staged %q, want cfg.txt among them", batchPaths(t, dir, 1))
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(checkout, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(store, "plain-index")
+	if err = os.WriteFile(plain, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want {
+		got, _ := e.git(t.Context(), store, "cat-file", "-p", tree+":cfg.txt")
+		t.Fatalf("tree = %s (cfg.txt %q), want %s, the tree of git add -A alone", tree, strings.TrimSpace(got), want)
+	}
+}
+
+// A file staged before an ignore rule named it, by an earlier batch of the
+// same attempt or by a failed attempt, is not in the tree when git add -A
+// alone would leave it out.
+func TestAnIgnoreRuleUnstagesWhatAnEarlierBatchStaged(t *testing.T) {
+	run := domain.RunID("run-ignore-late")
+	e, checkout := gitFilesCheckout(t, "ws-ignore-late", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	dir := batchWrapper(t, e)
+	e.snapshotStep = 3 * time.Second
+
+	for i := range 1200 {
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("bulk/f%d.txt", i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	writeOld(t, filepath.Join(checkout, "drop", "a.txt"), []byte("drop\n"))
+	plain := copyIndex(t, e, run)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	if _, err := snapshotOnce(t, e, run, checkout); err == nil {
+		t.Fatal("an attempt whose git add -A was cut short succeeded")
+	}
+	if !slices.ContainsFunc(batchesRun(t, dir), func(b batch) bool { return slices.Contains(batchPaths(t, dir, b.n), "drop/a.txt") }) {
+		t.Fatal("no batch of the failed attempt staged drop/a.txt")
+	}
+	if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, ".gitignore"), []byte("drop/\n"))
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want || treeHolds(t, e, run, tree, "drop/a.txt") {
+		t.Fatalf("tree after .gitignore named drop/ across a failed attempt = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+
+	for i := range 1200 {
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("more/f%d.txt", i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	writeOld(t, filepath.Join(checkout, "zz", "late.txt"), []byte("late\n"))
+	plain = copyIndex(t, e, run)
+	started := batchesStarted(t, dir)
+	writeGitFile(t, filepath.Join(dir, "swap"), fmt.Sprintf("printf 'drop/\\nzz/\\n' > %s/.gitignore\n", checkout))
+	if tree, err = snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if batchesStarted(t, dir) < started+2 || !slices.Contains(batchPaths(t, dir, batchesStarted(t, dir)), "zz/late.txt") {
+		t.Fatal("zz/late.txt was not staged by a batch after the first one")
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want || treeHolds(t, e, run, tree, "zz/late.txt") {
+		t.Fatalf("tree after .gitignore named zz/ between batches = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// Attempts that fail after their batches count what earlier ones staged,
+// so the refusal for size comes no later than when a failure discarded
+// the staging index.
+func TestFailedAttemptsCountWhatTheyStaged(t *testing.T) {
+	run := domain.RunID("run-grow")
+	e, checkout := gitFilesCheckout(t, "ws-grow", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	e.snapshotStep = 3 * time.Second
+	const limit = 1 << 20
+	for attempt := 1; attempt <= 4; attempt++ {
+		data := make([]byte, 700<<10)
+		if _, err := rand.Read(data); err != nil {
+			t.Fatal(err)
+		}
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("grow/%d.bin", attempt)), data)
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		_, _, err := e.stageSnapshotTreeLocked(e.steps(t.Context()), run, checkout, limit, ErrEvidenceStorageLimit)
+		lock.Unlock()
+		if errors.Is(err, ErrEvidenceStorageLimit) {
+			// With the index discarded on every failure, the second attempt
+			// counted both files.
+			if attempt > 2 {
+				t.Fatalf("refused for size at attempt %d, want 2: %v", attempt, err)
+			}
+			return
+		}
+		if err == nil {
+			t.Fatalf("attempt %d with git add -A held succeeded", attempt)
+		}
+	}
+	t.Fatalf("no refusal for size after 4 failed attempts of 700 KiB each over a %d-byte limit", limit)
 }
