@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -590,9 +591,10 @@ func serve(args []string) error {
 			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo cloudfield-server vm install` retries", "error", err)
 		}
 	}
-	go commitWhenServing(ctx, srv, trial)
-	_, _ = fmt.Fprintf(os.Stderr, "aether-server %s serving SSH on %s (data dir %s)%s\n",
-		version.String(), *o.addr, *o.dataDir, from)
+	go commitWhenServing(ctx, srv, trial, func(bound net.Addr) {
+		_, _ = fmt.Fprintf(os.Stderr, "aether-server %s serving SSH on %s (data dir %s)%s\n",
+			version.String(), withBoundPort(*o.addr, bound), *o.dataDir, from)
+	})
 	go warnIfUnitOutdated()
 	err = runWithStopBound(ctx, srv.Run, stopBound)
 	drainMu.Lock()
@@ -641,10 +643,19 @@ func runWithStopBound(ctx context.Context, run func(context.Context) error, boun
 	return fmt.Errorf("%w after %s", errStopCut, bound)
 }
 
-// commitWhenServing commits the start once the SSH listener is bound and
-// the scheduler has recovered the runs from before it: the store opened
-// and migrated in server.New, so the new binary is known to work.
-func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupdate.Trial) {
+// withBoundPort is the configured listen address with the port the
+// listener bound, so a configured port 0 names the real one.
+func withBoundPort(configured string, bound net.Addr) string {
+	host, _, _ := net.SplitHostPort(configured)
+	_, port, _ := net.SplitHostPort(bound.String())
+	return net.JoinHostPort(host, port)
+}
+
+// commitWhenServing calls announce once the SSH listener is bound, then
+// commits the start once the scheduler has recovered the runs from before
+// it: the store opened and migrated in server.New, so the new binary is
+// known to work.
+func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupdate.Trial, announce func(net.Addr)) {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for srv.SSHAddr() == nil {
@@ -654,6 +665,7 @@ func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupd
 		case <-tick.C:
 		}
 	}
+	announce(srv.SSHAddr())
 	select {
 	case <-ctx.Done():
 		return
