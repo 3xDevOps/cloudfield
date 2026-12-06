@@ -66,3 +66,7 @@ func TestSignInWaitsOutRemoval(t *testing.T) {
 		t.Fatalf("SignIn during removal = %v, started %d; want ErrRemoving", err, started)
 	}
 }
+
+func (*fakeHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
+	return false, nil
+}

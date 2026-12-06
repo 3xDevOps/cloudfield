@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -144,10 +143,20 @@ type mockHost struct {
 	// holdSetOption, when set, keeps the options of adapters started after
 	// unanswered until it is closed.
 	holdSetOption chan struct{}
-	// goneWithContainer, when set, makes StopAssistantContainers end every
-	// adapter and leave its exec unknown, as Docker forgets an exec with
-	// its container.
-	goneWithContainer bool
+	// removeErr, when set, is what every adapter's Stop and Status return
+	// once StopAssistantContainers removed its container, which ends the
+	// adapter too: the runtime forgets an exec with its container.
+	// keepRecord keeps the container's record and the adapter's connection
+	// instead, as a stopped VM keeps its record.
+	removeErr  error
+	keepRecord bool
+	removed    bool
+}
+
+func (h *mockHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.removed, nil
 }
 
 func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
@@ -164,12 +173,15 @@ func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberI
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.running, h.ready = false, false
-	if h.goneWithContainer {
+	h.running, h.ready, h.removed = false, false, !h.keepRecord
+	if h.removeErr != nil {
 		for _, e := range h.execs {
+			e.goneErr = h.removeErr
 			e.gone.Store(true)
-			_ = e.agentOut.Close()
-			_ = e.agentIn.Close()
+			if !h.keepRecord {
+				_ = e.agentOut.Close()
+				_ = e.agentIn.Close()
+			}
 		}
 	}
 	return nil
@@ -216,7 +228,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	}()
 	h.mu.Lock()
 	h.execs = append(h.execs, e)
-	h.running, h.ready = true, false
+	h.running, h.ready, h.removed = true, false, false
 	h.mu.Unlock()
 	return e, nil
 }
@@ -235,12 +247,12 @@ type mockExec struct {
 	agentIn  *io.PipeReader
 	agentOut *io.PipeWriter
 	done     chan struct{}
-	gone     atomic.Bool
+	// goneErr is what Stop and Status return once gone is set.
+	goneErr error
+	gone    atomic.Bool
 	// stopErr, when set, is what Stop returns, leaving the adapter running.
 	stopErr error
 }
-
-var errExecGone = fmt.Errorf("%w: inspect execution: %w: no such exec", runtime.ErrExecUnavailable, runtime.ErrNotFound)
 
 func (e *mockExec) Identity() runtime.ExecIdentity           { return e.identity }
 func (e *mockExec) Attachment() runtime.Attachment           { return e }
@@ -253,7 +265,7 @@ func (e *mockExec) Detach() error                            { return nil }
 
 func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
 	if e.gone.Load() {
-		return runtime.ExecState{}, errExecGone
+		return runtime.ExecState{}, e.goneErr
 	}
 	select {
 	case <-e.done:
@@ -283,7 +295,7 @@ func (e *mockExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 
 func (e *mockExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
 	if e.gone.Load() {
-		return runtime.ExitStatus{}, errExecGone
+		return runtime.ExitStatus{}, e.goneErr
 	}
 	if e.stopErr != nil {
 		return runtime.ExitStatus{}, e.stopErr

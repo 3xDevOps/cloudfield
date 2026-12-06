@@ -109,6 +109,7 @@ type Host interface {
 	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
 	ReleaseReadyAssistantContainers(ctx context.Context) error
 	StopAssistantContainers(ctx context.Context, member domain.MemberID) error
+	AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error)
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)

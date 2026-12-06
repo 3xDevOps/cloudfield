@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -254,11 +256,19 @@ func TestAStartFinishesTurningTheAssistantOff(t *testing.T) {
 	}
 }
 
-// TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer: Docker
-// forgets an exec with its container, so once turning off destroys the
-// container the adapter ran in, stopping it finds nothing. That is a
-// stopped adapter: the member gets no error and its record is cleared.
-func TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer(t *testing.T) {
+// Errors a stopped adapter's exec gives once turning off removed its
+// container: the runtime's not found, Docker's lost exit record of an exec
+// whose container is being removed, and a VM's closed helper client.
+var (
+	errExecGone       = fmt.Errorf("%w: inspect execution: %w: no such exec", runtime.ErrExecUnavailable, runtime.ErrNotFound)
+	errExitRecordGone = fmt.Errorf("%w: command exit record unavailable: exec inspect: Error response from daemon: No such exec instance: x", runtime.ErrExecUnavailable)
+	errClientClosed   = fmt.Errorf("%w: guest: status x: rpc error: code = Canceled desc = grpc: the client connection is closing", runtime.ErrExecUnavailable)
+)
+
+// promptedWorld is a member who prompted once, so the next adapter waits,
+// recorded, in a fresh container.
+func promptedWorld(t *testing.T) *queueWorld {
+	t.Helper()
 	w := newQueueWorld(t)
 	first := w.prompt("run echo one", "k0")
 	w.until(first.ID, protocol.AssistantQueueDone)
@@ -275,30 +285,58 @@ func TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer(t *testing.T
 			t.Fatal(err)
 		}
 		if row.ExecIdentity != "" {
-			break
+			return w
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the next adapter was never recorded")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+func turnOffWith(w *queueWorld, removeErr error, keepRecord bool) (recorded string, err error) {
+	w.t.Helper()
 	w.host.mu.Lock()
-	w.host.goneWithContainer = true
+	w.host.removeErr, w.host.keepRecord = removeErr, keepRecord
 	w.host.mu.Unlock()
 	off := false
-	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &off}); err != nil {
-		t.Fatalf("turn the assistant off = %v, want no error", err)
+	_, err = w.svc.SetSettings(w.t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &off})
+	row, readErr := w.db.GetAssistantSession(w.t.Context(), w.member)
+	if readErr != nil {
+		w.t.Fatal(readErr)
 	}
-	row, err := w.db.GetAssistantSession(t.Context(), w.member)
-	if err != nil || row.ExecIdentity != "" {
-		t.Fatalf("session after turning off = %+v, %v; want no adapter recorded", row, err)
+	return row.ExecIdentity, err
+}
+
+// TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer: stopping
+// the adapter asks the container turning off just removed, and fails.
+// Once the runtime has no record of that container or VM, the adapter is
+// stopped: the member gets no error and its record is cleared.
+func TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer(t *testing.T) {
+	for name, removeErr := range map[string]error{"not found": errExecGone, "Docker": errExitRecordGone, "VM": errClientClosed} {
+		t.Run(name, func(t *testing.T) {
+			recorded, err := turnOffWith(promptedWorld(t), removeErr, false)
+			if err != nil || recorded != "" {
+				t.Fatalf("turn the assistant off = %v with %q recorded; want no error and no adapter recorded", err, recorded)
+			}
+		})
+	}
+}
+
+// TestTurningTheAssistantOffShowsAStopErrorWhileItsVMIsKept: a VM that
+// stopped but keeps its record does not prove the adapter gone, so the
+// stop error is shown and the adapter stays recorded for the next start.
+func TestTurningTheAssistantOffShowsAStopErrorWhileItsVMIsKept(t *testing.T) {
+	recorded, err := turnOffWith(promptedWorld(t), errClientClosed, true)
+	if !errors.Is(err, errClientClosed) || recorded == "" {
+		t.Fatalf("turn the assistant off = %v with %q recorded; want the stop error and the adapter recorded", err, recorded)
 	}
 }
 
 // TestStoppingAnAdapterShowsEveryErrorButAGoneExec: only an exec gone with
 // its container counts as stopped; any other stop error is returned.
 func TestStoppingAnAdapterShowsEveryErrorButAGoneExec(t *testing.T) {
-	gone := &mockExec{done: make(chan struct{})}
+	gone := &mockExec{done: make(chan struct{}), goneErr: errExecGone}
 	gone.gone.Store(true)
 	if err := stopExec(gone); err != nil {
 		t.Fatalf("stop an exec gone with its container = %v, want nil", err)

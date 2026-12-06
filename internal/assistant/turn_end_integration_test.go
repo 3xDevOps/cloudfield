@@ -155,6 +155,14 @@ func (h *backgroundHost) StopAssistantContainers(ctx context.Context, m domain.M
 	return h.DiscardAssistantState(ctx, m)
 }
 
+func (h *backgroundHost) AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error) {
+	_, err := h.d.Inspect(ctx, id)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
+}
+
 func (h *backgroundHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
 
 func (h *backgroundHost) AssistantAccount(context.Context, domain.MemberID, string) (protocol.AssistantAccount, error) {

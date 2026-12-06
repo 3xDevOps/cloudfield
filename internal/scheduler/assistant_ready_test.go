@@ -253,3 +253,31 @@ func TestTurningTheAssistantOffOutlastsAnInstall(t *testing.T) {
 		t.Fatal("the container the start created after its install outlived turning the assistant off")
 	}
 }
+
+// TestAnAssistantContainerIsRemovedOnlyWhenTheRuntimeHasNoRecord: only a
+// container the runtime does not find counts as removed; one it cannot
+// inspect does not.
+func TestAnAssistantContainerIsRemovedOnlyWhenTheRuntimeHasNoRecord(t *testing.T) {
+	t.Parallel()
+	e, start := newReadyEnv(t)
+	cid := start()
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); removed || err != nil {
+		t.Fatalf("a running container: removed %v, %v", removed, err)
+	}
+	daemon := errors.New("Cannot connect to the Docker daemon")
+	e.rt.mu.Lock()
+	e.rt.waitErr = daemon
+	e.rt.mu.Unlock()
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); removed || !errors.Is(err, daemon) {
+		t.Fatalf("a container the runtime cannot inspect: removed %v, %v; want not removed and the error", removed, err)
+	}
+	e.rt.mu.Lock()
+	e.rt.waitErr = nil
+	e.rt.mu.Unlock()
+	if err := e.rt.Destroy(t.Context(), cid); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); !removed || err != nil {
+		t.Fatalf("a destroyed container: removed %v, %v; want removed", removed, err)
+	}
+}

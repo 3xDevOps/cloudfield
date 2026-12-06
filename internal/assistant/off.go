@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ErrOff refuses what would start a member's assistant while they have it
@@ -68,7 +71,7 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	// the steps that follow.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
 	defer cancel()
-	errs := []error{first, s.stop(ctx, m)}
+	errs := []error{first, s.forgetRemovedAdapter(ctx, id, s.stop(ctx, m))}
 	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
@@ -97,4 +100,28 @@ func (s *Service) prepare(ctx context.Context, id domain.MemberID) error {
 		return s.cfg.Host.StopAssistantContainers(ctx, id)
 	}
 	return err
+}
+
+// forgetRemovedAdapter clears the recorded adapter once the runtime has no
+// container or VM for it: removing that ended the adapter, though stopping
+// it, which asks the removed container, failed. Otherwise stopErr stands.
+func (s *Service) forgetRemovedAdapter(ctx context.Context, id domain.MemberID, stopErr error) error {
+	row, err := s.cfg.Store.GetAssistantSession(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || err == nil && row.ExecIdentity == "" {
+		return stopErr
+	}
+	if err != nil {
+		return errors.Join(stopErr, fmt.Errorf("read the recorded adapter: %w", err))
+	}
+	var identity runtime.ExecIdentity
+	if err = json.Unmarshal([]byte(row.ExecIdentity), &identity); err != nil || identity.ContainerID == "" {
+		return stopErr
+	}
+	if removed, removedErr := s.cfg.Host.AssistantContainerRemoved(ctx, identity.ContainerID); removedErr != nil || !removed {
+		return stopErr
+	}
+	if err = s.cfg.Store.ClearAssistantExec(ctx, id, row.Generation, row.ExecIdentity); err != nil {
+		return errors.Join(stopErr, fmt.Errorf("assistant: forget the removed adapter: %w", err))
+	}
+	return nil
 }
