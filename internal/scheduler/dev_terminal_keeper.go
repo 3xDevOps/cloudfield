@@ -14,7 +14,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -40,7 +39,7 @@ func (s *Scheduler) startKeptTerminal(ctx context.Context, managed runtime.Manag
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
-		Argv:        acpkeeper.TermArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
+		Argv:        acpkeeper.TermArgv(s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
 		User:        keeperUser,
 		WorkingDir:  spec.WorkingDir,
 		CreationKey: spec.CreationKey,
