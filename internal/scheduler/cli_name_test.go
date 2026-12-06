@@ -136,6 +136,31 @@ func TestEnhancedRunStartsItsKeeperAsTheCommandItsContainerHas(t *testing.T) {
 	ranAs(1, coordtransport.CLIPath)
 }
 
+// A development terminal's keeper runs as the command its container has,
+// as an agent's keeper does.
+func TestDevelopmentTerminalKeeperRunsAsTheCommandItsContainerHas(t *testing.T) {
+	e := newTerminalTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
+	rt.keepers = true
+	withCoordination(t, e)
+	run, c := e.launchFake(t, "kept")
+	ranAs := func(name, want string) {
+		t.Helper()
+		startTestTerminal(t, e, run.ID, name)
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		terms := slices.DeleteFunc(slices.Clone(rt.keeperArgv), func(argv []string) bool { return argv[2] != "term" })
+		if got := terms[len(terms)-1][0]; got != want {
+			t.Errorf("terminal %s's keeper ran as %s, want %s", name, got, want)
+		}
+	}
+	ranAs("new", coordtransport.CloudfieldCLIPath)
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
+	c.mu.Unlock()
+	ranAs("old", coordtransport.CLIPath)
+}
+
 // The server runs its binary from the new path only in a container or
 // session VM whose mounts include it: one an older server created, which
 // has only the old path, gets the old one, and so does one it cannot

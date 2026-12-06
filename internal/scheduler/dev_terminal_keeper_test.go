@@ -114,6 +114,7 @@ func (r *terminalTestRuntime) startKeeperExec(container runtime.ID, spec runtime
 	execution := &terminalTestExec{identity: runtime.ExecIdentity{ContainerID: container, ExecID: spec.CreationKey,
 		CreationKey: spec.CreationKey, ClaimToken: "claim-" + spec.CreationKey}, process: process}
 	r.executions[spec.CreationKey] = execution
+	r.keeperArgv = append(r.keeperArgv, spec.Argv)
 	socket := spec.Argv[3]
 	switch {
 	case spec.Argv[2] == "term" && r.loseReady:

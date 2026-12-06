@@ -48,20 +48,23 @@ paths:
 
 The first path serves the hidden MCP entry point and the existing agent
 lifecycle hook. The other two are the agent-facing coordination CLI, which
-behaves the same at either path. Containers created before this release lack
-`/usr/local/bin/cloudfield-internal`, and a member's home is shared by
-containers of every age, so every file written into it calls
+behaves the same at either path. Containers created before the second path
+was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
+shared by containers of every age, so every file written into it calls
 `/usr/local/bin/aether-internal`.
 
-The server runs the keeper of an Enhanced session's agent and the bridge to
-it as `/usr/local/bin/cloudfield-internal` only where it finds its own mount
-at that path: in a container, a read-only bind from the same host file as the
-bind at `/usr/local/bin/aether-internal`; in a micro VM, a mount in its stored
-record. In a micro VM every command the server runs through the CLI follows
-the same rule. Everywhere else, including a container it cannot inspect, it
-runs `/usr/local/bin/aether-internal`. In a container the `dev-exec` wrapper
-around these commands still runs as `/usr/local/bin/aether-internal`, so
-`ps` shows both names.
+The server runs a keeper, of an Enhanced session's agent or of a development
+terminal, and the bridge to it as `/usr/local/bin/cloudfield-internal` only
+where it finds its own mount at that path: in a container, a read-only bind
+from the same host file as the bind at `/usr/local/bin/aether-internal`; in a
+micro VM, a mount in its stored record. Everywhere else, including a container
+it cannot inspect, it runs `/usr/local/bin/aether-internal`. In a micro VM
+the same rule covers every command the server starts with
+`/usr/local/bin/aether-internal` as its program, including the `dev-exec`
+wrapper around the commands above; in a container that wrapper runs as
+`/usr/local/bin/aether-internal`. The SFTP subsystem and SSH port forwarding
+run `/usr/local/bin/aether-internal` inside that wrapper in both. `ps` can
+show both names.
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role
