@@ -73,6 +73,7 @@ stays_line() {
 \\%^$1:[0-9]+:$2\$%d"
 }
 
+stays 'docs/edge\.md' 'the same command is `aether device approve <id>` \(and `aether device list`\)' # people on a client older than v0.8.7-beta.15, which lacks the new name
 stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family

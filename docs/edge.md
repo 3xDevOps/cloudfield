@@ -765,6 +765,8 @@ or on the server:
   sudo aether-server device review
 ```
 
+On a client older than v0.8.7-beta.15 the same command is `aether device approve <id>` (and `aether device list`).
+
 If the device would be the server's only super admin and that super admin has no approved
 device, the refusal carries an approval code for `sudo aether-server device
 approve <code>` instead.
