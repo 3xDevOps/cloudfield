@@ -88,6 +88,15 @@ func plainReason(reason string) string {
 // internal/scheduler/wait.go.
 const waitBrokenPrefix = "wait broken: "
 
+// warned is how an item shows the warning an Enhanced session's run shows
+// beside its reason, "" for none.
+func warned(warning string) string {
+	if warning == "" {
+		return ""
+	}
+	return " — " + warning
+}
+
 func turnCutShort(reason string) bool {
 	return reason == "turn interrupted" || strings.HasPrefix(reason, "turn ended: ")
 }

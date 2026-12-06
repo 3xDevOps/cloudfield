@@ -440,6 +440,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     workspaceName,
     title,
     words.detail,
+    run.warning,
     counts,
     unopened && 'Not opened yet',
     timeAgo(since),

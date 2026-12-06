@@ -29,6 +29,9 @@ type attentionRun struct {
 	// paused, or nobody can answer it until its row is written again.
 	held    bool
 	stalled domain.Stall
+	// warning is the Enhanced session's warning the run shows beside its
+	// reason.
+	warning string
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
@@ -240,6 +243,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r.run = run
 	if !run.Status.Terminal() {
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
+		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -485,7 +489,7 @@ var attentionRows = []attentionRow{
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent disconnected"
 			if r.run.Reason != "" {
-				item.Reason = plainReason(r.run.Reason)
+				item.Reason = plainReason(r.run.Reason) + warned(r.warning)
 			}
 		},
 	},
@@ -506,23 +510,23 @@ var attentionRows = []attentionRow{
 		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			reason := r.run.Reason
+			reason, warning := r.run.Reason, warned(r.warning)
 			switch {
 			case turnCutShort(reason):
-				item.Reason = plainReason(reason) + " · reply to continue"
+				item.Reason = plainReason(reason) + warning + " · reply to continue"
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
 				// The reason says what to do, and it is not a reply: one
 				// would wait behind the same turn, and merging is not the
 				// agent's.
 				item.Stalled = string(r.stalled)
-				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Stalled = string(r.stalled)
-				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
-				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
+				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
-				item.Reason = plainReason(reason)
+				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
 			}
@@ -554,7 +558,7 @@ var attentionRows = []attentionRow{
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent reported failure; review the result. Session remains open for follow-up."
 			if r.run.Reason != "" && r.run.Reason != "agent reported failure" {
-				item.Reason = plainReason(r.run.Reason)
+				item.Reason = plainReason(r.run.Reason) + warned(r.warning)
 			}
 		},
 	},

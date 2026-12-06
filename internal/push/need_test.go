@@ -47,6 +47,8 @@ func TestNeedOf(t *testing.T) {
 		{name: "stale wait", run: parked(waiting, "no update for 30m", enhanced)},
 		{name: "turn interrupted", run: parked(needsYou, "turn interrupted", enhanced), want: "Turn interrupted, send a message to continue"},
 		{name: "turn stopped short", run: parked(needsYou, "turn ended: max_tokens", enhanced), want: "Turn ended (max_tokens), send a message to continue"},
+		{name: "a reason that holds the old in-band warning", run: parked(needsYou, "turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device", enhanced),
+			want: "Waiting for your reply"},
 		{name: "turn cancelled", run: parked(waiting, "turn cancelled", enhanced)},
 		{name: "turn failed", run: parked(domain.ActivityFailed, "enhanced turn failed: overloaded", enhanced, unseen), want: "Turn failed: overloaded"},
 		{name: "agent failed", run: parked(domain.ActivityFailed, "agent failed", unseen), want: "Agent failed"},

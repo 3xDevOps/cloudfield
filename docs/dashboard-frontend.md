@@ -2425,7 +2425,12 @@ ended**. The `idle` older servers wrote reads exactly as `waiting`; no
 surface says Idle. The reason line is the server's `status_reason` (`reason` on the
 wire) in plain words, such as an agent's waiting summary, "Turn ended
 without a report" or "No update for 12m"; the dashboard never invents one.
-Details lists the raw `reason` as **Last reason**.
+Details lists the raw `reason` as **Last reason**. An Enhanced session's
+`warning` ([Enhanced sessions](enhanced-sessions.md)) is a field of its own,
+set from the run snapshot and every `run.status` event like `reason`, and
+never part of the reason line: `ReasonWarning` shows it, with `TriangleAlert`, in
+`text-state-needs-you`, on a line under the session header, under the state
+in the sidebar row's hover box (clamped with it) and under **Last reason**.
 
 `stateLabel` and `stateTone` in `src/lib/status.ts` are the one mapping from
 state to label, dot colour and dot shape; the sidebar, board, session header,

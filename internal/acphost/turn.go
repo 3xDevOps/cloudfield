@@ -52,6 +52,9 @@ type queuedPrompt struct {
 	// noticed says NoticeQueued recorded the notice that the prompt waits
 	// behind a turn; it travels with the prompt as at does.
 	noticed bool
+	// shown is the session's shown when the prompt reached it: its turn
+	// clears only a warning a state carried before then.
+	shown int
 }
 
 // Queued is a prompt that waited for a turn to end when its session was
@@ -92,6 +95,7 @@ func (s *Session) Requeue(prompts []Queued) bool {
 		return false
 	}
 	for _, q := range prompts {
+		q.prompt.shown = s.shown
 		s.queue = append(s.queue, q.prompt)
 	}
 	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
@@ -142,12 +146,13 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
+	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown}
 	if !steer || !s.conn.Info().Steering {
-		s.queue = append(s.queue, queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now()})
+		s.queue = append(s.queue, q)
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
-	return s.steerLocked(ctx, queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now()}, report(delivered, false), false)
+	return s.steerLocked(ctx, q, report(delivered, false), false)
 }
 
 // SteerQueued asks the agent to add the prompt queued under tag to the
@@ -273,7 +278,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 	}
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, now, tag)
+		ack := s.startQueuedLocked(q, now)
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
@@ -331,7 +336,7 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		s.mu.Unlock()
 		return false, nil
 	}
-	ack := s.startTurnLocked(blocks, delivered, tagOf(ctx))
+	ack := s.beginTurnLocked(blocks, delivered, tagOf(ctx))
 	s.mu.Unlock()
 	if _, err := awaitAccept(ctx, ack); err != nil {
 		return false, err
@@ -351,6 +356,21 @@ func (s *Session) validatePromptImages(blocks []acp.ContentBlock) error {
 }
 
 func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(error), tag string) *turnAck {
+	s.warning = ""
+	return s.beginTurnLocked(blocks, delivered, tag)
+}
+
+func (s *Session) startQueuedLocked(q queuedPrompt, delivered func(error)) *turnAck {
+	if q.shown != s.warnings {
+		return s.beginTurnLocked(q.blocks, delivered, q.tag)
+	}
+	return s.startTurnLocked(q.blocks, delivered, q.tag)
+}
+
+// beginTurnLocked starts a turn that keeps the warning: a prompt the server
+// sends, such as the report reminder that holds back the end of the turn
+// that warned, has no member to see it.
+func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, delivered func(error), tag string) *turnAck {
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
@@ -545,7 +565,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.delivered, next.tag)
+		s.startQueuedLocked(next, next.delivered)
 		return
 	}
 	s.followUpLocked()

@@ -76,6 +76,7 @@ func (r *e2eRuns) answers() []string {
 
 func (*e2eRuns) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
 func (*e2eRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
+func (*e2eRuns) Warning(domain.RunID, domain.RunActivity) string               { return "" }
 func (*e2eRuns) Paused(domain.RunID) bool                                      { return false }
 func (*e2eRuns) Sleep(domain.RunID) scheduler.SleepState                       { return scheduler.SleepState{} }
 func (*e2eRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error  { return nil }

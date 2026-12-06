@@ -2,14 +2,18 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
@@ -219,4 +223,128 @@ func TestEnhancedClaudeRunQuestionAskedMidTurnClearsWhenAMessageFollows(t *testi
 	}
 	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
 	e.waitRunReason(t, run.ID, acpCancelledReason)
+}
+
+// A warning the session could not record is published beside whatever
+// reason the run shows, a reported outcome included, and never in it,
+// until the next turn starts.
+func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
+	t.Parallel()
+	var children *childStore
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		children = &childStore{Store: cfg.Store}
+		cfg.Store = children
+	})
+	run := e.launchACP(t, "hello")
+	e.waitRunReason(t, run.ID, turnEndedReason)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	agent := e.sched.acp.current(run.ID)
+	const warning = "Codex dismissed questions that could not be recorded for you to see: no space left on device"
+	state := func(st acphost.TurnState) func() {
+		return func() { e.sched.acp.turnState(entry, agent, false, st) }
+	}
+	r, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := r.StatusSeq
+	sub := e.subscribe(t)
+	for _, tc := range []struct {
+		name     string
+		act      func()
+		reason   string
+		warning  string
+		activity domain.RunActivity
+	}{
+		{"background work", state(acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}),
+			"working in background: 1 task", warning, domain.ActivityWaitingAgents},
+		{"interrupted", state(acphost.TurnState{Reason: "interrupted", Warning: warning}), domain.InterruptedReason, warning, domain.ActivityNeedsYou},
+		{"the report reminder refused", func() {
+			if _, err := e.sched.applyAgentReportIf(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle},
+				func(*supervised) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+		}, turnEndedReason, warning, domain.ActivityWaiting},
+		{"a subsession", func() {
+			children.workers.Store(1)
+			e.sched.refreshActivities(t.Context())
+		}, "waiting for 1 subsession", warning, domain.ActivityWaitingAgents},
+		{"the subsession finished", func() {
+			children.workers.Store(0)
+			e.sched.refreshActivities(t.Context())
+		}, turnEndedReason, warning, domain.ActivityWaiting},
+		{"a failed turn", state(acphost.TurnState{Failed: errors.New("overloaded")}), acpTurnFailedReason + "overloaded", warning, domain.ActivityFailed},
+		{"a reported block", func() {
+			if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: "blocked: on review"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "blocked: on review", warning, domain.ActivityNeedsYou},
+		{"the next prompt", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
+		{"its end", state(acphost.TurnState{Reason: "end_turn"}), turnEndedReason, "", domain.ActivityWaiting},
+		{"a prompt answered", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
+		{"the answered turn's end", func() {
+			if err := e.sched.ReportAnswered(t.Context(), run.ID, "answered-1", "explained the retry policy", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			state(acphost.TurnState{Reason: "end_turn", Warning: warning})()
+		}, "explained the retry policy", warning, domain.ActivityAnswered},
+		{"a prompt that waits", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
+		{"the waiting turn's end", func() {
+			if err := e.sched.ReportWaiting(t.Context(), run.ID, "waiting-1", "", "the build", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			state(acphost.TurnState{Reason: "end_turn", Warning: warning})()
+		}, "the build", warning, domain.ActivityWaitingAgents},
+	} {
+		tc.act()
+		p := nextActivity(t, sub, run.ID, &seq)
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Reason != tc.reason || r.Activity != tc.activity || p.Reason != tc.reason || p.Warning != tc.warning {
+			t.Fatalf("%s: the run shows %q, %s and publishes %q beside %q; want %q, %s and %q", tc.name, r.Reason, r.Activity, p.Warning, p.Reason, tc.reason, tc.activity, tc.warning)
+		}
+		if got := e.sched.Warning(run.ID, r.Activity); got != tc.warning {
+			t.Fatalf("%s: a snapshot shows the warning %q, want %q", tc.name, got, tc.warning)
+		}
+	}
+}
+
+// A dismissal the session could not record in a turn that ended without a
+// report shows once the report reminder's turn ends, and when wake admission
+// refuses the reminder.
+func TestACPWarningOfAnUnreportedTurnOutlastsTheReportReminder(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	coord, _ := withCoordination(t, e)
+	var reminders atomic.Int32
+	var refuse atomic.Bool
+	coord.remind = func(ctx context.Context, run domain.RunID, prompt string) error {
+		reminders.Add(1)
+		if refuse.Load() {
+			return errors.New("session is protected")
+		}
+		return e.sched.Wake(ctx, run, prompt)
+	}
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the reminder's turn", turnEnded("end_turn", 2))
+	e.waitRunReason(t, run.ID, turnEndedReason)
+	if err := e.sched.acp.session(run.ID).Log().Close(); err != nil {
+		t.Fatal(err)
+	}
+	const warning = "Codex dismissed questions that could not be recorded for you to see: acphost: record notice: acphost: item log closed"
+	for i, refused := range []bool{false, true} {
+		refuse.Store(refused)
+		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskAsync}, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the report reminder", func() bool { return reminders.Load() == int32(i+2) })
+		waitFor(t, fmt.Sprintf("the warning after a reminder refused %v", refused), func() bool {
+			r, err := e.db.GetRun(t.Context(), run.ID)
+			return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == turnEndedReason && e.sched.Warning(run.ID, r.Activity) == warning
+		})
+	}
 }

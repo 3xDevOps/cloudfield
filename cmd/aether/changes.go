@@ -168,5 +168,8 @@ func changeDetail(ch protocol.Change) string {
 			detail += " (" + firstLine(u.Reason) + ")"
 		}
 	}
+	if ch.Status != nil && ch.Status.Warning != "" {
+		detail += " · warning: " + firstLine(ch.Status.Warning)
+	}
 	return detail
 }

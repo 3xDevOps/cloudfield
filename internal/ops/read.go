@@ -184,6 +184,7 @@ type runRow struct {
 type runText struct {
 	Title      string `json:"title,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	Warning    string `json:"warning,omitempty"`
 	Wait       string `json:"wait,omitempty"`
 	LastReport string `json:"last_report,omitempty"`
 	// LastReportCut is set when last_report is shorter than the report.
@@ -197,7 +198,7 @@ func runTitle(r protocol.Run) string {
 func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 	row := runRow{ID: r.ID, State: r.Status, Activity: r.Activity, WorkspaceID: r.WorkspaceID, Workspace: workspaces[r.WorkspaceID],
 		Harness: r.Harness, CreatedAt: r.CreatedAt, URL: l.run(r.ID),
-		Untrusted: &runText{Title: runTitle(r), Reason: clip(r.Reason, maxReport), Wait: clip(r.Wait.Text(time.Now()), maxReport)}}
+		Untrusted: &runText{Title: runTitle(r), Reason: clip(r.Reason, maxReport), Warning: clip(r.Warning, maxReport), Wait: clip(r.Wait.Text(time.Now()), maxReport)}}
 	for _, w := range r.WaitConditions {
 		if w.State == protocol.WaitPending {
 			row.WaitingUntil = append(row.WaitingUntil, w.Spec)

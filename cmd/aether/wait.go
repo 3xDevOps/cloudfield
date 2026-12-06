@@ -246,6 +246,9 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 		case code == waitWaiting:
 			return &exitStatusError{code: code, err: fmt.Errorf("session %s is parked and waits for a message", r.ID)}
 		case code == waitBroken:
+			if r.Warning != "" {
+				return &exitStatusError{code: code, err: fmt.Errorf("session %s will not wake on its own: %s (warning: %s)", r.ID, printable(r.Reason), printable(r.Warning))}
+			}
 			return &exitStatusError{code: code, err: fmt.Errorf("session %s will not wake on its own: %s", r.ID, printable(r.Reason))}
 		}
 		return nil

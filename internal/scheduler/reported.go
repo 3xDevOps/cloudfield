@@ -429,7 +429,7 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	}
 	s.judgeExposed(ctx, run, outcome)
 	if e := s.runs[run]; e != nil {
-		e.status, e.reason, e.activity, e.cause = outcome, reason, "", ""
+		e.status, e.reason, e.warned, e.activity, e.cause = outcome, reason, "", "", ""
 	}
 	s.publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID,

@@ -154,6 +154,9 @@ type RunController interface {
 	// UsageLimited reports whether the live run's agent last reported
 	// that its turn stopped on the account's usage limit.
 	UsageLimited(run domain.RunID) bool
+	// Warning is the Enhanced session's warning the run shows beside
+	// its reason while it shows activity; empty when it shows none.
+	Warning(run domain.RunID, activity domain.RunActivity) string
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
