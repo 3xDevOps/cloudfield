@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // readerOpen is how many files under the run's checkout reader this
@@ -429,5 +430,75 @@ func TestReadWaitingForItsIndexCopyStopsAtItsDeadline(t *testing.T) {
 		locks.alternates.Unlock()
 		<-done
 		t.Fatalf("a read with a %s deadline still waited for its index copy after %s", deadline, time.Since(start).Round(time.Millisecond))
+	}
+}
+
+// TestRemovingACheckoutFinishesAnExtrasReader has a removal give up on an
+// extra checkout's reader after the checkout went, then removes again.
+func TestRemovingACheckoutFinishesAnExtrasReader(t *testing.T) {
+	e, _ := writeCheckout(t, readerWS, readerRun)
+	key := domain.RepoKey(readerRun, 1)
+	extra, _, err := e.CreateRunCheckout(t.Context(), readerWS, key, "main", "extra", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, extra, "repack", "-adq")
+	putFile(t, filepath.Join(extra, "new.txt"), "new\n")
+	if err = e.writeSnapshotTreeOnce(t, key, extra); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := filepath.Join(store, checkoutReaderDir)
+	open := func() int {
+		fds, readErr := os.ReadDir("/proc/self/fd")
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		n := 0
+		for _, fd := range fds {
+			if path, linkErr := os.Readlink("/proc/self/fd/" + fd.Name()); linkErr == nil && strings.HasPrefix(path, reader) {
+				n++
+			}
+		}
+		return n
+	}
+	if open() == 0 {
+		t.Fatal("the extra's reader holds no file open")
+	}
+	locks := e.storeLocksOf(key)
+	remove := e.cfg.RemoveCheckout
+	held := false
+	e.cfg.RemoveCheckout = func(ctx context.Context, path string) error {
+		removeErr := remove(ctx, path)
+		if path == extra {
+			locks.alternates.Lock()
+			held = true
+		}
+		return removeErr
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	err = e.RemoveRunCheckout(ctx, readerRun)
+	cancel()
+	e.cfg.RemoveCheckout = remove
+	if held {
+		locks.alternates.Unlock()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the first removal = %v, want its deadline", err)
+	}
+	if _, err = os.Stat(extra); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the extra checkout is still there after the first removal: %v", err)
+	}
+	if err = e.RemoveRunCheckout(t.Context(), readerRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(reader); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the extra's reader is still there after the next removal: %v", err)
+	}
+	if n := open(); n != 0 {
+		t.Fatalf("%d files of the extra's reader are still open", n)
 	}
 }
