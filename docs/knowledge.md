@@ -266,7 +266,11 @@ the agent starts, gives a pack resolved again. An Enhanced launch whose
 switch was off builds its team memory brief again at the last two of
 these checks, for the owner then: a note removed before is not in it, and
 a switch turned on in between gives the pack the switch on gives. An owner
-being handed off at that moment leaves the role card without the brief. A delivery
+being handed off at that moment leaves the role card without the brief.
+An Enhanced Claude Code conversation restored with its system prompt,
+not adopted, is checked the same way once its agent has started and just
+before the restore sends it: a pack withdrawn by then is left out and
+recorded as not written, and a brief is built again for the owner then. A delivery
 whose command was written stays given: a later purge or switch-off takes
 the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief

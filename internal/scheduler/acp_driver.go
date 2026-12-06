@@ -1224,10 +1224,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if !profile.ACPSystemPrompt {
 		prompt, systemPrompt = taskBlocks(task, instructions, packed), ""
 	}
-	// A launch that carries the team memory brief builds it again for the
-	// owner then, under the hold kept as a pack's is; one the switch went
-	// on for since gives the pack the switch on gives. One whose owner is
-	// being handed off gets the role card alone.
+	// An open that carries the team memory brief builds it again for the
+	// owner then, under the hold kept as a pack's is; a fresh one the
+	// switch went on for since gives the pack the switch on gives. One
+	// whose owner is being handed off gets the role card alone.
 	briefNow := func() error {
 		hold, berr := releaseOwner, error(nil)
 		if hold == nil {
@@ -1246,11 +1246,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 		unlock := d.s.lockPackFiles(runID)
 		on, _, berr := d.s.packWithdrawn(ctx, owned, nil)
-		if berr == nil && !on {
+		if berr == nil && (!on || !fresh) {
 			instructions, berr = d.s.briefedInstructions(ctx, guide, owned, false, nil)
 		}
 		unlock()
-		if berr != nil || !on {
+		if berr != nil || !on || !fresh {
 			return berr
 		}
 		packed = true
@@ -1266,11 +1266,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		instructions, berr = d.s.briefedInstructions(ctx, guide, owned, packed, pack)
 		return berr
 	}
-	// A fresh conversation's pack is checked again, under the hold, as
-	// session/new takes the system prompt and as the task is sent: one
-	// withdrawn since gives what the switch off gives.
+	// The pack is checked again, under the hold, as the conversation is
+	// opened or restored with the system prompt and as a fresh one's task
+	// is sent: one withdrawn since gives what the switch off gives.
 	standing := func() error {
-		if !fresh || pending != nil || packed && pack == nil {
+		if pending != nil || packed && pack == nil {
 			return nil
 		}
 		var serr error
@@ -1405,9 +1405,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Hold:        run.Spare,
 		Initialized: initialized,
 	}
-	// A fresh conversation's system prompt is checked after the agent's
-	// initialize, which waits on its boot, and just before session/new.
-	late := held == nil && profile.ACPSystemPrompt && fresh && adopt == nil && !run.Spare && (pack != nil || !packed)
+	// A system prompt is checked after the agent's initialize, which waits
+	// on its boot, and just before session/new, resume or load sends it.
+	late := held == nil && profile.ACPSystemPrompt && adopt == nil && !run.Spare && (pack != nil || !packed)
 	switch {
 	case late:
 		cfg.Hold = true

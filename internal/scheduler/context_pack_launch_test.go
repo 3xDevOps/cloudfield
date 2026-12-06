@@ -327,6 +327,37 @@ func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
 	}
 }
 
+// A restored Claude conversation gets its system prompt as it stands once
+// its agent is initialized: a note removed as the agent initializes is in
+// neither the pack, recorded as not written, nor the brief.
+func TestKnowledgeARestoredConversationGetsItsSystemPromptAsItStands(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(map[bool]string{true: "switch on", false: "switch off"}[on], func(t *testing.T) {
+			e := newFreshEnv(t)
+			if !on {
+				switchOff(t, e.testEnv)
+			}
+			var once atomic.Bool
+			e.rt.fixture.OnInitialize = func() {
+				if once.CompareAndSwap(false, true) {
+					purgePin(t, e.testEnv, e.mem, e.seed)
+				}
+			}
+			before := len(openedPrompts(t, e.rt))
+			if err := e.sched.acp.openRestored(t.Context(), e.entry(e.run.ID), openSwitch); err != nil {
+				t.Fatal(err)
+			}
+			got := openedPrompts(t, e.rt)
+			if len(got) != before+1 || !strings.Contains(got[before], "You are") || strings.Contains(got[before], e.seed.pinTitle) {
+				t.Fatalf("%d conversations restored, the last with %q; want one, without the removed note", len(got)-before, got[len(got)-1])
+			}
+			if d := latestDelivery(t, e.testEnv, e.run.ID); on && (d.Event != store.KnowledgeOpen || d.FileError != "withdrawn: a purge deleted its text") {
+				t.Fatalf("the open's pack %+v; want it not written, withdrawn by the purge", d)
+			}
+		})
+	}
+}
+
 // A command an administrator set with no place for the task has no route
 // for the pack: its launch gives what it gives with the switch off and
 // records nothing.
