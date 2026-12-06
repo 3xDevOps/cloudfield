@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -622,16 +623,19 @@ func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
 }
 
-func (s *Session) notice(n Notice) error {
+func (s *Session) notice(n Notice, unshown string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.recordLocked(n)
-}
-
-func (s *Session) warn(warning string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.warning = warning
+	err := s.recordLocked(n)
+	if err != nil {
+		// Members read the warning; a path names the server's directories.
+		shown := err.Error()
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+			shown = pathErr.Err.Error()
+		}
+		s.warning = domain.UnshownWarningPrefix + unshown + ": " + shown
+	}
+	return err
 }
 
 // Record writes n as a notice item of the current turn.

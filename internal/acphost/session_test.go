@@ -928,7 +928,7 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 }
 
 // A dismissal the session could not record reaches the member as the turn's
-// warning, which the next turn clears.
+// warning, without the item log's path, and the next turn clears it.
 func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	got := make(chan string, 1)
@@ -936,7 +936,10 @@ func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
 	prompts := 0
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
 		if prompts++; prompts == 1 {
-			if err := s.log.Close(); err != nil {
+			s.log.mu.Lock()
+			err := s.log.f.Close()
+			s.log.mu.Unlock()
+			if err != nil {
 				t.Error(err)
 			}
 			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
@@ -953,7 +956,7 @@ func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
 	if res := receive(t, got); res != `{"action":"cancel"}` {
 		t.Fatalf("the async question was answered %s, want cancel", res)
 	}
-	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: record notice: acphost: item log closed"
+	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: file already closed"
 	rec.mu.Lock()
 	var warnings []string
 	for _, st := range rec.turns {
