@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -383,6 +384,38 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 		return err
 	}
 	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
+}
+
+// writeCommandFiles writes files, an agent's command and the files it
+// reads, built for open. When the pack open gave is no longer the
+// session's newest, lost its text or the switch is off, the instruction
+// argument's value that holds it is taken out instead. The caller holds
+// the session's pack files from building files until here, so no purge
+// sweep or newer pack falls between.
+func (s *Scheduler) writeCommandFiles(ctx context.Context, run domain.RunID, open *standardOpen, files map[string][]byte) error {
+	c := s.coordinationSeam()
+	if pack := open.givenPack(); pack != nil {
+		latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+		if err != nil {
+			return fmt.Errorf("read the session's context pack: %w", err)
+		}
+		stands := latest != nil && latest.ID == pack.delivery.ID
+		if stands {
+			purged, purgeErr := s.packPurged(ctx, latest)
+			packed, packedErr := s.carriesPack(ctx, open.run.WorkspaceID)
+			if err = errors.Join(purgeErr, packedErr); err != nil {
+				return err
+			}
+			stands = packed && !purged
+		}
+		if !stands {
+			delete(files, coordtransport.InstructionArgName)
+			if err = c.svc.RemoveFile(run, coordtransport.InstructionArgName); err != nil {
+				return fmt.Errorf("%w: %w", errContextStayed, err)
+			}
+		}
+	}
+	return c.svc.WriteFiles(run, files)
 }
 
 // packPurged reports whether a purge deleted the text of delivery d.

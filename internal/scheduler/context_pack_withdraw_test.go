@@ -4,7 +4,9 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -410,4 +412,65 @@ func TestKnowledgeAPurgeDuringAFailingSwitchLeavesNoText(t *testing.T) {
 		t.Fatal("a switch whose terminal never started succeeded")
 	}
 	assertNoText(t, e.coord, run.ID, "after the purge and the failed switch", seed.pinTitle)
+}
+
+// A purge sweep, or an open that records a newer pack, that falls between
+// a switch's open recording its pack and the switch writing its command
+// waits for that write: the instruction argument's value then holds no
+// purged text and no pack older than the session's last.
+func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
+	for _, between := range []string{"purge", "newer pack"} {
+		t.Run(between, func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newSwitchEnv(t, withHookedMemory(t, h))
+			seed := seedKnowledge(t, e.testEnv, h.Service, true)
+			run := e.launch(t, "say pong", domain.LaunchACP)
+			waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+			launch := latestDelivery(t, e.testEnv, run.ID).ID
+			var once sync.Once
+			done := make(chan struct{})
+			e.rt.mu.Lock()
+			e.rt.inspectHook = func(runtime.ID) {
+				if latestDelivery(t, e.testEnv, run.ID).ID == launch {
+					return
+				}
+				once.Do(func() {
+					go func() {
+						defer close(done)
+						if between == "purge" {
+							purgePin(t, e.testEnv, h, seed)
+							e.sched.ClearWithdrawnPacks(t.Context(), "")
+							return
+						}
+						addRule(t, e.testEnv, h.Service)
+						owned, err := e.db.GetRun(t.Context(), run.ID)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						if _, err := e.sched.openPack(t.Context(), owned, openRoute(channelSystemPrompt, true)); err != nil {
+							t.Error(err)
+						}
+					}()
+					// Long enough for the purge or the open to finish first where
+					// nothing makes it wait.
+					select {
+					case <-done:
+					case <-time.After(300 * time.Millisecond):
+					}
+				})
+			}
+			e.rt.mu.Unlock()
+			if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+				t.Fatalf("switch to Standard: %v", err)
+			}
+			<-done
+			value := e.coord.fileBody(run.ID, coordtransport.InstructionArgName)
+			if between == "purge" {
+				assertNoText(t, e.coord, run.ID, "after a purge during the switch", seed.pinTitle)
+			} else if value != "" && !strings.Contains(value, laterRule) {
+				t.Fatalf("instruction argument value after a newer pack during the switch %q; want none, or the newer pack", value)
+			}
+		})
+	}
 }

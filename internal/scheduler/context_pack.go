@@ -364,8 +364,9 @@ type packFileLock struct {
 // instructions file where it carries the pack, and its instruction
 // argument's value.
 // It is held for the store reads and writes and the file writes of one
-// pack's recording or clearing, and nobody waits on ownership, a swap or
-// another session while holding it.
+// pack's recording or clearing, or of building and writing an agent's
+// command and the files it reads, and nobody waits on ownership, a swap
+// or another session while holding it.
 func (s *Scheduler) lockPackFiles(run domain.RunID) func() {
 	s.ownersMu.Lock()
 	if s.packFiles == nil {

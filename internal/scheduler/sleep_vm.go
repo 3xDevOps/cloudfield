@@ -561,6 +561,8 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 				s.finishStandard(ctx, entry, opened, err)
 			}
 		}()
+		unlock := s.lockPackFiles(entry.runID)
+		defer unlock()
 	}
 	files := map[string][]byte{}
 	var idleWake bool
@@ -594,7 +596,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		return nil, err
 	}
 	if c != nil {
-		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
+		if err = s.writeCommandFiles(ctx, entry.runID, opened, files); err != nil {
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
