@@ -1154,10 +1154,10 @@ prints, a secret included, can be in it
   `warning` field of the session's `run.status` events and of every session
   the server returns. It shows from
   the turn's end or the next change in its background work, not the moment
-  it happens, and stays beside whatever reason the session shows until a
-  message you send starts a turn or an autonomous turn starts. A turn the
-  server starts, such as the [report reminder](#report-reminder) or a wake
-  for mail, keeps it. An agent's question or reported outcome replaces it.
+  it happens, and stays beside whatever reason the session shows, a
+  question or outcome the agent reported included, until a message you send
+  starts a turn or an autonomous turn starts. A turn the server starts, such
+  as the [report reminder](#report-reminder) or a wake for mail, keeps it.
   The dashboard shows it on a line of its own, with a warning icon in the
   warning colour, under the session's header, under the state in the
   sidebar row's hover box and under **Last reason** in Details;

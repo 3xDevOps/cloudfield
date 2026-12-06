@@ -356,10 +356,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
-	// A question or an outcome the agent reported replaces the warning.
-	reported := waiting != "" || written == reportedSuccessReason || strings.HasPrefix(written, reportedFailureReason) ||
-		strings.HasPrefix(written, needsInputReasonPrefix) || strings.HasPrefix(written, blockedReasonPrefix)
-	if entry != nil && (!reported || d.reason != public) {
+	if entry != nil {
 		d.warning = entry.warning
 	}
 	return d, nil

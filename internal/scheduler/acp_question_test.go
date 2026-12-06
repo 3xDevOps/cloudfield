@@ -226,8 +226,8 @@ func TestEnhancedClaudeRunQuestionAskedMidTurnClearsWhenAMessageFollows(t *testi
 }
 
 // A warning the session could not record is published beside whatever
-// reason the run shows, and never in it, until the next turn starts; a
-// reported outcome replaces it.
+// reason the run shows, a reported outcome included, and never in it,
+// until the next turn starts.
 func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 	t.Parallel()
 	var children *childStore
@@ -280,9 +280,23 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 			if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: "blocked: on review"}); err != nil {
 				t.Fatal(err)
 			}
-		}, "blocked: on review", "", domain.ActivityNeedsYou},
+		}, "blocked: on review", warning, domain.ActivityNeedsYou},
 		{"the next prompt", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
 		{"its end", state(acphost.TurnState{Reason: "end_turn"}), turnEndedReason, "", domain.ActivityWaiting},
+		{"a prompt answered", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
+		{"the answered turn's end", func() {
+			if err := e.sched.ReportAnswered(t.Context(), run.ID, "answered-1", "explained the retry policy", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			state(acphost.TurnState{Reason: "end_turn", Warning: warning})()
+		}, "explained the retry policy", warning, domain.ActivityAnswered},
+		{"a prompt that waits", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, "", domain.ActivityWorking},
+		{"the waiting turn's end", func() {
+			if err := e.sched.ReportWaiting(t.Context(), run.ID, "waiting-1", "", "the build", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			state(acphost.TurnState{Reason: "end_turn", Warning: warning})()
+		}, "the build", warning, domain.ActivityWaitingAgents},
 	} {
 		tc.act()
 		p := nextActivity(t, sub, run.ID, &seq)
