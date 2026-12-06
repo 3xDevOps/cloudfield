@@ -10,7 +10,7 @@ import type { ControlMetadata } from '@/routes/terminal/attach'
 import type { TakeoverSnapshot } from '@/routes/terminal/session'
 import type { RootStore } from '@/store'
 import { toolTenses, type AgentPayload } from '@/store/activity'
-import { isProvisional } from '@/store/collaboration'
+import { agentMailVia, isProvisional } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import {
   appendItems,
@@ -442,6 +442,7 @@ function workRow(calls: { id: string; at: string; tool: AgentPayload }[], result
 export interface TimelinePayload {
   kind?: string
   message?: string
+  via?: string
   outcome?: string
   summary?: string
 }
@@ -458,7 +459,7 @@ function timelineRow(event: Event, name: (id: string) => string): SessionRow | n
   const base = { id: event.id, at: event.time }
   switch (p.kind) {
     case 'steer':
-      return { ...base, kind: 'user', authorID: event.actor_id, body: p.message ?? '', delivery: 'Sent' }
+      return { ...base, kind: 'user', authorID: event.actor_id, via: p.via === agentMailVia ? undefined : p.via, body: p.message ?? '', delivery: 'Sent' }
     case 'pause':
       return { ...base, kind: 'event', text: `Paused by ${who}` }
     case 'resume':
@@ -560,8 +561,8 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
     } else if (m.kind === 'question') {
       const reply = replies.get(m.id)
       items.push({ at: m.created_at, order, row: {
-        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, title: `${memberName(m.actor_id)} asked`, body: m.body,
-        reply: reply && { authorID: reply.actor_id, body: reply.body },
+        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, via: m.via, title: `${memberName(m.actor_id)} asked`, body: m.body,
+        reply: reply && { authorID: reply.actor_id, via: reply.via, body: reply.body },
       } })
     } else if (m.kind === 'system') {
       items.push({ at: m.created_at, order, row: { ...base, kind: 'event', text: m.body } })

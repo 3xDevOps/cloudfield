@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -91,6 +92,9 @@ func (h *handler) fetchClient(ctx context.Context, clientID string) (clientDoc, 
 		return clientDoc{}, fmt.Errorf("%s names client_id %q, not its own URL", clientID, doc.ClientID)
 	case doc.ClientName == "" || len(doc.RedirectURIs) == 0:
 		return clientDoc{}, fmt.Errorf("%s has no client_name or no redirect_uris", clientID)
+	}
+	if err := domain.CheckClientName(doc.ClientName); err != nil {
+		return clientDoc{}, fmt.Errorf("%s: %w", clientID, err)
 	}
 	return doc, nil
 }

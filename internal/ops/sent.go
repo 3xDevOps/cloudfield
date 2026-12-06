@@ -83,6 +83,18 @@ func keyHolder(m protocol.RoomMessage) (kind string, taken bool) {
 	return "", false
 }
 
+// markSender puts on row what sent the message besides its member:
+// from_assistant for exactly domain.ViaAssistant, or the connector client.
+func markSender(row map[string]any, via string) {
+	switch via {
+	case "", domain.ViaAgentMail:
+	case domain.ViaAssistant:
+		row["from_assistant"] = true
+	default:
+		row["connector"] = via
+	}
+}
+
 // messageStatus is what became of the message the calling member sent run
 // under an idempotency key: its stored state, or that none is stored. The
 // server looks the key up under the caller alone, so another member's key
@@ -123,7 +135,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		return "", nil, &protocol.Error{Code: protocol.CodeInternal, Message: "the server answered the lookup with a message that is not the one asked for"}
 	}
 	if kind, taken := keyHolder(m); taken {
-		out["message"] = map[string]any{"state": keyTaken, "kind": kind}
+		row := map[string]any{"state": keyTaken, "kind": kind}
+		markSender(row, m.Via)
+		out["message"] = row
 		if kind == "notice" {
 			return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
 		}
@@ -131,6 +145,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	took := m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered"
 	row := map[string]any{"state": m.State, "write": writeOf(m), "stored_at": m.CreatedAt}
+	markSender(row, m.Via)
 	if m.DeliverAfter != nil && m.State == protocol.RoomMessageQueued {
 		row["deliver_after"] = *m.DeliverAfter
 	}

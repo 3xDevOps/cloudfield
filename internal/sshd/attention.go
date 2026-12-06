@@ -455,7 +455,7 @@ var attentionRows = []attentionRow{
 			if sender == "" {
 				sender = viewer.name(m.ActorID)
 			}
-			item.Reason, item.Since = sender+" sent a message, approve to deliver", since(&m.CreatedAt)
+			item.Reason, item.Since = domain.Sender(sender, m.Via)+" sent a message, approve to deliver", since(&m.CreatedAt)
 			if m.Via == domain.ViaAgentMail {
 				item.Reason = domain.AgentMailReason
 			}
@@ -477,8 +477,8 @@ var attentionRows = []attentionRow{
 			if asker == "" {
 				asker = viewer.name(q.ActorID)
 			}
-			item.Reason, item.Since = asker+" asked you: "+q.Body, since(&q.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID)}
+			item.Reason, item.Since = domain.Sender(asker, q.Via)+" asked you: "+q.Body, since(&q.CreatedAt)
+			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID), Via: q.Via}
 		},
 	},
 	{

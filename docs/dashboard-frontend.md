@@ -2611,9 +2611,9 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
 | Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
-| Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
+| Queued message from another member | terminal controller | Bob sent a message, approve to deliver; the sender reads Bob's Assistant or Bob (ChatGPT connector) when Bob's Assistant or a connector sent it |
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
-| Teammate question to the owner | owner | Bob asked you: … |
+| Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -4170,7 +4170,7 @@ right gutter (`session-notes.tsx`), not as transcript rows: stacked oldest first
 236px wide, 20px from the top, right and bottom edges, each card rotated a degree
 off the last, and not scroll-linked to the rows above it; the rail scrolls its own
 contents instead of growing past the pane. A card still being sent shows "Sending…"
-in place of the time and "via ChatGPT" after the name when a connector posted it,
+in place of the time and an **Assistant** badge or "(ChatGPT connector)" after the name,
 the same as a thread row, and its Complete and Delete stay disabled until the
 saved copy, under its server id, replaces it. A check completes a
 note: red strokes scratch across its text, the text dims, then the card fades
@@ -6369,7 +6369,7 @@ and applies again once there is room. Sections (`details.tsx`):
   its tile narrowed it) - there, the rail already shows open
   comments, so the thread here holds only questions.
   Each note is a row: the author's `Avatar` ringed in their member colour, the name
-  ("via ChatGPT" after it when a connector posted it, the name the message
+  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
   carried when the member is gone), a **question** badge, the time, and the
   body indented under the name, clamped to eight lines with **Show more**.
   A reply to a question nests under it behind an L connector. A teammate

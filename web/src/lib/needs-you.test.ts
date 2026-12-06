@@ -213,6 +213,17 @@ describe('needs you conditions', () => {
     expect(presentRun(r, context)).toMatchObject({ state, reason })
   })
 
+  it('marks a queued message or a question an assistant sent', () => {
+    for (const id of ['queued-message', 'room-question'] as const) {
+      const row = rows.find((r) => r.id === id)!
+      const messages = row.ctx!.roomMessages!.run_1.map((m) => ({ ...m, via: 'the Assistant' }))
+      const context = stateContext({ ...row.ctx, roomMessages: { run_1: messages } })
+      expect(needsYou(row.run, context)?.reason(row.run, context)).toBe(row.reason.replace('Bob', 'Bob\'s Assistant'))
+      const connector = stateContext({ ...row.ctx, roomMessages: { run_1: messages.map((m) => ({ ...m, via: 'The Assistant' })) } })
+      expect(needsYou(row.run, connector)?.reason(row.run, connector)).toBe(row.reason.replace('Bob', 'Bob (The Assistant connector)'))
+    }
+  })
+
   it('asks the member in control of their own session about a held mail wake', () => {
     const wake = roomMessage({ kind: 'steer_request', state: 'queued', via: 'agent mail' })
     const context = stateContext({ roomMessages: { run_1: [wake, roomMessage({ id: 'own', kind: 'steer_request', state: 'queued' })] } })

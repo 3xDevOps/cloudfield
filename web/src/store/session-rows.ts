@@ -26,8 +26,10 @@ export type SessionRow =
       /** Container paths of attached files that are not images. */
       files?: string[]
       authorID?: string
-      /** The connector client, such as ChatGPT, the author sent it through, or `agent mail`. */
+      /** The room message's via: a connector client such as ChatGPT, `the Assistant` or `agent mail`. */
       via?: string
+      /** The Assistant transcript's door a prompt came through when not a named connector, such as phone. */
+      door?: string
       delivery?: Delivery
       deliverAfter?: string
       behindTurnSince?: string
@@ -65,7 +67,8 @@ export type SessionRow =
       title: string
       body?: string
       authorID?: string
-      reply?: { authorID: string; body: string }
+      via?: string
+      reply?: { authorID: string; via?: string; body: string }
     }
   | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
