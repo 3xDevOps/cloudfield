@@ -478,7 +478,8 @@ the pack's text, and so does the member it was made for, also after a
 handoff; a new owner does not, since the pack may quote what only the
 member it was made for could read. A pack recorded before packs named
 their member is read by the session's owner only if the session was
-never handed off. Either way, only when they may read every line. A pack a
+never handed off; after a handoff only admins read it, and the section
+says so. Either way, only when they may read every line. A pack a
 purge deleted shows its lines without text. A session with no pack says
 "No context pack is recorded for this session.", or that it is still
 starting; sessions launched before the switch was on, or on agents with

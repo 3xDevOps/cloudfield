@@ -123,6 +123,8 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	given := d.Member != "" && reader == d.Member || d.Member == "" && !handedOff && reader == run.MemberID
 	switch {
 	case d.Purged:
+	case !admin && !given && handedOff && d.Member != "":
+		view.TextWithheld = protocol.KnowledgeTextMadeForAnother
 	case !admin && !given && handedOff:
 		view.TextWithheld = protocol.KnowledgeTextHandedOff
 	case !admin && !given:

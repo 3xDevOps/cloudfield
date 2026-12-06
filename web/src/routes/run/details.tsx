@@ -308,7 +308,8 @@ const contextGroups = [
 ] as const
 
 const withheldText: Record<string, string> = {
-  handed_off: 'Only the member this pack was made for and workspace admins can read its text, because the session changed hands.',
+  made_for_another: 'Only the member this pack was made for and workspace admins can read its text, because the session changed hands.',
+  handed_off: 'Only workspace admins can read this pack\'s text, because the session changed hands.',
   not_owner: 'Only the session\'s owner and workspace admins can read this pack\'s text.',
   unreadable: 'The text is withheld because it names something you cannot read.',
 }
