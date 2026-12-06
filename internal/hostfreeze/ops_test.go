@@ -25,8 +25,15 @@ func TestFreezeWaitsForAnOperationUpToItsBound(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer end()
-			done := make(chan error, 1)
-			go func() { done <- f.StoppedFreeze(context.Background()) }()
+			type frozen struct {
+				err  error
+				took time.Duration
+			}
+			done := make(chan frozen, 1)
+			go func() {
+				err := f.StoppedFreeze(context.Background())
+				done <- frozen{err, time.Since(start)}
+			}()
 			for !h.isFenced() {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -34,15 +41,15 @@ func TestFreezeWaitsForAnOperationUpToItsBound(t *testing.T) {
 				t.Fatalf("froze inside the bound: %q", got)
 			}
 			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
+			case r := <-done:
+				if r.err != nil {
+					t.Fatal(r.err)
+				}
+				if r.took < bound {
+					t.Fatalf("froze after %s, inside the %s bound", r.took, bound)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("no freeze after the operation's bound")
-			}
-			if took := time.Since(start); took < bound {
-				t.Fatalf("froze after %s, inside the %s bound", took, bound)
 			}
 			if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
 				t.Fatalf("not frozen at the bound: %q", got)
