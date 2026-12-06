@@ -347,7 +347,8 @@ before its first message`) or any other open that failed (`the session
 failed to open before its first message`), or the end of the session
 (`the session ended before its first message`). A server restart while
 the agent's keeper holds the first message, sent but not yet answered,
-records the pack as given once the next server adopts the conversation.
+records the pack as given once the next server adopts the conversation;
+one that runs out of time to reach that keeper leaves it waiting.
 A pack that cannot be built refuses the launch with the error, such as
 `build the context pack: <error>`. After a server restart before an
 Enhanced launch's first conversation was recorded, the session fails

@@ -264,6 +264,32 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 	})
 }
 
+// A server restart that runs out of time to reach the agent's keeper
+// leaves the pack waiting: the keeper and its agent may still hold the
+// first message.
+func TestKnowledgeAKeeperNotReachedLeavesThePackWaiting(t *testing.T) {
+	t.Parallel()
+	h := &hookedMemory{}
+	var guest *slowGuest
+	e, _, _ := newSaveEnv(t, false, withHookedMemory(t, h), func(cfg *Config) {
+		guest = &slowGuest{saveRuntime: cfg.Runtime.(*saveRuntime)}
+		cfg.Runtime = guest
+		cfg.reattachTimeout = 200 * time.Millisecond
+	}, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	seedKnowledge(t, e, h.Service, true)
+	run := e.launchACP(t, "").ID
+	if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageWaiting, "") {
+		t.Fatalf("the launch's pack is %+v; want it waiting for the first message", latestDelivery(t, e, run))
+	}
+	guest.slow.Store(true)
+	s2 := e.restartACP(t)
+	waitItems(t, s2, run, "the failed reattach", hasNotice("Enhanced agent failed"))
+	if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageWaiting, "") {
+		t.Fatalf("after a reattach that ran out of time the pack is %+v; want it still waiting", latestDelivery(t, e, run))
+	}
+}
+
 // A first message the agent's keeper took before a server restart, with
 // the pack, is given: the next server adopts the conversation with that
 // prompt in flight, and never records the pack as not given.

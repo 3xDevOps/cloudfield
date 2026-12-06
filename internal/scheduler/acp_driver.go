@@ -618,13 +618,17 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 			d.connectAfterOwnership(ctx, entry, how)
 			return
 		}
-		// The failed open leaves no agent to take a pending first message.
+		// The failed open leaves no agent to take a pending first message,
+		// unless it only ran out of time to reach the keeper, whose agent
+		// may hold it.
 		reason := "the session failed to open before its first message"
 		if how == openNew {
 			reason = "the launch failed before its first message"
 		}
-		if recErr := d.s.settleFirstMessage(ctx, entry.runID, false, reason); recErr != nil {
-			err = errors.Join(err, recErr)
+		if !errors.Is(err, errKeeperUnreached) {
+			if recErr := d.s.settleFirstMessage(ctx, entry.runID, false, reason); recErr != nil {
+				err = errors.Join(err, recErr)
+			}
 		}
 		if acphost.AuthRequired(err) {
 			loginCtx, cancel := context.WithTimeout(ctx, acpLoginTimeout)
