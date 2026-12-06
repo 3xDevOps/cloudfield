@@ -252,7 +252,11 @@ launches and at every later open. A launch or open reads the switch as it
 starts and again as it writes the pack: one the switch went off for in
 between writes what the switch off gives, records the pack as not given with
 `withdrawn: the knowledge switch is off`, and leaves no context file;
-a switch turned on in between applies from the next open. A delivery
+a switch turned on in between applies from the next open. A launch reads
+it once more as its Standard task or its Enhanced agent's first
+conversation takes the pack: a purge or a switch-off after the write
+leaves that pack out, and the agent gets a pack resolved again or what
+the switch off gives. A delivery
 whose command was written stays given: a later purge or switch-off takes
 the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
@@ -464,7 +468,12 @@ owner's when the session was handed off before it, one resolved again
 when a purge or a newer pack replaced the one held, and what the switch
 off gives once it is off. What the switch off gives, after a launch or a
 resume with the switch off too, is built when the message is sent: the
-brief as it stands, for the owner then. A message sent while the hold is taken is not
+brief as it stands, for the owner then. A message that waits behind a
+running turn, in the session's queue or carried to the next session
+across a save, gets its instructions built again the same way when its
+turn starts or it is steered in; one whose turn starts while the hold is
+taken goes without the instructions, and the next message carries them.
+A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
@@ -515,6 +524,38 @@ exits during its first prompt refused nothing: the exit is handled as
 with the switch off. A usage limit
 or a refused sign-in fails nothing: the session moves to another account
 or its agent restarts, as with the switch off.
+
+### What removing a note reaches
+
+Removing a note takes it out of everything the server holds and out of
+every session's files and unsent messages; it cannot take it out of what
+an agent has already read. A handoff, a switch-off or a removed note
+does not make a running agent forget what it received: what was given
+to a session stays with that session, in its agent's context, its launch
+command and its recordings, until the session is deleted with
+`cfd delete <session-id>`. What stays by design:
+
+- The server's record of a pack (`knowledge_packs`) stays after a
+  switch-off or a handoff as the record of what was given. Only the
+  member it was resolved for and workspace admins read its text
+  ([The Context section](#the-context-section)). Removing a note
+  deletes every record holding it.
+- Text the agent has is the agent's own state, like its conversation:
+  the system prompt an Enhanced Claude Code session opened with, and a
+  session VM's saved memory.
+- For an agent whose instructions ride the task (Gemini, Cursor,
+  Antigravity or a custom command), the pack is part of the command
+  that starts the agent, the container's launch command, and is not
+  stored in the session's task.
+- A Standard session's terminal recording holds what its terminal
+  showed, so a pack that rode the task (Gemini, Cursor, Antigravity or
+  a custom command), or anything the agent's own interface printed, can
+  appear there. Every member with View on the session reads the
+  recording.
+- Removing a note does not edit the transcripts and terminal recordings
+  of sessions that already received it. Deleting such a session does:
+  `cfd delete <session-id>` (`run.delete`) removes its transcript, its
+  terminal recording and the recording's archives from the server.
 
 ### The Context section
 
