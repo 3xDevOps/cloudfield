@@ -246,6 +246,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 			return nil, rpcErr
 		}
 	}
+	if rpcErr := refusedWatch(req); rpcErr != nil {
+		return nil, rpcErr
+	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -277,6 +280,24 @@ func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
 	if !engaged {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant answers a session's question only for a member who uses grants; " +
 			"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"}
+	}
+	return nil
+}
+
+// refusedWatch refuses, before any card is made, a watch.create the server
+// would refuse from the Assistant once approved.
+func refusedWatch(req protocol.Request) *protocol.Error {
+	if req.Method != protocol.MethodWatchCreate {
+		return nil
+	}
+	p, err := protocol.DecodeParams[protocol.WatchCreateParams](req.Params)
+	switch {
+	case err != nil:
+		return nil
+	case p.Source != "" && p.Source != protocol.WatchSourceAssistant:
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: source %q is not accepted from the Assistant; its watches are always %q", req.Method, p.Source, protocol.WatchSourceAssistant)}
+	case strings.HasPrefix(p.IdempotencyKey, protocol.WatchServerKeyPrefix):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: idempotency_key %q: keys starting %q are the server's own", req.Method, p.IdempotencyKey, protocol.WatchServerKeyPrefix)}
 	}
 	return nil
 }
