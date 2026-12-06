@@ -110,7 +110,9 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountPinned })
+	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool {
+		return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountPinned
+	})
 	state := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot" && m.Kind == runtime.MountState })
 	seed := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool {
 		return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountSeed

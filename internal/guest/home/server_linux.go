@@ -127,7 +127,7 @@ type share struct {
 func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
 		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1, markerGap: markerGap,
-		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
+		space:  space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
 		locks:  locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 		stages: map[uint32]*stage{},
 	}
