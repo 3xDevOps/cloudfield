@@ -1253,7 +1253,8 @@ row, stopping at 91% where **Home** would reach them.
 On macOS, the shell keeps the native traffic lights, centers them in the
 40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the version, so hovering it shows the whole of a long
+one. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.

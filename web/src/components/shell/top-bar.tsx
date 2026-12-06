@@ -61,7 +61,7 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />
             <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={24} height={24} className="dark:hidden" />
-            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums">{version}</span>}
+            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums [-webkit-app-region:no-drag]">{version}</span>}
           </div>
           <WindowControls />
         </div>
