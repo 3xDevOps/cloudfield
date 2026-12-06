@@ -184,7 +184,7 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 			return refuse("your grants could not be read: " + err.Error()), fmt.Errorf("grant: read whether %s uses grants: %w", c.Member, err)
 		}
 		if engaged {
-			return d.unattended(ctx, c)
+			return d.Unattended(ctx, c)
 		}
 	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
@@ -366,11 +366,11 @@ func revoked(ws domain.WorkspaceID) Decision {
 	return Decision{Kind: CardOnly, Reason: "the grant in workspace " + string(ws) + " is revoked"}
 }
 
-// unattended is the plan's Unattended column for a call no running turn
-// vouches for. Until wake turns vouch for calls, a grant passes none of
-// them: what is not refused parks, and approval rules and auto-approval
-// are never read (D3).
-func (d *Decider) unattended(ctx context.Context, c Call) (Decision, error) {
+// Unattended is the plan's Unattended column for a call no running turn
+// vouches for, whether or not the member uses grants. Until wake turns
+// vouch for calls, a grant passes none of them: what is not refused parks,
+// and approval rules and auto-approval are never read (D3).
+func (d *Decider) Unattended(ctx context.Context, c Call) (Decision, error) {
 	if _, isRestricted, _ := Capability(c.Method, c.Confirmed); isRestricted {
 		return refuse(c.Method + " is never granted, and no running turn of your Assistant asked for it"), nil
 	}

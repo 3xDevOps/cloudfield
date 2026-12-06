@@ -183,7 +183,7 @@ type member struct {
 	view       *protocol.AssistantViewContext
 	viewAt     time.Time
 	viewSource string
-	// origin is the origin of the prompt of the turn running or last run.
+	// origin is the origin of the prompt of the turn running.
 	origin Origin
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
@@ -1014,13 +1014,14 @@ func (m *member) finish(key string, a *attempt, entry Entry, err error) {
 	}
 }
 
-// turn is the origin of the turn running or last run, and its queue entry
-// while it runs.
+// turn is the origin and queue entry of the turn running. A call made while
+// no turn's origin is set is unattended: the origin is empty and grants
+// nothing.
 func (m *member) turn() (Origin, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.origin.Door == "" {
-		return Door(protocol.AssistantDoorDashboard), m.running
+	if m.running == "" || m.origin.Door == "" {
+		return Origin{}, ""
 	}
 	return m.origin, m.running
 }

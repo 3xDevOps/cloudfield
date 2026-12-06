@@ -189,8 +189,7 @@ files to itself.
 `make test-integration` and `make test-agents` run with `-race` and the
 `-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
 SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
-runs the Docker suites with `-race`: once when a pull request is marked
-ready, in the merge queue and on `main`.
+runs the Docker suites with `-race` in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
@@ -731,12 +730,14 @@ The `wake` turn runs where Cloudfield can wake the session: every Enhanced sessi
 Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
-`waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. Cloudfield gets no signal for a Codex
-subagent, nor for an Enhanced OpenCode 2 subagent (#2093), which always runs in the
-background. Standard Claude Code's Stop hook can arrive without the subagent
+`waiting-agents` when Standard Claude Code or Enhanced OpenCode 2 ends the turn
+with the subagent still running in the background. Cloudfield gets no signal
+for a Codex subagent. Standard Claude Code's Stop hook can arrive without the subagent
 among its background tasks. Those sessions can read as idle; the test logs
-their idle states as a known gap and fails any other.
+their idle states as a known gap and fails any other. Enhanced OpenCode 2
+sends nothing when the turn it starts on the subagent's result ends, so its
+reminder follows two minutes of quiet and the check waits four minutes
+instead of two.
 
 Standard OpenCode sessions are not held or reminded
 ([harnesses.md](harnesses.md)). Their `turn` and `subagent` turns must end
@@ -882,8 +883,9 @@ request.
 The **Agent pins** workflow (`.github/workflows/agent-pins.yml`) runs the
 script every Monday at 06:00 UTC and on `gh workflow run agent-pins.yml`, and
 opens or updates one pull request from `bot/agent-pins`. Pull request CI runs
-the unit tests on every push and the real-agent suite once, when the pull
-request opens; the merge queue runs that suite on the merge result.
+the unit tests on every push, and the merge queue runs the real-agent suite
+on the merge result; `gh workflow run ci-ready.yml --ref bot/agent-pins`
+runs that suite on the branch before then.
 The workflow never replaces a pull request that carries a commit anyone else
 authored or committed, so push a fix for a failing bump to that branch.
 
@@ -1886,14 +1888,12 @@ a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
 
 The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the four
-`integration` jobs and `dashboard-e2e` once per pull request: when it is
-marked ready, or opened ready. A push starts no run of it, so a draft does
-not pay for those jobs, and the author sees a failure before the pull request
-joins the merge queue. Its checks also show as `suite / <job>`. None is
-required, so read them before `gh pr merge`. It skips a pull request that
-`ci-classify-areas.sh` puts in neither the `go` nor the `web` area below. A
-later push neither cancels the run nor starts another; marking the pull
-request ready again does both.
+`integration` jobs and `dashboard-e2e` on a branch when someone starts it:
+`gh workflow run ci-ready.yml --ref <branch>`. Nothing starts it by itself,
+because the merge queue runs the same jobs on every entry; run it before
+queueing a change whose failure there would hold up the entries behind it,
+such as a change to those jobs. Its checks show as `suite / <job>` and none
+is required. A second run on the same branch cancels the first.
 
 The merge queue runs the jobs a change is likely to break: the pull request
 jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,

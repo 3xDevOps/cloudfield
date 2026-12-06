@@ -7,7 +7,7 @@
   },
   "files": {
     "images/edge/Dockerfile": "403711d5adc55c3000a649406798bd4e68c5c73156377d177b117fe3a54c7863",
-    "packaging/edge/aether-edge.env.example": "5195da0ba3fa8f2c2e74c36128cfed372111e3751646084658d9f70c891e710f",
+    "packaging/edge/aether-edge.env.example": "990833c21067fe042dc1891c1bb8c97b97b2a94844c60c9264f86e035f1723b0",
     "packaging/systemd/aether-edge.service": "14e5ec0236caaf1a9db630b9253a68b453175d44aa3610ab433dfae345b25374"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",
@@ -15,7 +15,7 @@
     {
       "id": "signed-claims",
       "since": "v0.11.0-beta.3",
-      "summary": "every server that must stay claimable or re-claimable through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed or re-claimed through this edge until it is updated or given a host key of another type, and claimed servers keep working",
+      "summary": "every server that must stay claimable, re-claimable or able to leave through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed, re-claimed or leave through this edge until it is updated or given a host key of another type, its owner can still remove it with Remove on the edge's Servers page, and claimed servers keep working",
       "doc_url": "https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#update-servers-that-must-stay-claimable-first",
       "blocking": true
     }

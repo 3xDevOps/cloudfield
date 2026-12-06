@@ -158,11 +158,18 @@ type Engine struct {
 	// repository, which links or copies each object file it lists, and a
 	// session's publish, whose objects no ref reaches until it moves the
 	// branch (publishPack), hold it shared; the evidence gc, which deletes
-	// object files, holds it alone.
+	// object files, holds it alone. A member's push does not take it; the
+	// gc and a push keep apart through pushGates.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
 	// mu, and nothing holding it waits for those: the gc only tries it under
 	// the engine locks (pruneEvidence). mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
+	// pushGates holds, under mu, each workspace's member pushes in flight
+	// and its running evidence gc. A push waits only for a gc that runs,
+	// and the gc waits for the pushes holding none of its locks, so one
+	// push that stalls on its client holds back no clone or other push,
+	// and the gc for at most evidencePushWait.
+	pushGates map[domain.WorkspaceID]*pushGate
 	// repoFences holds, under mu, one fence per workspace repository by
 	// directory name: its evidence prune, and the pins and removals of held
 	// content in it, take it in turn, after repoMaintenanceMu when they take
@@ -187,6 +194,7 @@ type Engine struct {
 	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
+	evidencePushWait   time.Duration
 	pruneCtx           context.Context
 	cancelPrunes       context.CancelFunc
 	prunesRunning      sync.WaitGroup
@@ -264,12 +272,14 @@ func New(cfg Config) (*Engine, error) {
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
 		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
+		pushGates:          make(map[domain.WorkspaceID]*pushGate),
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		heldPins:           make(map[domain.RunID]map[string]bool),
 		recordedPinned:     make(map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
+		evidencePushWait:   evidencePushWait,
 		compactBatchBytes:  compactBatchBytes,
 		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,

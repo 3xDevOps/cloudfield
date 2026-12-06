@@ -117,6 +117,7 @@ type connEvents interface {
 	replayedSubagent(c subagentChild)
 	authStatus(raw json.RawMessage)
 	sdkMessage(raw json.RawMessage)
+	childUpdate(u childUpdate)
 	promptAnswered()
 	// flushText writes the streamed text the session still buffers.
 	flushText()
@@ -158,6 +159,8 @@ type Conn struct {
 	autoAnswer func(Request, <-chan struct{}) (AutoAnswer, bool)
 	// childSessions declares the ACP subagents client capability.
 	childSessions bool
+	// childUpdates asks opencode acp for childUpdateMethod.
+	childUpdates bool
 	// sessionMeta is the _meta of session/new, session/resume and
 	// session/load.
 	sessionMeta map[string]any
@@ -291,6 +294,9 @@ func (c *Conn) initialize(ctx context.Context) error {
 		clientCaps["subagents"] = map[string]any{}
 		// Cursor's ACP SDK drops the field above and reads this one.
 		meta["subagents"] = map[string]any{}
+	}
+	if c.childUpdates {
+		meta["opencode/child-session-updates"] = true
 	}
 	res, err := call[initializeResult](c, ctx, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion":    acp.ProtocolVersionNumber,
@@ -586,6 +592,15 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 		}
 		if n.SessionID == c.SessionID() {
 			c.events.sdkMessage(n.Message)
+		}
+		return nil, nil
+	case childUpdateMethod:
+		var u childUpdate
+		if err := json.Unmarshal(params, &u); err != nil {
+			return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
+		}
+		if c.childUpdates && u.RootSessionID == c.SessionID() {
+			c.events.childUpdate(u)
 		}
 		return nil, nil
 	case answeredMarker:

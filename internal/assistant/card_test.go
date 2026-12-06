@@ -92,6 +92,7 @@ func (w *cardWorld) start() {
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
+	inTurn(w.svc.member(w.member))
 	dir, err := os.MkdirTemp("", "card-")
 	if err != nil {
 		w.t.Fatal(err)
@@ -399,6 +400,7 @@ func TestResetAndSettingsDoNotWaitOnEachOther(t *testing.T) {
 	w.caller.owner = "m2" // another member's session asks even with auto-approval on
 	m := w.m()
 	for i := range 20 {
+		inTurn(m)
 		w.leaveCard()
 		on := i%2 == 0
 		done := make(chan error, 2)

@@ -234,23 +234,45 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 	if err != nil {
 		e.t.Fatalf("assistant stream: %v (%+v)", err, ack)
 	}
-	e.t.Cleanup(func() { _ = stream.Close() })
 	out := &assistantFrames{frames: make(chan protocol.AssistantFrame, 256)}
+	// Each turn's end ends the stream with its adapter; like the dashboard,
+	// the viewer then subscribes again after the last item it read.
 	go func() {
 		defer close(out.frames)
-		r := bufio.NewReader(stream)
 		for {
-			line, err := protocol.ReadLine(r)
-			if err != nil {
-				return
+			r := bufio.NewReader(stream)
+			for {
+				line, err := protocol.ReadLine(r)
+				if err != nil {
+					break
+				}
+				var f protocol.AssistantFrame
+				if json.Unmarshal(line, &f) == nil {
+					afterSeq = max(afterSeq, f.Seq)
+					out.frames <- f
+				}
 			}
-			var f protocol.AssistantFrame
-			if json.Unmarshal(line, &f) == nil {
-				out.frames <- f
+			_ = stream.Close()
+			if stream, _, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq}); err != nil {
+				return
 			}
 		}
 	}()
 	return out
+}
+
+// holdTurn starts the assistant on a turn that runs until it is stopped, so
+// the tool socket's calls have a running turn to vouch for them.
+func (e *assistantEnv) holdTurn(view *protocol.AssistantViewContext) {
+	e.t.Helper()
+	if perr := e.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptWait, IdempotencyKey: "held-turn", ViewContext: view}, nil); perr != nil {
+		e.t.Fatalf("assistant.prompt: %v", perr)
+	}
+	for deadline := time.Now().Add(30 * time.Second); e.status().State != protocol.AssistantStateRunning; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			e.t.Fatal("the held turn never ran")
+		}
+	}
 }
 
 // sessionMode is the mode the live assistant session reports in its stream
@@ -443,6 +465,7 @@ func TestIntegrationAssistant(t *testing.T) {
 		}
 	}
 
+	env.holdTurn(view)
 	sock := filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock")
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
@@ -534,8 +557,8 @@ func TestIntegrationAssistant(t *testing.T) {
 		t.Fatal("the recorded stale adapter was not stopped before the new one started")
 	}
 	execs = env.rt.adapters()
-	if len(execs) != 2 {
-		t.Fatalf("%d adapters started over both servers, want 2", len(execs))
+	if len(execs) < 2 {
+		t.Fatalf("%d adapters started since the restart, want the one that resumed the session", len(execs))
 	}
 	methods := execs[1].agent.Methods()
 	if slices.Contains(methods, "session/new") || !(slices.Contains(methods, "session/resume") || slices.Contains(methods, "session/load")) {
@@ -667,7 +690,7 @@ func TestIntegrationAssistantCrash(t *testing.T) {
 	if _, err := first.Stop(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
-	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: "after the crash", IdempotencyKey: "c1"}, nil); perr != nil {
+	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptWait, IdempotencyKey: "c1"}, nil); perr != nil {
 		t.Fatalf("assistant.prompt after a crash: %v", perr)
 	}
 	adapters := env.rt.adapters()
@@ -721,7 +744,8 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 			t.Fatal(err)
 		}
 		pending := frames.until(t, "a pending card", func(f protocol.AssistantFrame) bool {
-			return f.Status != nil && len(f.Status.Confirmations) == 1 && f.Status.Confirmations[0].State == protocol.AssistantCardPending
+			return f.Status != nil && len(f.Status.Confirmations) == 1 && f.Status.Confirmations[0].State == protocol.AssistantCardPending &&
+				strings.Contains(string(f.Status.Confirmations[0].Params), fmt.Sprintf(`"revision":%d`, revision))
 		})
 		return pending.Status.Confirmations[0]
 	}
@@ -766,6 +790,7 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 	}
 	settle(first)
 
+	env.holdTurn(nil)
 	second := leave(1)
 	env.stop()
 	env = startAssistantServer(t, ctx, env)

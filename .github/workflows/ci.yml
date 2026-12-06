@@ -4,9 +4,9 @@ on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
   # A pull request runs changes, audit, lint, script-tests, build-and-test,
-  # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
-  # integration and dashboard end-to-end jobs once when it is marked ready.
-  # The merge queue runs those jobs too, and boots VMs only for a change
+  # unit-tests, store-tests and dashboard only. The merge queue runs those
+  # and the integration and dashboard end-to-end jobs, which ci-ready.yml
+  # runs on a branch by hand, and boots VMs only for a change
   # that can affect them; it leaves arm64, the edge image, Windows and the
   # release build to the push to main, which runs only audit and those when
   # its commit passed the merge queue and changed nothing a cache key hashes,

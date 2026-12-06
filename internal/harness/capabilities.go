@@ -42,6 +42,11 @@ type Capabilities struct {
 	// and the turns it starts on its own when one ends. Only Claude's adapter
 	// reports them, so setting it also sends that adapter's session meta.
 	BackgroundTasks bool
+	// ChildUpdates: an Enhanced run asks opencode acp for its child sessions'
+	// statuses, stays working while a subagent runs and follows the turn the
+	// agent starts on its own when one ends. OpenCode 2 sends them; OpenCode
+	// 1 ignores the request.
+	ChildUpdates bool
 	// HiddenSubagents: an Enhanced session does not declare ACP subagent
 	// sessions, so the agent shows its subagents as ordinary tool calls.
 	HiddenSubagents bool

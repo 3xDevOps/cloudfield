@@ -1290,7 +1290,7 @@ client address the edge limits by, and cut the relay's long-lived WebSockets.
 
 ### Behind a reverse proxy
 
-With `--proxy-listen 127.0.0.1:8443` (`AETHER_EDGE_PROXY_LISTEN`) the edge serves
+With `--proxy-listen 127.0.0.1:8443` (`CLOUDFIELD_EDGE_PROXY_LISTEN`) the edge serves
 plain HTTP and obtains no certificate. The origins stay `https://`.
 [`packaging/nginx/aether-edge.conf.example`](../packaging/nginx/aether-edge.conf.example)
 has one `server` block per host name passing requests to `127.0.0.1:8443`. It
@@ -1310,7 +1310,7 @@ the proxy in front of this edge sent no X-Forwarded-For header; configure the pr
 ```
 
 A proxy on another host or in another container reaches the edge from its own
-address. Name it with `--trusted-proxies` (`AETHER_EDGE_TRUSTED_PROXIES`), such as
+address. Name it with `--trusted-proxies` (`CLOUDFIELD_EDGE_TRUSTED_PROXIES`), such as
 `10.0.0.5/32`; `--proxy-listen` may then be any address. A request from any other
 peer, loopback included, is refused with `403`:
 
@@ -1324,8 +1324,9 @@ publish it from a container. `0.0.0.0/0` and `::/0` are refused.
 
 ### Without a reverse proxy
 
-Delete `AETHER_EDGE_PROXY_LISTEN` from the environment file and set
-`AETHER_EDGE_ACME_EMAIL`. The edge obtains a certificate for each name with
+Delete `CLOUDFIELD_EDGE_PROXY_LISTEN` and `AETHER_EDGE_PROXY_LISTEN`, whichever
+the environment file sets, and set
+`CLOUDFIELD_EDGE_ACME_EMAIL`. The edge obtains a certificate for each name with
 TLS-ALPN-01 on `:443` and caches them in `<data>/acme/`. Leave port 80 closed.
 Give the unit the capability to bind `:443` with `sudo systemctl edit
 aether-edge`:
@@ -1398,17 +1399,17 @@ docker run -d --name aether-edge --network <network> \
   --restart unless-stopped --stop-timeout 30 --read-only \
   -v aether-edge-data:/var/lib/aether-edge \
   -v <secret-file>:/run/secrets/github-client-secret:ro \
-  -e AETHER_EDGE_SIGNIN_ORIGIN=https://auth.example.com \
-  -e AETHER_EDGE_RELAY_ORIGIN=https://edge.example.com \
-  -e AETHER_EDGE_PROXY_LISTEN=:8443 \
-  -e AETHER_EDGE_TRUSTED_PROXIES=<proxy-address>/32 \
-  -e AETHER_EDGE_GITHUB_CLIENT_ID=<github-client-id> \
-  -e AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
+  -e CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth.example.com \
+  -e CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge.example.com \
+  -e CLOUDFIELD_EDGE_PROXY_LISTEN=:8443 \
+  -e CLOUDFIELD_EDGE_TRUSTED_PROXIES=<proxy-address>/32 \
+  -e CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<github-client-id> \
+  -e CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
   ghcr.io/3xdevops/aether-edge:<release-tag>@sha256:<digest>
 ```
 
 With the edge's own certificates, replace the proxy variables with `-e
-AETHER_EDGE_LISTEN=:8443 -e AETHER_EDGE_ACME_EMAIL=<email> -p 443:8443`. The
+CLOUDFIELD_EDGE_LISTEN=:8443 -e CLOUDFIELD_EDGE_ACME_EMAIL=<email> -p 443:8443`. The
 published port must keep the client's source address: a userland port forwarder
 (some rootless runtimes) replaces it, and every client then shares one address's
 limits.
@@ -1419,7 +1420,7 @@ limits.
   a new signing key, which every server refuses with `edge key changed`, and
   every client must run `cfd login` again.
 - The client secret is a file mounted read-only, readable by uid 65532. Never
-  put it in an image layer or a committed file. `AETHER_EDGE_GITHUB_CLIENT_SECRET`
+  put it in an image layer or a committed file. `CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET`
   works, but `docker inspect` shows it.
 - Docker's 10-second stop grace period is too short: keep `--stop-timeout 30`.
 - The image's `HEALTHCHECK` runs `aether-edge healthcheck`. Keep `--ready` out of
@@ -1430,7 +1431,7 @@ limits.
 The edge refuses a data directory it cannot use, with the fix in the message:
 
 ```
-aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or AETHER_EDGE_DATA
+aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
 ```
 
 #### Verifying an image
@@ -1487,44 +1488,52 @@ gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest
 Every option is a flag whose default comes from the environment variable beside
 it. The unit starts `aether-edge serve` with no flags, so the environment file
 ([`packaging/edge/aether-edge.env.example`](../packaging/edge/aether-edge.env.example))
-is the whole configuration. The edge checks its options before it binds anything
+is the whole configuration. The `AETHER_EDGE_*` spelling of every variable in
+this guide, `AETHER_EDGE_UPDATE_*` ones included, still works: when both are set
+and not empty, the `CLOUDFIELD_EDGE_*` one wins, without a warning. An edge image
+or updater older than v0.8.7 reads only the `AETHER_EDGE_*` spelling, so keep it
+in an environment file until no rollback to such a release is possible. To remove
+or change a setting, edit it under each spelling that is set. The same holds
+across Compose files: a `CLOUDFIELD_EDGE_*` key in a newer packaged
+`compose.yaml` wins over the `AETHER_EDGE_*` key an override file sets, so rename
+the override's keys in the same edit that takes the newer file. The edge checks its options before it binds anything
 and names the problem, such as `no GitHub OAuth app is configured; set
 --github-client-id and its client secret`.
 
 | Flag | Environment | Default |
 | --- | --- | --- |
-| `--signin-origin` | `AETHER_EDGE_SIGNIN_ORIGIN` | Required: `https://<signin-host>` |
-| `--relay-origin` | `AETHER_EDGE_RELAY_ORIGIN` | Required: `https://<relay-host>`, another host than the sign-in origin's |
-| `--proxy-listen` | `AETHER_EDGE_PROXY_LISTEN` | None; `127.0.0.1:8443` in the environment file |
-| `--trusted-proxies` | `AETHER_EDGE_TRUSTED_PROXIES` | None: the proxy is on loopback |
-| `--listen` | `AETHER_EDGE_LISTEN` | `:443`, with the edge's own certificates. Unused with `--proxy-listen` |
-| `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge` |
-| `--metrics-listen` | `AETHER_EDGE_METRICS_LISTEN` | `127.0.0.1:9464`, loopback only |
-| `--acme-email` | `AETHER_EDGE_ACME_EMAIL` | None |
-| `--acme-directory` | `AETHER_EDGE_ACME_DIRECTORY` | `https://acme-v02.api.letsencrypt.org/directory` |
-| `--egress-budget` | `AETHER_EDGE_EGRESS_BUDGET` | `0`: bytes per UTC month, a plain integer. 0 means none |
-| `--github-client-id` | `AETHER_EDGE_GITHUB_CLIENT_ID` | Required |
-| `--github-client-secret-file` | `AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE` | None; the unit sets it |
-| `--reviewer-account-file` | `AETHER_EDGE_REVIEWER_ACCOUNT_FILE` | None. The [reviewer account](#reviewer-account) file; unset answers 404 at `/connectors/reviewer` |
-| `--openai-challenge` | `AETHER_EDGE_OPENAI_CHALLENGE` | None. OpenAI's domain verification token, served as `text/plain` at `https://<relay host>/.well-known/openai-apps-challenge`; unset answers 404 |
-| `--dev-listen` | `AETHER_EDGE_DEV_LISTEN` | None. Plain HTTP on a loopback address for local testing |
-| none | `AETHER_EDGE_GITHUB_CLIENT_SECRET` | None. The secret itself, instead of a file; setting both is refused |
-| `--origin-pairs` | `AETHER_EDGE_ORIGIN_PAIRS` | None. More origin pairs, each with its own GitHub OAuth app ([More than one address pair](#more-than-one-address-pair)) |
-| `--retiring-pairs` | `AETHER_EDGE_RETIRING_PAIRS` | None. Pairs that are retiring, each with its replacement and an optional date ([Retiring an address pair](#retiring-an-address-pair)) |
-| `--retired-pairs` | `AETHER_EDGE_RETIRED_PAIRS` | None. Pairs taken out of service, at most 16, each with its replacement; their hosts answer 410 ([Retired](#retired)) |
-| `--regional-relays` | `AETHER_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
+| `--signin-origin` | `CLOUDFIELD_EDGE_SIGNIN_ORIGIN` | Required: `https://<signin-host>` |
+| `--relay-origin` | `CLOUDFIELD_EDGE_RELAY_ORIGIN` | Required: `https://<relay-host>`, another host than the sign-in origin's |
+| `--proxy-listen` | `CLOUDFIELD_EDGE_PROXY_LISTEN` | None; `127.0.0.1:8443` in the environment file |
+| `--trusted-proxies` | `CLOUDFIELD_EDGE_TRUSTED_PROXIES` | None: the proxy is on loopback |
+| `--listen` | `CLOUDFIELD_EDGE_LISTEN` | `:443`, with the edge's own certificates. Unused with `--proxy-listen` |
+| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/aether-edge` |
+| `--metrics-listen` | `CLOUDFIELD_EDGE_METRICS_LISTEN` | `127.0.0.1:9464`, loopback only |
+| `--acme-email` | `CLOUDFIELD_EDGE_ACME_EMAIL` | None |
+| `--acme-directory` | `CLOUDFIELD_EDGE_ACME_DIRECTORY` | `https://acme-v02.api.letsencrypt.org/directory` |
+| `--egress-budget` | `CLOUDFIELD_EDGE_EGRESS_BUDGET` | `0`: bytes per UTC month, a plain integer. 0 means none |
+| `--github-client-id` | `CLOUDFIELD_EDGE_GITHUB_CLIENT_ID` | Required |
+| `--github-client-secret-file` | `CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE` | None; the unit sets it |
+| `--reviewer-account-file` | `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE` | None. The [reviewer account](#reviewer-account) file; unset answers 404 at `/connectors/reviewer` |
+| `--openai-challenge` | `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | None. OpenAI's domain verification token, served as `text/plain` at `https://<relay host>/.well-known/openai-apps-challenge`; unset answers 404 |
+| `--dev-listen` | `CLOUDFIELD_EDGE_DEV_LISTEN` | None. Plain HTTP on a loopback address for local testing |
+| none | `CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET` | None. The secret itself, instead of a file; setting both is refused |
+| `--origin-pairs` | `CLOUDFIELD_EDGE_ORIGIN_PAIRS` | None. More origin pairs, each with its own GitHub OAuth app ([More than one address pair](#more-than-one-address-pair)) |
+| `--retiring-pairs` | `CLOUDFIELD_EDGE_RETIRING_PAIRS` | None. Pairs that are retiring, each with its replacement and an optional date ([Retiring an address pair](#retiring-an-address-pair)) |
+| `--retired-pairs` | `CLOUDFIELD_EDGE_RETIRED_PAIRS` | None. Pairs taken out of service, at most 16, each with its replacement; their hosts answer 410 ([Retired](#retired)) |
+| `--regional-relays` | `CLOUDFIELD_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
 
 ### More than one address pair
 
 An edge can serve more than one pair of a sign-in origin and a relay origin, as
 when it moves to new host names and servers enrolled at the old ones must keep
 working. `--signin-origin` and `--relay-origin` stay the first pair, so an older
-edge image, which ignores `AETHER_EDGE_ORIGIN_PAIRS`, still serves it after a
-rollback. `AETHER_EDGE_ORIGIN_PAIRS` lists the others, comma-separated, each as
+edge image, which ignores `CLOUDFIELD_EDGE_ORIGIN_PAIRS`, still serves it after a
+rollback. `CLOUDFIELD_EDGE_ORIGIN_PAIRS` lists the others, comma-separated, each as
 four fields separated by spaces:
 
 ```sh
-AETHER_EDGE_ORIGIN_PAIRS=https://<signin-host-2> https://<relay-host-2> <github-client-id-2> /run/credentials/aether-edge.service/github-client-secret-2
+CLOUDFIELD_EDGE_ORIGIN_PAIRS=https://<signin-host-2> https://<relay-host-2> <github-client-id-2> /run/credentials/aether-edge.service/github-client-secret-2
 ```
 
 The fields are the sign-in origin, the relay origin, the client id of a GitHub
@@ -1599,12 +1608,12 @@ were for, `0` when it was not connected).
 
 Before an edge stops serving one of its pairs, mark the pair retiring so that
 whoever still uses it is told where to go. `--retiring-pairs`
-(`AETHER_EDGE_RETIRING_PAIRS`) lists the retiring pairs, comma-separated, each
+(`CLOUDFIELD_EDGE_RETIRING_PAIRS`) lists the retiring pairs, comma-separated, each
 as its relay origin, the relay origin of the pair that replaces it, and an
 optional date:
 
 ```sh
-AETHER_EDGE_RETIRING_PAIRS=https://<relay-host-1> https://<relay-host-2> 2027-03-01
+CLOUDFIELD_EDGE_RETIRING_PAIRS=https://<relay-host-1> https://<relay-host-2> 2027-03-01
 ```
 
 Set it in the environment file, not as a flag: an older edge image ignores an
@@ -1709,12 +1718,12 @@ While a pair is retiring:
 #### Retired
 
 When the pair should serve nobody any more, take it out of the served pairs and
-name it in `--retired-pairs` (`AETHER_EDGE_RETIRED_PAIRS`) in the same edit:
+name it in `--retired-pairs` (`CLOUDFIELD_EDGE_RETIRED_PAIRS`) in the same edit:
 comma-separated, at most 16 entries, each the pair's sign-in origin, its relay
 origin and the relay origin of a served pair that replaces it:
 
 ```sh
-AETHER_EDGE_RETIRED_PAIRS=https://<signin-host-1> https://<relay-host-1> https://<relay-host-2>
+CLOUDFIELD_EDGE_RETIRED_PAIRS=https://<signin-host-1> https://<relay-host-1> https://<relay-host-2>
 ```
 
 Set it in the environment file, not as a flag: an older image ignores an
@@ -1970,14 +1979,14 @@ limits open connections by client address. Its network has IPv6 on, so
 Docker forwards IPv6 clients with their own address instead of handing them to
 a proxy process, which would make every one of them the network's gateway;
 that needs Docker Engine 27 or later with `ip6tables` left on in
-`/etc/docker/daemon.json`. `AETHER_EDGE_PUBLIC_KEY` is the `key` field the
+`/etc/docker/daemon.json`. `CLOUDFIELD_EDGE_PUBLIC_KEY` is the `key` field the
 edge prints at `https://<relay-host>/v1/edge`:
 
 ```sh
 curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
 sudo install -d -m 0755 /opt/aether-edge && cd /opt/aether-edge
 sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
-sudoedit compose.yaml   # set AETHER_EDGE_REGIONAL_ORIGIN, AETHER_EDGE_PUBLIC_KEY and AETHER_EDGE_ACME_EMAIL
+sudoedit compose.yaml   # set CLOUDFIELD_EDGE_REGIONAL_ORIGIN, CLOUDFIELD_EDGE_PUBLIC_KEY and CLOUDFIELD_EDGE_ACME_EMAIL
 sudo install -d -m 0700 -o 65532 -g 65532 data
 echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
 sudo docker pull ghcr.io/3xdevops/aether-edge@sha256:<digest>
@@ -1994,24 +2003,24 @@ address's limits. Do the same with `curl -4`.
 
 | Flag | Environment | Default |
 | --- | --- | --- |
-| `--regional-origin` | `AETHER_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
-| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64, or two separated by a comma ([Two edge keys](#two-edge-keys)) |
-| `--listen` | `AETHER_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
-| `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
+| `--regional-origin` | `CLOUDFIELD_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
+| `--public-key` | `CLOUDFIELD_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64, or two separated by a comma ([Two edge keys](#two-edge-keys)) |
+| `--listen` | `CLOUDFIELD_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
+| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
 | `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
 
 It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
-its data directory, or with `AETHER_EDGE_SIGNIN_ORIGIN`,
-`AETHER_EDGE_RELAY_ORIGIN`, `AETHER_EDGE_ORIGIN_PAIRS`,
-`AETHER_EDGE_REVIEWER_ACCOUNT_FILE`, `AETHER_EDGE_REGIONAL_RELAYS` or a
-GitHub client setting in its environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
-`AETHER_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
-`AETHER_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
+its data directory, or with `CLOUDFIELD_EDGE_SIGNIN_ORIGIN`,
+`CLOUDFIELD_EDGE_RELAY_ORIGIN`, `CLOUDFIELD_EDGE_ORIGIN_PAIRS`,
+`CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE`, `CLOUDFIELD_EDGE_REGIONAL_RELAYS` or a
+GitHub client setting in its environment. It also refuses `CLOUDFIELD_EDGE_PROXY_LISTEN` and
+`CLOUDFIELD_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
+`CLOUDFIELD_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
 error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
 as in:
 
 ```
-aether-edge: AETHER_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
+aether-edge: CLOUDFIELD_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
 ```
 
 On `SIGTERM` it answers new sockets and waiting client sides with `503`,
@@ -2034,7 +2043,7 @@ relays refuse every pass, a relay takes two keys, comma-separated with no
 space, and accepts a pass that verifies under either:
 
 ```sh
-AETHER_EDGE_PUBLIC_KEY=<key the edge's /v1/edge answers now>,<the other key>
+CLOUDFIELD_EDGE_PUBLIC_KEY=<key the edge's /v1/edge answers now>,<the other key>
 ```
 
 Each pass is still bound to this relay's origin, one connection and one
@@ -2056,7 +2065,7 @@ the edge's [egress budget](#egress-budget) where one is set, and take one
 side of a connection whose id they know. Once the edge's `/v1/edge` answers
 the new key in `key`, wait 90 seconds (a pass lives at most 60 seconds, and
 the relay allows 30 seconds of clock skew), then set
-`AETHER_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
+`CLOUDFIELD_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
 `sudo docker compose up -d --wait` in `/opt/aether-edge`. If the old key
 leaked, remove it at once; connections being set up at that moment fail.
 `curl -fsS https://<regional-relay-host>/v1/relay` then lists one entry in
@@ -2066,9 +2075,9 @@ The relay refuses to start on a value that is not one or two keys, each a
 point of large order, with an error such as:
 
 ```
-aether-edge: --public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma
-aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys
-aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
+aether-edge: --public-key holds 3 keys; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two separated by a comma
+aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two different keys
+aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
 ```
 
 The two keys sit on one line: a line break anywhere in a two-key value is
@@ -2095,11 +2104,11 @@ Fix the setting and run `aether-edge-update --rollback` once more.
 
 #### Adding a relay to the edge
 
-List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
+List each relay's origin in `CLOUDFIELD_EDGE_REGIONAL_RELAYS`
 (`--regional-relays`), comma-separated, at most 16, and restart the edge:
 
 ```sh
-AETHER_EDGE_REGIONAL_RELAYS=https://<regional-relay-host-1>,https://<regional-relay-host-2>
+CLOUDFIELD_EDGE_REGIONAL_RELAYS=https://<regional-relay-host-1>,https://<regional-relay-host-2>
 ```
 
 The edge refuses to start on an origin that is not `https://host[:port]`
@@ -2139,7 +2148,7 @@ counts each such failure in `aether_edge_refusals_total{reason="server did
 not attach at the regional relay"}` and logs it with the server's error.
 
 `aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
-as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
+as `healthcheck` does (`--metrics-listen`, `CLOUDFIELD_EDGE_METRICS_LISTEN`), and
 prints each relay's state, the reason when it is down, how many servers
 holding a control channel chose it last, and how many connections it carries:
 
@@ -2150,7 +2159,7 @@ sudo -u aether-edge aether-edge relays list    # in a container: sudo docker exe
 ```
 REGIONAL RELAY                STATE  SERVERS  CONNECTIONS  REASON
 https://relay-eu.example.com  up     3        7            -
-https://relay-us.example.com  down   0        0            other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
+https://relay-us.example.com  down   0        0            other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's CLOUDFIELD_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
 ```
 
 The reason is the probe's own error, its first 512 bytes and `...` when
@@ -2254,7 +2263,7 @@ Encrypt account.
    ```
 
    To use another port, change `proxy_pass` in both `server` blocks and
-   `AETHER_EDGE_PROXY_LISTEN` in `/etc/aether-edge/aether-edge.env`.
+   `CLOUDFIELD_EDGE_PROXY_LISTEN` in `/etc/aether-edge/aether-edge.env`.
 
 4. Install the two `server` blocks with your host names, then check and reload
    nginx. `nginx -t` prints `syntax is ok` and `test is successful`:
@@ -2566,25 +2575,24 @@ records stay in `edge.db`, and the edge refuses again once it is updated again.
 
 #### Update servers that must stay claimable first
 
-An edge from the release with the manual step `signed-claims` takes a claim only
-from a server whose control messages are signed ([Server id and
-claiming](#server-id-and-claiming)). Before you update it, every server that
-must stay claimable or re-claimable through this edge runs a release whose
-server signs its control messages (`sign_frames`) and has a host key that is
-not DSA, which never signs; any other server cannot be claimed or re-claimed
-through this edge until it is updated or given a host key of another type.
-Claimed servers keep working. The step is blocking, so `aether-edge-update` holds until
+An edge from the release with the manual step `signed-claims` takes a claim,
+and a claimed server's request to leave, only from a server whose control
+messages are signed ([Server id and claiming](#server-id-and-claiming)).
+Before you update it, every server that must stay claimable, re-claimable or
+able to leave through this edge runs a release whose server signs its control
+messages (`sign_frames`) and has a host key that is not DSA, which never
+signs; any other server cannot be claimed, re-claimed or leave through this
+edge until it is updated or given a host key of another type, and its owner
+can still remove it with **Remove** on the edge's Servers page. Claimed
+servers keep working. The step is blocking, so `aether-edge-update` holds until
 you run `sudo aether-edge-update --manual-steps-done` ([When an update
 stops](#when-an-update-stops)). The updater's protocol check does not cover
 this: signing is a capability, not an edge protocol number.
 
-A server that must leave this edge updates first too. The edge removes a
-claimed server at its request only over a connection whose control messages
-are signed ([Server id and claiming](#server-id-and-claiming)), and a release
-below the one that waits for the edge's answer prints `left <url>` even when
-the edge refuses, forgets its owner and empties `edge-url`, while the edge
-keeps the server. Its owner then removes it with **Remove** on the Servers
-page, or you run `aether-edge servers remove <server id>`.
+A release below the one that waits for the edge's answer prints `left <url>`
+even when the edge refuses its leave, forgets its owner and empties
+`edge-url`, while the edge keeps the server. You can also remove it with
+`aether-edge servers remove <server id>`.
 
 ### Automatic updates
 
@@ -2614,7 +2622,7 @@ Logs are in `journalctl -u aether-edge-update`. It needs Docker with Compose,
 `/opt/aether-edge` behind Traefik on the external network `proxy` (a relay runs
 from [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
 there, with nothing in front). Give Traefik a
-fixed address, put it in `AETHER_EDGE_TRUSTED_PROXIES`, and keep
+fixed address, put it in `CLOUDFIELD_EDGE_TRUSTED_PROXIES`, and keep
 `forwardedHeaders.trustedIPs` and `forwardedHeaders.insecure` unset on the entry
 point the edge uses.
 
@@ -2626,8 +2634,8 @@ default.
 At the release tag you install, copy `scripts/edge-update.sh` to
 `/usr/local/sbin/aether-edge-update`, `packaging/edge/aether-edge-update.env.example`
 to `/etc/aether-edge-update.env` (on the edge's host, set
-`AETHER_EDGE_UPDATE_RELAY_URL`; the file documents the other settings, such as
-`AETHER_EDGE_UPDATE_CHANNEL`, default `stable`), and the three
+`CLOUDFIELD_EDGE_UPDATE_RELAY_URL`; the file documents the other settings, such as
+`CLOUDFIELD_EDGE_UPDATE_CHANNEL`, default `stable`), and the three
 `aether-edge-update*` units from `packaging/systemd/` to `/etc/systemd/system/`.
 Pin the running digest, check it, and start the timer:
 
@@ -2645,7 +2653,7 @@ prints, not a platform digest. Otherwise every run stops with `the running
 release <tag> signs the edge image <index digest>, not the running <digest>; pin
 the edge to the index digest <index digest>`.
 
-To change channel, set `AETHER_EDGE_UPDATE_CHANNEL` and run `sudo
+To change channel, set `CLOUDFIELD_EDGE_UPDATE_CHANNEL` and run `sudo
 aether-edge-update --check`: it accepts a running release promoted on the old
 channel, but the next one must be promoted on the new channel. An edge that
 leaves `nightly` stays on its build until the new channel reaches it; until
@@ -2663,7 +2671,7 @@ failures, add `OnFailure=` to the service.
 #### Updating a regional relay
 
 On a [regional relay](#regional-relays)'s host, install the updater as above,
-without `AETHER_EDGE_UPDATE_RELAY_URL`, and start its timer as below. It
+without `CLOUDFIELD_EDGE_UPDATE_RELAY_URL`, and start its timer as below. It
 updates a relay when the command of the `aether-edge` service in
 `/opt/aether-edge/compose.yaml` starts with `relay`, as in
 [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml). It
@@ -2764,7 +2772,7 @@ updater does the rest.
 release cannot run the migrated database it changes nothing and exits 1 with the
 backup's age, because restoring loses every account, device and server change
 since. To roll back anyway, add `--restore-backup`. While the edge's
-`AETHER_EDGE_ORIGIN_PAIRS` is set, it also refuses a release whose `version
+`CLOUDFIELD_EDGE_ORIGIN_PAIRS` is set, it also refuses a release whose `version
 --json` reports an edge protocol below 6, which serves only the first
 [address pair](#more-than-one-address-pair), and exits 1 with `... reports no
 edge protocol 6 or later in version --json`. Remove the setting first, or add
@@ -2826,7 +2834,7 @@ from `promote.yml` and `nightly` only from `nightly.yml`, each running on
 ### Operator commands
 
 Run them as the edge's user: they refuse any other user than the owner of
-`edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
+`edge.db`. `--data` (default `CLOUDFIELD_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
 does. `reviewer`, `relay` and `relays list` are the exceptions: none opens

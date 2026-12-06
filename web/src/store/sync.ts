@@ -518,6 +518,7 @@ export async function applyEvent(
     case 'workspace.deleted':
     case 'workspace.access':
     case 'member.access': {
+      store.getState().noteReachChange()
       const { identityKey } = store.getState()
       const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
       try {
@@ -553,6 +554,8 @@ export async function applyEvent(
     case 'run.deleted': {
       const held = store.getState().runs[ev.run_id] ?? store.getState().deletingRuns[ev.run_id]
       store.getState().removeRun(ev.run_id)
+      // Deleting a session deletes every pack that names it.
+      store.getState().noteReachChange()
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
     }
@@ -778,6 +781,10 @@ export async function applyEvent(
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.
       // A questions or knowledge change, from the CLI too, is likewise only its note.
+      // The Context section reads again on a knowledge note.
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: knowledge set to')) {
+        store.getState().noteKnowledgeChange(ev.workspace_id)
+      }
       const steering = !!message?.startsWith('workspace settings: steer_others set to')
       const knowledge = !!message?.startsWith('workspace settings: knowledge set to')
       const switched = knowledge || !!message?.startsWith('workspace settings: questions set to')

@@ -1,57 +1,20 @@
 name: CI ready
 
-# The four integration jobs and dashboard-e2e of ci-suite.yml, once per pull
-# request: when it is marked ready, or opened ready. A push starts no run
-# here, so drafts do not pay for these jobs and the author still sees a
-# failure before the pull request joins the merge queue. No check here is
-# required: the merge queue runs these jobs either way.
+# The four integration jobs and dashboard-e2e of ci-suite.yml on one branch,
+# started by hand: `gh workflow run ci-ready.yml --ref <branch>`. The merge
+# queue runs these jobs on every entry, so nothing starts this by itself.
 on:
-  pull_request:
-    types: [opened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # The classifier is the base revision's copy, as in ci.yml. A change that
-  # neither its go nor its web mode can see runs nothing; a failed file list
-  # or classifier runs the jobs.
-  changes:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      code: ${{ steps.classify.outputs.code }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci-classify-areas.sh
-          sparse-checkout-cone-mode: false
-      - name: Classify changed paths
-        id: classify
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          code=true
-          if files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') &&
-            go=$(printf '%s\n' "$files" | sh scripts/ci-classify-areas.sh go) &&
-            web=$(printf '%s\n' "$files" | sh scripts/ci-classify-areas.sh web) &&
-            [ "$go$web" = falsefalse ]; then
-            code=false
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   suite:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     uses: ./.github/workflows/ci-suite.yml
     with:
       full: false
