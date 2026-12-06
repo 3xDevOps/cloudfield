@@ -157,6 +157,9 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	if err = h.e.restore(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
+	for _, dir := range []string{"/run/aether", "/run/cloudfield"} {
+		eventually(t, h.e, key, "AETHER_VM_TEST_DIAL="+dir+"/coord3.sock /opt/aether-vmtest -test.run '^TestKVMDialNow$'", "dialed: host answered again")
+	}
 	both("host answered again", "after a save and restore")
 }
 
