@@ -69,6 +69,10 @@ type Config struct {
 	// person and recorded with the answer it returns. It must not say ok
 	// once cancelled is closed: the turn was cancelled.
 	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
+	// DenyTools names tools the session refuses: a permission request for
+	// one is rejected, before AutoAllow and AutoAnswer, and a completed call
+	// of one sets no wakeup.
+	DenyTools []string
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -287,6 +291,7 @@ type Session struct {
 	taskCalls  map[string]ToolCall
 	workflows  map[string]*workflowState
 	wakeups    agentWakeups
+	denied     map[string]bool
 	endedTasks map[string]string
 	endedOrder []string
 	lastUpdate time.Time
@@ -328,6 +333,10 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		_ = w.Close()
 		return nil, err
 	}
+	denied := make(map[string]bool, len(cfg.DenyTools))
+	for _, name := range cfg.DenyTools {
+		denied[name] = true
+	}
 	s := &Session{
 		cfg:        cfg,
 		log:        log,
@@ -339,7 +348,8 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		taskCalls:  make(map[string]ToolCall),
 		workflows:  make(map[string]*workflowState),
 		endedTasks: make(map[string]string),
-		wakeups:    newAgentWakeups(),
+		wakeups:    newAgentWakeups(denied),
+		denied:     denied,
 		spend:      Spend{Total: cfg.Cost},
 		openedAt:   time.Now(),
 	}
@@ -367,7 +377,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 			s.notify.close(nil)
 			return nil, errors.Join(fmt.Errorf("acphost: scan running tasks: %w", err), log.Close())
 		}
-		wakeups, err := scanAgentWakeups(log)
+		wakeups, err := scanAgentWakeups(log, denied)
 		if err != nil {
 			_ = w.Close()
 			s.stop()
@@ -906,6 +916,12 @@ func (s *Session) authStatus(raw json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emitLocked(Item{Kind: KindAuthStatus, Auth: raw})
+}
+
+func (s *Session) deniedTool(toolCallID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.denied[s.proj.toolName(toolCallID)]
 }
 
 func (s *Session) requestOpened(r Request) {

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,9 +31,27 @@ const AssistantCwd = "/assistant"
 const AssistantInstallPath = "/opt/aether-assistant"
 
 // assistantPolicyPaths are where Claude Code and Codex read system-wide
-// managed settings. The assistant container mounts an empty server directory
-// over each, read-only, so neither the image nor the agent supplies one.
-var assistantPolicyPaths = []string{"/etc/claude-code", "/etc/codex"}
+// managed settings, each with the files the server writes there. The
+// assistant container mounts a server directory over each, read-only, so
+// neither the image nor the agent supplies one.
+var assistantPolicyPaths = map[string]map[string][]byte{
+	"/etc/claude-code": {"managed-settings.json": assistantClaudeSettings},
+	"/etc/codex":       {},
+}
+
+// AssistantDeniedTools are the Claude Code tools the assistant may not use:
+// their timers would run in the agent process, outside any turn.
+var AssistantDeniedTools = []string{"ScheduleWakeup", "CronCreate"}
+
+// assistantClaudeSettings is the managed-settings.json Claude Code reads in
+// /etc/claude-code.
+var assistantClaudeSettings = func() []byte {
+	b, err := json.Marshal(map[string]any{"permissions": map[string]any{"deny": AssistantDeniedTools}})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
 
 // assistantIdle keeps the container up for execs and exits on SIGTERM.
 var assistantIdle = []string{"/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"}
@@ -63,8 +83,29 @@ func AssistantInstallDir(root string, member domain.MemberID, agent string) stri
 	return filepath.Join(root, string(member), "install", agent)
 }
 
-func assistantPolicyDir(root string, member domain.MemberID) string {
-	return filepath.Join(root, string(member), "policy")
+func assistantPolicyDir(root string, member domain.MemberID, containerPath string) string {
+	return filepath.Join(root, string(member), "policy", path.Base(containerPath))
+}
+
+// writeAssistantPolicy writes files into dir. A running assistant container
+// mounts dir, so a file is replaced only when it changed, and by a rename.
+func writeAssistantPolicy(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("scheduler: create the assistant's managed settings: %w", err)
+	}
+	for name, b := range files {
+		p := filepath.Join(dir, name)
+		if got, err := os.ReadFile(p); err == nil && bytes.Equal(got, b) {
+			continue
+		}
+		if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+		}
+		if err := os.Rename(p+".tmp", p); err != nil {
+			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+		}
+	}
+	return nil
 }
 
 // assistantInstalled records the adapter in AssistantInstallDir once its
@@ -148,8 +189,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	instructions := AssistantInstructionsDir(s.cfg.AssistantDir, member)
 	sock := AssistantSocketDir(s.cfg.AssistantDir, member)
 	install := filepath.Join(s.cfg.AssistantDir, string(member), "install")
-	policy := assistantPolicyDir(s.cfg.AssistantDir, member)
-	for _, dir := range []string{hostHome, instructions, sock, install, policy} {
+	for _, dir := range []string{hostHome, instructions, sock, install} {
 		if err = os.MkdirAll(dir, 0o755); err != nil {
 			return runtime.Spec{}, fmt.Errorf("scheduler: create the assistant's directories: %w", err)
 		}
@@ -159,7 +199,11 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		{HostPath: instructions, ContainerPath: AssistantCwd, ReadOnly: true},
 		{HostPath: install, ContainerPath: AssistantInstallPath, ReadOnly: true},
 	}
-	for _, p := range assistantPolicyPaths {
+	for _, p := range slices.Sorted(maps.Keys(assistantPolicyPaths)) {
+		policy := assistantPolicyDir(s.cfg.AssistantDir, member, p)
+		if err = writeAssistantPolicy(policy, assistantPolicyPaths[p]); err != nil {
+			return runtime.Spec{}, err
+		}
 		mounts = append(mounts, runtime.Mount{HostPath: policy, ContainerPath: p, ReadOnly: true})
 	}
 	if err = runtime.ValidateMounts(mounts, runtime.MountPolicy{OwnedRoots: []string{s.cfg.AssistantDir}}); err != nil {

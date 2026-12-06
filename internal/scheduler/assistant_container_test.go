@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,8 +77,8 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		home:                             {HostPath: AssistantHomeDir(assistantDir, e.member.ID), ContainerPath: home},
 		AssistantCwd:                     {HostPath: AssistantInstructionsDir(assistantDir, e.member.ID), ContainerPath: AssistantCwd, ReadOnly: true},
 		AssistantInstallPath:             {HostPath: filepath.Join(member, "install"), ContainerPath: AssistantInstallPath, ReadOnly: true},
-		"/etc/claude-code":               {HostPath: filepath.Join(member, "policy"), ContainerPath: "/etc/claude-code", ReadOnly: true},
-		"/etc/codex":                     {HostPath: filepath.Join(member, "policy"), ContainerPath: "/etc/codex", ReadOnly: true},
+		"/etc/claude-code":               {HostPath: filepath.Join(member, "policy", "claude-code"), ContainerPath: "/etc/claude-code", ReadOnly: true},
+		"/etc/codex":                     {HostPath: filepath.Join(member, "policy", "codex"), ContainerPath: "/etc/codex", ReadOnly: true},
 		coordtransport.AssistantMountDir: {HostPath: AssistantSocketDir(assistantDir, e.member.ID), ContainerPath: coordtransport.AssistantMountDir, ReadOnly: true},
 	}
 	for _, m := range spec.Mounts {
@@ -105,6 +106,26 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("missing mounts %+v", want)
+	}
+	for dir, files := range map[string]map[string]string{
+		filepath.Join(member, "policy", "claude-code"): {"managed-settings.json": `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`},
+		filepath.Join(member, "policy", "codex"):       {},
+	} {
+		entries, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		got := map[string]string{}
+		for _, entry := range entries {
+			b, fileErr := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if fileErr != nil {
+				t.Fatal(fileErr)
+			}
+			got[entry.Name()] = string(b)
+		}
+		if !maps.Equal(got, files) {
+			t.Errorf("managed settings in %s = %q, want %q", dir, got, files)
+		}
 	}
 	if found, loginErr := e.sched.AssistantLoginFound(e.member.ID, "claude"); loginErr != nil || found {
 		t.Errorf("the member's own sign-in made the assistant ready: %v, %v", found, loginErr)

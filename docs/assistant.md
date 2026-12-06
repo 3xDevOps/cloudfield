@@ -29,7 +29,11 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
 - Its Enhanced adapter is in `<data>/assistant/<member>/install/<agent>`,
   mounted read-only under `/opt/aether-assistant` and first in its `PATH`.
 - `/etc/claude-code` and `/etc/codex`, where the agents read managed
-  settings, are empty and read-only.
+  settings, are read-only and hold only what the server writes there:
+  `/etc/claude-code/managed-settings.json` denies Claude Code's
+  `ScheduleWakeup` and `CronCreate` tools, and `/etc/codex` is empty. The
+  server also rejects a permission request for either tool and records no
+  timer from a call that completes anyway.
 - Claude Code's auto-memory is off for it.
 
 Each start of the assistant replaces its container, so nothing the agent

@@ -121,6 +121,9 @@ type connEvents interface {
 	promptAnswered()
 	// flushText writes the streamed text the session still buffers.
 	flushText()
+	// deniedTool reports whether tool call toolCallID is of a tool the
+	// session refuses.
+	deniedTool(toolCallID string) bool
 	requestOpened(r Request)
 	requestClosed(r Request)
 	// notice writes a notice item into the session.
@@ -757,6 +760,18 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	}
 	for _, o := range p.Options {
 		req.Options = append(req.Options, Option{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
+	}
+	if c.events.deniedTool(tc.ToolCallID) {
+		reject := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "reject_once" })
+		if reject < 0 {
+			reject = slices.IndexFunc(req.Options, func(o Option) bool { return strings.HasPrefix(o.Kind, "reject_") })
+		}
+		if reject < 0 {
+			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		req.ID, req.Status, req.Answer = rand.Text(), RequestAnswered, req.Options[reject].ID
+		c.events.requestClosed(req)
+		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
 	// allow_always can persist a rule into settings the run commits.
 	i := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "allow_once" })

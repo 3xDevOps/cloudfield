@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 )
 
 func wakeupCall(id, tool string, input map[string]any) *ToolCall {
@@ -21,7 +23,7 @@ func cronCall(id string, input map[string]any, output string) *ToolCall {
 func TestAgentWakeupsArePendingUntilTheyFire(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	w := newAgentWakeups()
+	w := newAgentWakeups(nil)
 	w.note(&ToolCall{ID: "w0", ToolName: "ScheduleWakeup", Status: "in_progress", RawInput: json.RawMessage(`{"delaySeconds":1200}`)}, at)
 	if w.pending(at) {
 		t.Fatal("a wakeup counted before its tool call completed")
@@ -51,7 +53,7 @@ func TestAgentWakeupsArePendingUntilTheyFire(t *testing.T) {
 func TestOneShotCronWithABareZonePrefixSetsNoWakeup(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	w := newAgentWakeups()
+	w := newAgentWakeups(nil)
 	for _, spec := range []string{"TZ=UTC", "CRON_TZ=Europe/Berlin", "TZ=UTC\t0\t9\t*\t*\t*"} {
 		w.note(cronCall(spec, map[string]any{"cron": spec, "recurring": false}, "Scheduled one-shot job"), at)
 	}
@@ -79,11 +81,40 @@ func TestAgentWakeupsAreReadBackFromTheLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w, err := scanAgentWakeups(log)
+	w, err := scanAgentWakeups(log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !w.pending(at.Add(time.Hour)) || len(w.crons) != 1 || !w.at.IsZero() {
 		t.Fatalf("scanned wakeups = %+v, want the recurring cron after the reset only", w)
+	}
+}
+
+// TestDenyToolsRefusesTimersAndSetsNoWakeup has the scripted agent ask for
+// and then complete ScheduleWakeup and CronCreate: with them denied, both
+// requests are rejected before AutoAllow and the session records no wakeup.
+func TestDenyToolsRefusesTimersAndSetsNoWakeup(t *testing.T) {
+	for _, tc := range []struct {
+		deny    []string
+		reply   string
+		pending bool
+	}{
+		{[]string{"ScheduleWakeup", "CronCreate"}, "ScheduleWakeup: reject\nCronCreate: reject", false},
+		{nil, "ScheduleWakeup: allow\nCronCreate: allow", true},
+	} {
+		s, rec := startReal(t, Config{AutoAllow: true, DenyTools: tc.deny})
+		if _, err := s.Prompt(t.Context(), textPrompt(acpmock.PromptSetTimers), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		if reason := rec.waitIdle(t); reason != "end_turn" {
+			t.Fatalf("deny %v: turn ended with %q", tc.deny, reason)
+		}
+		its := items(t, s)
+		if got := messageText(its, "assistant"); got != tc.reply {
+			t.Errorf("deny %v: agent replied %q, want %q", tc.deny, got, tc.reply)
+		}
+		if got := s.State().WakeupPending; got != tc.pending {
+			t.Errorf("deny %v: wakeup pending %v, want %v", tc.deny, got, tc.pending)
+		}
 	}
 }

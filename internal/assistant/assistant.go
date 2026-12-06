@@ -601,6 +601,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		Logger:          slog.Default().With("assistant", m.id),
 		OnState:         s.onState(m, own.Load),
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+		DenyTools:       scheduler.AssistantDeniedTools,
 	})
 	own.Store(acpSess)
 	if err != nil {
