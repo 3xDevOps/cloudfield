@@ -21,7 +21,7 @@ import (
 // sessionDir makes a session directory as the server does, a file beside
 // the coordination socket, whose host end answers each connection with
 // reply; set swaps the answer, replacing the socket as a server restart
-// does.
+// does (Close unlinks a socket that net.Listen made).
 func sessionDir(t *testing.T, dir, reply string) (set func(reply string)) {
 	t.Helper()
 	writeHome(t, dir, map[string]string{"instructions.md": "coord-instructions"})
@@ -30,9 +30,6 @@ func sessionDir(t *testing.T, dir, reply string) (set func(reply string)) {
 	set = func(reply string) {
 		if l != nil {
 			_ = l.Close()
-			if err := os.Remove(socket); err != nil {
-				t.Fatal(err)
-			}
 		}
 		var err error
 		if l, err = net.Listen("unix", socket); err != nil {
@@ -122,7 +119,12 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	if err = h.e.destroy(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: pad, ContainerPath: "/opt/" + strings.Repeat("p", left), ReadOnly: true})
+	// The helper makes the target on an ext4 root, whose names stop at 255 bytes.
+	padding := []byte(strings.Repeat("p", left))
+	for i := 200; i < len(padding)-1; i += 201 {
+		padding[i] = '/'
+	}
+	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: pad, ContainerPath: "/opt/" + string(padding), ReadOnly: true})
 	if _, err = h.e.create(t.Context(), key, spec, options{}); err != nil {
 		t.Fatal(err)
 	}
