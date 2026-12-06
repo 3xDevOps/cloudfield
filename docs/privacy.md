@@ -532,9 +532,10 @@ text. A rule stays when the session that proposed it is deleted, and is
 deleted only with its workspace.
 
 In a workspace whose knowledge switch is on, the server keeps every
-[context pack](knowledge.md#the-context-pack) a session's launch gives it
-(`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
-the pack's full text as the agent's route carries it, which quotes rules
+[context pack](knowledge.md#the-context-pack) a session's launch, or an
+Enhanced session's later open, gives it (`knowledge_deliveries`,
+`knowledge_packs` and `knowledge_delivery_items`): the pack's full text
+whole and as the agent's route carries it, which quotes rules
 in full and pinned notes, proposals, decision notes and recent sessions
 by title; each item version and session it names and why; the route;
 the member it was resolved for; and, for a pack that goes with the

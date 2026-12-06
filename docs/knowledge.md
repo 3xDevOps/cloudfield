@@ -246,8 +246,9 @@ breaks and tabs in a rule's text.
 ### How a session gets it
 
 A session in a workspace whose switch is on gets the pack when it
-launches, and only then. A launch reads the switch once, so a change
-while it starts applies to the next launch. The server resolves the pack
+launches and, in Enhanced mode, at every later open. A launch or open
+reads the switch once, so a change while it starts applies to the next
+one. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
 would be, on the agent's route in
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief): the
@@ -270,14 +271,31 @@ A launch whose agent has no route, such as a Gemini, Cursor, Antigravity
 or custom launch with no task, or whose command has no `{task}`, gets
 what it gets with the switch off, and no pack is recorded.
 
-Every later open (a server restart, a wake, a switch between Standard
-and Enhanced, a move to another account) gives the agent what it gets
-with the switch off: the team memory brief, built from the knowledge
-store's pins. An open records no pack. A restart or move before an
-Enhanced launch's first conversation was recorded still owes the launch,
-so it gives the launch's pack. So does an Enhanced session handed to
-another member before its first conversation: that conversation gets the
-new owner's pack.
+Every later open of an Enhanced session (a server restart, a wake, a
+resume after a pause, a switch from Standard, a move to another account)
+records its own pack, resolved for the owner the session has then.
+Claude Code gets it in the system prompt of the conversation it
+restores. A conversation the server adopts from the agent's keeper
+after a restart is sent nothing, so its pack is recorded with no route
+bytes and owes the agent a notice. Another Enhanced agent gets it with
+its next message while its conversation, restored or started anew, has
+answered nothing; otherwise its pack is recorded the same way. A resume
+after a pause and the wake of a VM kept in memory keep the conversation:
+instructions still owed to its first message carry the pack resolved
+then. A move to another account sends those instructions with its
+continuation prompt, as a second text block opening with a blank line.
+With the switch off, an open gives what it gives without the pack, the
+team memory brief built from the knowledge store's pins, and records
+nothing.
+
+A Standard session's later opens (a server restart, a wake, a switch
+from Enhanced, a move to another account) give the agent what it gets
+with the switch off and record no pack.
+
+A restart or move before an Enhanced launch's first conversation was
+recorded still owes the launch, so it gives the launch's pack. So does
+an Enhanced session handed to another member before its first
+conversation: that conversation gets the new owner's pack.
 
 A launch holds the session's ownership from reading its owner until the
 agent has its first delivery, so the pack is always that of the member
@@ -299,13 +317,15 @@ removes its container. A handoff while the launch holds it is refused,
 and nothing changes:
 `the session is still giving its first context; hand it off again in a moment`.
 
-Everything else only tries the hold. An open other than the launch's
-(a relaunch, a restart, an account move) that finds it held opens the
-session once it is let go, with the owner the session has then. An
-Enhanced agent with no task that takes instructions in its first message
-gets the pack with that message: the new owner's when the session was
-handed off before it, and the brief after a wake of a VM kept in memory
-or a resume after a pause. A message sent while the hold is taken is not
+Everything else only tries the hold. An open that still owes the
+session its first conversation (a relaunch, a restart, an account move)
+and finds it held opens the session once it is let go, with the owner
+the session has then. An Enhanced open of a conversation the agent
+already has opens at once without the pack, and records the pack for
+the owner the session has once the hold is let go. An Enhanced agent
+with no task that takes instructions in its first message gets the pack
+with that message: the new owner's when the session was handed off
+before it. A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
@@ -321,8 +341,9 @@ file fails. A restart that cannot leaves the agent running on the
 launch's pack and adds the timeline note
 `instructions file not rewritten: <error>`.
 
-The server records the pack a launch gives, the bytes on its route, with
-the route, the member it was resolved for, and each item version and
+The server records the pack a launch or an Enhanced open gives: the
+whole pack, the bytes on its route, none for an open that reached no
+route, the route, the member it was resolved for, and each item version and
 session it names and why. It reads the session's owner under the hold,
 so a handoff that lands after the session was created and before the
 launch holds it leaves no record of the previous owner's pack. It
@@ -334,22 +355,24 @@ A pack that goes with an Enhanced agent's first message is recorded as
 waiting for that message. Once the agent takes the message it is given;
 a message refused, for example during a handoff, leaves it waiting. It
 is not given, with the reason, when something gives the agent the brief
-first: a resume after a pause, also after a server restart (`the
-session paused before its first message`), a wake, also one that starts
-the VM from its disk (`the session slept before its first message`), a
-switch to Standard, recorded with the session's mode (`the session
-switched to Standard before its first message`), a move to another account (`the session moved to another
-account before its first message`), any other open of the session
-(`the session was opened again before its first message`), a newer
-pack, such as the new owner's after a handoff (`a newer pack replaced it
-before the first message`), a launch whose open failed (`the launch failed
-before its first message`) or any other open that failed (`the session
-failed to open before its first message`), or the end of the session
-(`the session ended before its first message`). A server restart while
-the agent's keeper holds the first message, sent but not yet answered,
-records the pack as given once the next server adopts the conversation;
-one that runs out of time to reach that keeper leaves it waiting.
-A pack that cannot be built refuses the launch with the error, such as
+first, as an open does once the switch is off: a resume after a pause,
+also after a server restart (`the session paused before its first
+message`), a wake, also one that starts the VM from its disk (`the
+session slept before its first message`), a switch to Standard, recorded
+with the session's mode (`the session switched to Standard before its
+first message`), a move to another account (`the session moved to
+another account before its first message`), any other open of the
+session (`the session was opened again before its first message`), a
+newer pack, such as the new owner's after a handoff or an open's (`a
+newer pack replaced it before the first message`), a launch whose open
+failed (`the launch failed before its first message`) or any other open
+that failed (`the session failed to open before its first message`), or
+the end of the session (`the session ended before its first message`).
+A server restart while the agent's keeper holds the first message, sent
+but not yet answered, records the pack as given once the next server
+adopts the conversation; one that runs out of time to reach that keeper
+leaves it waiting. A pack that cannot be built refuses the launch with
+the error, such as
 `build the context pack: <error>`. After a server restart before an
 Enhanced launch's first conversation was recorded, the session fails
 with that error in the notice `Enhanced agent failed` and is never sent
