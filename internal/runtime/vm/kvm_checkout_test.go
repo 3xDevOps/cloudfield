@@ -493,9 +493,11 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 // TestKVMGitServiceSnapshotsALargerChangeSet takes a snapshot of three
 // times the files TestKVMGitServiceBesideAFullSession edits, whose staging
 // alone outlasts one snapshot step, then ends the session as finalize does.
-// It logs each git step and whether the end commit landed within
-// finalize's 60 seconds; when it did not, whether a second commit with the
-// same 60 seconds does. The commits are not asserted.
+// It logs each git step, whether the end commit landed within finalize's
+// 60 seconds and, if it did, whether the publish that follows within the
+// same 60 seconds moved the session branch to it; when the commit did not
+// land, the same for a second commit with its own 60 seconds. Neither the
+// commits nor the publish are asserted.
 func TestKVMGitServiceSnapshotsALargerChangeSet(t *testing.T) {
 	h := newCheckoutHost(t)
 	const files = 120000
@@ -504,6 +506,7 @@ func TestKVMGitServiceSnapshotsALargerChangeSet(t *testing.T) {
 	key := fmt.Sprintf("run-vmgitlarge-%x", time.Now().Unix())
 	run := domain.RunID(key)
 	h.session(t, ws, key, base)
+	branch := h.sh(t, key, "git symbolic-ref --short HEAD")
 	h.sampleGitSteps(t, key)
 	start := time.Now()
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
@@ -519,12 +522,19 @@ func TestKVMGitServiceSnapshotsALargerChangeSet(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		start = time.Now()
 		commit, err := h.git.CommitAll(ctx, run, "aether: a task", member, nil)
-		cancel()
 		landed := err == nil && commit != ""
 		t.Logf("%s within finalize's 60 s: landed %t after %s (commit %q, error %v)", attempt, landed, time.Since(start), commit, err)
-		if landed {
-			break
+		if !landed {
+			cancel()
+			continue
 		}
+		start = time.Now()
+		published, err := h.git.PublishRunBranch(ctx, run)
+		cancel()
+		out, _ := exec.Command("git", "-C", filepath.Join(h.repos, string(ws)+".git"), "rev-parse", "-q", "--verify", "refs/heads/"+branch).Output()
+		at := strings.TrimSpace(string(out))
+		t.Logf("publish after the %s: branch %s at the commit %t after %s (branch at %q, publish returned %q, error %v)", attempt, branch, at == commit, time.Since(start), at, published, err)
+		break
 	}
 }
 
