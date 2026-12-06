@@ -361,8 +361,7 @@ func (e *Engine) checkArgs(ctx context.Context, run domain.RunID) ([]string, err
 	return []string{"--fsck-objects"}, nil
 }
 
-// checkAside moves the loose objects checkLoose copied aside into dst only
-// once index-pack (checkArgs) passed them.
+// checkAside moves the loose objects copied aside into dst once they pass.
 func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, copies *objectCopies) error {
 	aside := filepath.Join(filepath.Dir(dst), asideDir)
 	defer func() { _ = os.RemoveAll(aside); clear(copies.aside); copies.asideBytes = 0 }()
@@ -400,7 +399,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 	if err != nil {
 		return fmt.Errorf("gitengine: index-pack %s of the checkout's loose objects: %w: %s", check[0], err, strings.TrimSpace(packErr.String()+"\n"+indexErr.String()))
 	}
-	// A header that declares another size packs under another id.
+	// A wrong declared size packs under another id, maybe another's: one each.
 	packs := filepath.Join(quarantine, "objects", "pack")
 	entries, err := os.ReadDir(packs)
 	var idx []string
@@ -418,9 +417,11 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		return fmt.Errorf("gitengine: the index of the checkout's %d loose objects %v: %v", len(ids), idx, err)
 	}
 	for i := range ids {
-		if got := hex.EncodeToString(data[table+i*size : table+(i+1)*size]); !copies.aside[got] {
+		got := hex.EncodeToString(data[table+i*size : table+(i+1)*size])
+		if !copies.aside[got] {
 			return fmt.Errorf("gitengine: a loose object of the checkout is not well-formed: it packs as object %s", got)
 		}
+		delete(copies.aside, got)
 	}
 	for _, id := range ids {
 		if err = os.MkdirAll(filepath.Join(dst, id[:2]), 0o700); err == nil {
@@ -433,8 +434,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 	return nil
 }
 
-// linkRepoPack returns no names when repo has no such pack or a link is
-// refused.
+// linkRepoPack returns no names when repo has no such pack or refuses a link.
 func linkRepoPack(ctx context.Context, sum string, size int64, repo, dst string) ([]string, error) {
 	dir := filepath.Join(repo, "objects", "pack")
 	entries, err := os.ReadDir(dir)

@@ -812,6 +812,30 @@ func TestALooseObjectIsCheckedForItsFormat(t *testing.T) {
 	})
 }
 
+// TestALooseObjectPackingAsAnothersIsRefused plants a loose object whose
+// header declares the size of another, well-formed one: neither reaches the
+// checkout reader. git packs it as the other only in some orders of the
+// two, which vary from run to run, so it tries eight times.
+func TestALooseObjectPackingAsAnothersIsRefused(t *testing.T) {
+	for range 8 {
+		e, checkout := checkedCheckout(t)
+		short := plantLoose(t, checkout, []byte("blob 20\x00hello world\n"))
+		whole := plantLoose(t, checkout, []byte("blob 20\x00hello world\n\x00\x00\x00\x00\x00\x00\x00\x00"))
+		if out, err := checkedGit(t, e, checkout, "cat-file", "-p", short); err == nil || !strings.Contains(err.Error(), "is not well-formed: it packs as object") {
+			t.Fatalf("cat-file -p %s = %q, %v", short, out, err)
+		}
+		store, err := e.snapshotStorePath(readerRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{short, whole} {
+			if _, statErr := os.Stat(filepath.Join(store, checkoutReaderDir, "objects", id[:2], id[2:])); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("the checkout reader holds %s: %v", id, statErr)
+			}
+		}
+	}
+}
+
 // TestARefusedLooseObjectFailsReadsUntilItGoes plants a tree listing .git
 // in a watched checkout: while it is there, reads fail and the diff is not
 // current; once it goes, the next refresh takes the rest and the diff is
