@@ -351,7 +351,7 @@ func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRou
 // error that kept the conversation from opening.
 func (s *Scheduler) startedPack(ctx context.Context, run *domain.Run, pack *contextPack, startErr error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.cfg.Store.RecordKnowledgeWrite(ctx, pack.delivery.ID, startErr); err != nil {
+	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, startErr); err != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not recorded: "+err.Error())
 		return
 	}

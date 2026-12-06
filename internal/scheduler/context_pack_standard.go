@@ -34,6 +34,12 @@ func (o *standardOpen) givenPack() *contextPack {
 	return o.pack
 }
 
+// carried is whether o's command carries its pack, whose write
+// finishStandard records.
+func (o *standardOpen) carried() bool {
+	return o != nil && o.pack != nil && o.pack.atStart
+}
+
 // standardRoute is the route run's Standard agent of profile has for the
 // pack after its launch: its instructions route, or the task it was
 // launched with, which no open sends again; "" for none, where an open
@@ -94,7 +100,7 @@ func (s *Scheduler) finishStandard(ctx context.Context, entry *supervised, o *st
 	if o == nil {
 		return
 	}
-	if o.pack != nil && o.pack.atStart {
+	if o.carried() {
 		s.startedPack(ctx, o.run, o.pack, startErr)
 	}
 	o.release()
@@ -110,9 +116,11 @@ func (s *Scheduler) finishStandard(ctx context.Context, entry *supervised, o *st
 // now; any other route sends nothing, so the pack is recorded as not
 // reaching the agent. With the switch off the file gets what the switch
 // off writes (restoreInstructionsFile). It tries the session's ownership
-// once and, finding it held, gives the pack once it is let go. Only a
-// failed write of the file is returned.
-func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised) error {
+// once and, finding it held, gives the pack once it is let go, under the
+// switch as it read it. switchedOn is that switch, on, for an open
+// deferred to the hold's release; false reads it now. Only a failed write
+// of the file is returned.
+func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised, switchedOn bool) error {
 	c := s.coordinationSeam()
 	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
 		return nil
@@ -121,12 +129,14 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
-	packed, err := s.carriesPack(ctx, run.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	if !packed {
-		return s.restoreInstructionsFile(ctx, entry)
+	if !switchedOn {
+		var packed bool
+		if packed, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
+			return err
+		}
+		if !packed {
+			return s.restoreInstructionsFile(ctx, entry)
+		}
 	}
 	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {
@@ -163,6 +173,54 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 	return write(nil)
 }
 
+// clearForeignPack, before the guest of entry's saved VM runs again,
+// takes out of its instructions file a pack the guest must not read: any
+// once the switch is off, one recorded for a member other than the owner,
+// and any while a handoff holds the session's ownership. The file then
+// carries what the switch off writes, or the role card alone until the
+// reattach gives the owner's pack.
+func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.Channel != channelFile {
+		return nil
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session: %w", err)
+	}
+	packed, err := s.carriesPack(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if packed {
+		release, holdErr := s.tryHoldOwnership(run.ID)
+		switch {
+		case holdErr == nil:
+			defer release()
+			if run, err = s.ownedRun(ctx, run); err != nil {
+				return err
+			}
+			if latest.Member == run.MemberID {
+				return nil
+			}
+		case !errors.Is(holdErr, errHandoffInProgress):
+			return holdErr
+		}
+	}
+	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	return s.writeInstructionsFile(ctx, entry, run, profile, packed, nil)
+}
+
 // packStandardAfterOwnership is packStandardSurviving once the session's
 // ownership is let go, while entry is still the run's.
 func (s *Scheduler) packStandardAfterOwnership(entry *supervised) {
@@ -178,19 +236,20 @@ func (s *Scheduler) packStandardAfterOwnership(entry *supervised) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), recoveryStepTimeout)
 	defer cancel()
-	if err := s.packStandardSurviving(ctx, entry); err != nil {
+	if err := s.packStandardSurviving(ctx, entry, true); err != nil {
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "context pack not given: "+err.Error())
 	}
 }
 
-// reopenNotice owes run's agent a notice for pack, which an open recorded
-// before its route failed while the agent went on with the pack it had.
-// One a newer delivery replaced owes nothing more.
-func (s *Scheduler) reopenNotice(ctx context.Context, run *domain.Run, pack *contextPack) {
+// reopenNotice owes the agent a notice for o's pack, which the open
+// recorded before its route failed while the agent went on with the pack
+// it had. One a newer delivery replaced owes nothing more.
+func (s *Scheduler) reopenNotice(ctx context.Context, o *standardOpen) {
+	pack := o.givenPack()
 	if pack == nil {
 		return
 	}
-	if err := s.cfg.Store.ReopenKnowledgeNotice(ctx, run.ID, pack.delivery.ID); err != nil && !errors.Is(err, store.ErrKnowledgeAttemptSuperseded) {
-		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context notice not owed: "+err.Error())
+	if err := s.cfg.Store.ReopenKnowledgeNotice(ctx, o.run.ID, pack.delivery.ID); err != nil && !errors.Is(err, store.ErrKnowledgeAttemptSuperseded) {
+		s.publishTimeline(ctx, o.run.WorkspaceID, o.run.ID, "", events.TimelineNote, "context notice not owed: "+err.Error())
 	}
 }

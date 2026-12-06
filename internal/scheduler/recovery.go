@@ -442,7 +442,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// restored agent survives, and a start from the disk gives the pack
 	// in its command (setBootCommand).
 	if !paused || !asleep {
-		if err = s.packStandardSurviving(ctx, entry); err != nil {
+		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
 			return nil, rollback(err)
 		}
 	}
@@ -472,7 +472,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		defer s.endStartPriority(cid)
 		resumed = true
 		if how.restored {
-			if err = s.packStandardSurviving(ctx, entry); err != nil {
+			if err = s.packStandardSurviving(ctx, entry, false); err != nil {
 				return nil, rollback(err)
 			}
 		}
@@ -1995,7 +1995,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		}
 		// The agent survived the restart: a file that cannot be rewritten
 		// leaves it running, on the pack it had, and says so.
-		if rerr := s.packStandardSurviving(ctx, entry); rerr != nil {
+		if rerr := s.packStandardSurviving(ctx, entry, false); rerr != nil {
 			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+rerr.Error())
 		}
 		if serr := s.resumeRecoveredAgent(ctx, entry, att); serr != nil {

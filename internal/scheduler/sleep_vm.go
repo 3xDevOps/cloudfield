@@ -337,7 +337,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	}
 	// An agent started from the disks got the pack in its command.
 	if restored {
-		if err = s.packStandardSurviving(ctx, entry); err != nil {
+		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
 			_ = att.Close()
 			return err
 		}
@@ -412,6 +412,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		s.resupplyCacheMount(ctx, run, cid)
 	} else {
 		slog.Warn("scheduler: load the waking session to set its cache pool", "run", entry.runID, "error", runErr)
+	}
+	if err := s.clearForeignPack(ctx, entry); err != nil {
+		return woke{}, fmt.Errorf("clear the instructions file before the session runs again: %w", err)
 	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
@@ -493,7 +496,17 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("set what the session starts from its disk: %w", err))
 	}
 	err = s.cfg.Runtime.Start(ctx, cid)
-	s.finishStandard(ctx, entry, open, err)
+	started := err
+	if err == nil && open.carried() {
+		// A resume that fails runs the new conversation's command, which
+		// gets its own settle.
+		settle := tuiSettle
+		if !how.newConversation {
+			settle *= 2
+		}
+		started = s.harnessStarted(ctx, cid, settle)
+	}
+	s.finishStandard(ctx, entry, open, started)
 	if err != nil {
 		return woke{}, errors.Join(how.restoreErr, err)
 	}

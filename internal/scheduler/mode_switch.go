@@ -192,28 +192,32 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err := m.s.acp.stopAdapter(ctx, m.entry.runID); err != nil {
 		return errors.Join(err, m.reopenEnhanced(ctx))
 	}
-	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx)
-	if err != nil {
-		return errors.Join(err, m.reopenEnhanced(ctx))
-	}
 	// A terminal that never started leaves the agent Enhanced, on the
-	// pack it had before the switch.
+	// pack it had before the switch. The notice is owed before the
+	// rollback records its own pack, which inherits it or, reaching the
+	// agent, retires it.
+	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx)
 	back := func(err error, restore func(context.Context) error) error {
 		m.s.finishStandard(ctx, m.entry, open, err)
-		err = errors.Join(err, restore(ctx))
-		m.s.reopenNotice(ctx, open.run, open.givenPack())
-		return err
+		m.s.reopenNotice(ctx, open)
+		return errors.Join(err, restore(ctx))
 	}
-	if err := m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
+	if err != nil {
 		return back(err, m.reopenEnhanced)
 	}
-	if err := m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
+	if err = m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
+		return back(err, m.reopenEnhanced)
+	}
+	if err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
 		return back(err, m.restoreEnhanced)
 	}
-	m.s.finishStandard(ctx, m.entry, open, nil)
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
-	if err := m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake); err != nil {
+	err = m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake)
+	// After commitMode: a pack deferred to the hold's release is given
+	// only to a session already Standard.
+	m.s.finishStandard(ctx, m.entry, open, nil)
+	if err != nil {
 		return err
 	}
 	if err := m.s.ReportAgentState(ctx, m.entry.runID, agentstatus.Report{
@@ -274,8 +278,8 @@ func (m modeSwitch) restoreStandard(ctx context.Context) error {
 	open, nonce, _, _, err := m.writeTerminal(ctx)
 	if err == nil {
 		err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle)
-		m.s.finishStandard(ctx, m.entry, open, err)
 	}
+	m.s.finishStandard(ctx, m.entry, open, err)
 	if err != nil {
 		return fmt.Errorf("restore the agent's terminal: %w", err)
 	}
@@ -298,7 +302,7 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 
 // writeTerminal returns the open whose pack the terminal's command
 // carries, which the caller finishes once that command started or failed,
-// the next-command file's nonce, the reporter the command gives the run
+// even when writeTerminal fails, the next-command file's nonce, the reporter the command gives the run
 // and whether it loads an idle wake.
 func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, harness.Reporter, bool, error) {
 	current, err := m.s.cfg.Store.GetRun(ctx, m.entry.runID)
@@ -320,8 +324,7 @@ func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, h
 		}
 	}
 	if err != nil {
-		m.s.finishStandard(ctx, m.entry, open, err)
-		return nil, "", 0, false, err
+		return open, "", 0, false, err
 	}
 	return open, nonce, reporter, idleWake, nil
 }

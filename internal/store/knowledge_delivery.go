@@ -492,9 +492,10 @@ func (d *DB) GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDeli
 // changeLatestDelivery lets change update delivery id in one transaction,
 // refusing with ErrConflict once a newer delivery of its session exists,
 // so an older pack's write or notice never stands for the newer one, or
-// once a purge deleted its pack, so purged text is never recorded as
-// delivered.
-func (d *DB) changeLatestDelivery(ctx context.Context, id int64, change func(*sql.Tx, *KnowledgeDelivery, int64) error) error {
+// once a purge deleted its pack, unless issued, so purged text is never
+// recorded as delivered. issued is a change that settles a command
+// already sent with the pack, which a purge cannot take back.
+func (d *DB) changeLatestDelivery(ctx context.Context, id int64, issued bool, change func(*sql.Tx, *KnowledgeDelivery, int64) error) error {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return err
@@ -522,7 +523,7 @@ func (d *DB) changeLatestDelivery(ctx context.Context, id int64, change func(*sq
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_packs WHERE delivery_id = ?)`, id).Scan(&kept); err != nil {
 		return fmt.Errorf("store: read the pack of context delivery %d: %w", id, err)
 	}
-	if !kept {
+	if !kept && !issued {
 		return fmt.Errorf("%w: the pack of context delivery %d of session %s was purged; resolve its context again", ErrConflict, id, got.RunID)
 	}
 	if err = change(tx, got, now); err != nil {
@@ -538,7 +539,18 @@ func (d *DB) changeLatestDelivery(ctx context.Context, id int64, change func(*sq
 // to context.md: written, or failed with writeErr. It refuses with
 // ErrConflict once a newer delivery of the session exists.
 func (d *DB) RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error {
-	return d.changeLatestDelivery(ctx, id, func(tx *sql.Tx, _ *KnowledgeDelivery, now int64) error {
+	return d.recordKnowledgeWrite(ctx, id, false, writeErr)
+}
+
+// RecordKnowledgeStart records the outcome of starting the command that
+// carries delivery id's pack: written, or failed with startErr. A purge
+// since the command was issued does not refuse it; a newer delivery does.
+func (d *DB) RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error {
+	return d.recordKnowledgeWrite(ctx, id, true, startErr)
+}
+
+func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, issued bool, writeErr error) error {
+	return d.changeLatestDelivery(ctx, id, issued, func(tx *sql.Tx, _ *KnowledgeDelivery, now int64) error {
 		state, msg, at := KnowledgeFileWritten, "", &now
 		if writeErr != nil {
 			state, msg, at = KnowledgeFileFailed, writeErr.Error(), nil
@@ -557,7 +569,7 @@ func (d *DB) RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error)
 // notice, whose pack is not written, since the notice would point at an
 // older file, or that a newer delivery replaced.
 func (d *DB) RecordKnowledgeNotice(ctx context.Context, id int64, noticeErr error) error {
-	return d.changeLatestDelivery(ctx, id, func(tx *sql.Tx, got *KnowledgeDelivery, now int64) error {
+	return d.changeLatestDelivery(ctx, id, false, func(tx *sql.Tx, got *KnowledgeDelivery, now int64) error {
 		switch {
 		case got.Notice == KnowledgeNoticeSent && noticeErr == nil:
 			return nil

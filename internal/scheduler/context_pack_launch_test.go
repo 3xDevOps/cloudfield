@@ -745,6 +745,44 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 		}
 		restored(t, e, rc, run, name, launch)
 	})
+	// The guest of a restored VM never reads a pack it may not have: while
+	// a handoff holds the session, or once knowledge is off, its file
+	// loses the pack before the guest runs again.
+	for _, why := range []string{"handoff in progress", "knowledge off"} {
+		t.Run("VM restored from its save, "+why, func(t *testing.T) {
+			var sr *saveRuntime
+			e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
+				e, _, saves := newSaveEnv(t, false, base)
+				sr = saves
+				return e
+			})
+			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+			e.sched.mu.Lock()
+			e.sched.runs[run.ID].activity = domain.ActivityAnswered
+			e.sched.mu.Unlock()
+			e.sleepRun(t, run.ID)
+			if why == "knowledge off" {
+				switchOff(t, e)
+			} else {
+				release, err := e.sched.tryHoldOwnership(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+			var atRestore []byte
+			sr.onRestore = func(runtime.ID) { atRestore, _ = os.ReadFile(filepath.Join(rc.root, string(run.ID), name)) }
+			if err := e.sched.Wake(t.Context(), run.ID, "mail"); err != nil && !errors.Is(err, domain.ErrWakeHeld) {
+				t.Fatalf("Wake: %v", err)
+			}
+			if sr.restores != 1 {
+				t.Fatal("the wake did not restore the VM from its save")
+			}
+			if got := string(atRestore); strings.Contains(got, "<cloudfield-context") || !strings.Contains(got, "You are Cloudfield session") {
+				t.Fatalf("instructions file as the guest resumed %q; want no pack", got)
+			}
+		})
+	}
 	t.Run("halted VM wake", func(t *testing.T) {
 		var hr *haltRuntime
 		e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {

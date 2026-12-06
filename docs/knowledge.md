@@ -302,21 +302,36 @@ another account, and a VM started again from its disk, whose command
 that reopens the conversation and command that starts a new one when
 that fails carry the one pack it resolved. That pack is given once the
 command started, and not given, with the error, when it failed first.
+For a switch, a VM started from its disk, and a Standard terminal's
+move, started means the agent still runs 3 seconds after its command
+began (6 for a VM's command that reopens the conversation, which falls
+back to a new one); an agent that exited by then, leaving a login shell,
+is not given:
+`the agent's terminal exited with code <n> as it started; the Terminal tab shows its output`.
+A background session's move runs the agent as the container's own
+process, so its start is the container's. A purge after the command
+went out does not change what it records.
 An open whose agent keeps running (a server restart, the wake of a VM
 kept in memory or restored from its save, the relaunch of a frozen
 session) gives the agent nothing on a system prompt or developer
 instructions route, so its pack is recorded with no route bytes and
 owes the agent a notice. A task the agent was launched with is never
 sent again, so an open of such a session records its pack the same way.
-A switch to Standard whose terminal does not start leaves the session
-Enhanced: its pack is not given, and owes the agent a notice when the
-agent was given no newer pack since. A Standard session gives no
+A switch to Standard whose terminal does not start, or whose command
+cannot be written, leaves the session Enhanced: its pack is not given,
+and owes the agent a notice, which the pack the reopened Enhanced
+conversation records keeps when it does not reach the agent, and
+retires when it does. A Standard session gives no
 Enhanced first message, so a pack still waiting for one when the
 session switches to Standard is not given, with `a newer pack replaced
 it before the first message`. Copilot and opencode read their
 instructions file while they run: an open whose agent keeps running
 rewrites that file with the pack, given once written. A wake or
-relaunch that cannot rewrite the file fails. A restart that cannot
+relaunch that cannot rewrite the file fails. Before the guest of a VM
+restored from its save runs again, a file holding a pack made for
+another member than the owner, any pack once the switch is off, or any
+pack while a handoff holds the session, gets the role card alone, or
+what the switch off writes; a wake that cannot write it fails. A restart that cannot
 leaves the agent running on the pack it had and adds the timeline note
 `instructions file not rewritten: <error>`. With the switch off, a
 Standard open gives what it gives without the pack, and such a file
@@ -357,7 +372,8 @@ holds it from reading the owner until the agent's command started, and
 one that finds it held starts the command with the role card alone, or
 leaves the instructions file as it is, and records the pack, or
 rewrites the file, for the owner the session has once the hold is let
-go. An Enhanced agent
+go, under the switch as the open read it: a switch turned off in
+between applies from the next open. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it. A message sent while the hold is taken is not

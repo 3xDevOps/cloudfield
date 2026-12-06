@@ -1066,8 +1066,15 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		next.MemberID = move.run.MemberID
 	}
 	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches, move)
-	s.finishStandard(ctx, entry, move, err)
 	unlockCaches()
+	started := err
+	if err == nil && move.carried() && run.Mode == domain.LaunchTUI {
+		s.mu.Lock()
+		moved := entry.containerID
+		s.mu.Unlock()
+		started = s.harnessStarted(ctx, moved, tuiSettle)
+	}
+	s.finishStandard(ctx, entry, move, started)
 	if err != nil {
 		return failed(err)
 	}
