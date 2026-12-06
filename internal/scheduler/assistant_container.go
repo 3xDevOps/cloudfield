@@ -89,17 +89,27 @@ func assistantPolicyDir(root string, member domain.MemberID, containerPath strin
 
 // writeAssistantPolicy writes files into dir. A running assistant container
 // mounts dir, so a file is replaced only when it changed, and by a rename.
+// The container's user is not the server's, and MkdirAll and WriteFile apply
+// the process umask, so the modes are set explicitly.
 func writeAssistantPolicy(dir string, files map[string][]byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("scheduler: create the assistant's managed settings: %w", err)
 	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
+	}
 	for name, b := range files {
 		p := filepath.Join(dir, name)
-		if got, err := os.ReadFile(p); err == nil && bytes.Equal(got, b) {
-			continue
+		if info, err := os.Stat(p); err == nil && info.Mode().Perm() == 0o644 {
+			if got, err := os.ReadFile(p); err == nil && bytes.Equal(got, b) {
+				continue
+			}
 		}
 		if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
 			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+		}
+		if err := os.Chmod(p+".tmp", 0o644); err != nil {
+			return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
 		}
 		if err := os.Rename(p+".tmp", p); err != nil {
 			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
