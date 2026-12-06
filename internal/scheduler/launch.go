@@ -591,7 +591,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if perUse && run.ACP {
 		s.acp.switchNotice(run.ID, "info", "Billed per use", billed)
 	}
-	driver, err := s.startRunContainer(ctx, entry, run, actor, argv, profile, plan, unlockCaches)
+	driver, err := s.startRunContainer(ctx, entry, run, actor, argv, profile, plan, unlockCaches, nil)
 	if err != nil {
 		canRetry := func() bool {
 			s.mu.Lock()
@@ -611,7 +611,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 				return nil, planErr
 			}
 			var startErr error
-			driver, startErr = s.startRunContainer(ctx, entry, run, actor, argv, profile, retry, unlockCaches)
+			driver, startErr = s.startRunContainer(ctx, entry, run, actor, argv, profile, retry, unlockCaches, nil)
 			return retry, startErr
 		})
 		if err != nil {
@@ -701,7 +701,8 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 // startRunContainer is the part of a launch a move to another account
 // repeats. On failure no container of it is left running. It calls
 // unlockCaches once the sidecar publishes the container's cache ownership.
-func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func()) (AgentDriver, error) {
+// A Standard move gives move's pack.
+func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func(), move *standardOpen) (AgentDriver, error) {
 	var native harness.NativeLaunch
 	coordination := s.coordinationSeam()
 	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI {
@@ -740,7 +741,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
-	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native)
+	coordMounts, coordArgs, coordEnv, coordErr := s.coordinationMounts(ctx, entry, owned, profile, native, move)
 	if coordErr != nil {
 		return nil, coordErr
 	}

@@ -251,30 +251,6 @@ func TestKnowledgePackErrorFailsTheLaunch(t *testing.T) {
 	}
 }
 
-// An Enhanced launch carries the pack in its first prompt. A switch to
-// Standard is an open: its terminal gets the team memory brief as with
-// the switch off, and no delivery is recorded.
-func TestKnowledgePackAtLaunchOnly(t *testing.T) {
-	h := &hookedMemory{}
-	e := newSwitchEnv(t, withHookedMemory(t, h))
-	seed := seedKnowledge(t, e.testEnv, h.Service, true)
-	run := e.launch(t, "say pong", domain.LaunchACP)
-	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
-	launch := latestDelivery(t, e.testEnv, run.ID)
-	if launch.Event != store.KnowledgeLaunch || launch.Channel != channelFirstMessage || !strings.Contains(launch.Body, seed.ruleText) {
-		t.Fatalf("launch delivery %+v", launch)
-	}
-	if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
-		t.Fatalf("switch to Standard: %v", err)
-	}
-	if bodies := e.sup.ran(); len(bodies) != 1 || strings.Contains(bodies[0], "<cloudfield-context") || !strings.Contains(bodies[0], "<team-memory") {
-		t.Fatalf("terminal command %q, want the brief and no pack", bodies)
-	}
-	if d := latestDelivery(t, e.testEnv, run.ID); d.ID != launch.ID {
-		t.Fatalf("latest delivery %+v, want only the launch's %d", d, launch.ID)
-	}
-}
-
 func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	h := &hookedMemory{}
 	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))

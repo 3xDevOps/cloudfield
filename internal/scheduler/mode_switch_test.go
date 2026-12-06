@@ -48,7 +48,7 @@ type fakeSupervisor struct {
 }
 
 func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) {
-	if len(argv) == 5 && argv[3] == "aether-state" {
+	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return 0, f.state, nil
@@ -789,7 +789,7 @@ func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
 	command := func() string {
 		t.Helper()
 		sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, cid: cid, session: "thread-1"}
-		if _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+		if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		return e.coord.fileBody(run.ID, coordtransport.NextCommandName)
@@ -833,7 +833,7 @@ func TestStandardCommandKeepsTheOpenCodeConfig(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 	sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, session: "ses_1"}
-	if _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+	if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var config string

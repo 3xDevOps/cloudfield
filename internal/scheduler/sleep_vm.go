@@ -335,9 +335,12 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	if err != nil {
 		return err
 	}
-	if err = s.restoreInstructionsFile(ctx, entry); err != nil {
-		_ = att.Close()
-		return err
+	// An agent started from the disks got the pack in its command.
+	if restored {
+		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+			_ = att.Close()
+			return err
+		}
 	}
 	if err = s.entryDriver(entry).Resume(ctx, entry, att); err != nil {
 		_ = att.Close()
@@ -409,6 +412,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		s.resupplyCacheMount(ctx, run, cid)
 	} else {
 		slog.Warn("scheduler: load the waking session to set its cache pool", "run", entry.runID, "error", runErr)
+	}
+	if err := s.clearForeignPack(ctx, entry); err != nil {
+		return woke{}, fmt.Errorf("clear the instructions file before the session runs again: %w", err)
 	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
@@ -485,10 +491,23 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		entry.browserLeft = true
 		s.mu.Unlock()
 	}
-	if err := s.setBootCommand(ctx, entry, saver, &how); err != nil {
+	open, err := s.setBootCommand(ctx, entry, saver, &how)
+	if err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("set what the session starts from its disk: %w", err))
 	}
-	if err := s.cfg.Runtime.Start(ctx, cid); err != nil {
+	err = s.cfg.Runtime.Start(ctx, cid)
+	started := err
+	if err == nil && open.carried() {
+		// A resume that fails runs the new conversation's command, which
+		// gets its own settle.
+		settle := tuiSettle
+		if !how.newConversation {
+			settle *= 2
+		}
+		started = s.harnessStarted(ctx, cid, settle)
+	}
+	s.finishStandard(ctx, entry, open, started)
+	if err != nil {
 		return woke{}, errors.Join(how.restoreErr, err)
 	}
 	if how.restoreErr != nil {
@@ -512,25 +531,37 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 // when it reported none, has no command that reopens one, or that command
 // fails as it starts, as it does when the conversation is gone. It notes in
 // how what becomes of the conversation, and on entry whether that terminal
-// loads an idle wake.
-func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, how *woke) error {
+// loads an idle wake. That terminal is an open: both its commands carry
+// the one pack it resolves, which the caller finishes once the VM starts.
+func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, how *woke) (_ *standardOpen, err error) {
 	s.mu.Lock()
 	cid, mode, session := entry.containerID, entry.launchMode, entry.agentSessionID
 	s.mu.Unlock()
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir := s.containerDir(ctx, cid)
 	if mode != domain.LaunchTUI {
 		how.unproven = !s.resumes(run.Harness)
-		return saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
+		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
 	}
 	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := s.coordinationSeam()
+	var opened *standardOpen
+	if c != nil {
+		if opened, err = s.openStandard(ctx, run, profile); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				s.finishStandard(ctx, entry, opened, err)
+			}
+		}()
+	}
 	files := map[string][]byte{}
 	var idleWake bool
 	script := func(nonce string, argv []string) (out []byte, scriptErr error) {
@@ -540,7 +571,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		}
 		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
 		var launch map[string][]byte
-		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, nonce, argv, run.Model)
+		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, opened, nonce, argv, run.Model)
 		maps.Copy(files, launch)
 		return out, scriptErr
 	}
@@ -552,7 +583,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		if c != nil {
 			var fresh []byte
 			if fresh, err = script(rand.Text(), argv); err != nil {
-				return err
+				return nil, err
 			}
 			files[coordtransport.NextCommandName], wrap = fresh, wrapResumeCommand
 		}
@@ -560,20 +591,20 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	}
 	boot, err := script("", argv)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if c != nil {
 		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
-			return fmt.Errorf("write the agent's launch files: %w", err)
+			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
 	if err = saver.SetCommand(ctx, cid, wrap(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	entry.idleWake = idleWake
 	s.mu.Unlock()
-	return nil
+	return opened, nil
 }
 
 // coldStartRefusal is why an open session keeps the saved memory a restore

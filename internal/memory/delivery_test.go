@@ -3,6 +3,7 @@ package memory
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -295,5 +296,42 @@ func TestKnowledgeDeliveryShowsWhatTheRouteGave(t *testing.T) {
 		if got := out.Delivery; got == nil || got.Text != c.wantText || len(got.Lines) != 1 || got.Lines[0].Why != c.wantWhy {
 			t.Errorf("%s: delivery = %+v; want text %q and the one %s line", c.name, got, c.wantText, c.wantWhy)
 		}
+	}
+}
+
+// A pack recorded before v147 names no member, so after a handoff only
+// workspace admins read its text, its old owner too, and the reason says
+// so rather than naming a member the pack was made for.
+func TestKnowledgeDeliveryOfALegacyPackAfterAHandoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	eli := f.member("Eli", domain.RoleCollaborator)
+	r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/legacy"}
+	if err := f.db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	d := f.recordPack(r, "system prompt")
+	raw, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.ExecContext(ctx, "UPDATE knowledge_deliveries SET member_id = '' WHERE id = ?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.TransferRunWithHandoff(ctx, &store.HandoffOutbox{ID: "ho-legacy", WorkspaceID: f.ws.ID, RunID: r.ID, ActorID: f.dana.ID,
+		FromMemberID: f.dana.ID, ToMemberID: eli.ID}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.svc.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.Delivery; got == nil || got.Text != "" || got.TextWithheld != protocol.KnowledgeTextHandedOff {
+		t.Errorf("old owner's legacy delivery after the handoff = %+v; want the text withheld as handed off", got)
 	}
 }
