@@ -181,17 +181,41 @@ func TestTerminalProcess(t *testing.T) {
 	}
 }
 
+// stepBound is longer than testContext, so a step that takes a context fails
+// by its context first.
+const stepBound = 30 * time.Second
+
+// within runs step and fails the test naming it once step has not returned
+// within stepBound. The step stays blocked until its reader or writer closes.
+func within(t *testing.T, name string, step func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		step()
+	}()
+	select {
+	case <-done:
+	case <-time.After(stepBound):
+		t.Fatalf("%s: no answer within %s", name, stepBound)
+	}
+}
+
 // waitFor reads r until it has printed want and returns what it read.
 func waitFor(t *testing.T, r io.Reader, want string) string {
 	t.Helper()
 	var seen bytes.Buffer
-	buf := make([]byte, 4096)
-	for !strings.Contains(seen.String(), want) {
-		n, err := r.Read(buf)
-		seen.Write(buf[:n])
-		if err != nil {
-			t.Fatalf("waiting for %q: read %q, then %v", want, seen.String(), err)
+	var err error
+	within(t, fmt.Sprintf("waiting for %q", want), func() {
+		buf := make([]byte, 4096)
+		for err == nil && !strings.Contains(seen.String(), want) {
+			var n int
+			n, err = r.Read(buf)
+			seen.Write(buf[:n])
 		}
+	})
+	if err != nil {
+		t.Fatalf("waiting for %q: read %q, then %v", want, seen.String(), err)
 	}
 	return seen.String()
 }
@@ -267,13 +291,16 @@ func TestConnectReachesASocketWithoutAProcess(t *testing.T) {
 	b := again.Attach(true)
 	defer func() { _ = b.Close() }()
 	waitFor(t, b.Stdout(), "welcome")
-	if _, err = b.Stdin().Write([]byte("hello")); err != nil {
+	within(t, "writing hello", func() { _, err = b.Stdin().Write([]byte("hello")) })
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = again.CloseStdin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if rest, _ := io.ReadAll(b.Stdout()); string(rest) != "heard hello" {
+	var rest []byte
+	within(t, "reading the listener's answer", func() { rest, _ = io.ReadAll(b.Stdout()) })
+	if string(rest) != "heard hello" {
 		t.Fatalf("after the input closed the listener sent %q", rest)
 	}
 	if code, err := again.Wait(ctx); err != nil || code != 0 {
