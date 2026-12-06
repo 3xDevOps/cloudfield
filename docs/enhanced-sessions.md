@@ -1152,11 +1152,15 @@ prints, a secret included, can be in it
   you send starts a turn or an autonomous turn starts. A turn the server
   starts, such as the [report reminder](#report-reminder) or a wake for
   mail, keeps it. An agent's question or reported outcome replaces it. The
-  dashboard and `attention.list` show it after the reason, past a dash. The whole reason stays within 256 characters: the part before the
-  warning is cut in the middle, and the warning, past half of that, at its
-  end. A dismissal while the session is idle, with no turn or
-  background work to report, shows only in the server log, and a server
-  restart loses the warning.
+  dashboard and `attention.list` show it after the reason, past a dash. The
+  whole reason stays within 256 characters: the part before the warning is
+  cut in the middle, and the warning, past half of that, at its end. It
+  shows only in the server log for a dismissal while the session is idle,
+  with no turn or background work to report, and in a
+  [Background session](#background-sessions) once its turn ends, since that
+  ends the session. A server restart drops it from the reason, except on a
+  session stalled on mail that did not wake it or on a message waiting
+  behind its turn: that reason keeps the warning until the stall ends.
 - Only Claude Code and OpenCode 2 report background work, and OpenCode 2
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
