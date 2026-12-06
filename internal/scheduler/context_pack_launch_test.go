@@ -745,10 +745,11 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 		}
 		restored(t, e, rc, run, name, launch)
 	})
-	// The guest of a restored VM never reads a pack it may not have: while
-	// a handoff holds the session, or once knowledge is off, its file
-	// loses the pack before the guest runs again.
-	for _, why := range []string{"handoff in progress", "knowledge off"} {
+	// The guest of a restored VM never reads a pack it may not have: after
+	// a handoff, while one holds the session, or once knowledge is off, its
+	// file loses the pack before the guest runs again. After a handoff the
+	// reattach gives the new owner's pack.
+	for _, why := range []string{"handoff done", "handoff in progress", "knowledge off"} {
 		t.Run("VM restored from its save, "+why, func(t *testing.T) {
 			var sr *saveRuntime
 			e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
@@ -761,9 +762,24 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 			e.sched.runs[run.ID].activity = domain.ActivityAnswered
 			e.sched.mu.Unlock()
 			e.sleepRun(t, run.ID)
-			if why == "knowledge off" {
+			var lin *domain.Member
+			switch why {
+			case "handoff done":
+				lin = &domain.Member{DisplayName: "Lin", PublicKey: testPublicKey(t), Color: "#4363d8", Role: domain.RoleCollaborator}
+				if err := e.db.CreateMember(t.Context(), lin); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, lin.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.db.TransferRunWithHandoff(t.Context(), &store.HandoffOutbox{ID: "handoff-asleep", WorkspaceID: e.ws.ID, RunID: run.ID,
+					ActorID: e.member.ID, FromMemberID: e.member.ID, ToMemberID: lin.ID,
+					EvidenceState: store.HandoffEvidencePending, PublicationState: store.HandoffPublicationPending}); err != nil {
+					t.Fatal(err)
+				}
+			case "knowledge off":
 				switchOff(t, e)
-			} else {
+			default:
 				release, err := e.sched.tryHoldOwnership(run.ID)
 				if err != nil {
 					t.Fatal(err)
@@ -780,6 +796,16 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 			}
 			if got := string(atRestore); strings.Contains(got, "<cloudfield-context") || !strings.Contains(got, "You are Cloudfield session") {
 				t.Fatalf("instructions file as the guest resumed %q; want no pack", got)
+			}
+			if lin != nil {
+				var d *store.KnowledgeDelivery
+				waitFor(t, "the new owner's pack written", func() bool {
+					d = latestDelivery(t, e, run.ID)
+					return d.Member == lin.ID && d.File == store.KnowledgeFileWritten
+				})
+				if got := rc.fileBody(run.ID, name); !strings.Contains(got, d.InlineBody) {
+					t.Fatalf("instructions file after the reattach %q; want the new owner's pack %q", got, d.InlineBody)
+				}
 			}
 		})
 	}
