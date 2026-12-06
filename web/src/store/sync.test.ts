@@ -1759,6 +1759,12 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), fakeApi())
     expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
   })
+  it('counts a session\'s context pack note for its workspace, so the Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'context pack v2 recorded at open' } }), fakeApi())
+    expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
+  })
   it('counts each session deletion and access change, so every Context section reads again', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

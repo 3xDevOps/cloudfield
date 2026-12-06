@@ -152,7 +152,9 @@ type KnowledgeDelivery struct {
 	NoticeError string
 	// FirstMessage and FirstMessageReason say whether a pack that goes
 	// with the session's first message was given, and why not.
-	FirstMessage       KnowledgeFirstMessage
+	FirstMessage KnowledgeFirstMessage
+	// Unreached is an open whose route gave the running agent nothing.
+	Unreached          bool
 	FirstMessageReason string
 	CreatedAt          time.Time
 	WrittenAt          *time.Time
@@ -164,7 +166,7 @@ type KnowledgeDelivery struct {
 }
 
 const knowledgeDeliveryCols = `id, run_id, member_id, seq, hash, event, channel, attempt, file_state, file_error, notice_state, notice_key, notice_error,
-	first_message, first_message_reason, created_at, written_at, noticed_at`
+	first_message, first_message_reason, unreached, created_at, written_at, noticed_at`
 
 // knowledgePendingQuery reads each live session's newest delivery and
 // open resolve mark, so its cost follows the live sessions, not the
@@ -190,7 +192,7 @@ func scanKnowledgeDelivery(row interface{ Scan(...any) error }) (*KnowledgeDeliv
 		written, noticed *int64
 	)
 	if err := row.Scan(&d.ID, &d.RunID, &d.Member, &d.Seq, &d.Hash, &d.Event, &d.Channel, &d.Attempt, &d.File, &d.FileError, &d.Notice, &d.NoticeKey,
-		&d.NoticeError, &d.FirstMessage, &d.FirstMessageReason, &created, &written, &noticed); err != nil {
+		&d.NoticeError, &d.FirstMessage, &d.FirstMessageReason, &d.Unreached, &created, &written, &noticed); err != nil {
 		return nil, err
 	}
 	d.CreatedAt, d.WrittenAt, d.NoticedAt = decodeTime(created), decodeTimePtr(written), decodeTimePtr(noticed)
@@ -363,8 +365,8 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 		}
 	}
 	var id int64
-	if err = tx.QueryRowContext(ctx, `INSERT INTO knowledge_deliveries (run_id, member_id, seq, hash, event, channel, attempt, file_state, notice_state, notice_key, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING id`, p.RunID, p.Member, p.Seq, p.Hash, p.Event, p.Channel, p.Attempt, notice, key, now).Scan(&id); err != nil {
+	if err = tx.QueryRowContext(ctx, `INSERT INTO knowledge_deliveries (run_id, member_id, seq, hash, event, channel, attempt, file_state, notice_state, notice_key, unreached, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id`, p.RunID, p.Member, p.Seq, p.Hash, p.Event, p.Channel, p.Attempt, notice, key, p.Unreached, now).Scan(&id); err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, mapConstraint(err, ErrNotFound))
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_packs (delivery_id, body, inline_body) VALUES (?, ?, ?)`, id, p.Body, p.InlineBody); err != nil {

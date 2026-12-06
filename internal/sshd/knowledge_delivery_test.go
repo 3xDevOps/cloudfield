@@ -93,11 +93,11 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	}
 	const body = "<cloudfield-context>the pack</cloudfield-context>"
 	delivered, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
-		Channel: "system prompt", Attempt: "launch", Body: body, Lines: []store.KnowledgePackLine{
-			{Form: store.KnowledgeFormFile, ItemID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace"},
-			{Form: store.KnowledgeFormFile, ItemID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
-			{Form: store.KnowledgeFormFile, ItemID: note.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "pinned note"},
-			{Form: store.KnowledgeFormFile, RunID: recent.ID, Block: "reference", Shown: "omitted", Why: "finished in the last 48h"},
+		Channel: "system prompt", Attempt: "launch", Body: body, InlineBody: body, Lines: []store.KnowledgePackLine{
+			{Form: store.KnowledgeFormInline, ItemID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace"},
+			{Form: store.KnowledgeFormInline, ItemID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
+			{Form: store.KnowledgeFormInline, ItemID: note.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "pinned note"},
+			{Form: store.KnowledgeFormInline, RunID: recent.ID, Block: "reference", Shown: "omitted", Why: "finished in the last 48h"},
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -223,8 +223,8 @@ func TestKnowledgeDeliveryWithholdsTextNamingAnUnreadableLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
-		Channel: "system prompt", Attempt: "launch", Body: "the pack", Lines: []store.KnowledgePackLine{
-			{Form: store.KnowledgeFormFile, RunID: elsewhere.ID, Block: "reference", Shown: "title", Why: "finished in the last 48h"},
+		Channel: "system prompt", Attempt: "launch", Body: "the pack", InlineBody: "the pack", Lines: []store.KnowledgePackLine{
+			{Form: store.KnowledgeFormInline, RunID: elsewhere.ID, Block: "reference", Shown: "title", Why: "finished in the last 48h"},
 		}}); err != nil {
 		t.Fatal(err)
 	}

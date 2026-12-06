@@ -67,7 +67,7 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	// The section shows what the route gave the agent or, for an open
 	// that reached none, the whole pack it recorded.
 	form, text := store.KnowledgeFormInline, d.InlineBody
-	if text == "" {
+	if d.Unreached {
 		form, text = store.KnowledgeFormFile, d.Body
 	}
 	var named []domain.MemberID
@@ -177,7 +177,7 @@ func deliveryState(d *store.KnowledgeDelivery) (string, string) {
 		return protocol.KnowledgeFirstMessage, ""
 	case d.FirstMessage == store.KnowledgeFirstMessageNotGiven:
 		return protocol.KnowledgeNotGiven, d.FirstMessageReason
-	case d.Event == store.KnowledgeOpen && d.InlineBody == "":
+	case d.Unreached:
 		return protocol.KnowledgeNotReached, ""
 	}
 	return protocol.KnowledgeGiven, ""

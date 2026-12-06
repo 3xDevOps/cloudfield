@@ -392,12 +392,13 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
     .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
     .filter((g) => g.lines.length > 0)
   const unreadable = delivery.unreadable ?? 0
+  // The time is when the pack was recorded; the store keeps no time for when a first message carried it.
   const reached: Record<string, string> = {
-    given: `given at ${delivery.event}`,
-    failed: `recorded at ${delivery.event}, not given`,
-    first_message: `recorded at ${delivery.event}; it goes with the session's first message`,
-    not_given: `recorded at ${delivery.event}, not given: ${delivery.state_reason ?? ''}`,
-    not_reached: `recorded at ${delivery.event}, not sent: the agent kept its conversation`,
+    given: delivery.channel === 'first message' ? 'given with the session\'s first message' : `given in the ${delivery.channel}`,
+    failed: 'not given',
+    first_message: 'it goes with the session\'s first message',
+    not_given: `not given: ${delivery.state_reason ?? ''}`,
+    not_reached: 'not sent: the agent kept its conversation',
   }
   return (
     <>
@@ -405,7 +406,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq} · {reached[delivery.state] ?? `recorded at ${delivery.event}, not yet given`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
+              v{delivery.seq} · recorded at {delivery.event}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span> · {reached[delivery.state] ?? 'not yet given'}
             </span>
             <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
           </span>

@@ -3,6 +3,8 @@ package scheduler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -84,8 +86,8 @@ func TestKnowledgeAClaudeOpenRecordsItsPack(t *testing.T) {
 		}
 		got := openedPrompts(t, e.rt)
 		d := latestDelivery(t, e.testEnv, e.run.ID)
-		if d.Event != store.KnowledgeOpen || d.Channel != channelSystemPrompt || d.Member != e.member.ID || !strings.Contains(d.InlineBody, "Never push to main.") {
-			t.Fatalf("delivery %+v; want the open's pack with the new rule, in the system prompt", d)
+		if d.Event != store.KnowledgeOpen || d.Channel != channelSystemPrompt || d.Member != e.member.ID || !strings.Contains(d.InlineBody, "Never push to main.") || d.File != store.KnowledgeFileWritten {
+			t.Fatalf("delivery %+v; want the open's pack with the new rule, given in the system prompt", d)
 		}
 		if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.InlineBody) {
 			t.Fatalf("%d conversations opened, the last with %q; want one, with the open's pack", len(got)-before, got[len(got)-1])
@@ -109,6 +111,71 @@ func TestKnowledgeAClaudeOpenRecordsItsPack(t *testing.T) {
 		if got := openedPrompts(t, e.rt); len(got) != before {
 			t.Fatalf("%d conversations opened; want the agent's adopted", len(got)-before)
 		}
+	})
+}
+
+// Each open that records its pack says so in the session's timeline, the
+// change a mounted Context section reads again on: a Claude open once the
+// agent's start gave it, another agent's open once it is recorded.
+func TestKnowledgeAnOpenNotesItsPackInTheTimeline(t *testing.T) {
+	t.Run("claude", func(t *testing.T) {
+		e := newFreshEnv(t)
+		sub := e.subscribe(t)
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(e.run.ID), openSwitch); err != nil {
+			t.Fatal(err)
+		}
+		waitNote(t, sub, fmt.Sprintf("context pack v%d recorded at open", latestDelivery(t, e.testEnv, e.run.ID).Seq))
+	})
+	t.Run("first message", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) })
+		sub := e.subscribe(t)
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(run.ID), openSwitch); err != nil {
+			t.Fatal(err)
+		}
+		waitNote(t, sub, fmt.Sprintf("context pack v%d recorded at open", latestDelivery(t, e.testEnv, run.ID).Seq))
+	})
+}
+
+// A Claude pack rides the system prompt of the conversation the agent's
+// start opens, so it is given only once that start opened it: a launch or
+// an open whose agent fails to start records the pack not given, with the
+// error.
+func TestKnowledgeAClaudePackIsGivenOnlyOnceItsAgentStarts(t *testing.T) {
+	const startErr = "exec: no such file"
+	failed := func(t *testing.T, e *testEnv, run domain.RunID, event store.KnowledgeDeliveryEvent) {
+		t.Helper()
+		if d := latestDelivery(t, e, run); d.Event != event || d.File != store.KnowledgeFileFailed || !strings.Contains(d.FileError, startErr) {
+			t.Fatalf("delivery %+v; want the %s's pack not given, with the start's error", d, event)
+		}
+	}
+	t.Run("open", func(t *testing.T) {
+		e := newFreshEnv(t)
+		e.rt.mu.Lock()
+		e.rt.startErr = errors.New(startErr)
+		e.rt.mu.Unlock()
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(e.run.ID), openSwitch); err == nil {
+			t.Fatal("the open succeeded with no agent to start")
+		}
+		failed(t, e.testEnv, e.run.ID, store.KnowledgeOpen)
+	})
+	t.Run("launch", func(t *testing.T) {
+		h := &hookedMemory{}
+		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+		withCoordination(t, e)
+		seedKnowledge(t, e, h.Service, true)
+		rt.mu.Lock()
+		rt.startErr = errors.New(startErr)
+		rt.mu.Unlock()
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the failed open", func() bool { return latestDelivery(t, e, run.ID).File != store.KnowledgeFilePending })
+		failed(t, e, run.ID, store.KnowledgeLaunch)
 	})
 }
 
@@ -274,6 +341,55 @@ func TestKnowledgeAHaltedWakeArmsThePackResolvedThen(t *testing.T) {
 	d := latestDelivery(t, e, run)
 	if d.Event != store.KnowledgeOpen || !strings.Contains(d.InlineBody, "Never push to main.") || !strings.HasSuffix(got, "\n\n"+d.InlineBody) {
 		t.Fatalf("message %q, delivery %+v; want the wake's pack", got, d)
+	}
+}
+
+// A pause and resume while the first message, sent with the pack, waits
+// for the agent to take it re-arms nothing: the pack goes out once, and
+// that message records it given.
+func TestKnowledgeAResumeWhileTheFirstMessageIsInFlightSendsThePackOnce(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	run := e.launch(t, "", domain.LaunchACP)
+	waitFor(t, "the pack waiting", func() bool {
+		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+			firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	})
+	launch := latestDelivery(t, e.testEnv, run.ID)
+	// The agent takes the message only once the command exits, after the
+	// prompt's acceptance grace let the session's ownership go.
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRunPrefix + "sleep 3; exit 0"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first message given", func() bool {
+		got, err := e.db.GetKnowledgeDelivery(t.Context(), launch.ID)
+		return err == nil && got.FirstMessage == store.KnowledgeFirstMessageGiven
+	})
+	if d := latestDelivery(t, e.testEnv, run.ID); d.ID != launch.ID {
+		t.Fatalf("the newest delivery is %+v; want the launch's, given", d)
+	}
+	e.prompt(t, e.sched, run.ID, "hello")
+	var packs int
+	waitFor(t, "the next message", func() bool {
+		prompts := e.rt.all()[0].wire.prompts(t)
+		if len(prompts) < 2 {
+			return false
+		}
+		packs = 0
+		for _, p := range prompts {
+			packs += strings.Count(strings.Join(textOf(p), ""), "<cloudfield-context")
+		}
+		return true
+	})
+	if packs != 1 {
+		t.Fatalf("the agent got the pack %d times; want once", packs)
 	}
 }
 

@@ -112,6 +112,9 @@ type acpRun struct {
 	// route, and pending what they need while they carry a launch's pack.
 	instructions string
 	pending      *pendingPack
+	// sendingPack is a prompt that took instructions carrying a pack and
+	// has not yet settled them: the agent may have the pack.
+	sendingPack bool
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -370,10 +373,15 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
-	r.instructions, r.pending = "", nil
+	r.instructions, r.pending, r.sendingPack = "", nil, r.pending != nil
 	var once sync.Once
 	return c, func(err error) {
 		once.Do(func() {
+			d.mu.Lock()
+			if d.runs[run] == r && c.pending != nil {
+				r.sendingPack = false
+			}
+			d.mu.Unlock()
 			if err == nil {
 				if c.pending != nil {
 					if serr := d.s.cfg.Store.SettleKnowledgeFirstMessage(context.Background(), c.pending.delivery, true, ""); serr != nil {
@@ -476,12 +484,14 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	d.mu.Lock()
 	r := d.runs[run.ID]
 	var sess *acphost.Session
-	owed := false
+	owed, sending := false, false
 	if r != nil {
-		sess, owed = r.session, r.instructions != ""
+		sess, owed, sending = r.session, r.instructions != "", r.sendingPack
 	}
 	d.mu.Unlock()
-	if sess == nil {
+	// A prompt still settling the pack it took gives it, or gives it back
+	// to the next message.
+	if sess == nil || sending {
 		return nil
 	}
 	owned, err := d.s.ownedRun(ctx, run)
@@ -814,7 +824,7 @@ func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acp
 // launch that claims the spare goes on from there as a new session's does:
 // the agent hears of its first conversation then, in the checkout and with
 // the instructions of that launch. An agent that refuses it is started again.
-func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
+func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) (err error) {
 	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
 	defer cancel()
 	// A launch's open gives its first delivery under the hold of the
@@ -836,8 +846,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		held, sess = d.holds(entry.runID)
 	}
 	if held == nil {
-		if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", err)
+		if stopErr := d.stopAdapterLocked(ctx, entry.runID); stopErr != nil {
+			slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", stopErr)
 		}
 	}
 
@@ -924,7 +934,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	if packed && fresh && pack == nil {
-		if pack, err = d.s.resolvePack(ctx, owned, launchRoute(acpChannel(profile)), nil); err != nil {
+		if pack, err = d.s.resolvePack(ctx, owned, acpLaunchRoute(profile), nil); err != nil {
 			return err
 		}
 	}
@@ -1009,9 +1019,22 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// it restores. An adopted conversation is sent none, so the open
 	// records the pack as not reaching the agent.
 	if reopen && profile.ACPSystemPrompt {
-		pack = d.s.openPack(ctx, owned, openRoute(channelSystemPrompt, adopt != nil))
+		route := openRoute(channelSystemPrompt, adopt != nil)
+		route.atStart = adopt == nil
+		pack = d.s.openPack(ctx, owned, route)
 		instructions = withPack(instructions, pack)
 	}
+	// A system prompt's pack is given once the agent's start opens the
+	// conversation with it, and not given when the open fails first.
+	var starting *contextPack
+	if pack != nil && pack.atStart {
+		starting = pack
+	}
+	defer func() {
+		if starting != nil {
+			d.s.startedPack(ctx, owned, starting, err)
+		}
+	}()
 	stderr := &tailBuffer{max: acpStderrTail}
 	var stdout io.Reader
 	var stdin io.WriteCloser
@@ -1195,7 +1218,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				slog.Warn("scheduler: stop the previous ACP server", "run", runID, "error", stopErr)
 			}
 			d.s.keepLaunchHold(entry.runID, releaseOwner)
-			releaseOwner = nil
+			releaseOwner, starting = nil, nil
 			return d.open(parent, entry, how)
 		}
 	} else {
@@ -1216,6 +1239,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.forget(entry, exec)
 		}
 		return adapterError(fmt.Errorf("open the agent conversation: %w", err), stderr)
+	}
+	if starting != nil {
+		d.s.startedPack(ctx, owned, starting, nil)
+		starting = nil
 	}
 	if run.Spare {
 		r.session, r.held = sess, true
@@ -1266,15 +1293,16 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	// Another agent gets an open's pack with its next message, which
 	// carries its instructions only while the conversation it has now,
-	// restored or started anew, has answered none.
+	// restored or started anew, has answered none, its task's first
+	// prompt included. A Background run's prompt is its task's, sent here.
 	if reopen && !profile.ACPSystemPrompt {
-		reached := task == "" && !inFlight && !acphost.Answered(sess.Log())
+		reached := !oneShot && !inFlight && !acphost.Answered(sess.Log())
 		route := openRoute(channelFirstMessage, !reached)
 		if pack = d.s.openPack(ctx, owned, route); reached && pack != nil {
 			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 		}
 	}
-	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
+	if systemPrompt == "" && (task == "" && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
 		// Under the lock: a spare's agent is published while it waits.
 		d.mu.Lock()
 		r.instructions, r.pending = instructions, pending

@@ -6344,12 +6344,14 @@ and applies again once there is room. Sections (`details.tsx`):
   delivery and text together; a reply a newer read made stale is
   dropped. While the text is open each re-read asks for it too, so an
   unchanged pack keeps it open; while the pack waits for the first
-  message, a change of the session's title, status or mode reads again.
-  Version ("given at launch", "recorded at launch, not yet given",
-  "recorded at launch; it goes with the session's first message",
-  "recorded at launch, not given: <reason>", "recorded at open, not
-  sent: the agent kept its conversation", or "recorded at launch, not
-  given" with the write error in red) and Route, each with a muted hint; the **Show the pack text** secondary
+  message, a change of the session's title, status or mode reads again,
+  and so does a session's `context pack ...` timeline note. Version
+  ("v2 · recorded at launch, <time> · " then "given in the <route>",
+  "given with the session's first message", "it goes with the session's
+  first message", "not given: <reason>", "not sent: the agent kept its
+  conversation", "not yet given", or "not given" with the write error in
+  red; the time is when the pack was recorded) and Route, each with a
+  muted hint; the **Show the pack text** secondary
   button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the
   text is not there (deleted by a purge, the session changed hands, not

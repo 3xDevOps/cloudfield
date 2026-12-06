@@ -273,17 +273,23 @@ what it gets with the switch off, and no pack is recorded.
 
 Every later open of an Enhanced session (a server restart, a wake, a
 resume after a pause, a switch from Standard, a move to another account)
-records its own pack, resolved for the owner the session has then.
-Claude Code gets it in the system prompt of the conversation it
-restores. A conversation the server adopts from the agent's keeper
+records its own pack, resolved for the owner the session has then, and
+notes it in the session's timeline (`context pack v<n> recorded at
+open`). Claude Code gets it in the system prompt of the conversation it
+restores. That pack, like an Enhanced Claude launch's, is given once
+the agent's start opened the conversation, and not given, with the
+start's error, when the start fails first. A conversation the server adopts from the agent's keeper
 after a restart is sent nothing, so its pack is recorded with no route
 bytes and owes the agent a notice. Another Enhanced agent gets it with
 its next message while its conversation, restored or started anew, has
-answered nothing; otherwise its pack is recorded the same way. A resume
-after a pause and the wake of a VM kept in memory keep the conversation:
-instructions still owed to its first message carry the pack resolved
-then. A move to another account sends those instructions with its
-continuation prompt, as a second text block opening with a blank line.
+answered nothing, its task's first prompt included, as after a refused
+sign-in or a usage limit; otherwise its pack is recorded the same way. A
+resume after a pause and the wake of a VM kept in memory keep the
+conversation: instructions still owed to its first message carry the
+pack resolved then, unless a message that took them is still waiting for
+the agent, which then gives them or hands them back. A move to another
+account sends those instructions with its continuation prompt, as a
+second text block opening with a blank line.
 With the switch off, an open gives what it gives without the pack, the
 team memory brief built from the knowledge store's pins, and records
 nothing.
@@ -393,18 +399,22 @@ starts or changes hands, a note or rule is removed, any session is deleted, your
 or the switch changes. With the switch off it is not there. It shows
 the session's newest pack:
 
-- **Version**: the pack's `version`, what gave it (`launch` or `open`)
-  and when, and whether it reached the agent (the response's `state`,
-  with `state_reason`): "given at launch" once its route carried it,
-  a first message included; "recorded at launch, not yet given" while
-  its write has not completed; "recorded at launch, not given" with the
-  recorded error when its write failed; "recorded at launch; it goes
-  with the session's first message" while it waits for that message;
-  "recorded at launch, not given: <reason>" when that message never
-  carried it, with the reason the server recorded; and "recorded at
-  open, not sent: the agent kept its conversation" for an open that sent
-  the agent nothing. While a pack waits for the first message, the
-  section reads again when the session's title, status or mode changes.
+- **Version**: the pack's `version`, what recorded it (`launch` or
+  `open`) and when, then whether it reached the agent (the response's
+  `state`, with `state_reason`): "given in the system prompt" (or the
+  route's name) once its route carried it; "given with the session's
+  first message" once that message did, a time the server does not
+  record; "it goes with the session's first message" while it waits for
+  that message; "not given: <reason>" when that message never carried
+  it, with the reason the server recorded; "not sent: the agent kept its
+  conversation" for an open that sent the agent nothing; "not yet given"
+  while its write has not completed; and "not given" with the recorded
+  error when its write, or for a Claude pack the agent's start, failed.
+  A purge that deletes the pack's text keeps this line. For example:
+  `v2 · recorded at open, 3 minutes ago · given in the system prompt`.
+  While a pack waits for the first message, the section reads again
+  when the session's title, status or mode changes, and on any open's
+  timeline note.
 - **Route**: the route that carries the pack to the agent, such as
   `system prompt`.
 - A line naming the authority items over budget whose ids alone the

@@ -3406,9 +3406,12 @@ END;
 	// and inline_body, what its route gave the agent, '' where the route
 	// gave nothing. Each line names its form, and positions count within
 	// it. A pack recorded before this was given on its route whole, so it
-	// is both forms. The purge triggers name the rebuilt table, so they are
-	// created again after it.
+	// is both forms. unreached is an open whose route gave the running
+	// agent nothing, kept on the delivery so a purge of its pack leaves it.
+	// The purge triggers name the rebuilt table, so they are created again
+	// after it.
 	`
+ALTER TABLE knowledge_deliveries ADD COLUMN unreached INTEGER NOT NULL DEFAULT 0 CHECK (unreached IN (0, 1));
 ALTER TABLE knowledge_packs ADD COLUMN inline_body TEXT NOT NULL DEFAULT '';
 UPDATE knowledge_packs SET inline_body = body;
 DROP TRIGGER knowledge_packs_version_purge;
