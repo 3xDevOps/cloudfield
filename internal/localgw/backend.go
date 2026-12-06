@@ -409,8 +409,11 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 			}
 		}
 	}
-	client, err := conn.Control()
+	client, err := conn.ControlContext(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
+		}
 		b.invalidate(conn)
 		return nil, endToEnd(cfg, err)
 	}

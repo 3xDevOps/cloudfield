@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -77,8 +78,42 @@ func (w channelStdin) Close() error                { return w.ch.CloseWrite() }
 
 type ptyGeometry struct{ cols, rows uint }
 
-func (c *Conn) openSubsystem(name string, pty *ptyGeometry) (*sessionStream, error) {
-	ch, reqs, err := c.client.OpenChannel("session", nil)
+// openChannel opens a channel until ctx ends or the connection does. An
+// open sent on a connection x/crypto has just found ended is never
+// answered and never fails, so the end itself is waited for.
+func (c *Conn) openChannel(ctx context.Context, kind string, extra []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	type opened struct {
+		ch   ssh.Channel
+		reqs <-chan *ssh.Request
+		err  error
+	}
+	result := make(chan opened)
+	abandoned := make(chan struct{})
+	go func() {
+		ch, reqs, err := c.client.OpenChannel(kind, extra)
+		select {
+		case result <- opened{ch: ch, reqs: reqs, err: err}:
+		case <-abandoned:
+			if err == nil {
+				_ = ch.Close()
+			}
+		}
+	}()
+	ended := c.ended()
+	select {
+	case o := <-result:
+		return o.ch, o.reqs, o.err
+	case <-ended:
+		close(abandoned)
+		return nil, nil, fmt.Errorf("the connection ended: %w", c.endErr)
+	case <-ctx.Done():
+		close(abandoned)
+		return nil, nil, ctx.Err()
+	}
+}
+
+func (c *Conn) openSubsystem(ctx context.Context, name string, pty *ptyGeometry) (*sessionStream, error) {
+	ch, reqs, err := c.openChannel(ctx, "session", nil)
 	if err != nil {
 		return nil, fmt.Errorf("cli: open ssh channel: %w", err)
 	}
@@ -168,7 +203,12 @@ func (t *TerminalStream) Resize(cols, rows uint) error {
 }
 
 func (c *Conn) Control() (*protocol.Client, error) {
-	stream, err := c.openSubsystem(protocol.SubsystemControl, nil)
+	return c.ControlContext(context.Background())
+}
+
+// ControlContext is Control whose wait for the channel ends with ctx.
+func (c *Conn) ControlContext(ctx context.Context) (*protocol.Client, error) {
+	stream, err := c.openSubsystem(ctx, protocol.SubsystemControl, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +361,7 @@ func refusal(what string, code int, message string, data json.RawMessage) error 
 // openStream decodes the ack whether or not it is a refusal; detecting
 // refusal is the caller's job.
 func (c *Conn) openStream(name string, pty *ptyGeometry, header any, what string, ack any) (*bufferedStream, error) {
-	stream, err := c.openSubsystem(name, pty)
+	stream, err := c.openSubsystem(context.Background(), name, pty)
 	if err != nil {
 		return nil, err
 	}
