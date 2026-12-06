@@ -50,6 +50,10 @@ if [ "${GUI_INTERRUPTS:-0}" = 1 ] && [ "${1:-}" = gui ]; then
 	exit 130
 fi
 printf 'aether %s\n' "$*" >>"$CMD_LOG"
+if [ "${1:-}" = version ]; then
+	sed -n 's/^# release \([^ ]*\) .*/\1/p' "$0"
+	exit 0
+fi
 # The last lines the real build prints, which name the launcher.
 if [ "${STUB_OS:-Linux}" = Darwin ]; then
 	echo "installed $HOME/Applications/Cloudfield.app"
@@ -802,6 +806,70 @@ STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
 printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+
+# --- either layout: every name runs the release just installed ----------
+#
+# old: aether the file, cloudfield and cfd links to it. swapped: cloudfield
+# the file, aether a link to it, cfd a link to aether. An install, rerun,
+# upgrade or downgrade keeps the layout it finds and moves every name.
+
+make_release v0.0.1-test
+
+# lay_out LAYOUT TAG puts TAG's CLI in $bindir in LAYOUT.
+lay_out() {
+	real=aether
+	[ "$1" = old ] || real=cloudfield
+	cp "$fixtures/releases/$2/aether-linux-amd64" "$bindir/$real"
+	chmod 0755 "$bindir/$real"
+	if [ "$1" = old ]; then
+		ln -s aether "$bindir/cloudfield"
+	else
+		ln -s cloudfield "$bindir/aether"
+	fi
+	ln -s aether "$bindir/cfd"
+}
+
+# layout_is LAYOUT TAG checks the shape of LAYOUT, one copy of the CLI and
+# no staged file left, and that each name prints TAG as its version.
+layout_is() {
+	real=aether link=cloudfield
+	[ "$1" = old ] || { real=cloudfield link=aether; }
+	[ -f "$bindir/$real" ] && [ ! -L "$bindir/$real" ] || fail "$bindir/$real is not a file"
+	[ "$(ls -l "$bindir/$real" | awk '{print $2}')" = 1 ] || fail "$bindir/$real has a second hard link"
+	[ "$(readlink "$bindir/$link")" = "$real" ] || fail "$bindir/$link is not a link to $real"
+	[ "$(readlink "$bindir/cfd")" = aether ] || fail "$bindir/cfd is not a link to aether"
+	! ls -a "$bindir" | grep -q '\.install\.' || fail "a staged file was left in $bindir"
+	for name in aether cloudfield cfd; do
+		[ "$("$bindir/$name" version)" = "$2" ] || fail "$name prints $("$bindir/$name" version), want $2"
+	done
+}
+
+reset "a fresh install makes aether the file"
+sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+layout_is old v0.0.0-test
+printed "installed $bindir/aether v0.0.0-test"
+
+for layout in old swapped; do
+	for move in reinstall:v0.0.0-test:v0.0.0-test upgrade:v0.0.0-test:v0.0.1-test downgrade:v0.0.1-test:v0.0.0-test; do
+		from="${move#*:}"
+		from="${from%%:*}"
+		to="${move##*:}"
+		reset "${move%%:*} over the $layout layout"
+		lay_out "$layout" "$from"
+		AETHER_VERSION="$to" sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+		layout_is "$layout" "$to"
+	done
+done
+printed "installed $bindir/cloudfield v0.0.0-test"
+
+reset "a stale /usr/local/bin in the swapped layout names its file"
+lay_out swapped v0.0.0-test
+mv "$bindir/aether" "$bindir/cloudfield" "$bindir/cfd" "$sysbin/"
+(
+	unset AETHER_BIN_DIR
+	sh "$script" --role client
+) >"$out" 2>&1 || fail "installer exited non-zero"
+printed "sudo rm -f $sysbin/aether $sysbin/cloudfield $sysbin/cfd"
 
 # On macOS a release before cfd, started as cfd, saves .../cfd for
 # programs to run, so the installer neither makes cfd nor runs the binary

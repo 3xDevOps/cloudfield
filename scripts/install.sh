@@ -847,12 +847,23 @@ for name in aether-server aether; do
 done
 pending="$order"
 replacing=yes
+# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
+# file: writing it moves every name to the new release, while writing at
+# aether would leave cloudfield, and the paths saved as .../cloudfield, on
+# the old one.
+cli_file=aether
+if [ -L "${BIN_DIR}/aether" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
+	[ "${BIN_DIR}/aether" -ef "${BIN_DIR}/cloudfield" ]; then
+	cli_file=cloudfield
+fi
 for name in $order; do
-	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${name}" || die "cannot install ${BIN_DIR}/${name}"
-	replaced="${replaced:+$replaced }${BIN_DIR}/${name}"
+	dest="$name"
+	[ "$name" != aether ] || dest="$cli_file"
+	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${dest}" || die "cannot install ${BIN_DIR}/${dest}"
+	replaced="${replaced:+$replaced }${BIN_DIR}/${dest}"
 	pending="${pending#"$name"}"
 	pending="${pending# }"
-	say "installed ${BIN_DIR}/${name} ${VERSION}"
+	say "installed ${BIN_DIR}/${dest} ${VERSION}"
 done
 replacing=no staged=no
 
@@ -1077,7 +1088,7 @@ check_path() {
 		[ "$warned" = yes ] || echo
 		stale="${SYSTEM_BIN_DIR}/aether"
 		for name in cloudfield cfd; do
-			if [ -L "${SYSTEM_BIN_DIR}/${name}" ] && [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
+			if [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
 				stale="${stale} ${SYSTEM_BIN_DIR}/${name}"
 			fi
 		done
