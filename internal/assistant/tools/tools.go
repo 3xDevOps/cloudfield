@@ -350,7 +350,7 @@ func (s *Server) relayed(ctx context.Context, req protocol.Request) ([]string, *
 }
 
 func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (json.RawMessage, *protocol.Error) {
-	params, reason, defaults, err := statedReason(req.Method, req.Params)
+	params, reason, err := statedReason(req.Method, req.Params)
 	if err == nil {
 		params, err = Prepare(s.Member, req.Method, params)
 	}
@@ -367,7 +367,7 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
 			return result, nil
 		}
-		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Defaults: defaults, Reason: reason}
+		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason}
 		if rpcErr := s.Summarize(ctx, &c); rpcErr != nil {
 			return nil, rpcErr
 		}
@@ -383,12 +383,28 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 	return s.Call(ctx, req.Method, req.Params)
 }
 
-// Summarize writes the card of c's call from its method, params, saved
-// defaults and stated reason, as the member is shown it. It may pin the
-// params, such as a template launch to the version it shows.
+// Summarize writes the card of c's call from its method, params, the
+// member's saved launch defaults and stated reason, as the member is shown
+// it. It may pin the params, such as a template launch to the version it
+// shows.
 func (s *Server) Summarize(ctx context.Context, c *protocol.AssistantConfirmation) *protocol.Error {
+	return s.summarizeWith(ctx, c, false)
+}
+
+// Resummarize writes again the card of a call approved earlier, keeping
+// the saved-defaults rows it showed: the server wrote them then, and a
+// launch choice saved since changes nothing the call does.
+func (s *Server) Resummarize(ctx context.Context, c *protocol.AssistantConfirmation) *protocol.Error {
+	return s.summarizeWith(ctx, c, true)
+}
+
+func (s *Server) summarizeWith(ctx context.Context, c *protocol.AssistantConfirmation, shown bool) *protocol.Error {
+	defaults := c.Defaults
 	if rpcErr := s.summarize(ctx, protocol.Request{Method: c.Method, Params: c.Params}, c); rpcErr != nil {
 		return rpcErr
+	}
+	if shown {
+		c.Defaults = defaults
 	}
 	c.Summary += defaultsNote(c.Defaults)
 	if c.Reason != "" {
@@ -623,16 +639,15 @@ func (s *Server) call(ctx context.Context, method string, params, out any) *prot
 
 // launchNames names the accounts and repositories a launch's card
 // mentions; shared are the teammates' accounts shared with the member, and
-// savedAccount the member's saved account when the launch was filled from
-// it.
+// saved the member's saved launch defaults.
 type launchNames struct {
 	member               string
 	accounts, workspaces map[string]string
 	shared               []string
-	savedAccount         string
+	saved                protocol.LaunchDefaults
 }
 
-func (s *Server) launchNames(ctx context.Context, defaults *protocol.AssistantDefaultsUse) (launchNames, *protocol.Error) {
+func (s *Server) launchNames(ctx context.Context) (launchNames, *protocol.Error) {
 	var accounts protocol.AccountListResult
 	if rpcErr := s.call(ctx, protocol.MethodAccountList, nil, &accounts); rpcErr != nil {
 		return launchNames{}, rpcErr
@@ -641,14 +656,11 @@ func (s *Server) launchNames(ctx context.Context, defaults *protocol.AssistantDe
 	if rpcErr := s.call(ctx, protocol.MethodWorkspaceList, nil, &workspaces); rpcErr != nil {
 		return launchNames{}, rpcErr
 	}
-	n := launchNames{member: s.Member, accounts: map[string]string{}, workspaces: map[string]string{}}
-	if defaults != nil && slices.Contains(defaults.Applied, "account_member_id") {
-		var saved protocol.LaunchDefaultsResult
-		if rpcErr := s.call(ctx, protocol.MethodLaunchDefaultsGet, nil, &saved); rpcErr != nil {
-			return launchNames{}, rpcErr
-		}
-		n.savedAccount = saved.Defaults.AccountMemberID
+	var saved protocol.LaunchDefaultsResult
+	if rpcErr := s.call(ctx, protocol.MethodLaunchDefaultsGet, nil, &saved); rpcErr != nil {
+		return launchNames{}, rpcErr
 	}
+	n := launchNames{member: s.Member, accounts: map[string]string{}, workspaces: map[string]string{}, saved: saved.Defaults}
 	for _, m := range accounts.Accounts {
 		n.accounts[m.ID] = cmp.Or(m.DisplayName, m.ID)
 		if m.ID != s.Member {
@@ -672,7 +684,7 @@ func (n launchNames) account(id string) string {
 	if id == "" || id == n.member {
 		return "your account"
 	}
-	if id == n.savedAccount {
+	if id == n.saved.AccountMemberID {
 		return AccountOf(n.owner(id)) + " (your saved default)"
 	}
 	return AccountOf(n.owner(id))
@@ -724,7 +736,10 @@ func (n launchNames) options(order []string, off bool, extras []string, c *proto
 	case len(order) > 0:
 		accounts := make([]string, len(order))
 		for i, id := range order {
-			accounts[i] = n.account(id)
+			accounts[i] = "your account"
+			if id != n.member {
+				accounts[i] = AccountOf(n.owner(id))
+			}
 		}
 		out = ", falling back to " + named(accounts) + " in order"
 	}
@@ -747,10 +762,11 @@ func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *p
 	if rpcErr != nil {
 		return rpcErr
 	}
-	n, rpcErr := s.launchNames(ctx, c.Defaults)
+	n, rpcErr := s.launchNames(ctx)
 	if rpcErr != nil {
 		return rpcErr
 	}
+	c.Defaults = savedUse(p, n.saved)
 	mode := p.Mode
 	if mode == "" {
 		mode = "default mode"
@@ -825,42 +841,27 @@ func (s *Server) summarizeTemplate(ctx context.Context, req protocol.Request, c 
 // maxReason bounds the assistant's stated reason on a card.
 const maxReason = 200
 
-// savedApplied are the launch fields ops may say saved defaults filled, and
-// savedSkippable those it may say it skipped or could not check.
-var (
-	savedApplied   = []string{"harness", "mode", "model", "account_member_id", "fallback", "permission"}
-	savedSkippable = []string{"harness", "mode", "model", "fallback_account_member_ids"}
-)
-
-// statedReason takes the assistant's one-line reason for a launch, and
-// what saved defaults filled into it, off its params: they are for the
-// member's card, and the server refuses params it does not know. The
-// assistant writes both, so saved_defaults may name only launch fields, and
-// its reasons are cut to fit a card.
-func statedReason(method string, params json.RawMessage) (json.RawMessage, string, *protocol.AssistantDefaultsUse, error) {
+// statedReason takes the assistant's one-line reason for a launch off its
+// params: it is for the member's card, and the server refuses params it
+// does not know. Its reasons are cut to fit a card. A saved_defaults
+// field is taken off unread: the card reads the saved defaults itself.
+func statedReason(method string, params json.RawMessage) (json.RawMessage, string, error) {
 	if !slices.Contains([]string{protocol.MethodRunLaunch, protocol.MethodTemplateLaunch}, method) || len(params) == 0 || string(params) == "null" {
-		return params, "", nil, nil
+		return params, "", nil
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(params, &fields); err != nil {
-		return nil, "", nil, errors.New("params must be an object")
+		return nil, "", errors.New("params must be an object")
 	}
 	rawReason, stated := fields["reason"]
-	rawDefaults, noted := fields["saved_defaults"]
+	_, noted := fields["saved_defaults"]
 	if !stated && !noted {
-		return params, "", nil, nil
+		return params, "", nil
 	}
 	var reason string
 	if stated {
 		if err := json.Unmarshal(rawReason, &reason); err != nil {
-			return nil, "", nil, errors.New("reason must be a string")
-		}
-	}
-	var defaults *protocol.AssistantDefaultsUse
-	if noted {
-		var err error
-		if defaults, err = savedUse(rawDefaults); err != nil {
-			return nil, "", nil, err
+			return nil, "", errors.New("reason must be a string")
 		}
 	}
 	delete(fields, "reason")
@@ -869,59 +870,72 @@ func statedReason(method string, params json.RawMessage) (json.RawMessage, strin
 	if r := []rune(reason); len(r) > maxReason {
 		reason = string(r[:maxReason]) + "…"
 	}
-	return out, reason, defaults, err
+	return out, reason, err
 }
 
-func savedUse(raw json.RawMessage) (*protocol.AssistantDefaultsUse, error) {
-	var d *protocol.AssistantDefaultsUse
-	if err := json.Unmarshal(raw, &d); err != nil || d == nil {
-		return nil, errors.New("saved_defaults must be the fields saved defaults filled, skipped and left unchecked")
-	}
-	for _, field := range d.Applied {
-		if !slices.Contains(savedApplied, field) {
-			return nil, fmt.Errorf("saved_defaults.applied names %q, which is not one of %s", truncate(field), strings.Join(savedApplied, ", "))
+// savedUse compares launch p with the member's saved defaults d: the fields
+// it sets as saved, and each saved agent, mode or model it replaces, with
+// what it asks for instead.
+func savedUse(p protocol.RunLaunchParams, d protocol.LaunchDefaults) *protocol.AssistantDefaultsUse {
+	var u protocol.AssistantDefaultsUse
+	compare := func(field, saved, launched string) {
+		switch {
+		case saved == "":
+		case launched == saved:
+			u.Applied = append(u.Applied, field)
+		case launched == "":
+			u.Skipped = append(u.Skipped, protocol.AssistantDefaultSkip{Field: field, Reason: "this launch leaves it to Cloudfield's default"})
+		default:
+			u.Skipped = append(u.Skipped, protocol.AssistantDefaultSkip{Field: field, Reason: "this launch asks for " + truncate(launched)})
 		}
 	}
-	d.Applied = d.Applied[:min(len(d.Applied), len(savedApplied))]
-	notes := func(list []protocol.AssistantDefaultSkip, name string) ([]protocol.AssistantDefaultSkip, error) {
-		list = list[:min(len(list), maxNamed)]
-		for i, n := range list {
-			if !slices.Contains(savedSkippable, n.Field) {
-				return nil, fmt.Errorf("saved_defaults.%s names %q, which is not one of %s", name, truncate(n.Field), strings.Join(savedSkippable, ", "))
-			}
-			list[i].Reason = truncate(n.Reason)
-		}
-		return list, nil
+	compare("harness", d.Agent, p.Harness)
+	choice := d.Agents[p.Harness]
+	compare("mode", choice.Mode, p.Mode)
+	compare("model", choice.Model, p.Model)
+	if d.AccountMemberID != "" && p.AccountMemberID == d.AccountMemberID {
+		u.Applied = append(u.Applied, "account_member_id")
 	}
-	var err error
-	if d.Skipped, err = notes(d.Skipped, "skipped"); err != nil {
-		return nil, err
+	if savedFallback(d.Fallback, p.FallbackAccountMemberIDs, p.NoFallback) {
+		u.Applied = append(u.Applied, "fallback")
 	}
-	if d.Unchecked, err = notes(d.Unchecked, "unchecked"); err != nil {
-		return nil, err
+	if d.Permission != "" && p.Permission == d.Permission {
+		u.Applied = append(u.Applied, "permission")
 	}
-	return d, nil
+	if len(u.Applied) == 0 && len(u.Skipped) == 0 {
+		return nil
+	}
+	return &u
 }
 
-// defaultsNote says on a launch card which fields saved defaults filled,
-// which saved choices the launch skipped and why, and which it could not
-// check on the launch's account.
+// savedFallback reports whether a launch's fallback order and no_fallback
+// are the saved fallback f.
+func savedFallback(f *protocol.LaunchFallbackDefault, order []string, off bool) bool {
+	switch {
+	case f == nil:
+		return false
+	case f.Policy == protocol.FallbackOff:
+		return off && len(order) == 0
+	case f.Policy == protocol.FallbackOrdered:
+		return !off && len(order) > 0 && slices.Equal(order, f.Order)
+	case f.Policy == protocol.FallbackAutomatic:
+		return !off && len(order) == 0
+	}
+	return false
+}
+
+// defaultsNote says on a launch card which fields match the member's saved
+// defaults, and which saved choices the launch replaces.
 func defaultsNote(d *protocol.AssistantDefaultsUse) string {
 	if d == nil {
 		return ""
 	}
 	var parts []string
 	if len(d.Applied) > 0 {
-		parts = append(parts, "From your saved defaults: "+strings.Join(d.Applied, ", "))
+		parts = append(parts, "Matches your saved defaults: "+strings.Join(d.Applied, ", "))
 	}
 	for _, skip := range d.Skipped {
 		parts = append(parts, fmt.Sprintf("Saved %s not used: %s", skip.Field, skip.Reason))
-	}
-	for _, n := range d.Unchecked {
-		parts = append(parts, fmt.Sprintf("Saved %s not checked: %s", n.Field, n.Reason))
-	}
-	if len(parts) == 0 {
-		return ""
 	}
 	return ". " + strings.Join(parts, ". ")
 }

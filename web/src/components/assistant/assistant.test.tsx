@@ -596,23 +596,21 @@ describe('confirmations', () => {
     expect(rows.Fallback).toBe('Your logins only')
   })
 
-  it('says which launch choices came from saved defaults, which saved ones were skipped or unchecked, and why', async () => {
+  it('says which launch choices match saved defaults and what the launch asks for instead of a saved one', async () => {
     useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account (your saved default), no fallback: "Add the export"',
-        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', account_member_id: 'mem_bob', no_fallback: true, task: 'Add the export' },
-        defaults: { applied: ['harness', 'mode', 'account_member_id', 'fallback', 'model'], skipped: [{ field: 'mode', reason: 'enhanced mode is not installed' },
-          { field: 'fallback_account_member_ids', reason: 'mem_ada: not shared' }, { field: 'fallback_account_member_ids', reason: 'mem_cy: not shared' }],
-          unchecked: [{ field: 'model', reason: 'no current model list' }] } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (tui) in api on "Bob"\'s account (your saved default), no fallback: "Add the export"',
+        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'tui', account_member_id: 'mem_bob', no_fallback: true, task: 'Add the export' },
+        defaults: { applied: ['harness', 'account_member_id', 'fallback'], skipped: [{ field: 'mode', reason: 'this launch asks for tui' },
+          { field: 'model', reason: "this launch leaves it to Cloudfield's default" }] } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude/ })
     const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
-    expect(rows['From your saved defaults']).toBe('agent, mode, account, fallback, model')
-    expect(rows['Saved mode not used']).toBe('enhanced mode is not installed')
-    expect(Object.values(rows).filter((v) => v?.includes('not shared'))).toEqual(['mem_ada: not shared; mem_cy: not shared'])
-    expect(rows['Saved model not checked']).toBe('no current model list')
+    expect(rows['Matches your saved defaults']).toBe('agent, account, fallback')
+    expect(rows['Saved mode not used']).toBe('this launch asks for tui')
+    expect(rows['Saved model not used']).toBe("this launch leaves it to Cloudfield's default")
     expect(rows.Account).toBe("Bob's account, shared with you")
   })
 

@@ -430,7 +430,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 				prior.Harness, prior.CreatedAt, prior.ID), out, nil
 		}
 	}
-	res, finished, err := launch(ctx, c, protocol.MethodRunLaunch, withReason(params, in.Reason, c.surface, fill), func(res protocol.RunLaunchResult, err error) {
+	res, finished, err := launch(ctx, c, protocol.MethodRunLaunch, withReason(params, in.Reason), func(res protocol.RunLaunchResult, err error) {
 		if err == nil && res.Waiting != nil {
 			// An unreadable time is the zero time: the key is not kept.
 			at, _ := time.Parse(time.RFC3339, res.Waiting.ExpiresAt)
@@ -477,13 +477,11 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	return fmt.Sprintf("Launched session %s (%s) on %s.", res.Run.ID, res.Run.Status, accountName(receipt)), out, nil
 }
 
-// withReason adds the assistant's stated reason, and on the assistant what
-// saved defaults filled, to a launch's params, for the member's
-// confirmation card; the assistant's socket takes both off before the call
-// reaches the server.
-func withReason(params any, reason string, s Surface, fill savedFill) any {
-	noted := s == Assistant && (len(fill.Applied) > 0 || len(fill.Skipped) > 0 || len(fill.Unchecked) > 0)
-	if reason == "" && !noted {
+// withReason adds the assistant's stated reason to a launch's params, for
+// the member's confirmation card; the assistant's socket takes it off
+// before the call reaches the server.
+func withReason(params any, reason string) any {
+	if reason == "" {
 		return params
 	}
 	// params are a launch's own params struct, which always encodes as an
@@ -491,12 +489,7 @@ func withReason(params any, reason string, s Surface, fill savedFill) any {
 	b, _ := json.Marshal(params)
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(b, &fields)
-	if reason != "" {
-		fields["reason"], _ = json.Marshal(reason)
-	}
-	if noted {
-		fields["saved_defaults"], _ = json.Marshal(protocol.AssistantDefaultsUse{Applied: fill.Applied, Skipped: fill.Skipped, Unchecked: fill.Unchecked})
-	}
+	fields["reason"], _ = json.Marshal(reason)
 	return fields
 }
 
