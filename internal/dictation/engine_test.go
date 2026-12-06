@@ -40,7 +40,8 @@ func (c *slowContainers) RemoveDictation(_ context.Context, owner string) error 
 }
 
 // A client that gives up while the model loads leaves the engine loading,
-// so retrying does not start it over each time; a new install replaces it.
+// so retrying or warming does not start it over each time; a new install
+// replaces it.
 // Only this install's container is ever started or removed.
 func TestEngineKeepsLoadingWhenARequestEnds(t *testing.T) {
 	dir, err := os.MkdirTemp("", "dict")
@@ -63,6 +64,11 @@ func TestEngineKeepsLoadingWhenARequestEnds(t *testing.T) {
 	}
 	transcribe()
 	transcribe()
+	warm, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if werr := engine.Warm(warm); werr == nil || !strings.Contains(werr.Error(), "request ended while the engine was starting") {
+		t.Fatalf("Warm = %v; want it to wait on the engine already loading", werr)
+	}
 	if containers.starts != 1 || containers.removes != 0 {
 		t.Fatalf("starts %d, removes %d; want one start and no removal", containers.starts, containers.removes)
 	}

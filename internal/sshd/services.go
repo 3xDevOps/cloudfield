@@ -69,7 +69,7 @@ type Services struct {
 	Watches WatchService
 	// Preferences keeps each member's private assistant preferences.
 	Preferences PreferenceService
-	// Dictation transcribes recorded clips.
+	// Dictation turns recorded clips and live speech into text.
 	Dictation DictationService
 	// Questions keeps the questions sessions ask their owners.
 	Questions QuestionService

@@ -283,7 +283,7 @@ func callBound(method string) time.Duration {
 		return transferTimeout
 	case protocol.MethodTerminalExec, protocol.MethodEnvDraft:
 		return protocol.TerminalExecTimeout + callTimeout
-	case protocol.MethodDictationTranscribe:
+	case protocol.MethodDictationTranscribe, protocol.MethodDictationStream:
 		return protocol.DictationTimeout + callTimeout
 	case protocol.MethodAgentLoginResult:
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout

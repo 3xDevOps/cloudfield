@@ -30,6 +30,9 @@ import (
 // Transcriber turns PCM16 mono 16 kHz samples into text.
 type Transcriber interface {
 	Transcribe(ctx context.Context, pcm []byte) (string, error)
+	// Warm starts the engine if it is not running and waits until it
+	// accepts clips.
+	Warm(ctx context.Context) error
 	Close() error
 }
 
@@ -139,6 +142,20 @@ func (s *sidecar) Transcribe(ctx context.Context, pcm []byte) (string, error) {
 	}
 	s.armIdle()
 	return text, err
+}
+
+func (s *sidecar) Warm(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return unavailable("dictation is shutting down")
+	}
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	_, err := s.running(ctx)
+	s.armIdle()
+	return err
 }
 
 // armIdle removes the live engine after idleStop without a request.
