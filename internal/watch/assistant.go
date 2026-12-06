@@ -43,7 +43,7 @@ type Assistant interface {
 func (s *Service) UseAssistant(a Assistant) { s.assistant = a }
 
 // followKeyPrefix starts the idempotency key of every watch Follow makes.
-const followKeyPrefix = "assistant:"
+const followKeyPrefix = protocol.WatchServerKeyPrefix
 
 // Follow watches run for member on the assistant's behalf, on the run's
 // default conditions: one assistant watch per member and run, returned as
@@ -104,10 +104,14 @@ func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain
 		if err != nil {
 			return res, err
 		}
-		switch res.Watch.State {
-		case protocol.WatchExpired:
+		switch {
+		case res.Watch.Source != protocol.WatchSourceAssistant:
+			// A watch another client made under this key stays its own.
+			key = followKeyPrefix + string(run) + "|" + res.Watch.ID
+			continue
+		case res.Watch.State == protocol.WatchExpired:
 			return s.renew(ctx, member, res.Watch.ID, !held)
-		case protocol.WatchDone:
+		case res.Watch.State == protocol.WatchDone:
 			r, err := s.store.GetRun(ctx, run)
 			if err != nil {
 				return protocol.WatchResult{}, fmt.Errorf("session %s: %w", run, err)

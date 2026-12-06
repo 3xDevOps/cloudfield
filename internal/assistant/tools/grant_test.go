@@ -49,3 +49,27 @@ func TestQuestionAnswerOnlyForAMemberWhoUsesGrants(t *testing.T) {
 		t.Fatalf("answer for a member who uses grants = %v after %d cards, calls %v; want it judged and run", perr, cards, caller.calls)
 	}
 }
+
+// TestAWatchTheServerWouldRefuseIsRefusedBeforeACard: a relaying
+// watch.create from the Assistant naming another source or a server key is
+// refused before any card or call.
+func TestAWatchTheServerWouldRefuseIsRefusedBeforeACard(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+		cards++
+		return nil
+	}}
+	for _, params := range []string{
+		`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-2"],"source":"dashboard"}`,
+		`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-2"],"idempotency_key":"assistant:run-1"}`,
+	} {
+		req := protocol.Request{Method: protocol.MethodWatchCreate, Params: json.RawMessage(params)}
+		if _, perr := s.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("%s = %v, want it refused as invalid", params, perr)
+		}
+	}
+	if cards != 0 || len(caller.calls) != 0 {
+		t.Fatalf("refused watches raised %d cards and called %v", cards, caller.calls)
+	}
+}

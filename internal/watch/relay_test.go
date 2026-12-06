@@ -306,3 +306,68 @@ func TestTheAssistantsRelayStopsWhilePausedAndAtAnotherOwner(t *testing.T) {
 		t.Fatalf("relay_to after the refusal = %v, want none", got)
 	}
 }
+
+// TestAnAssistantUpdateThatRelaysTakesTheAssistantsChecks: while Ada is
+// paused, a relay her Assistant sets on her own watch, or resumes, is
+// refused as its own watch's would be and makes the watch adopted; her own
+// relay, and an Assistant change that adds no session to it, keep the
+// watch hers.
+func TestAnAssistantUpdateThatRelaysTakesTheAssistantsChecks(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	if _, err := h.db.PauseDelegates(h.ctx, h.ada.ID, store.GrantWriter{By: h.ada.ID, Via: "phone"}); err != nil {
+		t.Fatal(err)
+	}
+	paused, resumed, label := true, false, "nightly"
+	for _, c := range []struct {
+		name      string
+		relayed   bool
+		update    func(id string, target domain.RunID) error
+		wantOwner string
+		wantRelay string
+	}{
+		{"Ada sets the relay", false, func(id string, target domain.RunID) error {
+			_, err := h.svc.Update(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, RelayTo: &[]string{string(target)}})
+			return err
+		}, protocol.WatchSourceDashboard, protocol.WatchStatusDelivered},
+		{"the Assistant sets the relay", false, func(id string, target domain.RunID) error {
+			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, RelayTo: &[]string{string(target)}})
+			return err
+		}, protocol.WatchSourceAssistant, protocol.WatchStatusFailed},
+		{"the Assistant resumes the relay", true, func(id string, _ domain.RunID) error {
+			if _, err := h.svc.Update(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Paused: &paused}); err != nil {
+				return err
+			}
+			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Paused: &resumed})
+			return err
+		}, protocol.WatchSourceAssistant, protocol.WatchStatusFailed},
+		{"the Assistant renames a relaying watch, its card naming the same relay", true, func(id string, target domain.RunID) error {
+			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Label: &label, RelayTo: &[]string{string(target)}})
+			return err
+		}, protocol.WatchSourceDashboard, protocol.WatchStatusDelivered},
+	} {
+		build, target := h.run(h.ada, "Build"), h.run(h.ada, "Integrate")
+		p := protocol.WatchCreateParams{Target: runTarget(build), Conditions: []string{protocol.WatchFinished}}
+		if c.relayed {
+			p.RelayTo = []string{string(target.ID)}
+		}
+		res, err := h.svc.Create(h.ctx, h.ada.ID, p)
+		if err != nil {
+			t.Fatalf("%s: Create: %v", c.name, err)
+		}
+		if err := c.update(res.Watch.ID, target.ID); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if w := h.watchState(res.Watch.ID); w.Source != c.wantOwner || w.Adopted != (c.wantOwner == protocol.WatchSourceAssistant) {
+			t.Fatalf("%s: source %q adopted %v, want %q", c.name, w.Source, w.Adopted, c.wantOwner)
+		}
+		h.status(build, domain.RunFailed, "", "tests failed")
+		h.eventually(c.name+": the relay settled", func() bool {
+			notes := h.notices(res.Watch.ID)
+			return len(notes) == 1 && relayOf(notes[0], target.ID).Status != protocol.WatchStatusPending
+		})
+		if d := relayOf(h.notices(res.Watch.ID)[0], target.ID); d.Status != c.wantRelay {
+			t.Fatalf("%s: relay = %+v, want %s", c.name, d, c.wantRelay)
+		}
+	}
+}

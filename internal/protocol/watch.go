@@ -45,6 +45,10 @@ const (
 	WatchSourceMCP       = "mcp"
 )
 
+// WatchServerKeyPrefix starts the idempotency keys of the watches the
+// server makes for the Assistant; no client may send one.
+const WatchServerKeyPrefix = "assistant:"
+
 const (
 	WatchChannelPush  = "push"
 	WatchChannelInApp = "in_app"
