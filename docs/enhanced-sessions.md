@@ -1146,12 +1146,16 @@ prints, a secret included, can be in it
   ordinary questions still wait for you. When the session cannot append to
   its item log (a full disk or a closed log), the server logs an error naming
   the questions, and the session's reason gains `; the session could not show
-  dismissed Codex questions: <error>` once the turn ends or its background
-  work changes, not the moment it happens, until the next prompt or
-  autonomous turn starts. The dashboard shows it after the reason, past a
-  dash. An agent's question or
-  reported outcome replaces the reason and the warning with it. If the
-  reason cannot be written either, only the server log has it.
+  dismissed Codex questions: <error>`, without the log's path. It shows from
+  the turn's end or the next change in its background work, not the moment
+  it happens, and follows whatever reason the session shows until the next
+  prompt or autonomous turn starts; an agent's question or reported outcome
+  replaces it. The dashboard and `attention.list` show it after the
+  reason, past a dash. The whole reason stays within 256 characters: the part before the
+  warning is cut in the middle, and the warning, past half of that, at its
+  end. A dismissal while the session is idle, with no turn or
+  background work to report, shows only in the server log, and a server
+  restart loses the warning.
 - Only Claude Code and OpenCode 2 report background work, and OpenCode 2
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
