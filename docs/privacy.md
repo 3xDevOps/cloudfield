@@ -536,8 +536,9 @@ In a workspace whose knowledge switch is on, the server keeps every
 (`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
 the pack's full text as the agent's route carries it, which quotes rules
 in full and pinned notes, proposals, decision notes and recent sessions
-by title; each item version and session it names and why; and the
-route. It also keeps, per session, the last error of a pack
+by title; each item version and session it names and why; the route;
+the member it was resolved for; and, for a pack that goes with the
+first message, whether it was given and why not. It also keeps, per session, the last error of a pack
 that could not be built (`knowledge_resolves`). A pack is a record and is
 never given again. Deleting a session deletes its packs and the packs of
 other sessions that name it; removing or purging a note or rule version

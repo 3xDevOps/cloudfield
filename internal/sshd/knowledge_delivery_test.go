@@ -92,7 +92,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "<cloudfield-context>the pack</cloudfield-context>"
-	delivered, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+	delivered, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: "system prompt", Attempt: "launch", Body: body, Lines: []store.KnowledgePackLine{
 			{ItemID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace"},
 			{ItemID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
@@ -222,7 +222,7 @@ func TestKnowledgeDeliveryWithholdsTextNamingAnUnreadableLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+	if _, err = e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: "system prompt", Attempt: "launch", Body: "the pack", Lines: []store.KnowledgePackLine{
 			{RunID: elsewhere.ID, Block: "reference", Shown: "title", Why: "finished in the last 48h"},
 		}}); err != nil {

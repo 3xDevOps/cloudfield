@@ -322,10 +322,34 @@ launch's pack and adds the timeline note
 `instructions file not rewritten: <error>`.
 
 The server records the pack a launch gives, the bytes on its route, with
-the route and each item version and session it names and why. It
+the route, the member it was resolved for, and each item version and
+session it names and why. It reads the session's owner under the hold,
+so a handoff that lands after the session was created and before the
+launch holds it leaves no record of the previous owner's pack. It
 records the pack before the agent gets it, and builds the pack again
-when a note or rule in it was purged in between. A pack that cannot be
-built refuses the launch with the error, such as
+when a note or rule in it was purged in between. A pack resolved again
+for another member is a new record, even with the same bytes.
+
+A pack that goes with an Enhanced agent's first message is recorded as
+waiting for that message. Once the agent takes the message it is given;
+a message refused, for example during a handoff, leaves it waiting. It
+is not given, with the reason, when something gives the agent the brief
+first: a resume after a pause, also after a server restart (`the
+session paused before its first message`), a wake, also one that starts
+the VM from its disk (`the session slept before its first message`), a
+switch to Standard, recorded with the session's mode (`the session
+switched to Standard before its first message`), a move to another account (`the session moved to another
+account before its first message`), any other open of the session
+(`the session was opened again before its first message`), a newer
+pack, such as the new owner's after a handoff (`a newer pack replaced it
+before the first message`), a launch whose open failed (`the launch failed
+before its first message`) or any other open that failed (`the session
+failed to open before its first message`), or the end of the session
+(`the session ended before its first message`). A server restart while
+the agent's keeper holds the first message, sent but not yet answered,
+records the pack as given once the next server adopts the conversation;
+one that runs out of time to reach that keeper leaves it waiting.
+A pack that cannot be built refuses the launch with the error, such as
 `build the context pack: <error>`. After a server restart before an
 Enhanced launch's first conversation was recorded, the session fails
 with that error in the notice `Enhanced agent failed` and is never sent

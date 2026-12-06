@@ -17,7 +17,7 @@ func (f *fixture) recordPack(run *domain.Run, channel string, lines ...store.Kno
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+	d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: channel, Attempt: "launch", Body: "the pack", Lines: lines})
 	if err != nil {
 		f.t.Fatal(err)
@@ -111,7 +111,7 @@ func TestKnowledgeDeliveryNamesTheModelThatWroteARule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: given.ID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+	if _, err = f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: given.ID, Member: given.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: "system prompt", Attempt: "launch", Body: "the pack", Lines: []store.KnowledgePackLine{
 			{ItemID: proposed.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "proposed by this session"},
 		}}); err != nil {
