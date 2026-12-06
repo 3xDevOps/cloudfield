@@ -270,11 +270,21 @@ test-store:
 # over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
 # it too.
 INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
+INTEGRATION_GO_TEST = go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
+
+# The watchdog test re-executes systemd, which fails container starts in the
+# other packages, so unless INTEGRATION_RUN picks tests it runs alone, after.
+WATCHDOG_TEST = ^TestRootWatchdogFreezes
+WATCHDOG_APART = $(if $(INTEGRATION_RUN),,$(filter ./internal/hostfreeze,$(INTEGRATION_PKGS)))
+INTEGRATION_SKIP_ALL = $(INTEGRATION_SKIP_PATTERN)$(if $(WATCHDOG_APART),$(if $(INTEGRATION_SKIP_PATTERN),|)$(WATCHDOG_TEST))
 
 test-integration:
-	go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC) $(INTEGRATION_PKGS) \
+	$(INTEGRATION_GO_TEST) $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
-		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
+		$(if $(INTEGRATION_SKIP_ALL),-skip '$(INTEGRATION_SKIP_ALL)')$(if $(WATCHDOG_APART),; status=$$?; \
+		$(INTEGRATION_GO_TEST) ./internal/hostfreeze -run '$(WATCHDOG_TEST)' \
+			$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)') || status=1; \
+		exit $$status)
 
 # One package's integration tests, each top-level test in a process of its
 # own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
