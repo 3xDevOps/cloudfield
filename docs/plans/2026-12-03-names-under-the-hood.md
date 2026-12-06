@@ -212,7 +212,11 @@ build it; the steps are in [New command `cfd`](#new-command-cfd-beside-cloudfiel
    (`internal/cli/link.go:29-38`) use today, with `cfd` in front. Help,
    usage and every "run this" line the caller runs on this machine take the
    name from one cached function; a command handed to another person, such
-   as an admin, keeps `cloudfield`. Help says in one line that `aether`,
+   as an admin, keeps `cloudfield`. Every such line names the new command
+   only, the name the other handed-over lines of that program print today;
+   no hint names both. A hint is one command to copy, and only a client
+   older than v0.8.7-beta.15 lacks the new name and it updates itself.
+   Help says in one line that `aether`,
    and `cloudfield` where its check passes, still work.
 3. `cfd` is a link to `aether`, the real file today, so the held swap (CLI-2,
    CLI-3) never repoints it. Trial 03 gains one `cfd` case.

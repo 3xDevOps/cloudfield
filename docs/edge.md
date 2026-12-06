@@ -760,10 +760,12 @@ requires approval, fails with:
 
 ```
 device "dana-laptop", signed in as github account dana, is waiting for approval. An admin approves it from the dashboard's Needs you card, or you do, from an approved device of yours, or with:
-  aether device approve <device id>
+  cloudfield device approve <device id>
 or on the server:
   sudo aether-server device review
 ```
+
+On a client older than v0.8.7-beta.15 the same command is `aether device approve <id>` (and `aether device list`).
 
 If the device would be the server's only super admin and that super admin has no approved
 device, the refusal carries an approval code for `sudo aether-server device
