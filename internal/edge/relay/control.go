@@ -215,17 +215,54 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 	ws.SetReadLimit(edgeproto.MaxControlMessageSize)
 	reg, err := r.enroll(ws, edgeproto.RateLimitKey(remote.Addr()), r.originOf(req))
 	if err != nil {
-		r.countRefusal("enrollment refused")
 		var refusal unsignedRefusal
-		if errors.As(err, &refusal) {
+		switch {
+		case errors.Is(err, edgeproto.RefusalBusy):
+			r.countRefusal("edge busy")
+			r.busy.add()
+		case errors.As(err, &refusal):
+			r.countRefusal("enrollment refused")
 			refusedUnsigned(refusal)
-		} else {
+		default:
+			r.countRefusal("enrollment refused")
 			slog.Info("relay: enrollment refused", "client", remote, "error", err)
 		}
 		_ = ws.Close(websocket.StatusPolicyViolation, closeReason(err))
 		return
 	}
 	r.serveRegistration(reg)
+}
+
+// busyLog logs enrollments refused with edgeproto.RefusalBusy at most once
+// a second, with their count: a restart storm refuses thousands.
+type busyLog struct {
+	mu    sync.Mutex
+	n     int
+	timer *time.Timer
+}
+
+func (b *busyLog) add() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.n++
+	if b.timer == nil {
+		b.timer = time.AfterFunc(time.Second, b.flush)
+	}
+}
+
+func (b *busyLog) flush() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := b.n
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	b.n, b.timer = 0, nil
+	if n == 0 {
+		return
+	}
+	slog.Warn("relay: enrollments refused in the last second: the edge's database could not start their writes in time; the servers retry on their backoff",
+		"refused", n, "reason", string(edgeproto.RefusalBusy))
 }
 
 // enroll runs the challenge and hello exchange and registers the server,

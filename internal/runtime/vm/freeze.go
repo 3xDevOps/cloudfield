@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -26,6 +28,14 @@ func (r *Runtime) Freeze(id runtime.ID) (bool, error) {
 }
 
 func (r *Runtime) Frozen() []runtime.ID { return r.vms.frozenVMs() }
+
+func (r *Runtime) HoldsHomeLock(id runtime.ID) (bool, error) {
+	key, ok := vmKey(id)
+	if _, remote := r.onHost(id); remote || !ok {
+		return false, nil
+	}
+	return r.vms.holdsHomeLock(key)
+}
 
 func (r *Runtime) Thaw(id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
@@ -95,6 +105,73 @@ func (e *engine) frozenVMs() []runtime.ID {
 		ids[i] = runtime.ID(idPrefix + key)
 	}
 	return ids
+}
+
+// holdsHomeLock reads the marker key's file service keeps, and then whether
+// the VM is frozen: one that is not may have ended since, its monitor
+// leaving the marker as it stood. A VM that serves no home, with no socket
+// for it, holds none.
+func (e *engine) holdsHomeLock(key string) (bool, error) {
+	rec, err := e.load(key)
+	var data string
+	if err == nil {
+		data, err = readMarker(e.dir(key), rec.UnitID)
+	}
+	switch {
+	case !e.frozen(key):
+		return false, nil
+	case errors.Is(err, fs.ErrNotExist):
+		if _, statErr := os.Lstat(e.path(key, homeSocket)); errors.Is(statErr, fs.ErrNotExist) {
+			return false, nil
+		}
+	case err == nil && data == "1":
+		return true, nil
+	case err == nil && data == "0":
+		return false, nil
+	case err == nil:
+		err = fmt.Errorf("it reads %q", data)
+	}
+	return false, fmt.Errorf("vm runtime: read whether VM %s holds a home file lock: %w", key, err)
+}
+
+// readMarker reads dir's homeLocksFile, which only the VM's monitor writes,
+// as uid unit: dir must be a directory of this server's user, reached
+// through no symlink, that no other user can write, and the marker a
+// regular file of unit's, reached through no symlink, that no other user
+// can read or write.
+func readMarker(dir string, unit int) (string, error) {
+	check := func(fd int, what string, typ uint32, owner int, refused uint32) error {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return fmt.Errorf("stat %s: %w", what, err)
+		}
+		if mode := st.Mode; mode&unix.S_IFMT != typ || int(st.Uid) != owner || mode&refused != 0 {
+			return fmt.Errorf("%s has mode %o and owner %d, want owner %d and none of %o", what, mode, st.Uid, owner, refused)
+		}
+		return nil
+	}
+	d, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", &fs.PathError{Op: "open", Path: dir, Err: err}
+	}
+	defer func() { _ = unix.Close(d) }()
+	if err = check(d, dir, unix.S_IFDIR, os.Geteuid(), 0o022); err != nil {
+		return "", err
+	}
+	f, err := unix.Openat(d, homeLocksFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", &fs.PathError{Op: "open", Path: filepath.Join(dir, homeLocksFile), Err: err}
+	}
+	defer func() { _ = unix.Close(f) }()
+	if err = check(f, homeLocksFile, unix.S_IFREG, unit, 0o077); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 2)
+	n, err := unix.Read(f, buf)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", homeLocksFile, err)
+	}
+	return string(buf[:n]), nil
 }
 
 // thaw lets key's VM run on; one that is not frozen, or no longer runs, is

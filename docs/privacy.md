@@ -532,9 +532,10 @@ text. A rule stays when the session that proposed it is deleted, and is
 deleted only with its workspace.
 
 In a workspace whose knowledge switch is on, the server keeps every
-[context pack](knowledge.md#the-context-pack) a session's launch gives it
-(`knowledge_deliveries`, `knowledge_packs` and `knowledge_delivery_items`):
-the pack's full text as the agent's route carries it, which quotes rules
+[context pack](knowledge.md#the-context-pack) a session's launch, or an
+Enhanced session's later open, gives it (`knowledge_deliveries`,
+`knowledge_packs` and `knowledge_delivery_items`): the pack's full text
+whole and as the agent's route carries it, which quotes rules
 in full and pinned notes, proposals, decision notes and recent sessions
 by title; each item version and session it names and why; the route;
 the member it was resolved for; and, for a pack that goes with the
@@ -1296,12 +1297,14 @@ without power), stay until you delete them; the server does not look for them.
 
 ## Dictation
 
-With [dictation](dictation.md) installed, the dashboard sends each clip you
-record to your server, never to the publisher or another service. The clip
-lives only in the server's memory while it is transcribed: the server does not
-write it to disk, log it, put it in audit entries or error messages, or keep
-it after the request, and the speech-to-text engine runs on the server with
-its log file set to `/dev/null` and no Docker logs. The server does not keep the transcript
+With [dictation](dictation.md) installed, the dashboard sends your speech to
+your server, never to the publisher or another service. A dictation's audio,
+at most 120 s, and the text so far live only in the server's memory for the
+length of the dictation, and are dropped when you stop or cancel, 30 s after
+the browser stops sending, and when the server stops. The server does not
+write audio to disk, log it, or put it in audit entries or error messages, and
+the speech-to-text engine runs on the server with its log file set to
+`/dev/null` and no Docker logs. The server does not keep the transcript
 either; it returns to your browser, which puts it in the box you were typing
 in. Nothing is stored that you would need to delete.
 

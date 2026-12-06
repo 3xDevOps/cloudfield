@@ -512,27 +512,36 @@ func (d *DB) delegateAuthority(ctx context.Context, member domain.MemberID, work
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	a, err := readAuthority(ctx, tx, member, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return a, tx.Commit()
+}
+
+func readAuthority(ctx context.Context, q querier, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error) {
 	// getCeiling returns the default ceiling for any id, so a missing
 	// workspace is refused first.
 	var one int
-	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM workspaces WHERE id = ?`, workspace).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM workspaces WHERE id = ?`, workspace).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
 	a := &Authority{}
-	if a.Grant, err = getGrant(ctx, tx, member, workspace); errors.Is(err, ErrNotFound) {
-		return &Authority{}, tx.Commit()
+	if a.Grant, err = getGrant(ctx, q, member, workspace); errors.Is(err, ErrNotFound) {
+		return &Authority{}, nil
 	} else if err != nil {
 		return nil, err
 	}
-	if a.Ceiling, err = getCeiling(ctx, tx, workspace); err != nil {
+	if a.Ceiling, err = getCeiling(ctx, q, workspace); err != nil {
 		return nil, err
 	}
-	if a.Pause, err = getPause(ctx, tx, member); err != nil {
+	if a.Pause, err = getPause(ctx, q, member); err != nil {
 		return nil, err
 	}
-	return a, tx.Commit()
+	return a, nil
 }
 
 func (d *DB) DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error) {

@@ -216,6 +216,9 @@ func serve() error {
 	record("read the configuration", err)
 	at = boot.end("system", at)
 	record("mount volumes", mountVolumes(cfg.Mounts))
+	if aliasErr := bindSessionDir(cfg.Mounts); aliasErr != nil {
+		slog.Warn("guest: the session directory is at /run/aether only", "error", aliasErr)
+	}
 	at = boot.end("volumes", at)
 	if programsErr := bindPrograms(cfg.Mounts); programsErr != nil {
 		slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)

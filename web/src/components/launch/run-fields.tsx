@@ -271,7 +271,7 @@ function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { valu
     }
   }, [props.value, textSize])
   return (
-    <div className="flex flex-col gap-1">
+    <div className="relative flex flex-col gap-1">
       <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} {...props} ref={textarea} />
       <DictationNotice textarea={textarea} />
       <div className="flex justify-end empty:hidden">

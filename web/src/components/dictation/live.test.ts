@@ -1,0 +1,150 @@
+import { startLive } from '@/components/dictation/live'
+import type * as apiModule from '@/lib/api'
+import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof apiModule>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
+
+const stream = vi.mocked(api.dictationStream)
+
+/** Audio as the recorder hands it over: what was spoken since the last take, at 16 kHz. */
+function microphone() {
+  let pending = new Float32Array(0)
+  return {
+    speak: (seconds: number) => {
+      const next = new Float32Array(pending.length + seconds * 16_000)
+      next.set(pending)
+      next.fill(0.25, pending.length)
+      pending = next
+    },
+    take: () => {
+      const out = pending
+      pending = new Float32Array(0)
+      return out
+    },
+  }
+}
+
+function start(mic = microphone()) {
+  const onText = vi.fn()
+  const onFail = vi.fn()
+  const live = startLive({ take: mic.take, hints: ['aether'], onText, onFail })
+  return { mic, live, onText, onFail }
+}
+
+function bytes(params: DictationStreamParams): number {
+  return params.audio_base64 ? atob(params.audio_base64).length : 0
+}
+
+const said = (params: DictationStreamParams): DictationStreamResult =>
+  params.final ? { committed: ' fix the importer. ', tentative: '' } : { committed: 'fix', tentative: `the ${params.seq}` }
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  stream.mockReset()
+})
+
+afterEach(() => vi.useRealTimers())
+
+describe('startLive', () => {
+  it('opens with the hints, then sends what was spoken about once a second', async () => {
+    stream.mockImplementation(async (params) => said(params))
+    const { mic, onText } = start()
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(stream.mock.calls[0][0]).toEqual({ session: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/), seq: 0, hints: ['aether'] })
+
+    mic.speak(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    const [opening, first] = stream.mock.calls.map(([params]) => params)
+    expect(first).toEqual({ session: opening.session, seq: 1, audio_base64: expect.any(String) })
+    expect(bytes(first)).toBe(32_000)
+    expect(onText).toHaveBeenLastCalledWith('fix the 1')
+
+    // Under a quarter second waits for more.
+    mic.speak(0.125)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(stream).toHaveBeenCalledTimes(2)
+    mic.speak(0.25)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(bytes(stream.mock.calls[2][0])).toBe(12_000)
+  })
+
+  it('sends a backlog after a slow answer in pieces of at most 44000 bytes, never two at once', async () => {
+    let inFlight = 0
+    let most = 0
+    let open = (_: DictationStreamResult) => {}
+    stream.mockImplementation(async (params) => {
+      most = Math.max(most, ++inFlight)
+      const answer = params.seq === 0 ? await new Promise<DictationStreamResult>((resolve) => { open = resolve }) : said(params)
+      inFlight--
+      return answer
+    })
+    const { mic } = start()
+    mic.speak(3)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(stream).toHaveBeenCalledTimes(1)
+
+    open({ committed: '', tentative: '' })
+    await vi.advanceTimersByTimeAsync(0)
+    const backlog = stream.mock.calls.slice(1).map(([params]) => params)
+    expect(backlog.map((params) => [params.seq, bytes(params), params.more])).toEqual([[1, 32_000, true], [2, 32_000, true], [3, 32_000, undefined]])
+    expect(most).toBe(1)
+  })
+
+  it('sends what is left with final and resolves to the committed text', async () => {
+    stream.mockImplementation(async (params) => said(params))
+    const { mic, live, onText } = start()
+    mic.speak(0.125)
+    const text = live.finish()
+    await expect(text).resolves.toBe('fix the importer.')
+    const last = stream.mock.calls.at(-1)![0]
+    expect([last.seq, bytes(last), last.final]).toEqual([1, 4000, true])
+    expect(onText).not.toHaveBeenCalled()
+  })
+
+  it('finishes with an empty final request when nothing is left', async () => {
+    stream.mockImplementation(async (params) => said(params))
+    const { live } = start()
+    await live.finish()
+    expect(stream.mock.calls.at(-1)![0]).toEqual({ session: expect.any(String), seq: 1, final: true })
+  })
+
+  it('cancels once the request in flight settles and takes no text from it', async () => {
+    let answer = (_: DictationStreamResult) => {}
+    stream.mockImplementation((params) => params.seq === 1
+      ? new Promise((resolve) => { answer = resolve })
+      : Promise.resolve(said(params)))
+    const { mic, live, onText } = start()
+    mic.speak(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    live.cancel()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stream).toHaveBeenCalledTimes(2)
+
+    answer({ committed: 'fix', tentative: 'the' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stream.mock.calls.at(-1)![0]).toEqual({ session: expect.any(String), seq: 2, cancel: true })
+    expect(onText).not.toHaveBeenCalled()
+    await expect(live.finish()).resolves.toBeNull()
+  })
+
+  it('stops at the first failed request', async () => {
+    stream.mockImplementation(async (params) => {
+      if (params.seq === 1) throw new Error('dictation.stream: the dictation session ended or the server restarted')
+      return said(params)
+    })
+    const { mic, live, onFail } = start()
+    mic.speak(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(onFail).toHaveBeenCalledTimes(1)
+
+    mic.speak(2)
+    await vi.advanceTimersByTimeAsync(3000)
+    await expect(live.finish()).resolves.toBeNull()
+    expect(stream).toHaveBeenCalledTimes(2)
+  })
+})

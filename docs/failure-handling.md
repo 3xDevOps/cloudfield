@@ -978,6 +978,10 @@ disk, with every process in them, as an idle sleep does
    its agent works. A VM's host memory is what its unit holds, guest page
    cache included ([vm-guest.md](vm-guest.md)).
 
+Ahead of all of them it saves a VM the brake has kept frozen for 30 seconds
+or more while it holds a lock on a home file, the longest frozen first
+([vm-guest.md](vm-guest.md#the-file-service)).
+
 While less than twice the floor is free it saves one VM each check; above
 that, one more each time a stall lasts 30 seconds again, and never one
 whose agent works: such a stall may come from outside the VMs. A VM it

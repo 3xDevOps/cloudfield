@@ -236,7 +236,9 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 	}
 	out := &assistantFrames{frames: make(chan protocol.AssistantFrame, 256)}
 	// Each turn's end ends the stream with its adapter; like the dashboard,
-	// the viewer then subscribes again after the last item it read.
+	// the viewer then subscribes again after the last item it read, and an
+	// ack in a new epoch starts it over as a reset frame does.
+	epoch := ack.Epoch
 	go func() {
 		defer close(out.frames)
 		for {
@@ -249,12 +251,19 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 				var f protocol.AssistantFrame
 				if json.Unmarshal(line, &f) == nil {
 					afterSeq = max(afterSeq, f.Seq)
+					if f.Reset {
+						epoch, afterSeq = f.Epoch, 0
+					}
 					out.frames <- f
 				}
 			}
 			_ = stream.Close()
-			if stream, _, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq}); err != nil {
+			if stream, ack, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq, Epoch: epoch}); err != nil {
 				return
+			}
+			if ack.Epoch != epoch {
+				epoch, afterSeq = ack.Epoch, 0
+				out.frames <- protocol.AssistantFrame{ACPFrame: protocol.ACPFrame{Reset: true, Epoch: epoch}}
 			}
 		}
 	}()
@@ -670,6 +679,45 @@ func TestIntegrationAssistantRemoveDuringStart(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(env.data, "assistant", string(victim.ID))); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("assistant files after member.remove and prompts: %v, want none", err)
+		}
+	}
+}
+
+// TestIntegrationAssistantRefusesTimers has the scripted agent ask for and
+// then complete ScheduleWakeup and CronCreate in the person's assistant
+// session: the container gets managed settings that deny both, and the
+// server rejects both requests itself instead of asking the person, with a
+// notice in the conversation that says why.
+func TestIntegrationAssistantRefusesTimers(t *testing.T) {
+	requireBinary(t, "git")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := startAssistantServer(t, ctx, nil)
+	defer env.stop()
+	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
+		t.Fatalf("assistant.start: %v", perr)
+	}
+	settings := filepath.Join(env.data, "assistant", string(env.member.ID), "policy", "claude-code", "managed-settings.json")
+	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
+		t.Fatalf("managed settings = %s, %v", b, err)
+	}
+	frames := env.watch(ctx, 0)
+	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptSetTimers, IdempotencyKey: "timers"}, nil); perr != nil {
+		t.Fatalf("assistant.prompt: %v", perr)
+	}
+	wants := []string{`ScheduleWakeup: reject\nCronCreate: reject`,
+		`"title":"ScheduleWakeup is refused: the Assistant has no timers of its own"`,
+		`"title":"CronCreate is refused: the Assistant has no timers of its own"`}
+	seen := map[string]bool{}
+	frames.until(t, "the turn to end", func(f protocol.AssistantFrame) bool {
+		for _, want := range wants {
+			seen[want] = seen[want] || strings.Contains(string(f.Item), want)
+		}
+		return strings.Contains(string(f.Item), `"turn_end"`)
+	})
+	for _, want := range wants {
+		if !seen[want] {
+			t.Errorf("no item in the conversation holds %s", want)
 		}
 	}
 }

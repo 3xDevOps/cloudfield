@@ -319,6 +319,9 @@ type Scheduler struct {
 	vmMemoryMu         sync.Mutex
 	vmMemoryLow        bool
 	vmMemoryStallSince time.Time
+	// vmLockReadFailing holds, under vmMemoryMu, the VMs whose last read of
+	// whether they hold a home file lock failed.
+	vmLockReadFailing map[runtime.ID]bool
 	// vmMemoryBraked holds from the brake's first freeze until every VM
 	// runs again, and vmBrakeTargets are the VMs its next check freezes;
 	// only the brake's own goroutine touches them.

@@ -57,7 +57,7 @@ func lockMountsWith(t *testing.T, hook grpc.UnaryServerInterceptor) (host, a, b 
 				served <- serveWith(l, cfg, hook)
 				return
 			}
-			served <- Serve(l, cfg, Reserve{MinFree: -1})
+			served <- Serve(l, cfg, Reserve{MinFree: -1}, "")
 		}()
 		t.Cleanup(func() { _ = l.Close(); <-served })
 		if err = mount(mnt, func(ctx context.Context) (net.Conn, error) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,11 @@ type Conn struct {
 	// hostKey is the key the handshake checked against known_hosts. A link
 	// with a server id records none: it accepts only the key deriving the id.
 	hostKey ssh.PublicKey
+
+	endOnce sync.Once
+	end     chan struct{}
+	// endErr is why the connection ended, set before end closes.
+	endErr error
 }
 
 // Dial connects to cfg.Addr as cfg.User (default aether) with the key
@@ -183,6 +189,18 @@ func (c *Conn) Ping(ctx context.Context) error {
 
 // Close tears down the SSH connection.
 func (c *Conn) Close() error { return c.client.Close() }
+
+// ended closes once the SSH connection has ended.
+func (c *Conn) ended() <-chan struct{} {
+	c.endOnce.Do(func() {
+		c.end = make(chan struct{})
+		go func() {
+			c.endErr = c.client.Wait()
+			close(c.end)
+		}()
+	})
+	return c.end
+}
 
 func hostKeyCallback(path string) (ssh.HostKeyCallback, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -141,7 +141,7 @@ export function AssistantComposer({ textarea, running, dock }: {
         {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
         <DictationNotice textarea={textarea} />
         <ContextChips textarea={textarea} />
-        <div className={cn('overflow-hidden rounded-control border border-control bg-canvas', focused && 'outline-1 -outline-offset-1 outline-accent shadow-field-focus')}>
+        <div className={cn('relative overflow-hidden rounded-control border border-control bg-canvas', focused && 'outline-1 -outline-offset-1 outline-accent shadow-field-focus')}>
           <Textarea
             variant="embedded"
             ref={textarea}

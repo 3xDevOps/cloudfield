@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -55,7 +56,31 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 	if !d.markSending(entry, swap) {
 		return
 	}
-	started, err := sess.PromptIdle(ctx, []acp.ContentBlock{acp.TextBlock(swap.Continuation)}, nil)
+	// A pack still owed to the first message goes with the continuation,
+	// in a block of its own, since the agent may act on it at once.
+	instructions, settle := d.claimInstructions(entry.runID, sess, true)
+	release, err := d.ownInstructions(ctx, entry.runID, instructions)
+	if errors.Is(err, errHandoffInProgress) {
+		settle(err)
+		d.unmarkSending(entry, swap)
+		d.s.afterOwnership(entry.runID, func() { d.sendContinuation(entry, swap) })
+		return
+	}
+	if err != nil {
+		settle(err)
+		d.unmarkSending(entry, swap)
+		slog.Warn("scheduler: give the continuation its instructions", "run", entry.runID, "error", err)
+		return
+	}
+	defer release()
+	blocks := []acp.ContentBlock{acp.TextBlock(swap.Continuation)}
+	if instructions.text != "" {
+		blocks = append(blocks, acp.TextBlock("\n\n"+instructions.text))
+	}
+	started, err := sess.PromptIdle(ctx, blocks, settle)
+	if !started && ctx.Err() == nil {
+		settle(cmp.Or(err, errACPBusy))
+	}
 	if errors.Is(err, acphost.ErrPromptUnsent) {
 		d.unmarkSending(entry, swap)
 		return

@@ -12,9 +12,10 @@ const (
 	// MountDir is the read-only coordination directory mounted in a run.
 	MountDir = "/run/aether"
 	// CloudfieldMountDir is the same directory under the new product name.
-	// Only Docker containers made since it was added have it; a session VM
-	// and a container an older server made have only MountDir, so programs
-	// in a session read MountDir.
+	// Docker containers made since it was added have it, and so does a
+	// session VM whose helper binds it; a container an older server made
+	// and a VM still running an older server's helper have only MountDir,
+	// so programs in a session read MountDir.
 	CloudfieldMountDir = "/run/cloudfield"
 	// SocketName is the v3 coordination socket inside a run's directory.
 	// Every wire version has its own name so a stale bridge cannot parse a
@@ -37,9 +38,10 @@ const (
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/aether-internal"
 	// CloudfieldCLIPath is the same CLI under the new product name. A
-	// container made by an older server has only CLIPath, and member homes
-	// are shared across server versions, so the server's own execs and
-	// files written into homes call CLIPath.
+	// container made by an older server has only CLIPath, so the server
+	// runs this path only where it finds that its own mount put it there,
+	// and member homes, shared across server versions, keep files that
+	// call CLIPath.
 	CloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	// SudoPath mounts the same binary as the sudo shim of Default and
 	// Isolated runs, ahead of the image's /usr/bin/sudo on PATH.

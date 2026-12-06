@@ -1,13 +1,13 @@
 # Dictation
 
 Dictation lets you speak a task or message instead of typing it. The dashboard
-records a clip in the browser and sends it to your server, which turns it into
+sends your speech to your server while you speak, and the server turns it into
 text with a speech-to-text engine running on the server itself and returns the
 text to the box you were typing in. No audio or text goes to a third party.
 
 Dictation is off until an administrator installs it on the server. Once it is
-installed, `server.info` lists the `dictation` feature and the dashboard shows
-a microphone button from its next page load. The server needs no restart.
+installed, `server.info` lists the `dictation` and `dictation.live` features
+and the dashboard shows a microphone button from its next page load. The server needs no restart.
 
 The engine is NVIDIA's Parakeet TDT 0.6B v2 model, English only, run by
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)'s
@@ -22,6 +22,9 @@ session** task box. Tap it, speak, and tap it again; or hold it while you speak
 and let go. The browser asks for the microphone on the first press. While it
 records, the button turns red and shows a level meter and the elapsed time.
 Escape discards the recording, and recording stops by itself at 2 minutes.
+Words appear about once a second while you speak; the words since your last
+pause may still change until the next one, and the rest arrive within about a
+second of stopping.
 
 The text goes where your cursor was when you started, replacing any selected
 text, and is never sent on its own: read it, edit it, then press **Send**. A
@@ -38,8 +41,8 @@ machine has no microphone.
 | --- | --- | --- |
 | Platform | linux/amd64 or linux/arm64 | linux/amd64 with an NVIDIA GPU and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) |
 | Disk | 690 MB in the data directory, 1.2 GB free while installing, and a Debian image of about 100 MB | 1.9 GB in the data directory, 3.1 GB free while installing, and the `nvidia/cuda` CUDA 12 and cuDNN 9 runtime image, several GB |
-| Memory | about 0.8 GB while the engine runs, up to about 1.75 GB on a 120 s clip | not measured |
-| CPU | one clip at a time on `nproc / 4` cores (1 to 4), at nice 10; about 0.1 CPU-second per second of audio | the engine runs with `--provider=cuda` |
+| Memory | about 0.8 GB while the engine runs, up to about 1.75 GB on a 120 s clip, near 1 GB during live dictation with no more per person | not measured |
+| CPU | one decode at a time on `nproc / 4` cores (1 to 4), at nice 10; about 0.1 CPU-second per second of a recorded clip, and about 0.45 CPU-second per second of live speech, so half a core per person speaking | the engine runs with `--provider=cuda` |
 
 The engine starts only while the host's `MemAvailable` in `/proc/meminfo` is
 at least 2 GiB, and its container is capped at 2.5 GiB of memory with no swap.
@@ -93,9 +96,10 @@ short hash of the dictation directory, so two servers on one Docker daemon
 never touch each other's engine. It is removed after 10 minutes without a
 clip, when the server stops, and when the same server, restarted, finds one
 left over; a clip after the engine died starts a new one. Loading
-the model takes a few seconds, so the first clip after a pause is slower. A
-request that ends while the model loads, or while its clip is transcribed,
-leaves the engine running for the next clip.
+the model takes a few seconds, so the first clip after a pause is slower; a
+live dictation starts the engine on its first call, so the model loads while
+you speak. A request that ends while the model loads, or while its clip is
+transcribed, leaves the engine running for the next clip.
 
 The engine listens on every interface and has no authentication, so its
 container has no network (`--network none`): its port exists only on the
@@ -143,11 +147,66 @@ Limits:
   "login mounts" becomes `loginMounts`, "aether core" becomes `aether-core`.
   Nothing approximate is replaced.
 
+## How live dictation works
+
+The dashboard calls `dictation.stream` (`POST /api/v1/dictation.stream`) about
+once a second while you speak, with the same callers allowed as
+`dictation.transcribe`:
+
+```json
+{"session": "<id>", "seq": 0, "audio_base64": "<PCM>", "hints": ["..."]}
+```
+
+- `session` is 8 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-`,
+  chosen by the dashboard for one dictation. `seq` 0 opens it, starts the
+  engine if it is not running and waits until it is ready; each later call
+  carries the previous `seq` plus 1. A repeat of the last `seq` gets the same
+  answer and its audio is not added twice, so `cfd gui` may resend a call.
+  A repeat that arrives after a `final` or `cancel` ended the dictation is
+  answered `has ended`; after a `final` the dashboard then transcribes the
+  whole recording with `dictation.transcribe`.
+- `audio_base64` is raw PCM, 16-bit little-endian, mono, 16000 Hz, with no WAV
+  header: the samples after those already sent, at most 44,000 bytes (1.375 s)
+  per call. `hints` are read at `seq` 0 only.
+- `"more": true` only stores the audio and answers with the text already
+  there. `"final": true` decodes what is left and ends the dictation.
+  `"cancel": true` ends it with no text.
+
+The answer is `{"committed": "...", "tentative": "..."}`. `committed` is the
+whole text so far that will not change; `tentative` is the text since the last
+cut and may change in the next answer. The server cuts a dictation's audio
+into pieces at pauses: once the open piece is 4 s long, it looks for the
+quietest 0.3 s from 2 s in, and cuts there when it is quieter than 0.15 of the
+median loudness, or anyway once the piece reaches 10 s. A closed piece is
+decoded once and joins `committed`; the open piece is decoded again on each
+call. A piece under 3 s is padded to 3 s with silence first: alone, a pause
+that short makes the engine write a word nobody said, such as "Okay.". The
+first call and each call that decodes wait for the same one-at-a-time slot as
+`dictation.transcribe`, without its queue limit, so the engine is checked and
+restarted only while nothing decodes on it.
+
+Limits: a dictation holds at most 120 s of audio; a member has one dictation
+at a time, and a new one replaces the old; at most 16 dictations exist at
+once; a dictation with no call for 30 s is dropped.
+
+## Adding a speech backend
+
+`internal/dictation` reaches speech-to-text only through the `Backend`
+interface in `service.go`: `Available`, `Transcribe` for a finished clip,
+`Open` for a live dictation, which returns a `Live` (`Add`, `Text`, `Finish`,
+`Drop`), and `Close`. The local engine is `NewLocal` in `local.go`, and
+`internal/server/svc_dictation.go` is the one place that picks it. What
+`Service` does above the interface (request checks, sessions, sequence
+numbers, the session cap and expiry) stays the same for another backend.
+
 ## Errors
 
 | Code | Message starts with | Meaning |
 | --- | --- | --- |
 | `-32602` | `audio is 48000 Hz; dictation needs 16000 Hz mono PCM16 WAV`, `audio is 130.0 s; ...`, `audio is not a RIFF WAVE file`, `hints has 201 entries` | The request is wrong; the message names the problem. |
+| `-32602` | `seq 5 is out of order: dictation session <id> expects seq 4`, `audio would make the dictation 121.0 s long; dictation takes at most 120 s`, `audio_base64 is 58672 bytes; 44000 bytes of audio, the most one call carries, is 58668 in base64` | A live dictation call is wrong; the message names the problem. |
+| `-32000` | `dictation session <id> has ended, or the server restarted; start dictating again` | The dictation was finished, cancelled, replaced by a newer one, or idle for 30 s, or the server restarted. |
+| `-32004` | `dictation is busy: 16 people are dictating; try again` | Wait for someone to finish. |
 | `-32004` | `dictation is not installed: /var/lib/aether/dictation/install.json is missing; run: sudo cloudfield-server dictation install` | Install it. |
 | `-32004` | `not enough memory for dictation: the engine needs 2.0 GiB available and MemAvailable is 1.3 GiB` | Free memory, for example by closing sessions, and try again. |
 | `-32004` | `start the dictation engine: runtime: ...` | Docker refused the container; the message carries Docker's error. For `--gpu` without the NVIDIA Container Toolkit, Docker reports that it cannot select a device driver with the `gpu` capability. |
@@ -157,8 +216,11 @@ Limits:
 
 ## Privacy
 
-The clip exists only in the server's memory while its request runs. The server
-never writes it to disk, logs it, records it in audit entries (which keep only
+A clip exists only in the server's memory while its request runs. A live
+dictation's audio and text stay in the server's memory for the length of the
+dictation, at most 120 s of audio, and are dropped when you stop or cancel, 30 s
+after the browser stops calling, and when the server stops. The server
+never writes audio to disk, logs it, records it in audit entries (which keep only
 ids) or puts it in an error message. The engine runs with
 `--log-file=/dev/null` and its container with Docker's `none` log driver: the
 server keeps only the engine's last 4 KiB of output in memory, for the error

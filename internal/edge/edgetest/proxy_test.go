@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +77,12 @@ type controlLink struct {
 	// host is the host the agent dialed, which picks the relay origin.
 	host        string
 	agent, edge *websocket.Conn
+	// closing is set once a pump passes a close on. websocket.Conn.Close
+	// reads the rest of the connection for the peer's close while the
+	// other pump may be reading it, and that pump's Read can then return
+	// part of a message with no error, so it drops a message that is not
+	// whole JSON and checks, but does not pass on, one that is.
+	closing atomic.Bool
 	// toServer holds the one write to the server in progress and what the
 	// edge signs this connection's messages for: the origin of its
 	// Challenge and the nonce and protocol of the Hello the edge got,
@@ -219,9 +226,14 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 		if err != nil {
 			var ce websocket.CloseError
 			if errors.As(err, &ce) {
+				l.closing.Store(true)
 				_ = dst.Close(ce.Code, ce.Reason)
 			}
 			return
+		}
+		closing := l.closing.Load()
+		if closing && !json.Valid(data) {
+			continue
 		}
 		raw := data
 		if fromEdge {
@@ -236,6 +248,9 @@ func (p *proxy) pump(ctx context.Context, l *controlLink, src, dst *websocket.Co
 			}
 			p.mu.Unlock()
 			return
+		}
+		if closing {
+			continue
 		}
 		changed := false
 		var ready bool

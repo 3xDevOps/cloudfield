@@ -134,6 +134,12 @@ const (
 	// PromptStraySubagent ends the turn after output of a subagent no live
 	// task was reported for.
 	PromptStraySubagent = "stray subagent"
+	// PromptSetTimers calls Claude Code's ScheduleWakeup and then CronCreate
+	// as Claude's adapter 0.86.0 reports a call that asks first: the tool
+	// call stamped with its tool name, then a permission request without
+	// it. Each call then completes whatever the answer, and the agent
+	// replies "<tool>: <option id>" or "<tool>: cancelled" for each.
+	PromptSetTimers = "set timers"
 )
 
 // BackgroundDelay is how long after PromptBackground's turn ends its
@@ -487,7 +493,7 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 
 // requestPermission asks permission to run the command title as tool call
 // toolID and returns the answer: an option id, or "cancelled".
-func (a *Agent) requestPermission(ctx context.Context, toolID, title string) (string, *acp.RequestError) {
+func (a *Agent) requestPermission(ctx context.Context, toolID, title, kind string) (string, *acp.RequestError) {
 	a.mu.Lock()
 	session := a.session
 	a.mu.Unlock()
@@ -498,7 +504,7 @@ func (a *Agent) requestPermission(ctx context.Context, toolID, title string) (st
 		} `json:"outcome"`
 	}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
 		"sessionId": session,
-		"toolCall":  map[string]any{"toolCallId": toolID, "title": title, "kind": "execute", "status": "pending"},
+		"toolCall":  map[string]any{"toolCallId": toolID, "title": title, "kind": kind, "status": "pending"},
 		"options": []any{
 			map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
 			map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
@@ -516,11 +522,35 @@ func (a *Agent) requestPermission(ctx context.Context, toolID, title string) (st
 
 // askPermission asks permission to run rm -rf build and replies with the outcome.
 func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
-	answer, rerr := a.requestPermission(ctx, "mock-tool", "rm -rf build")
+	answer, rerr := a.requestPermission(ctx, "mock-tool", "rm -rf build", "execute")
 	if rerr != nil {
 		return rerr
 	}
 	a.text(ctx, "permission: "+answer)
+	return nil
+}
+
+// setTimers plays PromptSetTimers.
+func (a *Agent) setTimers(ctx context.Context) *acp.RequestError {
+	var replies []string
+	for _, call := range []struct {
+		id, tool string
+		input    map[string]any
+	}{
+		{"timer-wakeup", "ScheduleWakeup", map[string]any{"delaySeconds": 1200, "prompt": "check the build"}},
+		{"timer-cron", "CronCreate", map[string]any{"cron": "*/5 * * * *", "prompt": "check the build", "recurring": true}},
+	} {
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": call.id, "kind": "other", "title": call.tool,
+			"status": "pending", "rawInput": call.input}, "", call.tool))
+		answer, rerr := a.requestPermission(ctx, call.id, call.tool, "other")
+		if rerr != nil {
+			return rerr
+		}
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": call.id, "status": "completed",
+			"rawOutput": "Scheduled job " + call.id}, "", call.tool))
+		replies = append(replies, call.tool+": "+answer)
+	}
+	a.text(ctx, strings.Join(replies, "\n"))
 	return nil
 }
 
@@ -554,6 +584,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			if rerr := a.askPermission(ctx); rerr != nil {
 				return nil, rerr
 			}
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptSetTimers:
+		if rerr := a.setTimers(ctx); rerr != nil {
+			return nil, rerr
 		}
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptRefuse:
@@ -868,7 +903,7 @@ func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write, ask 
 			return map[string]any{"stopReason": "cancelled"}
 		}
 		if st.ask {
-			reply, rerr := a.requestPermission(ctx, "demo-test", "npm test")
+			reply, rerr := a.requestPermission(ctx, "demo-test", "npm test", "execute")
 			if rerr != nil || reply == "cancelled" {
 				return map[string]any{"stopReason": "cancelled"}
 			}

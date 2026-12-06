@@ -605,6 +605,14 @@ func (p *projector) toolsAwaited() bool {
 	return false
 }
 
+// toolName is the tool of tool call id, empty for one not known.
+func (p *projector) toolName(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ToolName
+	}
+	return ""
+}
+
 // parentOf is the tool call that launched the subagent tool call id belongs
 // to, empty for the main agent's own call or one not known.
 func (p *projector) parentOf(id string) string {

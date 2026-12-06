@@ -2,6 +2,7 @@ package dictation
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,12 @@ func (c *slowContainers) StartDictation(_ context.Context, spec containerruntime
 	return "engine", nil
 }
 
-func (c *slowContainers) DictationState(context.Context, containerruntime.ID) (containerruntime.DictationState, error) {
+// Only a cancelled request fails the check: one that timed out must end in
+// the wait for the engine, however late the test runs.
+func (c *slowContainers) DictationState(ctx context.Context, _ containerruntime.ID) (containerruntime.DictationState, error) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return containerruntime.DictationState{}, ctx.Err()
+	}
 	return containerruntime.DictationState{Running: true}, nil
 }
 
@@ -40,7 +46,9 @@ func (c *slowContainers) RemoveDictation(_ context.Context, owner string) error 
 }
 
 // A client that gives up while the model loads leaves the engine loading,
-// so retrying does not start it over each time; a new install replaces it.
+// so retrying or warming does not start it over each time, and a request
+// that ended before the engine could be checked leaves it alone; a new
+// install replaces it.
 // Only this install's container is ever started or removed.
 func TestEngineKeepsLoadingWhenARequestEnds(t *testing.T) {
 	dir, err := os.MkdirTemp("", "dict")
@@ -63,6 +71,16 @@ func TestEngineKeepsLoadingWhenARequestEnds(t *testing.T) {
 	}
 	transcribe()
 	transcribe()
+	warm, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if werr := engine.Warm(warm); werr == nil || !strings.Contains(werr.Error(), "request ended while the engine was starting") {
+		t.Fatalf("Warm = %v; want it to wait on the engine already loading", werr)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if werr := engine.Warm(ended); werr == nil || !strings.Contains(werr.Error(), "dictation request ended: context canceled") {
+		t.Fatalf("Warm for a request that ended = %v; want it refused with the engine left alone", werr)
+	}
 	if containers.starts != 1 || containers.removes != 0 {
 		t.Fatalf("starts %d, removes %d; want one start and no removal", containers.starts, containers.removes)
 	}

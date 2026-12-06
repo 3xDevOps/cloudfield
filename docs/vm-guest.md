@@ -34,7 +34,12 @@ In order, as PID 1:
    disk over the program in the home ([Agent programs](#agent-programs)),
    then mounts each checkout disk ([Checkouts](#checkouts)) and, when there
    is one, starts git once in a view of them, as
-   [the git service](#the-git-service) does before it serves.
+   [the git service](#the-git-service) does before it serves. When a
+   mount targets `/run/aether`, the session directory, it also binds that
+   directory read-only at `/run/cloudfield`
+   ([Forwarded sockets](#forwarded-sockets)); nothing on the command line
+   asks for it, so a VM booted by an older server's command line gets it
+   too.
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
@@ -613,15 +618,65 @@ mounted. It is package `internal/guest/home`, API
 - The memory brake freezes the VM's whole systemd unit through its
   `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
   the monitor, and with it the service, is frozen with the guest and
-  nothing lapses. A frozen VM keeps its locks, with no time limit, until
-  it is thawed, saved or closed; a saved VM holds none. `brakeVMMemory`
+  nothing lapses. A frozen VM keeps its locks until it is thawed, saved
+  or closed; a saved VM holds none. `brakeVMMemory`
   (`internal/scheduler/vm_freeze.go`) freezes the VMs while available
   memory is below the floor, checked every 500 ms, and `settleFrozen`
   thaws one VM a check, the longest frozen first, once the floor is free.
   The guard (`checkVMMemory` and `saveForMemory`,
   `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
-  a save holds up the next for at most 30 seconds (`memorySaveHold`). A
-  completed save has ended the monitor (`engine.save`), which frees the
+  a save holds up the next for at most 30 seconds (`memorySaveHold`).
+- A VM the brake has kept frozen for `LockLease` (`frozenLockLimit`)
+  while it holds a home file lock is the first the guard saves, ahead of
+  every other candidate, the longest frozen first (`lockHoldersFirst`);
+  when the guard saves only idle VMs, an idle one. A frozen guest cannot
+  be asked, so the service keeps a marker on the host:
+  `<data dir>/vm/<key>/home-locks`, `1` while the VM holds a lock
+  through it and `0` while it holds none. It writes `1` at the lock
+  call that takes the VM's first lock, and `0` when the last one goes, by
+  an unlock, a release of its handle or a lapse of the lease, but no
+  sooner than a second (`markerGap`) after its last write. A write that
+  fails is logged once and tried again every second until one succeeds.
+  Each write replaces the file by a rename, so a reader sees the old
+  value or the new one, also of a service frozen mid-write. The service
+  writes `0` as
+  it starts and removes the file when it ends; the runtime removes it
+  before it starts a VM's unit, and with the VM's directory when it
+  removes the VM. The monitor writes it as the unit's own user; its unit
+  hides the data directory, other VMs' directories among them, and binds
+  back the VM's own.
+- For each candidate frozen that long, the check asks the runtime
+  (`HoldsHomeLock`, `internal/runtime/vm/freeze.go`), which reads the
+  marker and then the unit's `cgroup.freeze`: a VM that is not frozen,
+  whose unit may have ended and left the marker as it stood, holds none.
+  The read opens the VM's directory and the marker without following a
+  symlink and refuses a directory that is not the server user's or that
+  its group or others can write, and a marker that is not a regular file
+  of the unit's user or that its group or others can read or write. A VM
+  with no marker and no `home.sock` serves no home and holds none. When
+  no marker says `1` the order is the one below. A read that
+  fails, a missing marker beside `home.sock` (a monitor of an earlier
+  release) or a refused one, counts as no lock, and the server log gets
+  `scheduler: memory guard: read whether a frozen VM holds a home file
+  lock; saving it in the usual order` with the VM and the error, once
+  for each VM until a read of it succeeds or the VM is gone.
+- Limits of that order. The service takes a lock and then writes `1`, so
+  a VM frozen between the two reads `0` for that freeze and is saved in
+  the usual order. The `0` after the last lock goes waits up to a second
+  (`markerGap`), so a VM frozen in that second reads `1` for that freeze
+  and is saved first although it holds none. A lock on a read-only
+  share, which the service takes on a stand-in private to the VM, counts
+  although no other VM can wait for it. VMs the server finds already
+  frozen when it starts count as frozen the longest, whatever the time
+  (`watchVMBrake`).
+- Meanwhile another VM's blocking `flock` or `F_SETLKW` on that lock waits
+  in the 10-second polls below, a non-blocking one gets `EAGAIN`, and
+  `cfd home locks` shows the holder's state as `frozen`. The waiter gets
+  the lock once the holder's save has ended its monitor: at the first
+  guard check that saves a VM after `LockLease` has passed, plus the
+  save. Checks come every 5 seconds; a save still under way holds one up
+  for at most 30 seconds, and one that removes spare sessions saves
+  nothing. A completed save has ended the monitor (`engine.save`), which frees the
   locks at once, and a waiter in another VM takes them. The save of a
   frozen VM thaws it, pauses its guest and writes the snapshot with the
   service running, so a snapshot that takes longer than what is left of
@@ -641,10 +696,15 @@ mounted. It is package `internal/guest/home`, API
   being saved, one whose save failed within the last 5 minutes
   (`memorySaveRetry`), a launch that is neither a TUI nor an Enhanced
   one, and an Enhanced session with pending items, and `saveFits` one
-  whose memory does not fit on the data disk. A VM left out now can be
-  chosen at a later check. So a frozen VM keeps its locks with no time
+  whose memory does not fit on the data disk, a lock holder among them,
+  and the guard goes on to the next VM. A VM left out now can be chosen
+  at a later check. So such a frozen VM keeps its locks with no time
   limit for as long as it stays frozen and no check chooses it for a
-  save, or until its session is closed.
+  save, or until its session is closed. A save that fails is logged as
+  `scheduler: memory guard: save a session VM` with its error, the VM
+  thaws, and the same check goes on to the next VM; the brake freezes it
+  again while memory is short, and the guard tries it again after
+  `memorySaveRetry` at the earliest.
 - A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays
@@ -850,6 +910,15 @@ entry. The server re-creates that socket on every restart, and the guest
 then drops the bind; the helper watches the mount table and binds again. The first
 connection after that can be refused once, which the coordination client
 retries.
+
+`/run/cloudfield` is a bind of `/run/aether`, whose mount the helper makes
+shared first, so the two are peers: each bind over `coord3.sock`, the first
+and every one after a server restart, shows at both paths without a second
+listener or vsock port. A VM keeps the helper it booted with across a save,
+so a VM booted by a server from before the second path has only
+`/run/aether` until its next cold boot. If the bind fails, the helper logs
+`guest: the session directory is at /run/aether only` on the console and
+the session runs with `/run/aether` alone.
 
 ## Served sockets
 

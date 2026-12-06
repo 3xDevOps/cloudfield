@@ -161,6 +161,7 @@ func (s *server) keep(id uint64, f *openFile) syscall.Errno {
 	defer s.mu.Unlock()
 	if old := s.handles[id]; old != nil {
 		s.locks.released(old)
+		s.noteLocks()
 		_ = old.Close()
 	} else if len(s.handles) >= maxHandles {
 		_ = f.Close()
@@ -308,6 +309,7 @@ func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*gu
 	delete(s.handles, req.GetHandle().GetId())
 	if f != nil {
 		s.locks.released(f)
+		s.noteLocks()
 	}
 	s.lockSeq++
 	seq, gen := s.lockSeq, s.lockGen

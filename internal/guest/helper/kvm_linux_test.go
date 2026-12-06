@@ -259,7 +259,7 @@ func TestKVMHelper(t *testing.T) {
 	}
 	t.Logf("Boot returned after %v; dockerd answered docker info %v after Boot was called", booted.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 	mounts, _ := run("mounts", "", "/bin/sh", "-c", `cat /tmp/setup; hostname; cat /proc/1/comm; cut -d" " -f5,6 /proc/self/mountinfo; echo pids.max=$(cat /sys/fs/cgroup/session/procs/pids.max)`)
-	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/aether ro,nosuid,nodev", "/usr/local/bin/aether-internal ro,nosuid,nodev", "/tmp rw", "/run/aether/coord3.sock", "pids.max=128"} {
+	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/aether ro,nosuid,nodev", "/usr/local/bin/aether-internal ro,nosuid,nodev", "/tmp rw", "/run/aether/coord3.sock", "/run/cloudfield ro,nosuid,nodev", "/run/cloudfield/coord3.sock", "pids.max=128"} {
 		if !strings.Contains(mounts, want) {
 			t.Errorf("the VM lacks %q:\n%s", want, mounts)
 		}
@@ -297,6 +297,9 @@ func TestKVMHelper(t *testing.T) {
 
 	if out, code := run("coord", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"); code != 0 || !strings.Contains(out, "coord answers hello from the VM") {
 		t.Errorf("coordination socket: exit %d: %s", code, out)
+	}
+	if out, code := run("coord-alias", "1000:1000", "/bin/sh", "-c", "/usr/local/bin/aether-internal kvm-connect /run/cloudfield/coord3.sock; touch /run/cloudfield/x"); code == 0 || !strings.Contains(out, "coord answers hello from the VM") || !strings.Contains(out, "Read-only file system") {
+		t.Errorf("the coordination socket at the second path, and a write there: exit %d: %s", code, out)
 	}
 	nnp, err := client.Spawn(ctx, guest.ProcessSpec{ID: "nnp", Env: env, User: "1000:1000", NoNewPrivileges: true, Argv: []string{"/bin/sh", "-c", "grep NoNewPrivs /proc/self/status"}})
 	if err != nil {
@@ -342,6 +345,9 @@ func TestKVMHelper(t *testing.T) {
 	}
 	if out, code := run("coord-again", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"); code != 0 || !strings.Contains(out, "restarted-coord answers") {
 		t.Errorf("coordination socket after a server restart: exit %d: %s", code, out)
+	}
+	if out, code := run("coord-alias-again", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/cloudfield/coord3.sock"); code != 0 || !strings.Contains(out, "restarted-coord answers") {
+		t.Errorf("coordination socket at the second path after a server restart: exit %d: %s", code, out)
 	}
 
 	ticker, err := client.Spawn(ctx, guest.ProcessSpec{ID: "ticker", Env: env,

@@ -30,16 +30,16 @@ type hookedMemory struct {
 	once     *atomic.Bool
 }
 
-func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(string) int) (protocol.KnowledgeContextResult, error) {
+func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(string) int) (protocol.KnowledgeContextResult, protocol.KnowledgeContextResult, error) {
 	h.calls.Add(1)
 	if h.fail.Load() {
-		return protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
+		return protocol.KnowledgeContextResult{}, protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
 	}
-	pack, err := h.Service.KnowledgePack(ctx, reader, p, quoted, version)
+	pack, route, err := h.Service.KnowledgePack(ctx, reader, p, quoted, version)
 	if err == nil && h.rendered != nil && h.once.CompareAndSwap(false, true) {
 		h.rendered()
 	}
-	return pack, err
+	return pack, route, err
 }
 
 // withHookedMemory serves real team memory through a hookedMemory.
@@ -225,7 +225,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
 			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)) ||
-				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.Body, "\n")) || strings.Contains(got, "<team-memory") {
+				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.InlineBody, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the pack in the brief's slot", got)
 			}
 		})
@@ -290,7 +290,7 @@ func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	got, _ := system["append"].(string)
 	d := latestDelivery(t, e, run.ID)
 	if d.Event != store.KnowledgeLaunch || d.Channel != channelSystemPrompt || !strings.Contains(d.Body, seed.ruleText) ||
-		!strings.HasSuffix(got, "\n\n"+d.Body) || strings.Contains(got, "<team-memory") {
+		!strings.HasSuffix(got, "\n\n"+d.InlineBody) || strings.Contains(got, "<team-memory") {
 		t.Fatalf("systemPrompt.append %q with delivery %+v, want the recorded pack in the brief's slot", got, d)
 	}
 }
@@ -338,7 +338,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("the same attempt records once", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		first := latestDelivery(t, e, run.ID)
-		again, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+		again, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 		if err != nil || again.delivery == nil || again.delivery.ID != first.ID {
 			t.Fatalf("retried launch = %+v, %v; want delivery %d again", again, err, first.ID)
 		}
@@ -346,7 +346,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("a superseded attempt resolves nothing more", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		update := recordUpdate(t, e, run.ID)
-		got, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+		got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 		if got != nil || !errors.Is(err, store.ErrKnowledgeAttemptSuperseded) {
 			t.Fatalf("retried launch = %+v, %v; want no pack and the attempt superseded", got, err)
 		}
@@ -368,7 +368,7 @@ func TestKnowledgePackResolvedAgainAfterAPurge(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	got, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+	got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 	if err != nil || got.delivery == nil {
 		t.Fatalf("launch resolved again = %+v, %v", got, err)
 	}
