@@ -349,7 +349,7 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 	defer e.close()
 	if e.isRoot() {
 		if st := s.stageOf(e.share, true); st != nil {
-			defer st.release(false, false)
+			defer func() { _ = st.release(false, false) }()
 			return s.entryReply(statFD(st.fd))
 		}
 	}
@@ -403,7 +403,7 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	if e.isRoot() && e.share.Pinned {
 		if st := s.stageOf(e.share, false); st != nil {
 			attr, staged, held := st.setattr(&s.space, req)
-			st.release(false, false)
+			_ = st.release(false, false)
 			if held {
 				return s.entryReply(attr, staged), nil
 			}
