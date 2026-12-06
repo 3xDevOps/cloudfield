@@ -20,6 +20,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -125,6 +126,8 @@ type connEvents interface {
 	requestClosed(r Request)
 	// notice writes a notice item into the session.
 	notice(n Notice) error
+	// warn sets the session's TurnState.Warning.
+	warn(warning string)
 }
 
 type answer struct {
@@ -851,6 +854,7 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		n := dismissalNotice(questionTitles(p.RequestedSchema))
 		if err := c.events.notice(n); err != nil {
 			c.logger.Error("acphost: dismissed a Codex question the session could not show", "questions", n.Description, "error", err)
+			c.events.warn(domain.UnshownWarningPrefix + "dismissed Codex questions: " + err.Error())
 		}
 		return map[string]any{"action": "cancel"}, nil
 	}

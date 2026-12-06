@@ -288,6 +288,10 @@ describe('needs you conditions', () => {
 
   it.each([
     ['turn interrupted', 'Turn interrupted · reply to continue'],
+    [
+      'turn interrupted; the session could not show dismissed Codex questions: acphost: item log closed',
+      'Turn interrupted — The session could not show dismissed Codex questions: acphost: item log closed · reply to continue',
+    ],
     ['turn ended: max_tokens', 'Stopped: the reply reached its token limit · reply to continue'],
     [
       'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',

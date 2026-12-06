@@ -144,6 +144,9 @@ type TurnState struct {
 	// Failed is the error a turn's prompt failed with while the agent stayed
 	// connected.
 	Failed error
+	// Warning says what the session could not record for the member to see
+	// since the last prompt or autonomous turn started.
+	Warning string
 	// TurnStartedAt is when the turn the state belongs to started, before
 	// its prompt reached the agent: the state's callback can run after the
 	// agent already acted on the prompt.
@@ -310,6 +313,8 @@ type Session struct {
 	reported TurnState
 	idleStop string
 	holdIdle bool
+	// warning is what each state reports as TurnState.Warning.
+	warning string
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -621,6 +626,12 @@ func (s *Session) notice(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.recordLocked(n)
+}
+
+func (s *Session) warn(warning string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.warning = warning
 }
 
 // Record writes n as a notice item of the current turn.

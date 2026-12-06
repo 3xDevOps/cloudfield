@@ -357,7 +357,7 @@ func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(erro
 	ack := &turnAck{done: make(chan struct{}), delivered: delivered}
 	s.starting = ack
 	s.turn++
-	s.turnActive, s.holdIdle, s.owedUntil = true, false, time.Time{}
+	s.turnActive, s.holdIdle, s.owedUntil, s.warning = true, false, time.Time{}, ""
 	s.turnAt = time.Now()
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()

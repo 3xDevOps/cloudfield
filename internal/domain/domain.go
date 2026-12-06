@@ -177,6 +177,21 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
+// UnshownWarningPrefix starts the warning an Enhanced session adds to a
+// run's reason, after "; ", when it could not record an item the member must
+// see (web/src/lib/reasons.ts mirrors it).
+const UnshownWarningPrefix = "the session could not show "
+
+// CutUnshownWarning splits a reason into the reason before the warning and
+// the warning.
+func CutUnshownWarning(reason string) (base, warning string) {
+	base, rest, ok := strings.Cut(reason, "; "+UnshownWarningPrefix)
+	if !ok {
+		return reason, ""
+	}
+	return base, UnshownWarningPrefix + rest
+}
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

@@ -4,6 +4,12 @@ export const stalledPrefix = 'stalled:'
 // Mirrors stalledReason in internal/scheduler/liveness.go.
 export const possibleStallPrefix = 'stalled: possibly — '
 
+// Mirrors domain.UnshownWarningPrefix: an Enhanced session's warning, after "; ".
+const unshownWarning = /^(.*?); (the session could not show .*)$/s
+
+/** The reason without the warning an Enhanced session adds to it. */
+export const withoutWarning = (reason: string) => unshownWarning.exec(reason)?.[1] ?? reason
+
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {
   max_tokens: 'the reply reached its token limit',
@@ -31,6 +37,7 @@ const stallPhases: Record<string, string> = {
 const savedResults = "the subsession's saved results"
 
 const plainReasons: [RegExp, (...groups: string[]) => string][] = [
+  [unshownWarning, (rest, warning) => `${plainReason(rest)} — ${warning[0].toUpperCase()}${warning.slice(1)}`],
   [/^(.*); retained container$/, (rest) => plainReason(rest)],
   [/^agent reported success$/, () => 'Agent reported success'],
   [/^agent reported failure$/, () => 'Agent reported failure'],

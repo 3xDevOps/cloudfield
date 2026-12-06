@@ -478,6 +478,7 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // turn failed or was cut short, a Standard agent's usage limit Aether did not
 // act on included, or its wait's wake was never delivered.
 func stopped(activity domain.RunActivity, reason string) bool {
+	reason, _ = domain.CutUnshownWarning(reason)
 	switch activity {
 	case domain.ActivityDisconnected:
 		return true

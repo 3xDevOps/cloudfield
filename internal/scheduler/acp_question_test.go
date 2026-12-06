@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
@@ -219,4 +220,37 @@ func TestEnhancedClaudeRunQuestionAskedMidTurnClearsWhenAMessageFollows(t *testi
 	}
 	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
 	e.waitRunReason(t, run.ID, acpCancelledReason)
+}
+
+// A warning the session could not record follows the turn's reason until the
+// next turn starts, and a turn cut short with one still needs the member.
+func TestACPWarningFollowsTheTurnsReasonUntilTheNextTurn(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, "hello")
+	e.waitRunReason(t, run.ID, turnEndedReason)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	agent := e.sched.acp.current(run.ID)
+	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: item log closed"
+	for _, tc := range []struct {
+		st       acphost.TurnState
+		reason   string
+		activity domain.RunActivity
+	}{
+		{acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}, "working in background: 1 task; " + warning, domain.ActivityWaitingAgents},
+		{acphost.TurnState{Reason: "interrupted", Warning: warning}, domain.InterruptedReason + "; " + warning, domain.ActivityNeedsYou},
+		{acphost.TurnState{Working: true, Reason: "prompt"}, agentstatus.ReasonResumed, domain.ActivityWorking},
+		{acphost.TurnState{Reason: "end_turn"}, turnEndedReason, domain.ActivityWaiting},
+	} {
+		e.sched.acp.turnState(entry, agent, false, tc.st)
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Reason != tc.reason || r.Activity != tc.activity {
+			t.Fatalf("after %+v the run shows %q, %s; want %q, %s", tc.st, r.Reason, r.Activity, tc.reason, tc.activity)
+		}
+	}
 }

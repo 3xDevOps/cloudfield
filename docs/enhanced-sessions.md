@@ -1143,9 +1143,15 @@ prints, a secret included, can be in it
 - Codex's async questions, which it asks without pausing its turn, are
   dismissed: the session shows a notice that says so and quotes them, and
   you can answer one by sending your answer as a message (#1928). Its
-  ordinary questions still wait for you. Only when the session cannot append
-  to its item log (a full disk or a closed log) is a dismissal visible just
-  in the server log, as an error naming the questions (#1963).
+  ordinary questions still wait for you. When the session cannot append to
+  its item log (a full disk or a closed log), the server logs an error naming
+  the questions, and the session's reason gains `; the session could not show
+  dismissed Codex questions: <error>` once the turn ends or its background
+  work changes, not the moment it happens, until the next prompt or
+  autonomous turn starts. The dashboard shows it after the reason, past a
+  dash. An agent's question or
+  reported outcome replaces the reason and the warning with it. If the
+  reason cannot be written either, only the server log has it.
 - Only Claude Code and OpenCode 2 report background work, and OpenCode 2
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.

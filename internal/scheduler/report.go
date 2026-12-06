@@ -233,15 +233,19 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 				// A failed turn is an outcome to review, like a reported one.
 				cause = idleCause(reason)
 			}
+			shown := reason
+			if reason == report.Reason {
+				shown = withCleanupNote(reason, report.Warning)
+			}
 			transitionErr = s.transitionOutcomeLocked(ctx, run, entry.workspaceID, entry.status,
-				domain.RunNeedsAttention, reason, "", cause)
+				domain.RunNeedsAttention, shown, "", cause)
 		}
 	case report.State == agentstatus.Working && !held:
 		// A run working in the background says so in its reason, so the
 		// sidebar can show it without the session open.
 		resumed := agentstatus.ReasonResumed
 		if backgroundWork(execution) {
-			resumed = execution.Reason
+			resumed = withCleanupNote(execution.Reason, report.Warning)
 		}
 		if entry.status == domain.RunNeedsAttention ||
 			(reportChanged && (backgroundWork(execution) || backgroundWork(priorReport))) {

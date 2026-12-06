@@ -194,6 +194,7 @@ type derived struct {
 // reason, raw or public. entry is the run's supervised state, nil when it
 // has none. Caller holds s.mu.
 func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry *supervised, to domain.RunStatus, reason string) (derived, error) {
+	reason, warning := domain.CutUnshownWarning(reason)
 	public := publicRunStatusReason(reason)
 	if !to.Live() {
 		return derived{reason: public}, nil
@@ -346,6 +347,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting && !entry.paused {
 		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
+	}
+	if warning != "" && d.reason == public && !d.workers {
+		d.reason = withCleanupNote(public, publicRunStatusReason(warning))
 	}
 	return d, nil
 }

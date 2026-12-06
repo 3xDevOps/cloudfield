@@ -18,6 +18,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -923,6 +924,44 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 		*notices[0].Notice != (Notice{Severity: "warning", Title: "Codex questions dismissed", Description: why + "\"Which environment?\"\n\"Deploy now?\""}) ||
 		*notices[1].Notice != (Notice{Severity: "warning", Title: "Codex question dismissed", Description: why + "\"Keep the [cache](?run=other)?\""}) {
 		t.Fatalf("notices %+v", notices)
+	}
+}
+
+// A dismissal the session could not record reaches the member as the turn's
+// warning, which the next turn clears.
+func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	var s *Session
+	prompts := 0
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		if prompts++; prompts == 1 {
+			if err := s.log.Close(); err != nil {
+				t.Error(err)
+			}
+			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	for range 2 {
+		if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		rec.waitIdle(t)
+	}
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the async question was answered %s, want cancel", res)
+	}
+	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: record notice: acphost: item log closed"
+	rec.mu.Lock()
+	var warnings []string
+	for _, st := range rec.turns {
+		warnings = append(warnings, st.Warning)
+	}
+	rec.mu.Unlock()
+	if want := []string{"", warning, "", ""}; !slices.Equal(warnings, want) {
+		t.Fatalf("states %v warned %q, want %q", rec.states, warnings, want)
 	}
 }
 

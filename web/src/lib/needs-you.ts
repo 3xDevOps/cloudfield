@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { needsInputPrefix, plainReason } from '@/lib/reasons'
+import { needsInputPrefix, plainReason, withoutWarning } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   Device,
@@ -187,7 +187,7 @@ const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
 const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
 // Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
-const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
+const turnCutShort = (run: RunRecord) => withoutWarning(run.reason ?? '') === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
