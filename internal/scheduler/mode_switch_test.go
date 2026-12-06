@@ -128,8 +128,9 @@ func (e *switchEnv) launch(t *testing.T, task string, mode domain.LaunchMode) *d
 }
 
 // restart closes the scheduler and recovers the run in a new one, which
-// settles any switch the first left unfinished.
-func (e *switchEnv) restart(t *testing.T) *Scheduler {
+// settles any switch the first left unfinished. before runs on the new
+// scheduler before it starts.
+func (e *switchEnv) restart(t *testing.T, before ...func(*Scheduler)) *Scheduler {
 	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
@@ -142,6 +143,9 @@ func (e *switchEnv) restart(t *testing.T) *Scheduler {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
+	for _, f := range before {
+		f(s2)
+	}
 	startScheduler(t, s2)
 	waitFor(t, "the recovered run", func() bool {
 		s2.mu.Lock()

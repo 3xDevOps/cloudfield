@@ -298,12 +298,15 @@ off:
   the timeline note `instructions file not rewritten: <error>`. A
   session whose files cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
-  removal, purge or switch-off still stands. The command a Standard VM's
-  wake leaves in `next-command` to start a new conversation, should
-  reopening the old one fail, keeps its command and nonce and loses its
-  pack; nothing is recorded, so until the next open such a new
-  conversation starts without the pack. After a server restart that
-  command is rewritten at the session's next wake.
+  removal, purge or switch-off still stands. A `next-command` file that
+  holds a command, such as the one a Standard VM's wake leaves there to
+  start a new conversation should reopening the old one fail, is
+  rewritten under the same nonce, its first line, with the new
+  conversation's command and no pack. The nonce is read from the file,
+  so this holds after a server restart too. Nothing is recorded, so
+  until the next open such a new conversation starts without the pack.
+  A file a switch between Standard and Enhanced is writing is left to
+  that switch.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
@@ -374,7 +377,8 @@ relaunch of a frozen session) gives the agent nothing on a system prompt or deve
 instructions route, so its pack is recorded with no route bytes and
 owes the agent a notice. A task the agent was launched with is never
 sent again, so an open of such a session records its pack the same way.
-A switch to Standard writes the agent's command, with the pack in its
+A switch to Standard, and a failed switch to Enhanced that brings the
+terminal back, writes the agent's command, with the pack in its
 arguments, to the session's `next-command` file, and once the agent's
 terminal has read it leaves only the file's first line, its nonce, so
 the pack does not stay there. A file that cannot be rewritten is

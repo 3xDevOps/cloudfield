@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -186,6 +190,8 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 		// The file the agent reads must not keep the pack it had.
 		return s.dropInstructionsFile(owned.ID, profile, err)
 	}
+	unlock := s.lockPackFiles(owned.ID)
+	defer unlock()
 	if err = write(nil); err != nil {
 		return s.dropInstructionsFile(owned.ID, profile, err)
 	}
@@ -249,7 +255,9 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 			return holdErr
 		}
 	}
-	if err = s.removeContext(run.ID); err != nil {
+	unlock := s.lockPackFiles(run.ID)
+	defer unlock()
+	if err = s.removeContextLocked(run.ID); err != nil {
 		return err
 	}
 	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
@@ -296,13 +304,16 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
+	unlock := s.lockPackFiles(run)
+	defer unlock()
 	return s.withdrawInstructionsFile(ctx, entry, r, true)
 }
 
 // withdrawInstructionsFile gives entry's running instructions file the
 // role card alone when packed, and what the switch off writes otherwise.
 // One whose rewrite fails is removed and the timeline says why; one that
-// cannot be removed either returns errContextStayed.
+// cannot be removed either returns errContextStayed. The caller holds the
+// session's pack files.
 func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervised, r *domain.Run, packed bool) error {
 	profile, _, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
 	if err != nil {
@@ -320,9 +331,10 @@ func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervi
 // ClearWithdrawnPacks takes out of each live session's files, in
 // workspace or in every workspace when it is "", a pack it may no longer
 // read: any once its workspace's knowledge switch is off, and one whose
-// text a purge deleted. The context file is removed, and a running
+// text a purge deleted. The context file is removed, a running
 // instructions file that carries the pack gets what the switch off
-// writes, or the role card alone. A session whose files cannot be
+// writes, or the role card alone, and a command in the next-command file
+// loses the pack (clearCommandPack). A session whose files cannot be
 // cleared gets the timeline note
 // "context pack not taken out of the session's files: <error>"; the
 // change that withdrew the pack stands.
@@ -346,7 +358,12 @@ func (s *Scheduler) ClearWithdrawnPacks(ctx context.Context, workspace domain.Wo
 	}
 }
 
+// clearWithdrawnPack reads the session's pack and clears its files under
+// one hold of them, so a newer pack an open gives meanwhile stays. A file
+// that cannot be cleared does not keep the others from being cleared.
 func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) error {
+	unlock := s.lockPackFiles(entry.runID)
+	defer unlock()
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
 	if err != nil || latest == nil {
 		return err
@@ -364,36 +381,48 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 			return purgeErr
 		}
 	}
-	if err = s.removeContext(run.ID); err != nil {
-		return err
-	}
-	if err = s.clearFallbackCommand(ctx, entry, run); err != nil {
-		return err
-	}
+	err = errors.Join(s.removeContextLocked(run.ID), s.clearCommandPack(ctx, entry, run, packed))
 	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
-		return nil
+		return err
 	}
-	return s.withdrawInstructionsFile(ctx, entry, run, packed)
+	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
 }
 
-// clearFallbackCommand rewrites the fallback a Standard VM's wake left in
-// the next-command file with the same command and nonce and no pack, and
-// records nothing: until its next open, an agent whose reopened
-// conversation fails starts a new one without its pack.
-func (s *Scheduler) clearFallbackCommand(ctx context.Context, entry *supervised, run *domain.Run) error {
+// clearCommandPack rewrites a next-command file that holds a command with
+// the session's new-conversation command, under the same nonce and
+// without a pack: with the role card alone where packed, and what the
+// switch off gives otherwise. It records nothing. The nonce is read from
+// the file, so a file an earlier server wrote is rewritten too. A wake's
+// fallback then starts a new conversation without the pack; a command a
+// switch read stays ignored under its consumed nonce. A switch in
+// progress clears its own command once its swap starts, so its file is
+// left to it. The caller holds the session's pack files.
+func (s *Scheduler) clearCommandPack(ctx context.Context, entry *supervised, run *domain.Run, packed bool) error {
 	s.mu.Lock()
-	nonce, cid := entry.fallbackNonce, entry.containerID
+	dir, cid, switching := entry.coordDir, entry.containerID, entry.switching
 	s.mu.Unlock()
-	if nonce == "" {
+	if switching != "" {
 		return nil
 	}
+	next, err := os.ReadFile(filepath.Join(dir, coordtransport.NextCommandName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the agent's command: %w", err)
+	}
+	head, body, _ := strings.Cut(string(next), "\n")
+	if body == "" {
+		return nil
+	}
+	nonce := strings.TrimPrefix(head, "# ")
 	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
 		return err
 	}
 	c := s.coordinationSeam()
 	sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
-	script, _, _, _, err := sw.terminalScript(ctx, nil, nonce, argv, run.Model)
+	script, _, _, _, err := sw.terminalScript(ctx, &standardOpen{packed: packed, run: run}, nonce, argv, run.Model)
 	if err != nil {
 		return err
 	}

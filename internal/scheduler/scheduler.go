@@ -626,11 +626,6 @@ type supervised struct {
 	bridgeDigest string
 	bridgePath   string
 	coordDir     string
-	// fallbackNonce is the unused nonce of the command a Standard VM's wake
-	// left in the next-command file, which starts a new conversation when
-	// the one it reopens fails as it starts; "" when the file holds none.
-	// After a server restart it is "" until the next wake writes one.
-	fallbackNonce string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string

@@ -285,6 +285,9 @@ func (m modeSwitch) restoreStandard(ctx context.Context) error {
 	if err == nil {
 		err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle)
 	}
+	if err == nil {
+		m.clearCommand(ctx, nonce)
+	}
 	m.s.finishStandard(ctx, m.entry, open, err)
 	if err != nil {
 		return fmt.Errorf("restore the agent's terminal: %w", err)
@@ -325,8 +328,10 @@ func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, h
 	script, files, reporter, idleWake, err := m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
 	if err == nil {
 		files[coordtransport.NextCommandName] = script
-		m.forgetFallback()
-		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
+		unlock := m.s.lockPackFiles(m.entry.runID)
+		err = m.c.svc.WriteFiles(m.entry.runID, files)
+		unlock()
+		if err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)
 		}
 	}
@@ -412,18 +417,12 @@ func (m modeSwitch) clearCommand(ctx context.Context, nonce string) {
 	}
 }
 
-// forgetFallback marks the next-command file as no longer holding a
-// wake's fallback, before it is written anew.
-func (m modeSwitch) forgetFallback() {
-	m.s.mu.Lock()
-	m.entry.fallbackNonce = ""
-	m.s.mu.Unlock()
-}
-
 func (m modeSwitch) writeShell() (string, error) {
 	nonce := rand.Text()
-	m.forgetFallback()
-	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, nil, nil)}); err != nil {
+	unlock := m.s.lockPackFiles(m.entry.runID)
+	err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, nil, nil)})
+	unlock()
+	if err != nil {
 		return "", fmt.Errorf("write the shell command: %w", err)
 	}
 	return nonce, nil

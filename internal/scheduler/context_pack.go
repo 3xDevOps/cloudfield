@@ -360,10 +360,11 @@ type packFileLock struct {
 	refs int
 }
 
-// lockPackFiles holds run's pack files: its context file, and its
-// instructions file where it carries the pack. It is held for no longer
-// than a record and a file write, and nobody waits for anything else
-// while holding it.
+// lockPackFiles holds run's pack files: its context file, its
+// instructions file where it carries the pack, and its next-command file.
+// It is held for the store reads and writes and the file writes of one
+// pack's recording or clearing, and nobody waits on ownership, a swap or
+// another session while holding it.
 func (s *Scheduler) lockPackFiles(run domain.RunID) func() {
 	s.ownersMu.Lock()
 	if s.packFiles == nil {
@@ -587,14 +588,16 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return err
 	}
+	unlock := s.lockPackFiles(run.ID)
+	defer unlock()
 	return s.writeInstructionsFile(ctx, entry, run, profile, false, nil)
 }
 
 // writeInstructionsFile writes the instructions file of entry's Standard
 // agent of profile with what provision writes for run, with pack where
 // packed, and pack in the session's context file. With no pack, the
-// context file is taken out. Only resolvePack, holding the session's pack
-// files, writes a pack.
+// context file is taken out. The caller holds the session's pack files,
+// and only resolvePack writes a pack.
 func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
 	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
@@ -605,7 +608,7 @@ func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised
 	}
 	files := map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}
 	if pack == nil {
-		if err = s.removeContext(run.ID); err != nil {
+		if err = s.removeContextLocked(run.ID); err != nil {
 			return err
 		}
 	} else {
