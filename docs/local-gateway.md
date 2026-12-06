@@ -1794,8 +1794,9 @@ may launch sessions, and adds nothing when not: a member made a viewer
 gets `-32001`, audited after the security entry, and a member removed or
 merged into another gets `-32000`. A login that then fails has `outcome`
 `failed` and the error as `reason`, as does a Linear key that fails to
-save; a Linear key the caller saved since the plan was checked is kept,
-and the file's is `skip`. A dry run and a refused call are audited
+save; a Linear key the caller saved before the write's plan check changes
+the plan, so the write is refused (`-32003`), and one saved after the
+launch check just described is kept and the file's is `skip`. A dry run and a refused call are audited
 with the same target, not as security entries. The call waits while the
 server encrypts or opens another sign-ins file.
 

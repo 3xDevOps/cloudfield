@@ -43,7 +43,9 @@ key. Revoke the key in Linear as well if it leaked.
 
 `cfd import --logins` also saves the key of a sign-ins file when you have
 none, without asking Linear first
-([Import sign-ins](privacy.md#import-sign-ins)).
+([Import sign-ins](privacy.md#import-sign-ins)). A key you saved between
+the preview and the import makes the import refuse and add nothing; preview
+again.
 
 The key belongs to you. Each member's key is separate, and the server reads
 issues with the key of whoever asks.
