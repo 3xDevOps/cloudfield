@@ -142,7 +142,7 @@ type Engine struct {
 	fileWriteMu sync.Mutex
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
-	snapshotLocks map[domain.RunID]*sync.Mutex
+	snapshotLocks map[domain.RunID]ctxMutex
 	// publishLocks run one publish at a time per session. mu guards the map.
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
@@ -273,7 +273,7 @@ func New(cfg Config) (*Engine, error) {
 		view:               view,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
-		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		snapshotLocks:      make(map[domain.RunID]ctxMutex),
 		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		pushGates:          make(map[domain.WorkspaceID]*pushGate),

@@ -133,6 +133,37 @@ func TestANonFinalStopEndsTheSnapshotItWaitsFor(t *testing.T) {
 	}
 }
 
+// FinishWatch keeps its deadline while another holds the snapshot lock,
+// as a commit does.
+func TestFinishWatchEndsWhileTheSnapshotLockIsHeld(t *testing.T) {
+	run := domain.RunID("run-finish-locked")
+	e, checkout := gitFilesCheckout(t, "ws-finish-locked", run)
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = time.Hour, time.Hour, time.Hour
+	if err := e.StartDiffWatch(t.Context(), "ws-finish-locked", run); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	released := make(chan struct{})
+	go func() {
+		select {
+		case <-released:
+		case <-time.After(time.Minute):
+		}
+		lock.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	start := time.Now()
+	e.FinishWatch(ctx, run)
+	took := time.Since(start)
+	close(released)
+	if took > 20*time.Second {
+		t.Fatalf("FinishWatch with a 1 s context took %s while the snapshot lock was held", took)
+	}
+}
+
 // A snapshot whose HEAD and base step is cut short publishes nothing, and
 // retries with a history gap, rather than measure the change from the fork
 // point.
