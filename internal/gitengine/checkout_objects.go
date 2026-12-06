@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,12 +64,14 @@ const maxPackFolderFiles = 1 << 16
 // named by the file it was copied from (copyKey), and every object file
 // copied from that file is a link to it; a copy cut short stays there as a
 // partial file, one per file copied from (parts, by copyKey), the next copy
-// of the same file goes on from.
+// of the same file goes on from. packs are the pack files linkPacks last
+// listed (packNames).
 type objectCopies struct {
 	bytes   int64
 	reserve func(size int64) (release func(), err error)
 	dir     string
 	parts   map[string]string
+	packs   map[string]string
 }
 
 // linkCheckoutObjects puts the loose objects and the complete packs of a
@@ -181,16 +184,34 @@ func (e *Engine) retireCheckoutAlternates() error {
 	return nil
 }
 
-// pruneReader removes, with links set, from dst every file whose name the
-// checkout's objects no longer hold as an object file, and then from
-// copies.dir every copy no file of dst is a link to and every partial copy
-// of a file that changed or went.
+// pruneReader removes, with links set, from dst every file whose name
+// neither the checkout's objects nor linkPacks' last listing hold as an
+// object file, and then from copies.dir every copy no file of dst is a link
+// to and every partial copy of a file that changed or went. Git deletes a
+// loose object only once a pack holds it, so the link of one the checkout
+// no longer holds goes only while the checkout's packs are still those
+// linkPacks listed.
 func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *objectCopies, links bool) error {
 	packs, err := checkoutPacks(ctx, objects)
 	if err != nil {
 		return err
 	} else if !links {
 		return pruneCopies(ctx, objects, dst, packs, copies)
+	}
+	var stale []string
+	removeStale := func() error {
+		now, listErr := checkoutPacks(ctx, objects)
+		if listErr != nil || !maps.Equal(now, copies.packs) {
+			stale = nil
+			return listErr
+		}
+		for _, path := range stale {
+			if removeErr := removeFile(path); removeErr != nil {
+				return removeErr
+			}
+		}
+		stale = stale[:0]
+		return nil
 	}
 	err = eachEntry(ctx, dst, func(folder fs.DirEntry) error {
 		path := filepath.Join(dst, folder.Name())
@@ -211,16 +232,25 @@ func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *obje
 		return eachEntry(ctx, path, func(file fs.DirEntry) error {
 			name := file.Name()
 			switch {
-			case folder.Name() == "pack" && packs[name] != "":
+			case folder.Name() == "pack" && (packs[name] != "" || copies.packs[name] != ""):
 				return nil
-			case src != nil && (isHex(name, 38) || isHex(name, 62)):
-				if info, statErr := src.Lstat(name); statErr == nil && info.Mode().IsRegular() {
-					return nil
+			case isHex(folder.Name(), 2) && (isHex(name, 38) || isHex(name, 62)):
+				if src != nil {
+					if info, statErr := src.Lstat(name); statErr == nil && info.Mode().IsRegular() {
+						return nil
+					}
 				}
+				if stale = append(stale, filepath.Join(path, name)); len(stale) == listBatch {
+					return removeStale()
+				}
+				return nil
 			}
 			return removeFile(filepath.Join(path, name))
 		})
 	})
+	if err == nil && len(stale) > 0 {
+		err = removeStale()
+	}
 	if err != nil {
 		return err
 	}
@@ -296,6 +326,12 @@ func checkoutPacks(ctx context.Context, objects *os.Root) (map[string]string, er
 	if err != nil {
 		return nil, err
 	}
+	return packNames(listed), nil
+}
+
+// packNames maps the name each object file of a complete pack in listed
+// takes in dst to its name in the checkout.
+func packNames(listed map[string]bool) map[string]string {
 	packs := make(map[string]string)
 	for base, id := range completePacks(listed) {
 		for _, ext := range packExtensions {
@@ -304,7 +340,7 @@ func checkoutPacks(ctx context.Context, objects *os.Root) (map[string]string, er
 			}
 		}
 	}
-	return packs, nil
+	return packs
 }
 
 func removeFile(path string) error {
@@ -538,6 +574,7 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 	if err = os.MkdirAll(dst, 0o700); err != nil {
 		return false, err
 	}
+	copies.packs = packNames(listed)
 	for base, id := range completePacks(listed) {
 		for _, ext := range packExtensions {
 			if !listed[base+ext] {
