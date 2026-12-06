@@ -378,10 +378,11 @@ func (s *server) writable(e *entry) syscall.Errno {
 }
 
 func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*guestpb.HomeEntryReply, error) {
-	switch f, errno := s.known(req.GetHandle()); {
-	case errno != 0:
-		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
-	case f != nil:
+	if req.GetHandle() != nil {
+		f, errno := s.handle(req.GetPath(), req.GetHandle())
+		if errno != 0 {
+			return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+		}
 		return s.entryReply(f.setattr(&s.space, req)), nil
 	}
 	if req.GetPath() == "" {
