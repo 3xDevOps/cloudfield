@@ -103,6 +103,7 @@ func TestAWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 		t.Fatalf("after two failed wakes the next waits %s, want twice the first's %s", wait.Round(time.Second), wakeRetryMin)
 	}
 
+	e.sched.cfg.reattachTimeout = 0
 	guest.slow.Store(false)
 	const text = "sent after the slow wakes"
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text}, false, nil); err != nil {
@@ -227,6 +228,7 @@ func TestAHaltedVMsWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 		t.Fatalf("a wake nobody asked for right after the failed one = %v after %d restores, want it refused without one", err, hr.guest.restored()-restores)
 	}
 
+	e.sched.cfg.reattachTimeout = 0
 	hr.guest.slow.Store(false)
 	const text = "sent after the slow wake"
 	e.prompt(t, e.sched, run, text)

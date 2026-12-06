@@ -106,6 +106,8 @@ type Host interface {
 	StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error
 	DiscardAssistantState(ctx context.Context, member domain.MemberID) error
 	RemoveAssistant(ctx context.Context, member domain.MemberID) error
+	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
+	ReleaseReadyAssistantContainers(ctx context.Context) error
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
@@ -524,6 +526,14 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 	}
 	live.cancel = cancel
 	s.wg.Go(func() { s.watch(m, live) })
+	// The next turn's end starts its adapter in this container.
+	s.spawn(func() {
+		ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
+		defer cancel()
+		if err := s.cfg.Host.PrepareAssistantContainer(ctx, m.id); err != nil && s.ctx.Err() == nil {
+			slog.Warn("assistant: prepare a container for the next start; it creates its own", "member", m.id, "error", err)
+		}
+	})
 	return live, nil
 }
 

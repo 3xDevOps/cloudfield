@@ -737,12 +737,17 @@ What changes:
   A terminal VM the host cannot start, as when its VM monitor fails, keeps
   its disk for the next open; one whose root disk no longer mounts is
   replaced, as a container that fails to start is.
-- The assistant runs in `aether-vm-assistant-<member id>.service`, its
+- The assistant runs in `aether-vm-assistant-<member id>.service` or
+  `aether-vm-assistant-next-<member id>.service`, which take turns, its
   install step in `aether-vm-assistant-install-<member id>.service` and the
   agent updater in `aether-vm-harness-update-<member id>-<agent>.service`,
   each from a fresh root disk. The server removes their containers left in
-  Docker when it starts with `vm`: unlike the terminal's they hold nothing,
-  and with `docker` each is removed before the next is created.
+  Docker when it starts with `vm`: unlike the terminal's they hold nothing.
+  With either runtime, the next assistant container is created while the
+  turn's still runs and kept ready for up to 5 minutes, one extra container
+  or VM per member using the assistant
+  ([Where it runs](assistant.md#where-it-runs)). With `docker`, each install
+  and updater container is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
   under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
