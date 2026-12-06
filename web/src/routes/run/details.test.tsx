@@ -1,11 +1,11 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { DoneNotes, Held, heldPollMs } from '@/routes/run/details'
+import { contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext } from '@/routes/run/details'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { roomMessage, run } from '@/test/fixtures'
-import type { RoomMessage } from '@/lib/types'
+import { alice, bob, roomMessage, run } from '@/test/fixtures'
+import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -168,5 +168,283 @@ describe('what held the session back', () => {
     expect(screen.getByText('Held back')).toBeDefined()
     expect(screen.getByText('run.held: the server was not started with a scheduler')).toBeDefined()
     expect(view.container.querySelector('dt svg')).toBeNull()
+  })
+})
+
+describe('what the session was given', () => {
+  const now = () => new Date().toISOString()
+  const running = toRecord(run({ status: 'running', created_at: now(), started_at: now() }))
+  const packText = '<cloudfield-context>the pack</cloudfield-context>'
+  const delivery = (over: Partial<KnowledgeDelivery> = {}): KnowledgeDelivery => ({
+    seq: 2,
+    event: 'launch',
+    channel: 'system prompt',
+    file_state: 'written',
+    created_at: '2026-08-14T10:02:00Z',
+    lines: [
+      { id: 'kn-rule1', version: 3, block: 'authority', shown: 'full', why: 'always on for this workspace', kind: 'rule',
+        title: 'Run make lint before every push.', approved_by: 'Alice', author: 'Bob', author_session: 'run-x', harness: 'claude', model: 'claude-opus-4-5' },
+      { id: 'kn-rule2', version: 1, block: 'authority', shown: 'indexed', why: 'always on for this workspace', kind: 'rule',
+        title: 'Keep pull requests under 400 lines.', held_back: 'id only', approved_by: 'Alice' },
+      { id: 'note-pin', version: 1, block: 'reference', shown: 'title', why: 'pinned note', kind: 'knowledge', title: 'Use bun in web/.', author: 'Bob' },
+    ],
+    overflow: 1,
+    ...over,
+  })
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => { resolve = r })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(api.knowledgeDelivery).mockReset()
+    useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    useStore.setState(useStore.getInitialState(), true)
+  })
+
+  const mount = async (record = running) => {
+    const view = render(<RunContext run={record} inset={false} />)
+    await act(async () => {})
+    return view
+  }
+
+  it('shows nothing while the workspace\'s knowledge switch is off', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: false })
+    const view = await mount()
+    expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, false)
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('shows nothing where the server or gateway does not serve the method', async () => {
+    vi.mocked(api.knowledgeDelivery).mockRejectedValue(new ApiError(404, 'method not found: knowledge.delivery', codeMethodNotFound))
+    const view = await mount()
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('says plainly that no pack is recorded, without claiming the session got the brief', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true })
+    const view = await mount(toRecord(run({ status: 'provisioning' })))
+    expect(screen.getByText('No context pack yet: the session is still starting.')).toBeDefined()
+    view.rerender(<RunContext run={toRecord(run({ status: 'running' }))} inset={false} />)
+    await act(async () => {})
+    expect(screen.getByText('No context pack is recorded for this session.')).toBeDefined()
+    expect(screen.queryByText(/^This session got the team memory brief/)).toBeNull()
+    expect(screen.getByText(/get the team memory brief, a short list of pinned notes, instead/)).toBeDefined()
+  })
+
+  it('shows an Enhanced pack recorded after the session started running, without reopening Details', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValueOnce({ switched_on: true }).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    expect(screen.getByText('No context pack is recorded for this session.')).toBeDefined()
+    await act(async () => vi.advanceTimersByTime(contextPollMs))
+    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    await act(async () => vi.advanceTimersByTime(contextPollMs * 3))
+    expect(api.knowledgeDelivery).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps reading for a session that waited in the queue longer than the poll window before it started', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValueOnce({ switched_on: true }).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount(toRecord(run({ status: 'running', created_at: new Date(Date.now() - 2 * contextFreshMs).toISOString(), started_at: now() })))
+    await act(async () => vi.advanceTimersByTime(contextPollMs))
+    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+  })
+
+  it('stops reading again once the session is past its first minutes', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true })
+    const long = new Date(Date.now() - contextFreshMs - 1000).toISOString()
+    await mount(toRecord(run({ status: 'running', created_at: long, started_at: long })))
+    await act(async () => vi.advanceTimersByTime(contextPollMs * 3))
+    expect(api.knowledgeDelivery).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists each item by block with why, version and where it came from, and what was not given in full', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ unreadable: 2 }) })
+    await mount()
+    expect(screen.getByRole('region', { name: 'Context' })).toBeDefined()
+    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    expect(screen.getByText('system prompt')).toBeDefined()
+    expect(screen.getByText(/^1 authority item did not fit/).textContent).toBe('1 authority item did not fit the pack\'s size limit. The pack named only its id: kn-rule2.')
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Authority 1', 'Reference 1', 'Not given in full 1'])
+    expect(screen.getByText('v3 · always on for this workspace · approved by Alice · from session run-x (claude, claude-opus-4-5)')).toBeDefined()
+    expect(screen.getByText('v1 · pinned note · written by Bob')).toBeDefined()
+    expect(screen.getByText('id only', { exact: false }).textContent).toBe('kn-rule2 · id only')
+    expect(screen.getByText('2 lines you cannot read: removed since, or from a workspace you cannot reach.')).toBeDefined()
+  })
+
+  it('says only what the server counted as never named, not what the reader cannot see', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ overflow: 2, unreadable: 1 }) })
+    await mount()
+    expect(screen.queryByText(/only counted/)).toBeNull()
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ overflow: 3, counted_only: 2 }) })
+    await act(async () => useStore.getState().noteMemoryChange(running.workspace_id))
+    expect(screen.getByText(/^3 authority items did not fit/).textContent).toMatch(/kn-rule2\. 2 were only counted\.$/)
+  })
+
+  it('says the pack is empty only when no line was left unread', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ lines: [], overflow: 0, unreadable: 1 }) })
+    await mount()
+    expect(screen.queryByText('The pack named no rules, notes or sessions.')).toBeNull()
+    expect(screen.getByText(/^1 line you cannot read/)).toBeDefined()
+  })
+
+  it('reads the pack text from the server on request, with a Copy button', async () => {
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async (_, text) => ({ switched_on: true, delivery: delivery(text ? { text: packText } : {}) }))
+    await mount()
+    expect(screen.queryByText(packText)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    expect(api.knowledgeDelivery).toHaveBeenLastCalledWith(running.id, true)
+    expect(screen.getByText(packText)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Copy the pack text' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the pack text' }))
+    expect(screen.queryByText(packText)).toBeNull()
+  })
+
+  it('never reveals text cached before a purge, and reads again on a team memory change', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ purged: true, lines: [], unreadable: 3 }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    expect(screen.queryByText(packText)).toBeNull()
+    expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Show the pack text' })).toBeNull()
+
+    vi.mocked(api.knowledgeDelivery).mockClear()
+    await act(async () => useStore.getState().noteMemoryChange(running.workspace_id))
+    expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, false)
+  })
+
+  it('drops a text reply that lands after a purge was read', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    const late = deferred<KnowledgeDeliveryResult>()
+    vi.mocked(api.knowledgeDelivery).mockReturnValueOnce(late.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ purged: true }) })
+    await act(async () => useStore.getState().noteMemoryChange(running.workspace_id))
+    expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
+    await act(async () => late.resolve({ switched_on: true, delivery: delivery({ text: packText }) }))
+    expect(screen.queryByText(packText)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy the pack text' })).toBeNull()
+    expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
+  })
+
+  it('shows a newer pack the click found, with its own version and lines, never its text under the old ones', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    const newer = delivery({ seq: 3, text: packText, lines: [{ id: 'kn-rule9', version: 1, block: 'authority', shown: 'full', why: 'always on for this workspace', kind: 'rule', title: 'Squash every merge.' }], overflow: 0 })
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: newer })
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    expect(screen.getByText(/^v3 · built at launch/)).toBeDefined()
+    expect(screen.getByText('Squash every merge.')).toBeDefined()
+    expect(screen.queryByText('Run make lint before every push.')).toBeNull()
+    expect(screen.getByText(packText)).toBeDefined()
+
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the pack text' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    expect(screen.queryByRole('region', { name: 'Context' })).toBeNull()
+  })
+
+  it('reads again when any session is deleted or the reader\'s access changes, applying the reply whole', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    vi.mocked(api.knowledgeDelivery).mockClear().mockResolvedValue({ switched_on: true, delivery: delivery({ lines: [], unreadable: 1 }) })
+    await act(async () => useStore.getState().noteReachChange())
+    expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, false)
+    expect(screen.queryByText('Run make lint before every push.')).toBeNull()
+    expect(screen.getByText(/^1 line you cannot read/)).toBeDefined()
+  })
+
+  it('keeps the open pack text and the section through an unrelated re-read', async () => {
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async (_, text) => ({ switched_on: true, delivery: delivery(text ? { text: packText } : {}) }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    const pending = deferred<KnowledgeDeliveryResult>()
+    vi.mocked(api.knowledgeDelivery).mockClear().mockReturnValueOnce(pending.promise)
+    await act(async () => useStore.getState().noteReachChange())
+    expect(api.knowledgeDelivery).toHaveBeenCalledWith(running.id, true)
+    expect(screen.getByRole('region', { name: 'Context' })).toBeDefined()
+    expect(screen.getByText(packText)).toBeDefined()
+    await act(async () => pending.resolve({ switched_on: true, delivery: delivery({ text: packText }) }))
+    expect(screen.getByText(packText)).toBeDefined()
+  })
+
+  it('removes the open pack text when a re-read finds the pack purged', async () => {
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async (_, text) => ({ switched_on: true, delivery: delivery(text ? { text: packText } : {}) }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    vi.mocked(api.knowledgeDelivery).mockImplementation(async () => ({ switched_on: true, delivery: delivery({ purged: true }) }))
+    await act(async () => useStore.getState().noteMemoryChange(running.workspace_id))
+    expect(screen.queryByText(packText)).toBeNull()
+    expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
+  })
+
+  it('does not read again on a title change', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    const view = await mount()
+    vi.mocked(api.knowledgeDelivery).mockClear()
+    view.rerender(<RunContext run={{ ...running, title: 'Working on the release notes' }} inset={false} />)
+    await act(async () => {})
+    expect(api.knowledgeDelivery).not.toHaveBeenCalled()
+  })
+
+  it('never says whether the agent got the pack, on any route or write state', async () => {
+    for (const over of [{}, { channel: 'first message' }, { file_state: 'pending' }, { file_state: 'superseded' }]) {
+      vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery(over) })
+      const view = await mount()
+      expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+      expect(view.container.textContent, JSON.stringify(over)).not.toMatch(/given at|not yet given|recorded at|first message,|goes with the session/)
+      view.unmount()
+    }
+  })
+
+  it('reads again when the workspace\'s knowledge switch changes, and hides the section once it is off', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
+    const view = await mount()
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: false })
+    await act(async () => useStore.getState().noteKnowledgeChange(running.workspace_id))
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('shows a failed write of the pack with the recorded error', async () => {
+    const writeErr = 'write the session\'s instructions: no space left on device'
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ file_state: 'failed', file_error: writeErr }) })
+    await mount()
+    expect(screen.getByRole('alert').textContent).toBe(`Writing the pack into the session failed: ${writeErr}`)
+  })
+
+  it.each([
+    ['handed_off', 'Only workspace admins can read this pack\'s text, because the session changed hands.'],
+    ['not_owner', 'Only the session\'s owner and workspace admins can read this pack\'s text.'],
+    ['unreadable', 'The text is withheld because it names something you cannot read.'],
+  ])('says why the text is withheld: %s', async (reason, words) => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ text_withheld: reason }) })
+    await mount()
+    expect(screen.getByText(words)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Show the pack text' })).toBeNull()
+  })
+
+  it('shows the real error, and reads again on Retry', async () => {
+    vi.mocked(api.knowledgeDelivery)
+      .mockRejectedValueOnce(new ApiError(503, 'knowledge.delivery: store: read context delivery 4: database is locked', -32603))
+      .mockResolvedValue({ switched_on: true, delivery: delivery() })
+    await mount()
+    expect(screen.getByRole('alert').textContent).toContain('knowledge.delivery: store: read context delivery 4: database is locked')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await act(async () => {})
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
   })
 })

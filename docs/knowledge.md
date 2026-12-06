@@ -8,7 +8,8 @@ notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowle
 **Not switched on yet.** The commands and methods below exist, but are left
 out of `cfd help`, `cloudfield-internal --help`, the skill text, the
 MCP tool list and every capability list, and the dashboard shows the
-[Knowledge page](#the-knowledge-page) only for a workspace with the
+[Knowledge page](#the-knowledge-page) and a session's
+[Context section](#the-context-section) only for a workspace with the
 knowledge switch on. A session is given its rules only where the
 workspace's knowledge switch is on; everywhere else the brief a session
 starts with is still team memory's. Until the release
@@ -198,10 +199,11 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 | `knowledge.invalidate` | `id`, `reason` | Withdraw a rule or reject a proposal |
 | `knowledge.restore` | `id` | Bring back a withdrawn rule; an expired directive stays expired |
 | `knowledge.context` | `run_id` | The context pack that session would get now, and why each line is in it; reading it records nothing |
+| `knowledge.delivery` | `run_id`, `text` | The newest pack that session was given, as its [Context section](#the-context-section) shows it |
 
-Every method but `knowledge.context` takes `workspace_id`; a session's
-calls use its own workspace. `knowledge.context` needs permission to view
-the session, and no session can call it.
+Every method but `knowledge.context` and `knowledge.delivery` takes
+`workspace_id`; a session's calls use its own workspace. Those two need
+permission to view the session, and no session can call them.
 
 ## The context pack
 
@@ -334,3 +336,48 @@ exits during its first prompt refused nothing: the exit is handled as
 with the switch off. A usage limit
 or a refused sign-in fails nothing: the session moves to another account
 or its agent restarts, as with the switch off.
+
+### The Context section
+
+In a workspace whose switch is on, a session's Details panel in the
+dashboard has a **Context** section, above the Details facts, read from
+`knowledge.delivery` when Details opens, and again when the session
+starts or changes hands, a note or rule is removed, any session is deleted, your access to any workspace changes,
+or the switch changes. With the switch off it is not there. It shows
+the session's newest pack:
+
+- **Version**: the pack's `version`, what built it (`launch`) and when.
+  The section does not say whether the agent got the pack: a pack on the
+  `first message` route waits for that message, and a wake, a resume or
+  a switch to Standard before it gives the brief instead, which nothing
+  records yet. D2b of the knowledge layer adds it. A pack whose write
+  into the session failed shows the recorded error.
+- **Route**: the route that carries the pack to the agent, such as
+  `system prompt`.
+- A line naming the authority items over budget whose ids alone the
+  pack named, and counting those it did not name at all. Both count only
+  lines you may read.
+- **Authority** and **Reference**: each item and session the pack gave,
+  with its kind, title and version, why the session got it ("always on
+  for this workspace", "pinned note"), and where it came from: who
+  approved or wrote it, and the session, agent and model it was written
+  from.
+- **Not given in full**: each item the pack named by id or only counted
+  because it was over budget, and each path rule left out because its
+  glob is not valid, with that reason.
+- **Show the pack text**: reads the pack as the route carried it from
+  the server (`text: true`), with a Copy button.
+
+You see only the lines you may read; a count stands for the rest, items
+removed since or outside the workspaces you reach. Workspace admins read
+the pack's text; the session's owner reads it only if the session was
+never handed off, since the pack may quote what only its first owner
+could read. Either way, only when they may read every line. A pack a
+purge deleted shows its lines without text. A session with no pack says
+"No context pack is recorded for this session.", or that it is still
+starting; sessions launched before the switch was on, or on agents with
+no route, get the team memory brief instead. An Enhanced session's pack
+is recorded after it starts running, so Details reads again every 5
+seconds for 5 minutes after the session started while no pack is
+recorded.
+Acknowledgements are not shown yet: no session acknowledges a pack yet.
