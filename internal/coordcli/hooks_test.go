@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -518,5 +519,60 @@ func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {
 	called := briefs.Load()
 	if got := start(); got != "" || briefs.Load() != called {
 		t.Fatalf("a launch carrying the card must get neither card nor brief: %q, %d brief calls", got, briefs.Load()-called)
+	}
+}
+
+// Where the knowledge switch is on, the context file holds the pack the
+// session was given last: a resume or compact SessionStart gives it, and a
+// launch that does not carry the role card gets it in place of the brief.
+// With no file, the switch off, the hook gives what it gave before.
+func TestSessionStartGivesTheContextPack(t *testing.T) {
+	outsideEnhancedRun(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	const rule = "Never force-push a shared branch."
+	pack := "<cloudfield-context session=\"run-1\" version=\"2\" hash=\"abc\">\n- rule-1 v1: " + rule + "\n</cloudfield-context>"
+	var briefs atomic.Int32
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		switch req.Method {
+		case protocol.MethodCoordHookStatus:
+			return memoryResult(t, protocol.CoordStatusResult{RunID: "run-1", Capabilities: []string{protocol.MethodCoordStatus, protocol.MethodMemoryBrief}})
+		case protocol.MethodMemoryBrief:
+			briefs.Add(1)
+			return memoryResult(t, protocol.MemoryBriefResult{Text: "<team-memory workspace=\"api\">\n</team-memory>"})
+		}
+		t.Errorf("hook called %s", req.Method)
+		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeMethodNotFound}}
+	})
+	start := func(harness, event, source string) string {
+		t.Helper()
+		var out bytes.Buffer
+		in := fmt.Sprintf(`{"hook_event_name":%q,"source":%q}`, event, source)
+		code, err := Run(t.Context(), []string{"hook", harness, event}, Config{Socket: s.path, In: strings.NewReader(in), Out: &out})
+		if err != nil || code != ExitOK {
+			t.Fatalf("hook = %d, %v", code, err)
+		}
+		return out.String()
+	}
+	t.Setenv(coordtransport.RoleCardEnv, "1")
+	for _, source := range []string{"resume", "compact"} {
+		if got := start("claude", "SessionStart", source); got != "" {
+			t.Fatalf("a %s SessionStart with no context file gave %q; want nothing", source, got)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.path), coordtransport.ContextName), []byte(pack+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"resume", "compact"} {
+		if got := start("claude", "SessionStart", source); !strings.Contains(got, rule) {
+			t.Fatalf("a %s SessionStart gave %q; want the context file's pack", source, got)
+		}
+	}
+	if got := start("claude", "SessionStart", "startup"); got != "" {
+		t.Fatalf("a startup SessionStart of a launch carrying its pack gave %q; want nothing", got)
+	}
+	t.Setenv(coordtransport.RoleCardEnv, "")
+	got := start("cursor", "sessionStart", "")
+	if !strings.Contains(got, "You are Cloudfield session run-1") || !strings.Contains(got, rule) || briefs.Load() != 0 {
+		t.Fatalf("sessionStart without the card gave %q after %d brief calls; want the card and the pack, no brief", got, briefs.Load())
 	}
 }

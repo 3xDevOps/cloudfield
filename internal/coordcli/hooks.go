@@ -173,14 +173,25 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		defer writeHookNotices(path, announced)
 	}
 	text := coordhooks.Named(hookContext(notices, stopping), cfg.cli)
-	if starting && envname.Getenv(coordtransport.RoleCardEnv) != "1" {
+	// The context file exists only where the knowledge switch is on, and
+	// holds the pack the session was given last in place of the brief.
+	var pack string
+	if starting {
+		pack = sessionContextPack(cfg.Socket)
+	}
+	switch {
+	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
 		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
-		if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
+		if pack != "" {
+			card += "\n" + pack
+		} else if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
 			card += "\n" + brief
 		}
 		text = strings.TrimSuffix(card+"\n"+text, "\n")
+	case pack != "" && (input.Source == "resume" || input.Source == "compact"):
+		text = strings.TrimSuffix(pack+"\n"+text, "\n")
 	}
 	if text == "" {
 		return ExitOK, nil
@@ -235,6 +246,19 @@ func commandHarness(harness string) bool {
 
 func hookNoticePath(run, harness string) string {
 	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-"+harness+".json")
+}
+
+// sessionContextPack is the pack in the context file beside socket, ""
+// when there is none.
+func sessionContextPack(socket string) string {
+	body, err := os.ReadFile(filepath.Join(filepath.Dir(socket), coordtransport.ContextName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "Context pack unavailable: " + err.Error()
+	}
+	return strings.TrimSuffix(string(body), "\n")
 }
 
 // readHookNotices treats a missing or unreadable record as nothing announced,
