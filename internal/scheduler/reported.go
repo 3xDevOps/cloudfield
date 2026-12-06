@@ -484,6 +484,9 @@ func (s *Scheduler) ReportAnswered(ctx context.Context, run domain.RunID, id, su
 }
 
 func (s *Scheduler) reportIdle(ctx context.Context, run domain.RunID, id, reason string, at time.Time, what string, finished error) error {
+	// Cut here, not only where the run's reason is written: activity
+	// derivation compares that reason with the stored one.
+	reason, _ = domain.CutUnshownWarning(reason)
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason && !strings.HasPrefix(reason, needsInputReasonPrefix) {
 		reason = string(runes[:maxPublicRunStatusReason])
 	}
