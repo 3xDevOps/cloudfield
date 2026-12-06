@@ -359,6 +359,19 @@ describe('sign-ins import', () => {
     expect(document.body.innerHTML).not.toContain(pass)
   })
 
+  it('says a Linear key is saved as your Linear key, not added as a login', async () => {
+    const signIns = [importPreview().sign_ins[0], { agent: 'linear', login: 'default', kind: 'API key', outcome: 'add' } as const]
+    const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview({ sign_ins: signIns, sign_in_again: [] }))
+    const dialog = await pick(fakeApi({ memberSignInsImport }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
+    expect(within(rows).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keyWould save as your Linear key')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 sign-ins' }))
+    await within(dialog).findByText('Added as logins: imported (claude).')
+    expect(within(within(dialog).getByRole('list', { name: 'Sign-ins in the file' })).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keySaved as your Linear key')
+  })
+
   it('shows a wrong passphrase and a changed plan in the server’s words, and previews again', async () => {
     const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview())
     memberSignInsImport.mockRejectedValueOnce(new ApiError(400, 'member.signins.import: the passphrase is wrong or the file is damaged', -32602))
