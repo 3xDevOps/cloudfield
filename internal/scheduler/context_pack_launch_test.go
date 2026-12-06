@@ -595,12 +595,13 @@ func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
 
 // An opencode or copilot launch gives the pack in its instructions file.
 // An open whose agent process survives, a server restart, a VM wake or the
-// relaunch of a frozen session, rewrites that file with what provision
-// writes with the switch off, and records nothing. A restart that cannot
+// relaunch of a frozen session, rewrites that file with the pack resolved
+// for its owner then and records it as given; with the switch off, with
+// what provision writes then, recording nothing. A restart that cannot
 // rewrite it keeps the agent running and says so.
 func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 	// launchCopilot launches copilot in the env newEnv builds with the
-	// config it is given.
+	// config it is given, then writes a rule its launch did not have.
 	launchCopilot := func(t *testing.T, newEnv func(func(*Config)) *testEnv) (*testEnv, *recordingCoordinator, *domain.Run, string) {
 		t.Helper()
 		h := &hookedMemory{}
@@ -618,6 +619,7 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 		if got := string(rc.file(run.ID, profile.InstructionsFile)); !strings.Contains(got, seed.ruleText) {
 			t.Fatalf("instructions file %q; want the launch's pack", got)
 		}
+		addRule(t, e, h.Service)
 		return e, rc, run, profile.InstructionsFile
 	}
 	restored := func(t *testing.T, e *testEnv, rc *recordingCoordinator, run *domain.Run, name string, launch int64) {
@@ -625,13 +627,12 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 		var got []byte
 		waitFor(t, "the instructions file rewritten", func() bool {
 			got, _ = os.ReadFile(filepath.Join(rc.root, string(run.ID), name))
-			return strings.Contains(string(got), "<team-memory")
+			return strings.Contains(string(got), laterRule) && latestDelivery(t, e, run.ID).File == store.KnowledgeFileWritten
 		})
-		if strings.Contains(string(got), "<cloudfield-context") {
-			t.Fatalf("instructions file %q; want what the switch off gives", got)
-		}
-		if d := latestDelivery(t, e, run.ID); d.ID != launch {
-			t.Fatalf("latest delivery %+v; want only the launch's %d", d, launch)
+		d := latestDelivery(t, e, run.ID)
+		if d.ID == launch || d.Event != store.KnowledgeOpen || d.Channel != channelFile || d.Unreached || d.File != store.KnowledgeFileWritten ||
+			!strings.Contains(string(got), d.InlineBody) || strings.Contains(string(got), "<team-memory") {
+			t.Fatalf("instructions file %q with delivery %+v; want the open's pack, given", got, d)
 		}
 	}
 	plain := func(t *testing.T, opts ...func(*Config)) func(func(*Config)) *testEnv {
@@ -654,6 +655,28 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 		s2.UseCoordination(rc, t.TempDir(), true)
 		startScheduler(t, s2)
 		restored(t, e, rc, run, name, launch)
+	})
+	t.Run("restart with the switch off", func(t *testing.T) {
+		e, rc, run, name := launchCopilot(t, plain(t))
+		launch := latestDelivery(t, e, run.ID).ID
+		switchOff(t, e)
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s2 := e.newScheduler(t, e.rt, newFakePTY())
+		s2.UseCoordination(rc, t.TempDir(), true)
+		startScheduler(t, s2)
+		var got []byte
+		waitFor(t, "the instructions file rewritten", func() bool {
+			got, _ = os.ReadFile(filepath.Join(rc.root, string(run.ID), name))
+			return strings.Contains(string(got), "<team-memory")
+		})
+		if strings.Contains(string(got), "<cloudfield-context") {
+			t.Fatalf("instructions file %q; want what the switch off gives", got)
+		}
+		if d := latestDelivery(t, e, run.ID); d.ID != launch {
+			t.Fatalf("latest delivery %+v; want only the launch's %d", d, launch)
+		}
 	})
 	t.Run("frozen relaunch", func(t *testing.T) {
 		e, rc, run, name := launchCopilot(t, plain(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour }))

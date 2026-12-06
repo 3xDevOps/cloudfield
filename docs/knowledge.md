@@ -246,7 +246,7 @@ breaks and tabs in a rule's text.
 ### How a session gets it
 
 A session in a workspace whose switch is on gets the pack when it
-launches and, in Enhanced mode, at every later open. A launch or open
+launches and at every later open. A launch or open
 reads the switch once, so a change while it starts applies to the next
 one. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
@@ -294,9 +294,33 @@ With the switch off, an open gives what it gives without the pack, the
 team memory brief built from the knowledge store's pins, and records
 nothing.
 
-A Standard session's later opens (a server restart, a wake, a switch
-from Enhanced, a move to another account) give the agent what it gets
-with the switch off and record no pack.
+Every later open of a Standard session records its own pack, resolved
+for the owner the session has then, on the route the agent's launch
+gave it. An open that starts the agent's command again gives the pack
+in that command, as a launch does: a switch from Enhanced, a move to
+another account, and a VM started again from its disk, whose command
+that reopens the conversation and command that starts a new one when
+that fails carry the one pack it resolved. That pack is given once the
+command started, and not given, with the error, when it failed first.
+An open whose agent keeps running (a server restart, the wake of a VM
+kept in memory or restored from its save, the relaunch of a frozen
+session) gives the agent nothing on a system prompt or developer
+instructions route, so its pack is recorded with no route bytes and
+owes the agent a notice. A task the agent was launched with is never
+sent again, so an open of such a session records its pack the same way.
+A switch to Standard whose terminal does not start leaves the session
+Enhanced: its pack is not given, and owes the agent a notice when the
+agent was given no newer pack since. A Standard session gives no
+Enhanced first message, so a pack still waiting for one when the
+session switches to Standard is not given, with `a newer pack replaced
+it before the first message`. Copilot and opencode read their
+instructions file while they run: an open whose agent keeps running
+rewrites that file with the pack, given once written. A wake or
+relaunch that cannot rewrite the file fails. A restart that cannot
+leaves the agent running on the pack it had and adds the timeline note
+`instructions file not rewritten: <error>`. With the switch off, a
+Standard open gives what it gives without the pack, and such a file
+gets what the switch off writes; nothing is recorded.
 
 A restart or move before an Enhanced launch's first conversation was
 recorded still owes the launch, so it gives the launch's pack. So does
@@ -328,7 +352,12 @@ session its first conversation (a relaunch, a restart, an account move)
 and finds it held opens the session once it is let go, with the owner
 the session has then. An Enhanced open of a conversation the agent
 already has opens at once without the pack, and records the pack for
-the owner the session has once the hold is let go. An Enhanced agent
+the owner the session has once the hold is let go. A Standard open
+holds it from reading the owner until the agent's command started, and
+one that finds it held starts the command with the role card alone, or
+leaves the instructions file as it is, and records the pack, or
+rewrites the file, for the owner the session has once the hold is let
+go. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it. A message sent while the hold is taken is not
@@ -338,16 +367,7 @@ a mail wake, or a wake that has to open the session again, is tried
 again by the coordination service and arrives once, carrying the new
 owner's pack.
 
-Copilot and opencode read their instructions file, which holds the pack,
-while they run. A server restart, a wake of a VM kept in memory or
-restored from its save, and the relaunch of a frozen session keep that
-agent running, so each rewrites the file with what the switch off
-writes and records no pack. A wake or relaunch that cannot rewrite the
-file fails. A restart that cannot leaves the agent running on the
-launch's pack and adds the timeline note
-`instructions file not rewritten: <error>`.
-
-The server records the pack a launch or an Enhanced open gives: the
+The server records the pack a launch or an open gives: the
 whole pack, the bytes on its route, none for an open that reached no
 route, the route, the member it was resolved for, and each item version and
 session it names and why. It reads the session's owner under the hold,

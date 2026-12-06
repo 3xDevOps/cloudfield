@@ -618,6 +618,58 @@ func (d *DB) SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bo
 	return nil
 }
 
+// ReopenKnowledgeNotice owes session run's agent a notice for delivery
+// id, an open whose route failed while the agent went on: it holds the
+// pack it had before. A delivery that is no longer the newest is refused
+// with ErrKnowledgeAttemptSuperseded and nothing changes. One whose hash
+// is the one before it changes nothing, unless that one's notice was
+// still owed when this delivery retired it: that notice is owed again,
+// under its own key. Otherwise the notice is owed under a new key, as for
+// an open that left the agent unreached.
+func (d *DB) ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	latest, err := latestKnowledgeDelivery(ctx, tx, run)
+	if err != nil {
+		return err
+	}
+	if latest == nil || latest.ID != id {
+		return fmt.Errorf("%w: session %s: context delivery %d is not its newest", ErrKnowledgeAttemptSuperseded, run, id)
+	}
+	if latest.Notice == KnowledgeNoticeOwed {
+		return nil
+	}
+	before, err := scanKnowledgeDelivery(tx.QueryRowContext(ctx, `SELECT `+knowledgeDeliveryCols+` FROM knowledge_deliveries
+		WHERE run_id = ? AND id < ? ORDER BY id DESC LIMIT 1`, run, id))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		before = nil
+	case err != nil:
+		return fmt.Errorf("store: read the context delivery before %d: %w", id, err)
+	}
+	var key string
+	switch {
+	case before != nil && before.Hash == latest.Hash && before.Notice == KnowledgeNoticeRetired:
+		key = before.NoticeKey
+	case before != nil && before.Hash == latest.Hash:
+		return nil
+	default:
+		if key, err = newID("kn-notice"); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET notice_state = 'owed', notice_key = ?, notice_error = '' WHERE id = ?`, key, id); err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: %w", id, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: owe the context notice of delivery %d: commit: %w", id, err)
+	}
+	return nil
+}
+
 // PendingKnowledgeDeliveries returns each live session, spares left out,
 // with delivery work left: a resolve mark not yet covered, or a newest
 // delivery whose pack is not written, whose notice is still owed, or

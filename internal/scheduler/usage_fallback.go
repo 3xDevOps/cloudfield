@@ -1055,7 +1055,18 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	s.mu.Lock()
 	plan.Egress = entry.egress
 	s.mu.Unlock()
-	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches)
+	// A Standard agent's command gives the pack of the owner read under
+	// the hold, which the move only tries.
+	var move *standardOpen
+	if !run.ACP {
+		if move, err = s.openStandard(ctx, &next, profile); err != nil {
+			unlockCaches()
+			return failed(err)
+		}
+		next.MemberID = move.run.MemberID
+	}
+	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches, move)
+	s.finishStandard(ctx, entry, move, err)
 	unlockCaches()
 	if err != nil {
 		return failed(err)

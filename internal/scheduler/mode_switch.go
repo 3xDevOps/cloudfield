@@ -192,16 +192,25 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err := m.s.acp.stopAdapter(ctx, m.entry.runID); err != nil {
 		return errors.Join(err, m.reopenEnhanced(ctx))
 	}
-	nonce, reporter, idleWake, err := m.writeTerminal(ctx)
+	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx)
 	if err != nil {
 		return errors.Join(err, m.reopenEnhanced(ctx))
 	}
+	// A terminal that never started leaves the agent Enhanced, on the
+	// pack it had before the switch.
+	back := func(err error, restore func(context.Context) error) error {
+		m.s.finishStandard(ctx, m.entry, open, err)
+		err = errors.Join(err, restore(ctx))
+		m.s.reopenNotice(ctx, open.run, open.givenPack())
+		return err
+	}
 	if err := m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
-		return errors.Join(err, m.reopenEnhanced(ctx))
+		return back(err, m.reopenEnhanced)
 	}
 	if err := m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
-		return errors.Join(err, m.restoreEnhanced(ctx))
+		return back(err, m.restoreEnhanced)
 	}
+	m.s.finishStandard(ctx, m.entry, open, nil)
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
 	if err := m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake); err != nil {
@@ -262,9 +271,10 @@ func (m modeSwitch) reopenEnhanced(ctx context.Context) error {
 }
 
 func (m modeSwitch) restoreStandard(ctx context.Context) error {
-	nonce, _, _, err := m.writeTerminal(ctx)
+	open, nonce, _, _, err := m.writeTerminal(ctx)
 	if err == nil {
 		err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle)
+		m.s.finishStandard(ctx, m.entry, open, err)
 	}
 	if err != nil {
 		return fmt.Errorf("restore the agent's terminal: %w", err)
@@ -286,30 +296,42 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 	return nil
 }
 
-// writeTerminal returns the next-command file's nonce, the reporter the
-// command gives the run and whether it loads an idle wake.
-func (m modeSwitch) writeTerminal(ctx context.Context) (string, harness.Reporter, bool, error) {
+// writeTerminal returns the open whose pack the terminal's command
+// carries, which the caller finishes once that command started or failed,
+// the next-command file's nonce, the reporter the command gives the run
+// and whether it loads an idle wake.
+func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, harness.Reporter, bool, error) {
 	current, err := m.s.cfg.Store.GetRun(ctx, m.entry.runID)
 	if err != nil {
-		return "", 0, false, fmt.Errorf("load the session's model: %w", err)
+		return nil, "", 0, false, fmt.Errorf("load the session's model: %w", err)
+	}
+	tui := *current
+	tui.Mode, tui.ACP = domain.LaunchTUI, false
+	open, err := m.s.openStandard(ctx, &tui, m.profile)
+	if err != nil {
+		return nil, "", 0, false, err
 	}
 	nonce := rand.Text()
-	script, files, reporter, idleWake, err := m.terminalScript(ctx, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	script, files, reporter, idleWake, err := m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	if err == nil {
+		files[coordtransport.NextCommandName] = script
+		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
+			err = fmt.Errorf("write the agent's command: %w", err)
+		}
+	}
 	if err != nil {
-		return "", 0, false, err
+		m.s.finishStandard(ctx, m.entry, open, err)
+		return nil, "", 0, false, err
 	}
-	files[coordtransport.NextCommandName] = script
-	if err := m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
-		return "", 0, false, fmt.Errorf("write the agent's command: %w", err)
-	}
-	return nonce, reporter, idleWake, nil
+	return open, nonce, reporter, idleWake, nil
 }
 
 // terminalScript is the next-command script that runs argv as the session's
 // Standard agent with the arguments and environment a launch gives it, the
 // session directory files that launch reads, the reporter it gives the run
-// and whether it loads an idle wake.
-func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []string, model string) ([]byte, map[string][]byte, harness.Reporter, bool, error) {
+// and whether it loads an idle wake. It carries open's pack, resolved for
+// its owner.
+func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonce string, argv []string, model string) ([]byte, map[string][]byte, harness.Reporter, bool, error) {
 	base, err := m.s.harnessEnvironment(ctx, m.run, m.profile, model)
 	if err != nil {
 		return nil, nil, 0, false, err
@@ -330,7 +352,11 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	}
 	tui := *m.run
 	tui.Mode, tui.ACP = domain.LaunchTUI, false
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, false, nil)
+	packed := open != nil && open.packed
+	if packed {
+		tui.MemberID = open.run.MemberID
+	}
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, packed, open.givenPack())
 	if err != nil {
 		return nil, nil, 0, false, err
 	}

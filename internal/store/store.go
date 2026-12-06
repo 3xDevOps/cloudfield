@@ -71,6 +71,7 @@ type Store interface {
 	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
 	WaitKnowledgeFirstMessage(ctx context.Context, id int64) error
 	SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bool, reason string) error
+	ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error
 
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.
