@@ -54,7 +54,7 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield mark at its right end, beside the build's
+The header shows the Cloudfield mark at its right end, beside the server's
 version, 28px square with no tile behind it: `web/public/cloudfield-mark.svg`,
 white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
 black, in the light one. Both draw
@@ -554,7 +554,7 @@ Use compact workbench geometry rather than landing-page ornament:
   slot and the action). A Needs you reason reads in the text colour, the
   others in `muted`, never with a second dot or a **New** pill. From 365px
   of card width (`@container`) the description and footer indent under the
-  title. See [Dashboard SPA: Home](dashboard-frontend.md#home).
+  title. See [Dashboard SPA: Home page](dashboard-frontend.md#home-page).
 - Board's **Map** draws its own compact cards (288×128 by default, larger
   for the larger text sizes, 20px taller on a coarse pointer) on a
   `bg-chrome` canvas: `bg-canvas` with `shadow-card`, a 22px `bg-chrome` agent
@@ -768,7 +768,7 @@ literal time or curve.
 - `web/src/lib/flip.ts` glides reordered items, translating only, for short
   lists the viewer reorders; never a virtualized list. The one store-driven
   use is Board moving at most eight cards between columns; see
-  [Home](dashboard-frontend.md#home).
+  [Home page](dashboard-frontend.md#home-page).
 - Session tiles glide their rectangle, position and size, on
   `--duration-glide` / `--ease-glide` when a split, close, move, maximize or
   restore changes the layout. A tile's body takes its final width at once and
