@@ -271,9 +271,6 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 	}
 }
 
-// TestEveryTurnStartIsRecorded: worker mail is new to an children when it
-// arrived after its last turn started, so a prompt that starts a turn while
-// the agent still works counts as a start too.
 // A waiting summary that reads like a reason and a session's warning stays
 // the agent's summary, before and after a refresh.
 func TestAWaitingSummaryWithAWarningStaysTheAgentsText(t *testing.T) {
@@ -300,6 +297,9 @@ func TestAWaitingSummaryWithAWarningStaysTheAgentsText(t *testing.T) {
 	}
 }
 
+// TestEveryTurnStartIsRecorded: worker mail is new to an children when it
+// arrived after its last turn started, so a prompt that starts a turn while
+// the agent still works counts as a start too.
 func TestEveryTurnStartIsRecorded(t *testing.T) {
 	t.Parallel()
 	e := newReportingEnv(t, nil)
