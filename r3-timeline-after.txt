@@ -1,0 +1,10 @@
+$ cloudfield timeline run-v8a35b4xeg --type workspace.room_message
+SEQ  TIME                 ACTOR                    RUN             TYPE                    DETAIL
+12   2026-12-06 19:19:26  admin's Assistant        run-v8a35b4xeg  workspace.room_message  {"message_id":"room-ndyad177h0","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-2d30e57146","kind":"steer_request","state":"sent","via":"the Assistant"}
+14   2026-12-06 19:19:26  bob (ChatGPT connector)  run-v8a35b4xeg  workspace.room_message  {"message_id":"room-n6y6z59jtn","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-sq2fayfwh3","kind":"steer_request","state":"queued","deliver_after":"2026-12-06T19:20:11.470213636Z","via":"ChatGPT"}
+17   2026-12-06 19:19:29  admin                    run-v8a35b4xeg  workspace.room_message  {"message_id":"room-hwwc8zx9zp","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-2d30e57146","kind":"steer_request","state":"sent"}
+19   2026-12-06 19:19:32  admin                    run-v8a35b4xeg  workspace.room_message  {"message_id":"room-rcn732ck1m","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-2d30e57146","kind":"comment","state":"sent"}
+22   2026-12-06 19:19:34  admin                    run-v8a35b4xeg  workspace.room_message  {"message_id":"room-nvxth143ac","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-2d30e57146","kind":"steer_request","state":"sent"}
+23   2026-12-06 19:19:34  bob's Assistant          run-v8a35b4xeg  workspace.room_message  {"message_id":"room-n9smm40g7p","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-sq2fayfwh3","kind":"steer_request","state":"queued","deliver_after":"2026-12-06T20:19:38Z","via":"the Assistant"}
+28   2026-12-06 19:20:12  bob (ChatGPT connector)  run-v8a35b4xeg  workspace.room_message  {"message_id":"room-n6y6z59jtn","workspace_id":"ws-j0p17gzfp5","run_id":"run-v8a35b4xeg","actor_id":"mem-sq2fayfwh3","kind":"steer_request","state":"sent","deliver_after":"2026-12-06T19:20:11.470213636Z","via":"ChatGPT"}
+[exit 0]
