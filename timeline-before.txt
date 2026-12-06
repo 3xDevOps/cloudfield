@@ -1,0 +1,5 @@
+$ cloudfield timeline run-md80b2vs57 --type workspace.room_message
+SEQ  TIME                 ACTOR  RUN             TYPE                    DETAIL
+11   2026-12-06 17:02:44  admin  run-md80b2vs57  workspace.room_message  {"message_id":"room-x13hj529e3","workspace_id":"ws-xm88e112ha","run_id":"run-md80b2vs57","actor_id":"mem-019h6dgw8b","kind":"steer_request","state":"sent"}
+35   2026-12-06 17:03:47  admin  run-md80b2vs57  workspace.room_message  {"message_id":"room-1fba51yk41","workspace_id":"ws-xm88e112ha","run_id":"run-md80b2vs57","actor_id":"mem-019h6dgw8b","kind":"comment","state":"sent"}
+[exit 0]
