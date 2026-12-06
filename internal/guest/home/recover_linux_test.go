@@ -249,8 +249,8 @@ func TestRetakeNotReopenedFences(t *testing.T) {
 			f, s := lockMount(t, svc.answer)
 			log := captureLog(t)
 			ctx, _ := fuseCtx()
-			if errno := f.Setlk(ctx, 5, read(0, 9), 0); errno != 0 {
-				t.Fatal(errno)
+			if got := f.Setlk(ctx, 5, read(0, 9), 0); got != 0 {
+				t.Fatal(got)
 			}
 			svc.restart(t, s, f, 1)
 			before := len(s.sent())

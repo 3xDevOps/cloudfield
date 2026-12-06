@@ -494,7 +494,7 @@ func (st *stress) extra() error {
 	case n < 6:
 		st.hear()
 	case n < 9:
-		err = st.fenceDuring()
+		st.fenceDuring()
 	case n < 13:
 		err = st.fenceTake()
 	case n < 16:
@@ -611,14 +611,13 @@ func (st *stress) hear() {
 }
 
 // fenceDuring fences the file of an open handle while a recovery runs.
-func (st *stress) fenceDuring() error {
+func (st *stress) fenceDuring() {
 	if !st.recovering || len(st.handles) == 0 {
-		return nil
+		return
 	}
 	hs := slices.Sorted(maps.Keys(st.handles))
 	st.tab.fence(st.handles[hs[st.x.IntN(len(hs))]].file)
 	st.n.FencesDuring++
-	return nil
 }
 
 // fenceTake fences the file of a program take the service answered, its
