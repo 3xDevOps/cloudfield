@@ -363,6 +363,15 @@ func (s *Scheduler) awaitUsageLimit(entry *supervised) bool {
 	}
 }
 
+// UsageLimited reports whether the live run's agent last reported that its
+// turn stopped on the account's usage limit.
+func (s *Scheduler) UsageLimited(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.agentReport.State == agentstatus.Idle && entry.agentReport.UsageLimit
+}
+
 // markUsageLimit records the adapter's usage-limit signal for a headless
 // run, in the sidecar too, so a restart that finds the agent exited still
 // knows why. A signal read while a move replaces the container, or from a

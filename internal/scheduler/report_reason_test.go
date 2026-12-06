@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coord"
@@ -17,6 +18,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // recordedEvents keeps the member events a recorder writes.
@@ -148,6 +151,100 @@ func TestAReportedReasonKeepsTheMembersEvent(t *testing.T) {
 		ev := recorded.got[0]
 		if ev.State != store.MemberEventInbox {
 			t.Errorf("reason %q: event %s routed %q, want it in the member's inbox", reason, ev.State, ev.Payload.Route)
+		}
+	}
+}
+
+// grantReads counts reads of a member's grant.
+type grantReads struct {
+	memberevent.Store
+	mu    sync.Mutex
+	reads int
+}
+
+func (g *grantReads) DelegateAuthority(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
+	g.mu.Lock()
+	g.reads++
+	g.mu.Unlock()
+	return g.Store.DelegateAuthority(ctx, member, ws)
+}
+
+func (g *grantReads) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads
+}
+
+// delegateProbe notes, for each event recorded, whether the recorder read
+// the grant for it, which it does only for a need a delegate's capability
+// may cover.
+type delegateProbe struct {
+	*memberevent.Recorder
+	grants   *grantReads
+	mu       sync.Mutex
+	delegate map[domain.RunID]bool
+}
+
+func (p *delegateProbe) Record(ctx context.Context, e memberevent.Event) error {
+	before := p.grants.count()
+	err := p.Recorder.Record(ctx, e)
+	p.mu.Lock()
+	p.delegate[e.Run.ID] = p.grants.count() > before
+	p.mu.Unlock()
+	return err
+}
+
+// A Background run the scheduler recorded at a usage limit gives its member
+// an event no delegate may take, whatever the vendor's message reads like;
+// a run whose reason reads like a usage limit with none recorded gives an
+// ordinary one. Both go through the watch a grant holds on the run.
+func TestARecordedUsageLimitIsForAPerson(t *testing.T) {
+	t.Parallel()
+	e, launch := reportingSocket(t)
+	ctx := t.Context()
+	if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.ws.ID,
+		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: e.member.ID, Via: "cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	grants := &grantReads{Store: e.db}
+	probe := &delegateProbe{Recorder: memberevent.New(grants), grants: grants, delegate: map[domain.RunID]bool{}}
+	svc, err := watch.New(watch.Config{Store: storetest.Unscoped{DB: e.db}, Bus: e.bus, Runs: e.sched, Events: probe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	const vendor = "You've hit your limit · resets 5pm"
+	for _, tc := range []struct {
+		name     string
+		mode     domain.LaunchMode
+		report   func(*domain.Run, *protocol.Client) error
+		delegate bool
+	}{
+		{"recorded usage limit", domain.LaunchHeadless, func(_ *domain.Run, c *protocol.Client) error {
+			return c.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), Reason: vendor, UsageLimit: true}, nil)
+		}, false},
+		{"look-alike", domain.LaunchTUI, func(r *domain.Run, c *protocol.Client) error {
+			if err := e.sched.ReportBlocked(ctx, r.ID, "report-1", vendor, time.Now().UTC()); err != nil {
+				return err
+			}
+			return c.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), TurnEnd: string(agentstatus.TurnDone)}, nil)
+		}, true},
+	} {
+		run, client := launch(tc.mode)
+		if err := tc.report(run, client); err != nil {
+			t.Fatalf("%s: report: %v", tc.name, err)
+		}
+		if got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); got.Activity != domain.ActivityNeedsYou {
+			t.Fatalf("%s: activity %s, reason %q; want needs-you", tc.name, got.Activity, got.Reason)
+		}
+		if _, err := svc.Follow(ctx, e.member.ID, run.ID); err != nil {
+			t.Fatalf("%s: Follow: %v", tc.name, err)
+		}
+		probe.mu.Lock()
+		delegate, recorded := probe.delegate[run.ID]
+		probe.mu.Unlock()
+		if !recorded || delegate != tc.delegate {
+			t.Errorf("%s: recorded %t, a delegate's grant read for it %t; want recorded, %t", tc.name, recorded, delegate, tc.delegate)
 		}
 	}
 }

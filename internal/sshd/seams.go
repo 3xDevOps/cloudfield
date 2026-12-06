@@ -151,6 +151,9 @@ type RunController interface {
 	// Stalled names the fact that makes the live run stalled while it shows
 	// activity; empty when it is not.
 	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
+	// UsageLimited reports whether the live run's agent last reported
+	// that its turn stopped on the account's usage limit.
+	UsageLimited(run domain.RunID) bool
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait

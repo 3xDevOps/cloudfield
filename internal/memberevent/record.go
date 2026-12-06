@@ -14,14 +14,16 @@ import (
 
 // Event is one need a producer saw for Member. Run is the session it is
 // about as the producer read it; with Run nil, RunID names a session the
-// recorder reads, and neither is set for a card.
+// recorder reads, and neither is set for a card. UsageLimit is whether the
+// scheduler recorded that the run's agent stopped on its usage limit.
 type Event struct {
-	Member  domain.MemberID
-	NeedKey string
-	Kind    string
-	Run     *domain.Run
-	RunID   domain.RunID
-	Payload store.MemberEventPayload
+	Member     domain.MemberID
+	NeedKey    string
+	Kind       string
+	Run        *domain.Run
+	RunID      domain.RunID
+	UsageLimit bool
+	Payload    store.MemberEventPayload
 }
 
 // Store is what the recorder reads and writes.
@@ -62,7 +64,7 @@ func (r *Recorder) Record(ctx context.Context, e Event) error {
 		}
 	}
 	now := r.Now()
-	f := Facts{Kind: e.Kind, Own: true, Payload: e.Payload}
+	f := Facts{Kind: e.Kind, Own: true, UsageLimit: e.UsageLimit, Payload: e.Payload}
 	if run := e.Run; run != nil {
 		f.Own = run.MemberID == e.Member && !run.AdoptionNeeded
 		f.Payload.WorkspaceID = run.WorkspaceID
