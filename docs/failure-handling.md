@@ -2626,7 +2626,11 @@ read that asked for it, one pack at a time per session and at most two on
 the server, in the order they were asked for, each with one thread. It is
 not bound by a read's deadline and runs once per pack; for 5 seconds from
 its start reads wait for it, then they fail with `the session's objects are
-being checked; try again when the check ends` until it ends. Each copy, and
+being checked; try again when the check ends` until it ends. Evidence
+capture and checkout removal, which hold every session's operations while
+they run, check nothing themselves: they take what an update before them
+checked and fail at once with that error on a loose object or pack not yet
+checked, which the update before the next try checks. Each copy, and
 each pack indexed, needs its size plus 128 MiB free on that disk beyond
 other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of

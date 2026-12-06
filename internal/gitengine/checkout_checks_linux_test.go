@@ -459,6 +459,55 @@ func TestReadsWhileAPackIsCheckedSaySo(t *testing.T) {
 	t.Fatalf("RunPatch never saw the check end: %v", err)
 }
 
+// TestARefreshUnderTheEngineLocksChecksNothingItself refreshes the reader
+// as evidence capture and checkout removal do, holding the engine locks,
+// with a loose object nothing has checked, and then with a pack check
+// waiting for its turn.
+func TestARefreshUnderTheEngineLocksChecksNothingItself(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	store, storeErr := e.snapshotStorePath(readerRun)
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
+	refresh := func(ctx context.Context) (time.Duration, error) {
+		start := time.Now()
+		_, scratchErr := e.scratchObjects(ctx, store, checkout, readerRun)
+		return time.Since(start), scratchErr
+	}
+	locked := underEngineLocks(t.Context())
+	putFile(t, filepath.Join(checkout, "loose.txt"), "loose\n")
+	runCheckoutGit(t, checkout, "hash-object", "-w", "loose.txt")
+	if took, err := refresh(locked); !errors.Is(err, errObjectsChecking) || took > time.Second {
+		t.Fatalf("locked refresh with an unchecked loose object = %v after %s, want %v at once", err, took, errObjectsChecking)
+	}
+	if _, err := refresh(t.Context()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if _, err := refresh(locked); err != nil {
+		t.Fatalf("locked refresh once checked: %v", err)
+	}
+
+	newPack(t, checkout, 1<<10)
+	release := holdCheckTurns(t, e)
+	if took, err := refresh(locked); !errors.Is(err, errObjectsChecking) || took > time.Second {
+		t.Fatalf("locked refresh while the pack waits = %v after %s, want %v at once", err, took, errObjectsChecking)
+	}
+	release()
+	var err error
+	for range 100 {
+		if _, err = refresh(t.Context()); !errors.Is(err, errObjectsChecking) {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("refresh once the check had its turn: %v", err)
+	}
+	if _, err = refresh(locked); err != nil {
+		t.Fatalf("locked refresh once the pack passed: %v", err)
+	}
+}
+
 // TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
 // turn is taken, then frees one turn at a time.
 func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {

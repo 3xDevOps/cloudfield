@@ -74,6 +74,7 @@ type objectCopies struct {
 	dir     string
 	packs   map[string]string
 	check   *objectCheck
+	locked  bool
 	kept    map[string]bool
 }
 
@@ -147,7 +148,7 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects")
 	check := e.objectCheckOf(run)
-	copies := objectCopies{reserve: e.reserveCopy(dst), check: check}
+	copies := objectCopies{reserve: e.reserveCopy(dst), check: check, locked: holdsEngineLocks(ctx)}
 	if err = os.RemoveAll(filepath.Join(store, linkedReaderDir)); err == nil {
 		err = os.MkdirAll(dst, 0o700)
 	}
@@ -599,7 +600,9 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		}
 		return false, err
 	}
-	if copies.check != nil {
+	if copies.check != nil && copies.locked {
+		err = fmt.Errorf("gitengine: %w", errObjectsChecking)
+	} else if copies.check != nil {
 		err = checkLoose(ctx, in, dst, copies)
 	} else {
 		gone, err = linkOrCopy(ctx, in, dst, copies)

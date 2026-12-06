@@ -38,6 +38,20 @@ const packCheckTimeout = 15 * time.Minute
 
 var errObjectsChecking = errors.New("the session's objects are being checked; try again when the check ends")
 
+type engineLocksKey struct{}
+
+// underEngineLocks marks ctx as held under fileWriteMu or repoMaintenanceMu,
+// which every session's operations wait on: a reader refresh under it checks
+// no object itself and waits for no pack check.
+func underEngineLocks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, engineLocksKey{}, true)
+}
+
+func holdsEngineLocks(ctx context.Context) bool {
+	held, _ := ctx.Value(engineLocksKey{}).(bool)
+	return held
+}
+
 // errPacksUnchecked is linkPacks' error for a checkout pack not yet checked.
 var errPacksUnchecked = errors.New("the checkout holds a pack not yet checked")
 
@@ -145,8 +159,12 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 			close(done)
 		}()
 	}
-	done, wait := c.done, time.NewTimer(time.Until(c.started.Add(checkWait)))
+	done, started := c.done, c.started
 	c.mu.Unlock()
+	if holdsEngineLocks(ctx) {
+		return fmt.Errorf("gitengine: %w", errObjectsChecking)
+	}
+	wait := time.NewTimer(time.Until(started.Add(checkWait)))
 	defer wait.Stop()
 	select {
 	case <-done:
