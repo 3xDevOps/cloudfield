@@ -188,9 +188,9 @@ Many sessions share the same CI runners.
 
 - Keep a pull request as a draft while you iterate. Pull request CI runs
   only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
-  `unit-tests`, `store-tests` and `dashboard`; marking it ready runs the
-  integration and dashboard end-to-end jobs once, and the merge queue runs
-  both sets, plus the VM tests when a change can affect them; the push to
+  `unit-tests`, `store-tests` and `dashboard`; the merge queue runs those,
+  the integration and dashboard end-to-end jobs, and the VM tests when a
+  change can affect them; the push to
   `main` runs the rest (arm64, the edge image, Windows, the release build),
   so a regression only those jobs catch reaches `main` before that push's
   red `CI gate` reports it. Pull
@@ -201,7 +201,10 @@ Many sessions share the same CI runners.
   the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Run the checks for what you changed locally first; see
-  [docs/testing.md](docs/testing.md).
+  [docs/testing.md](docs/testing.md). Where a failure in the queue would
+  hold up the entries behind yours, as for a change to the integration
+  suites themselves, `gh workflow run ci-ready.yml --ref <branch>` runs
+  the integration and end-to-end jobs on your branch first.
 - Mark the pull request ready (`gh pr ready <n>`) only when it is done;
   then the merge gate applies.
 - The merge gate, with no review bot to wait for:
@@ -231,11 +234,11 @@ Many sessions share the same CI runners.
     gets a round like any other.
   - The merge gate's reviewers do not review the pictures under
     `What it looks like`; the design review below is separate.
-  - `CI gate` green on the current head, and no failed `suite` job from
-    marking it ready.
+  - `CI gate` green on the current head.
 
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
-  those jobs once per batch before `main` moves. Never pass `--admin`.
+  the jobs above on the merge result before `main` moves. Never pass
+  `--admin`.
 - A UI change also gets a design review loop: a fresh-context Opus
   reviewer (a subagent is enough) reviews dark-mode screenshots at the
   affected widths as a senior product designer would. Apply or rebut each
