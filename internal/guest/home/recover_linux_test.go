@@ -611,6 +611,30 @@ func TestRetakeAfterAReopenOnlyForALockStillHeld(t *testing.T) {
 	}
 }
 
+// When a refused retake fences its file, the round sends no later retake
+// of that file: it would take nothing the table holds.
+func TestRetakesOfAFileFencedInTheRoundAreNotSent(t *testing.T) {
+	svc := newRecoveryService()
+	f, s := lockMount(t, svc.answer)
+	log := captureLog(t)
+	ctx, _ := fuseCtx()
+	for _, owner := range []uint64{5, 6} {
+		if errno := f.Setlk(ctx, owner, read(0, 9), 0); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	svc.lock = func(context.Context, fakeCall) (syscall.Errno, error) { return unix.EAGAIN, nil }
+	svc.lapse(t, f)
+	before := len(s.sent())
+	recoverNow(t, f.fsys)
+	if got := methods(s.sent()[before:]); !slices.Equal(got, []string{"Lock"}) {
+		t.Errorf("the recovery sent %v, want the first retake only", got)
+	}
+	if lines := fenceLines(log); !f.fenced() || len(lines) != 1 {
+		t.Errorf("fenced %v, console lines %q; want fenced with one line", f.fenced(), lines)
+	}
+}
+
 // A Release answered ESTALE or EBADFD loses what was held through its
 // handle; the fence that follows names that cause.
 func TestReleaseWithoutItsHandleNamesTheCause(t *testing.T) {

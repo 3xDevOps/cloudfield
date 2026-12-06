@@ -58,14 +58,14 @@ func (fsys *filesystem) recoverRound() bool {
 
 // retake sends rt, a non-waiting read lock, through its handle until the
 // table decides it ended; a handle the service no longer holds is reopened
-// first.
+// first. A retake whose file was fenced since it began is not sent.
 func (fsys *filesystem) retake(rt *lockRetake) {
 	share := rt.id.share
 	req := &guestpb.HomeLockRequest{
 		Handle: &guestpb.HomeHandle{Id: rt.h, Node: rt.id.node, Share: &share},
 		Owner:  rt.id.owner, Type: unix.F_RDLCK, Start: rt.start, End: rt.end, Pid: rt.pid, Flock: rt.flock,
 	}
-	for {
+	for !fsys.locks.unsent(rt) {
 		r, run, refused := lockOp(context.Background(), fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
 			return fsys.api.Lock(ctx, req, opts...)
 		})

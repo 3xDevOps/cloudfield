@@ -95,6 +95,29 @@ func (t *lockTable) retakeAgain(rt *lockRetake) bool {
 	return true
 }
 
+// unsent ends rt's call without sending it when its file was fenced after
+// the call began, by a retake refused earlier in the round or a fence
+// outside: it would take nothing the table holds.
+func (t *lockTable) unsent(rt *lockRetake) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := rt.c
+	if !c.fenced {
+		return false
+	}
+	for _, id := range c.ids {
+		if r := t.records[id]; r != nil {
+			r.done(c)
+			t.settle(id, r)
+		}
+	}
+	if f := t.files[c.h]; f != nil {
+		f.flock.done(c)
+	}
+	t.ended(false)
+	return true
+}
+
 // retook ends rt's call with its answer, or without one when the service
 // refused it as lost, and decides what follows, as the recovery driver
 // does: a lock taken, an answer from another run or no answer leaves the
