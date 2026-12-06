@@ -192,8 +192,8 @@ function MemoryBody({ client }: { client: Api }) {
             label={preferencesLabel}
             labelFor="settings-preferences-enabled"
             help={enabled === false
-              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on. Applies while Use the Assistant is on."
-              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember. Applies while Use the Assistant is on.'}
+              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on. This setting applies only while Use the Assistant (Settings → Assistant) is on."
+              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember. This setting applies only while Use the Assistant (Settings → Assistant) is on.'}
             control={(
               <Checkbox
                 id="settings-preferences-enabled"

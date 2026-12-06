@@ -15,18 +15,16 @@ import { useCapability, useSelfRole } from '@/store/hooks'
 
 const sessionRoutes = new Set(['sessions', 'board', 'run', 'overview'])
 
-function Tab({ label, icon, active, badge, dot, wide, className, ...props }: Omit<React.ComponentProps<'button'>, 'children'> & {
+function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<React.ComponentProps<'button'>, 'children'> & {
   label: string
   icon: React.ReactNode
   hint?: React.ReactNode
   active?: boolean
   badge?: number
   dot?: boolean
-  /** Two columns wide, so New stays on the centre line with two tabs left of it and one right. */
-  wide?: boolean
 }) {
   return (
-    <li className={cn('flex min-w-0', wide ? 'flex-[2]' : 'flex-1')}>
+    <li className="flex min-w-0 flex-1">
       <Button
         variant="ghost"
         // A tab that opens a sheet says so with aria-expanded; only a page tab is the current page.
@@ -158,6 +156,8 @@ export function PhoneTabBar() {
             onClick={() => setAssistantOpen(!assistantOpen)}
           />
         )}
+        {/* Where the Assistant tab was, so New stays on the centre line with two tabs either side. */}
+        {attention && canLaunch({ cap, role }) && !assistant && <li aria-hidden className="flex-1" />}
         <Tab
           id="sidebar-drawer-trigger"
           label="More"
@@ -167,7 +167,6 @@ export function PhoneTabBar() {
           active={moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you')}
           aria-expanded={moreOpen}
           aria-controls="sidebar-drawer"
-          wide={attention && canLaunch({ cap, role }) && !assistant}
           onClick={() => setMoreOpen(true)}
         />
       </ul>

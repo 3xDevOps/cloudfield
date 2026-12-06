@@ -230,9 +230,9 @@ happens after. What was still to be sent when you turned it off is dropped
 with `the assistant is off: turn on Settings → Assistant → Use the Assistant`:
 the conversation's delivery and a push not yet sent are `skipped`, a push
 held for a digest is `cleared`, and a relay is `skipped` with `Not relayed: `
-before it. A watch you made yourself that the assistant then asked for too
-keeps recording, pushing and relaying its notices; only the write into the
-conversation is `skipped`.
+before it. A watch you asked for yourself, before or after the assistant asked for
+the same one, keeps recording, pushing and relaying its notices; only the
+write into the conversation is `skipped`.
 
 Servers upgraded from a release before watches turn each session the assistant
 followed into such a watch, expiring 14 days after the upgrade. The state each
@@ -406,7 +406,10 @@ or `assistant`; neither offers the preferences methods.
 Without one, an existing live watch on the same target with the same
 conditions and `relay_to` is returned, and resumed if paused; with `source` `assistant` it
 becomes an assistant watch, so its notices also reach your assistant
-conversation. `receipt` is one line such as
+conversation. A watch that both you and the assistant asked for, in either
+order, has `adopted` set and keeps notifying while the assistant is off; the
+dashboard then toasts its notices itself, since no assistant notice comes.
+`receipt` is one line such as
 `Watching session fix-login for: needs you, finished. Push: 2 devices. Expires
 Nov 9.`, and says `in-app only` when push is off or no device is subscribed.
 

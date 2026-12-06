@@ -640,40 +640,48 @@ func TestAssistantOffDropsItsPendingRelay(t *testing.T) {
 	}
 }
 
-// TestAssistantOffKeepsAdoptedWatchesNotifying: Ada's own watch that the
-// assistant then asked for too keeps recording and pushing its notices
-// while she has the assistant off; only the conversation is skipped.
+// TestAssistantOffKeepsAdoptedWatchesNotifying: a watch Ada asked for
+// herself, before or after the assistant asked for the same one, keeps
+// recording and pushing its notices while she has the assistant off; only
+// the conversation is skipped.
 func TestAssistantOffKeepsAdoptedWatchesNotifying(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	h.level(h.ada, protocol.NotifyAll)
-	talk := &conversation{}
-	h.assistant = talk
-	_ = h.svc.Close()
-	h.start()
-	phone := h.subscribe(h.ada)
-	run := h.run(h.bob, "Rotate the keys")
-	conditions := []string{protocol.WatchNeedsYou}
-	own, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	asked, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions, Source: protocol.WatchSourceAssistant})
-	if err != nil || asked.Watch.ID != own.Watch.ID || asked.Watch.Source != protocol.WatchSourceAssistant {
-		t.Fatalf("the assistant's ask = %+v, %v; want Ada's watch adopted", asked.Watch, err)
-	}
+	for _, order := range [][2]string{
+		{protocol.WatchSourceDashboard, protocol.WatchSourceAssistant},
+		{protocol.WatchSourceAssistant, protocol.WatchSourceDashboard},
+	} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.level(h.ada, protocol.NotifyAll)
+			talk := &conversation{}
+			h.assistant = talk
+			_ = h.svc.Close()
+			h.start()
+			phone := h.subscribe(h.ada)
+			run := h.run(h.bob, "Rotate the keys")
+			conditions := []string{protocol.WatchNeedsYou}
+			first, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions, Source: order[0]})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			second, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions, Source: order[1]})
+			if err != nil || second.Watch.ID != first.Watch.ID || second.Watch.Source != protocol.WatchSourceAssistant {
+				t.Fatalf("the second ask = %+v, %v; want the one assistant watch", second.Watch, err)
+			}
 
-	h.useAssistant(h.ada, false)
-	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
-	h.eventually("the push", func() bool { return phone.received.Load() == 1 })
-	notes := h.notices(own.Watch.ID)
-	if len(notes) != 1 {
-		t.Fatalf("%d notices, want the need", len(notes))
-	}
-	h.eventually("the conversation skipped", func() bool {
-		return deliveryOf(h.notices(own.Watch.ID)[0], protocol.WatchChannelAssistant).Status == protocol.WatchStatusSkipped
-	})
-	if got := talk.written(); len(got) != 0 {
-		t.Fatalf("written while off = %+v, want nothing", got)
+			h.useAssistant(h.ada, false)
+			h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
+			h.eventually("the push", func() bool { return phone.received.Load() == 1 })
+			if notes := h.notices(first.Watch.ID); len(notes) != 1 {
+				t.Fatalf("%d notices, want the need", len(notes))
+			}
+			h.eventually("the conversation skipped", func() bool {
+				return deliveryOf(h.notices(first.Watch.ID)[0], protocol.WatchChannelAssistant).Status == protocol.WatchStatusSkipped
+			})
+			if got := talk.written(); len(got) != 0 {
+				t.Fatalf("written while off = %+v, want nothing", got)
+			}
+		})
 	}
 }

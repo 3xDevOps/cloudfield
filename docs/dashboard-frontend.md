@@ -883,8 +883,8 @@ The panel still reads the status, which is how it learns the switch, and
 reads it again whenever the window regains focus or becomes visible, so a
 switch turned in another tab or on another device shows here without a
 reload; a draft stays in the store while the panel is hidden. With the
-switch off and New shown beside Needs you, the phone tab bar's **More**
-takes two columns, so **New** stays on the centre line.
+switch off and New shown beside Needs you, the phone tab bar keeps an empty
+cell where the Assistant tab was, so **New** stays on the centre line.
 
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
@@ -8647,7 +8647,7 @@ Categories:
   settings update `assistantStatus`, so every entry point appears or goes at
   once. While it is off, **Sign-in** is hidden, and with no agent yet the
   Model row reads **Turn on Use the Assistant above to choose its agent and
-  sign in.** With an agent, the Model row shows the stored model as text and
+  sign in.** With an agent, the Model row shows the stored model as muted `Model: …` text and
   reads **Turn on Use the Assistant above to change the model.**, since listing
   the models (`agent.models`) can start the member's environment; the picker
   comes back once it is on. Approvals stay settable.
@@ -8983,7 +8983,9 @@ conditions are in [watches.md](watches.md). The dashboard's parts:
   server's clock), it toasts the notice's title and body with **Open**,
   which follows the notice's link: a dashboard link in place, a GitHub link
   in a new tab. A watch the assistant made (`source: assistant`) toasts
-  through its `assistant.notice` instead, here and in the desktop app.
+  through its `assistant.notice` instead, here and in the desktop app; one
+  you asked for too (`adopted`) notifies on its own, here and in the desktop
+  app, while the assistant is off, since no `assistant.notice` is sent then.
 - **Desktop app**: `desktop/notify.js` shows each new watch notice natively
   and opens its link on click. A session's needs-you or finished notice shares
   the session's five-second duplicate window with `run.status`, so one need or

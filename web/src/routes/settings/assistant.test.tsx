@@ -264,7 +264,7 @@ describe('approval rules', () => {
     }) })
     act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: false }))
     expect(await screen.findByText('Turn on Use the Assistant above to change the model.')).toBeDefined()
-    expect(screen.getByText('claude-opus-4-1')).toBeDefined()
+    expect(screen.getByText('Model: claude-opus-4-1')).toBeDefined()
     expect(listing).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('checkbox', { name: 'Use the Assistant' }))

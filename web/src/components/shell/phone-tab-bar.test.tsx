@@ -140,12 +140,14 @@ describe('phone tab bar', () => {
     expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', more: true })
   })
 
-  it('keeps New on the centre line when the assistant is off, with More two columns wide', () => {
+  it('keeps New on the centre line when the assistant is off, with an empty cell where its tab was', () => {
     useStore.setState({ capabilities: everything, linkStatus: linked })
     setRole('collaborator')
     act(() => useStore.getState().setAssistantStatus({ ...assistantOn, use_assistant: false }))
     render(<PhoneTabBar />)
     expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
-    expect(screen.getAllByRole('listitem').map((li) => li.className.includes('flex-[2]'))).toEqual([false, false, false, true])
+    const cells = [...screen.getByRole('list').children]
+    expect(cells.map((li) => li.textContent)).toEqual(['Needs you', 'Sessions', 'New', '', 'More'])
+    expect(cells[3]!.getAttribute('aria-hidden')).toBe('true')
   })
 })
