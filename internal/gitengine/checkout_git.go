@@ -205,6 +205,9 @@ const checkoutIndexPrefix = "checkout-index-"
 type storeLocks struct {
 	alternates sync.Mutex
 	copies     sync.RWMutex
+	// readerFiles, under alternates, holds open each pack file of the run's
+	// checkout reader (checkoutReader).
+	readerFiles map[string]*os.File
 }
 
 func (e *Engine) storeLocksOf(run domain.RunID) *storeLocks {

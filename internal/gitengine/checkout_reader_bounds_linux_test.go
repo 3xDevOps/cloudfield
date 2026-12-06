@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"golang.org/x/sys/unix"
 )
 
 // refuseCheckoutLinks makes every link of a file under a checkout's
@@ -186,10 +188,13 @@ func TestCheckoutReaderRefusesAFileAtTheLinkLimit(t *testing.T) {
 
 // TestCheckoutReaderStopsAtItsDeadline gives a refresh a checkout with many
 // loose objects, many other entries in its objects folder, then a reader
-// with many objects the checkout no longer holds, and each a short deadline.
+// with many objects the checkout no longer holds, and each a short deadline;
+// later refreshes go on from where it stopped. Each must stop at its
+// deadline but for the file operation under way, and hold no list of the
+// folder in memory.
 func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
-	const files, deadline, slack = 300000, 200 * time.Millisecond, time.Second
-	plant := func(t *testing.T, dir string) {
+	const files, deadline, slack, maxAlloc = 300000, 200 * time.Millisecond, 5 * time.Second, 1 << 20
+	plant := func(t *testing.T, dir string, files int) {
 		t.Helper()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -205,17 +210,17 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 		plant func(t *testing.T, e *Engine, checkout string)
 	}{
 		{"loose objects", func(t *testing.T, _ *Engine, checkout string) {
-			plant(t, filepath.Join(checkout, ".git", "objects", "ee"))
+			plant(t, filepath.Join(checkout, ".git", "objects", "ee"), files/6)
 		}},
 		{"entries beside the object folders", func(t *testing.T, _ *Engine, checkout string) {
-			plant(t, filepath.Join(checkout, ".git", "objects"))
+			plant(t, filepath.Join(checkout, ".git", "objects"), files)
 		}},
 		{"obsolete links", func(t *testing.T, e *Engine, _ string) {
 			store, err := e.snapshotStorePath(readerRun)
 			if err != nil {
 				t.Fatal(err)
 			}
-			plant(t, filepath.Join(store, checkoutReaderDir, "objects", "ee"))
+			plant(t, filepath.Join(store, checkoutReaderDir, "objects", "ee"), files)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -230,6 +235,22 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			if took := time.Since(start); took > deadline+slack {
 				t.Fatalf("RunPatch with a %s deadline took %s: %v", deadline, took.Round(time.Millisecond), err)
 			}
+			store, storeErr := e.snapshotStorePath(readerRun)
+			if storeErr != nil {
+				t.Fatal(storeErr)
+			}
+			if left, _ := os.ReadDir(filepath.Join(store, checkoutReaderDir, "objects", "ee")); c.name == "obsolete links" && len(left) == 0 {
+				t.Fatalf("RunPatch with a %s deadline removed all %d obsolete links", deadline, files)
+			}
+			expired, expire := context.WithCancel(t.Context())
+			expire()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, _ = refreshReader(expired, e, checkout)
+			runtime.ReadMemStats(&after)
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > maxAlloc {
+				t.Fatalf("a refresh past its deadline allocated %d bytes for %d files", alloc, files)
+			}
 			for name, free := range map[string]func() bool{
 				"snapshot":   e.snapshotLock(readerRun).TryLock,
 				"alternates": e.storeLocksOf(readerRun).alternates.TryLock,
@@ -240,11 +261,15 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			}
 			e.snapshotLock(readerRun).Unlock()
 			e.storeLocksOf(readerRun).alternates.Unlock()
-			ctx, cancel = context.WithTimeout(t.Context(), readerDeadline)
-			defer cancel()
-			if _, err = refreshReader(ctx, e, checkout); err != nil {
-				t.Fatalf("a refresh after the cut-short one: %v", err)
+			for range 10 {
+				ctx, cancel := context.WithTimeout(t.Context(), readerDeadline)
+				_, err = refreshReader(ctx, e, checkout)
+				cancel()
+				if err == nil {
+					return
+				}
 			}
+			t.Fatalf("10 refreshes after the cut-short one never finished: %v", err)
 		})
 	}
 }
@@ -351,5 +376,117 @@ func TestOwnershipCheckLinksFromTheCheckoutReader(t *testing.T) {
 	held, err := e.sessionHolds(t.Context(), readerRun, store, checkout, []string{head})
 	if err != nil || !held[head] {
 		t.Fatalf("sessionHolds = %v, %v; want %s held", held, err, head)
+	}
+}
+
+// leaseBound is how long a session's lease may hold up an operation that
+// holds the engine's locks.
+const leaseBound = 10 * time.Second
+
+// takeLease tries to take a write lease on path, as a session that owns the
+// file can, and keeps it until the test ends.
+func takeLease(t *testing.T, path string) bool {
+	t.Helper()
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETLEASE, unix.F_WRLCK); err != nil {
+		_ = unix.Close(fd)
+		if !errors.Is(err, unix.EAGAIN) {
+			t.Fatalf("lease %s: %v", path, err)
+		}
+		return false
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	return true
+}
+
+// keepTakingLease tries to take a write lease on path until it holds one
+// or the test ends.
+func keepTakingLease(t *testing.T, path string) {
+	t.Helper()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	t.Cleanup(func() { close(done); <-stopped })
+	go func() {
+		defer close(stopped)
+		for !takeLease(t, path) {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+}
+
+// TestASessionsLeaseLeavesTheLocksAlone takes a write lease on one of the
+// checkout's object files, a pack's index or a loose object, before an
+// evidence capture or as soon as the capture has linked the file, measures
+// how long the capture holds the engine's locks, and checks that no loose
+// object of the reader is the checkout's own file.
+func TestASessionsLeaseLeavesTheLocksAlone(t *testing.T) {
+	for _, file := range []string{"pack index", "loose object"} {
+		for _, when := range []string{"before", "during"} {
+			t.Run(file+"/"+when, func(t *testing.T) {
+				e, checkout := writeCheckout(t, readerWS, readerRun)
+				runCheckoutGit(t, checkout, "repack", "-adq")
+				var target, name string
+				if file == "pack index" {
+					_, target, _ = readerPack(t, checkout)
+				} else {
+					putFile(t, filepath.Join(checkout, "own.txt"), "own content\n")
+					runCheckoutGit(t, checkout, "add", "own.txt")
+					runCheckoutGit(t, checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "own")
+					blob := runCheckoutGit(t, checkout, "rev-parse", "HEAD:own.txt")
+					target = filepath.Join(checkout, ".git", "objects", blob[:2], blob[2:])
+					putFile(t, filepath.Join(checkout, "own.txt"), "own content, changed\n")
+				}
+				name = filepath.Base(target)
+				putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+				if when == "before" {
+					if !takeLease(t, target) {
+						t.Fatal("no lease on the checkout's file before the capture")
+					}
+				} else {
+					objectLinked = func(linked string) {
+						if linked == name {
+							objectLinked = nil
+							keepTakingLease(t, target)
+						}
+					}
+					t.Cleanup(func() { objectLinked = nil })
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 2*leaseBound)
+				defer cancel()
+				start := time.Now()
+				_, err := e.CaptureEvidence(ctx, readerRun, "packet-a")
+				if took := time.Since(start); took > leaseBound {
+					t.Fatalf("the capture held the locks for %s: %v", took.Round(time.Millisecond), err)
+				}
+				t.Logf("capture: %v", err)
+				store, err := e.snapshotStorePath(readerRun)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mine, err := os.Stat(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = filepath.WalkDir(filepath.Join(store, checkoutReaderDir, "objects"), func(path string, d fs.DirEntry, err error) error {
+					if err != nil || d.IsDir() || !isHex(filepath.Base(filepath.Dir(path)), 2) {
+						return err
+					}
+					if info, statErr := d.Info(); statErr == nil && os.SameFile(info, mine) {
+						t.Errorf("the reader's %s is the checkout's own file", path)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }

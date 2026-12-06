@@ -32,6 +32,10 @@ var looseFolderOpened func(dst string)
 // errDeletedFile is linkOpenFile's error for a file no name leads to any more.
 var errDeletedFile = errors.New("the file was deleted")
 
+// errLeasedFile is linkObjectFile's error for a file another process holds
+// a lease on, which a non-blocking open meets at once.
+var errLeasedFile = errors.New("another process holds a lease on the file")
+
 // linkObject and maxObjectCopyBytes are variables so tests can refuse links
 // and lower the cap.
 var (
@@ -45,17 +49,49 @@ const listBatch = 256
 // maxPackFolderFiles bounds the files a checkout's objects/pack may hold.
 const maxPackFolderFiles = 1 << 16
 
+// maxReaderPacks bounds the packs a checkout reader holds open.
+const maxReaderPacks = 256
+
 // objectCopies is what one operation has copied of a checkout's objects
 // that it could not link, across all of its passes, within
 // maxObjectCopyBytes. With reserve set, each copy takes its size from
 // reserve instead, released once it is written. dir holds each copy once,
 // named by the file it was copied from (copyKey), and every object file
 // copied from that file is a link to it; a copy cut short stays there as a
-// partial file the next copy of the same file goes on from.
+// partial file the next copy of the same file goes on from. With held set,
+// loose objects are copied, not linked, and every pack file of dst is kept
+// open in held, by its path, from before git can read it, so no other
+// process can take a write lease on it; a file another process holds a
+// lease on is left out.
 type objectCopies struct {
 	bytes   int64
 	reserve func(size int64) (release func(), err error)
 	dir     string
+	held    map[string]*os.File
+}
+
+// hold opens dst into c.held when c keeps pack files open.
+func (c *objectCopies) hold(dst string) error {
+	if c.held == nil || c.held[dst] != nil || !strings.HasPrefix(filepath.Base(dst), "pack-") {
+		return nil
+	}
+	f, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.EAGAIN) {
+		return errLeasedFile
+	} else if err != nil {
+		return err
+	}
+	c.held[dst] = f
+	return nil
+}
+
+// drop removes path, closing it first when c holds it open.
+func (c *objectCopies) drop(path string) error {
+	if f := c.held[path]; f != nil {
+		_ = f.Close()
+		delete(c.held, path)
+	}
+	return removeFile(path)
 }
 
 // linkCheckoutObjects puts the loose objects and the complete packs of a
@@ -85,7 +121,8 @@ const checkoutReaderDir = "checkout-reader"
 // files checkout holds now, within snapshotTimeout, and returns its objects
 // folder. What the checkout no longer holds leaves first (pruneReader), then
 // what it holds is linked (linkCheckoutObjects); work done before the
-// deadline stays for the next call. A copy takes free disk as a VM receive
+// deadline stays for the next call. Loose objects are copied and pack files
+// held open (objectCopies.held) until they leave the reader. A copy takes free disk as a VM receive
 // does (reserveCopy). A store that borrows a workspace repository's objects
 // already holds the history on its own, so its objects folder is returned
 // instead. The caller holds run's alternates lock.
@@ -106,9 +143,13 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects")
-	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies")}
+	locks := e.storeLocksOf(run)
+	if locks.readerFiles == nil {
+		locks.readerFiles = make(map[string]*os.File)
+	}
+	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies"), held: locks.readerFiles}
 	if err = os.MkdirAll(dst, 0o700); err == nil {
-		err = pruneReader(ctx, objects, dst, copies.dir)
+		err = pruneReader(ctx, objects, dst, &copies)
 	}
 	if err == nil {
 		err = linkCheckoutObjects(ctx, objects, dst, &copies)
@@ -153,9 +194,11 @@ func (e *Engine) retireCheckoutAlternates() error {
 }
 
 // pruneReader removes from dst every file whose name the checkout's objects
-// no longer hold as an object file, and from copies every copy no file of
-// dst is a link to and every partial copy of a file that changed or went.
-func pruneReader(ctx context.Context, objects *os.Root, dst, copies string) error {
+// no longer hold as an object file, and every loose object that is the
+// checkout's own file rather than a copy, and from copies.dir every copy no
+// file of dst is a link to and every partial copy of a file that changed or
+// went.
+func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *objectCopies) error {
 	packs, err := checkoutPacks(ctx, objects)
 	if err != nil {
 		return err
@@ -163,7 +206,7 @@ func pruneReader(ctx context.Context, objects *os.Root, dst, copies string) erro
 	err = eachEntry(ctx, dst, func(folder fs.DirEntry) error {
 		path := filepath.Join(dst, folder.Name())
 		if !folder.IsDir() {
-			return removeFile(path)
+			return copies.drop(path)
 		}
 		var src *os.Root
 		if isHex(folder.Name(), 2) {
@@ -182,18 +225,22 @@ func pruneReader(ctx context.Context, objects *os.Root, dst, copies string) erro
 			case folder.Name() == "pack" && packs[name] != "":
 				return nil
 			case src != nil && (isHex(name, 38) || isHex(name, 62)):
-				if info, statErr := src.Lstat(name); statErr == nil && info.Mode().IsRegular() {
-					return nil
+				info, statErr := src.Lstat(name)
+				if statErr == nil && info.Mode().IsRegular() {
+					mine, mineErr := file.Info()
+					if mineErr == nil && !os.SameFile(info, mine) {
+						return nil
+					}
 				}
 			}
-			return removeFile(filepath.Join(path, name))
+			return copies.drop(filepath.Join(path, name))
 		})
 	})
 	if err != nil {
 		return err
 	}
-	return eachEntry(ctx, copies, func(file fs.DirEntry) error {
-		path := filepath.Join(copies, file.Name())
+	return eachEntry(ctx, copies.dir, func(file fs.DirEntry) error {
+		path := filepath.Join(copies.dir, file.Name())
 		info, statErr := os.Lstat(path)
 		if errors.Is(statErr, fs.ErrNotExist) {
 			return nil
@@ -336,6 +383,10 @@ func (e *Engine) dropCheckoutReader(run domain.RunID, store string) error {
 	locks := e.storeLocksOf(run)
 	locks.alternates.Lock()
 	defer locks.alternates.Unlock()
+	for _, f := range locks.readerFiles {
+		_ = f.Close()
+	}
+	locks.readerFiles = nil
 	reader := filepath.Join(store, checkoutReaderDir)
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if data, err := os.ReadFile(alternates); err == nil && strings.TrimSpace(string(data)) == filepath.Join(reader, "objects") {
@@ -429,8 +480,11 @@ func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 			}
 			made = true
 		}
-		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies)
+		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies, copies.held == nil)
 		changed = changed || gone
+		if errors.Is(linkErr, errLeasedFile) {
+			return nil
+		}
 		return linkErr
 	})
 	if errors.Is(err, fs.ErrNotExist) {
@@ -493,20 +547,27 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 	if err = os.MkdirAll(dst, 0o700); err != nil {
 		return false, err
 	}
-	for base, id := range completePacks(listed) {
+	packs := completePacks(listed)
+	if copies.held != nil && len(packs) > maxReaderPacks {
+		return false, fmt.Errorf("gitengine: the checkout holds %d packs, more than the %d its reader takes; git repack -ad in the checkout joins them", len(packs), maxReaderPacks)
+	}
+	for base, id := range packs {
 		for _, ext := range packExtensions {
 			if !listed[base+ext] {
 				continue
 			}
-			gone, err := linkObjectFile(ctx, src, base+ext, filepath.Join(dst, "pack-"+id+ext), copies)
-			if err != nil {
+			gone, err := linkObjectFile(ctx, src, base+ext, filepath.Join(dst, "pack-"+id+ext), copies, true)
+			leased := errors.Is(err, errLeasedFile)
+			if err != nil && !leased {
 				return false, err
 			}
-			if gone {
-				// git is removing this pack; the next pass takes what replaced it.
-				changed = true
+			if gone || leased {
+				// git is removing this pack, and the next pass takes what
+				// replaced it, or another process holds a lease on it, and
+				// a later update takes it.
+				changed = changed || gone
 				for _, ext := range packExtensions {
-					if err = removeFile(filepath.Join(dst, "pack-"+id+ext)); err != nil {
+					if err = copies.drop(filepath.Join(dst, "pack-"+id+ext)); err != nil {
 						return false, err
 					}
 				}
@@ -517,45 +578,53 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 	return changed, nil
 }
 
-// linkObjectFile links name in src to dst, and reports a file that went away
-// or is no longer a regular file as gone.
-func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies *objectCopies) (gone bool, err error) {
+// linkObjectFile links name in src to dst, or copies it when link is
+// false, and reports a file that went away or is no longer a regular file
+// as gone.
+func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies *objectCopies, link bool) (gone bool, err error) {
 	if err = ctx.Err(); err != nil {
 		return false, err
 	}
 	if _, err = os.Lstat(dst); err == nil {
-		return false, nil
+		return false, copies.hold(dst)
 	}
 	in, err := rootfs.Open(src, name)
-	if err != nil {
+	if errors.Is(err, syscall.EAGAIN) {
+		return false, errLeasedFile
+	} else if err != nil {
 		info, statErr := src.Lstat(name)
 		if errors.Is(statErr, fs.ErrNotExist) || statErr == nil && !info.Mode().IsRegular() {
 			return true, nil
 		}
 		return false, err
 	}
-	gone, err = linkOrCopy(ctx, in, dst, copies)
-	_ = in.Close()
-	if err == nil && !gone && objectLinked != nil {
+	defer func() { _ = in.Close() }()
+	if gone, err = linkOrCopy(ctx, in, dst, copies, link); err != nil || gone {
+		return gone, err
+	}
+	if err = copies.hold(dst); err == nil && objectLinked != nil {
 		objectLinked(name)
 	}
-	return gone, err
+	return false, err
 }
 
-// linkOrCopy links in to dst, or, when the link is refused, links dst to
-// the copy of in in copies.dir, making that copy first. A file whose names
+// linkOrCopy links in to dst, or, when link is false or the link is
+// refused, links dst to the copy of in in copies.dir, making that copy
+// first. A file whose names
 // already reach the file system's limit is refused. A copy is written aside
 // and linked into place whole, so dst never holds part of a file. A file
 // deleted since it was opened is gone.
-func linkOrCopy(ctx context.Context, in *os.File, dst string, copies *objectCopies) (gone bool, err error) {
-	err = linkObject(in, dst)
-	switch {
-	case err == nil || errors.Is(err, fs.ErrExist):
-		return false, nil
-	case errors.Is(err, errDeletedFile):
-		return true, nil
-	case errors.Is(err, syscall.EMLINK):
-		return false, err
+func linkOrCopy(ctx context.Context, in *os.File, dst string, copies *objectCopies, link bool) (gone bool, err error) {
+	if link {
+		err = linkObject(in, dst)
+		switch {
+		case err == nil || errors.Is(err, fs.ErrExist):
+			return false, nil
+		case errors.Is(err, errDeletedFile):
+			return true, nil
+		case errors.Is(err, syscall.EMLINK):
+			return false, err
+		}
 	}
 	info, err := in.Stat()
 	if err != nil {
@@ -619,7 +688,8 @@ func copyRest(ctx context.Context, in, out *os.File, size int64, copies *objectC
 	} else if copies.bytes += want; copies.bytes > maxObjectCopyBytes {
 		return fmt.Errorf("%w: checkout objects to copy exceed %d bytes", ErrSnapshotStorageLimit, maxObjectCopyBytes)
 	}
-	n, err := io.Copy(out, contextReader{ctx, io.NewSectionReader(in, have, want)})
+	// A buffer no larger than the file: most loose objects are small.
+	n, err := io.CopyBuffer(struct{ io.Writer }{out}, contextReader{ctx, io.NewSectionReader(in, have, want)}, make([]byte, min(max(want, 1), 1<<15)))
 	if err == nil && n != want {
 		err = fmt.Errorf("gitengine: %s changed while it was copied", filepath.Base(in.Name()))
 	}
