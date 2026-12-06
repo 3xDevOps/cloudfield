@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useAssistantAvailable } from '@/components/assistant/button'
+import { useAssistantAllowed } from '@/components/assistant/button'
 import { Brain } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -41,7 +41,7 @@ export function MemorySection({ client }: { client: Api }) {
 }
 
 function MemoryBody({ client }: { client: Api }) {
-  const assistant = useAssistantAvailable()
+  const assistant = useAssistantAllowed()
   const portable = useCapability().hasMethod('member.export')
   const entry = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
   const workspaces = useStore((s) => s.workspaces)

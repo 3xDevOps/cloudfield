@@ -1,0 +1,82 @@
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// ErrOff refuses what would start a member's assistant while they have it
+// turned off.
+var ErrOff = errors.New("the assistant is off: turn on Settings → Assistant → Use the Assistant to use it")
+
+// refuseOff returns ErrOff while the member has the assistant off.
+func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
+	st, err := s.cfg.Store.AssistantSettings(ctx, id)
+	if err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
+	if st.Off {
+		return ErrOff
+	}
+	return nil
+}
+
+// SetSettings applies p. When p turns the assistant off it then stops the
+// member's adapter, ending a turn that runs, withdraws the cards that wait
+// for a decision, so no push announces them, and releases the container
+// kept ready for the next start. Turning it on starts nothing.
+func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+	out, err := s.setSettings(ctx, id, p)
+	if err != nil || p.UseAssistant == nil || *p.UseAssistant {
+		return out, err
+	}
+	if err = s.turnOff(ctx, id); err != nil {
+		return protocol.AssistantSettings{}, fmt.Errorf("the assistant is off, but stopping it failed: %w", err)
+	}
+	return out, nil
+}
+
+// turnOff runs under m.op, so a start that read the setting before it
+// changed has finished and is stopped here, and every later one refuses.
+func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
+	m := s.member(id)
+	m.op.Lock()
+	defer m.op.Unlock()
+	if err := s.stop(ctx, m); err != nil {
+		return err
+	}
+	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
+	if err != nil {
+		return fmt.Errorf("list the cards to withdraw: %w", err)
+	}
+	for _, row := range rows {
+		if err = s.withdraw(ctx, m, row.ID); err != nil {
+			return err
+		}
+	}
+	return s.cfg.Host.ReleaseReadyAssistantContainer(ctx, id)
+}
+
+// prepare keeps a container ready for the member's next start unless they
+// turned the assistant off. It reads the setting again once the container
+// is ready: a turn-off that released nothing because this one was not made
+// yet finds the setting changed here, and the container is released.
+func (s *Service) prepare(ctx context.Context, id domain.MemberID) error {
+	if err := s.refuseOff(ctx, id); errors.Is(err, ErrOff) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.cfg.Host.PrepareAssistantContainer(ctx, id); err != nil {
+		return err
+	}
+	err := s.refuseOff(ctx, id)
+	if errors.Is(err, ErrOff) {
+		return s.cfg.Host.ReleaseReadyAssistantContainer(ctx, id)
+	}
+	return err
+}

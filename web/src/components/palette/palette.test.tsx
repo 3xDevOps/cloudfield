@@ -6,7 +6,7 @@ import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { agentInfo, alice, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
+import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -596,6 +596,7 @@ describe('command palette', () => {
         route: { name: 'run', params: { runId: active.id } },
         pausedRuns: { [active.id]: false },
         capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'], local: ['forward.start'] },
+        assistantStatus: assistantOn,
       })
     })
 

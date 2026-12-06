@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useState } from 'react'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
-import { useAssistantAvailable } from '@/components/assistant/button'
+import { useAssistantAllowed } from '@/components/assistant/button'
 import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { Confirm } from '@/components/confirm'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
@@ -28,7 +29,7 @@ const scope: [string, string][] = [
 ]
 
 export function AssistantSection({ client }: { client: Api }) {
-  const available = useAssistantAvailable()
+  const available = useAssistantAllowed()
   const cap = useCapability()
   const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
   const stored = useStore((s) => s.assistantStatus?.auto_approve)
@@ -56,7 +57,9 @@ export function AssistantSection({ client }: { client: Api }) {
     setLoaded(s)
     const status = useStore.getState().assistantStatus
     if (status) useStore.getState().setAssistantStatus({ ...status, ...s })
+    else void refreshAssistant(useStore, client)
   }
+  const used = loaded === null ? null : loaded.use_assistant !== false
   // A refused change may still have been stored, so the row shows what the server holds.
   const save = (next: boolean) => client.assistantSettings({ auto_approve: next }).then(show, async (err: unknown) => {
     await client.assistantSettings().then(show, () => {})
@@ -76,7 +79,8 @@ export function AssistantSection({ client }: { client: Api }) {
 
   return (
     <>
-    <SignInSection client={client} />
+    <UseSection client={client} used={used} onSaved={show} />
+    {used && <SignInSection client={client} />}
     <ModelSection client={client} settings={loaded} onSaved={show} />
     <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
       <SettingRow
@@ -123,6 +127,39 @@ export function AssistantSection({ client }: { client: Api }) {
     </SettingsSection>
     {cap.hasMethod('assistant.rules') && <ApprovalRulesSection client={client} />}
     </>
+  )
+}
+
+/** The Use the Assistant switch. Off, every other assistant surface hides and the server starts nothing for it. */
+function UseSection({ client, used, onSaved }: { client: Api; used: boolean | null; onSaved: (s: AssistantSettings) => void }) {
+  const [saving, setSaving] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const set = (on: boolean) => {
+    setSaving(on)
+    setError(null)
+    client.assistantSettings({ use_assistant: on }).then(onSaved, async (err: unknown) => {
+      setError(errorSentence(err))
+      // Turning off stores the choice before it stops the assistant, so a failure may still have turned it off.
+      await client.assistantSettings().then(onSaved, () => {})
+    }).finally(() => setSaving(null))
+  }
+  const on = saving ?? used
+  const help = on === null
+    ? 'Reading the setting…'
+    : on
+      ? 'On. The assistant’s panel, button, shortcut and Ask the assistant buttons show. Nothing starts for it until you send it a message.'
+      : 'Off. No assistant panel, button, shortcut or Ask the assistant button shows anywhere but here, and nothing runs or is kept ready for it. Turning it off ends a turn that is running.'
+  return (
+    <SettingsSection title="Use" id="assistant-use" scope="Your account">
+      <SettingRow
+        label="Use the Assistant"
+        labelFor="settings-assistant-use"
+        help={help}
+        control={<Switch id="settings-assistant-use" checked={on === true} disabled={on === null || saving !== null} onCheckedChange={set} />}
+      >
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      </SettingRow>
+    </SettingsSection>
   )
 }
 

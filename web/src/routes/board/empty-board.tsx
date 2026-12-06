@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAssistantAvailable } from '@/components/assistant/button'
 import { Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -25,7 +26,8 @@ export function EmptyBoard({ agents, hiddenByMine }: { agents: AgentInfo[] | nul
   const openDialog = useStore((s) => s.openPaletteDialog)
   const mobile = useIsMobile()
   const base = useBaseCheck(workspace?.id)
-  const ask = caps.hasMethod('assistant.status') && canLaunch({ cap: caps, role }) && (
+  const assistant = useAssistantAvailable()
+  const ask = assistant && (
     <Button variant="secondary" onClick={() => useStore.getState().setAssistantOpen(true)}>
       <Sparkles />
       Ask Cloudfield

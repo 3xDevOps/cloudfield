@@ -16,6 +16,9 @@ func (s *Service) SignIn(ctx context.Context, id domain.MemberID, start func(con
 	if m.removing {
 		return ErrRemoving
 	}
+	if err := s.refuseOff(ctx, id); err != nil {
+		return err
+	}
 	if err := s.stop(ctx, m); err != nil {
 		return err
 	}

@@ -241,6 +241,8 @@ type AssistantStatus struct {
 	// recorded for some agent. The dashboard starts one on its own only
 	// while none was: a sign-in deletes the agent's earlier one.
 	SignInRecorded bool `json:"sign_in_recorded"`
+	// UseAssistant is false once the member turned the assistant off.
+	UseAssistant bool `json:"use_assistant"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
@@ -268,6 +270,9 @@ type AssistantSettingsParams struct {
 	// default.
 	Model      *string `json:"model,omitempty"`
 	ModelAgent string  `json:"model_agent,omitempty"`
+	// UseAssistant turns the assistant on or off for the member. Off, it
+	// refuses to start or take prompts, and turning it off stops it.
+	UseAssistant *bool `json:"use_assistant,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -285,6 +290,8 @@ type AssistantSettings struct {
 	// empty is the agent's default.
 	Model      string `json:"model,omitempty"`
 	ModelAgent string `json:"model_agent,omitempty"`
+	// UseAssistant is false once the member turned the assistant off.
+	UseAssistant bool `json:"use_assistant"`
 }
 
 type AssistantStartParams struct {

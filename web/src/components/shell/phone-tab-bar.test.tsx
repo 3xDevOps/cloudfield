@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { PhoneTabBar } from '@/components/shell/phone-tab-bar'
 import type { Member } from '@/lib/types'
 import { useStore } from '@/store'
-import { serverInfo } from '@/test/fixtures'
+import { assistantOn, serverInfo } from '@/test/fixtures'
 
 const everything = { gateway: 'local' as const, methods: ['*'], ws: ['events', 'attach'], local: ['link.status'] }
 const linked = { server_configured: true, linked: true, addr: 'server', user: 'alice', repo: '' }
@@ -11,6 +11,7 @@ function setRole(role: Member['role']) {
   act(() => {
     useStore.getState().setIdentityKey('origin\u0000\u0000alice')
     useStore.getState().setInfo({ ...serverInfo, member: { ...serverInfo.member, role } })
+    useStore.getState().setAssistantStatus(assistantOn)
   })
 }
 

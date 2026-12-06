@@ -116,6 +116,37 @@ Viewers do not see the assistant. On a wide screen the panel docks on the right
 and can be resized. On a narrow window it floats over the page and `Esc` closes
 it. On a phone it is a side sheet. Closing it keeps your unsent message.
 
+## Turn it off
+
+**Settings → Assistant → Use the Assistant** is on for every member until
+they turn it off; each member sets their own. With it on, nothing starts
+for the assistant until you send it a message.
+
+With it off, the dashboard shows the assistant nowhere but that setting:
+no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
+**Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
+this session** in the palette, no **Fix this** or **Ask the assistant** on a
+failed session, no button beside a failing check or an open pull request,
+no **Ask Cloudfield** on an empty board and no **Stuck? Ask Cloudfield**
+during setup. Each of those places keeps its own actions: **Retry
+Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
+a failed session, the check's link to GitHub, the pull request's number,
+**Watch PR** and **Add your repository** or **New session** on the board.
+
+The server starts nothing for a member who turned it off and keeps no
+sandbox ready. `assistant.start`, `assistant.prompt`, a sign-in for the
+assistant and a connector's `assistant.ask` fail with `the assistant is off: turn on
+Settings → Assistant → Use the Assistant to use it`.
+
+Turning it off stops the assistant's adapter, ending a turn that runs,
+withdraws the approval cards that wait for a decision, so no notification
+announces them, and removes the ready sandbox. Prompts still queued fail
+with the same error. Nothing is deleted: the conversation, sign-in, model,
+approval rules and grants stay, and turning it on again shows the same
+conversation. Watches the assistant made keep running and their notices
+still show; stop them on the Watches page. Turning it on again starts
+nothing until your next message.
+
 ## First use
 
 With no ready agent the panel shows **Needs setup** and lists Claude Code and

@@ -37,7 +37,7 @@ func autoApprovable(c protocol.AssistantConfirmation) bool {
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 	suggest := !st.AutoApprove && !st.NoSuggest && st.Approvals >= suggestAfter && st.RuleStreak < suggestAfter && !time.Now().Before(st.SnoozedUntil)
 	return protocol.AssistantSettings{AutoApprove: st.AutoApprove, SuggestAutoApprove: suggest, SuggestionOff: st.NoSuggest, ShareView: st.ShareView,
-		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent}
+		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent, UseAssistant: !st.Off}
 }
 
 // approver passes a confirmed call at once when the member's grant covers
@@ -271,12 +271,12 @@ func (s *Service) Settings(ctx context.Context, id domain.MemberID) (protocol.As
 	return s.withTemporary(ctx, id, settingsOf(st))
 }
 
-// SetSettings applies p and notes a change of auto-approval in the member's
+// setSettings applies p and notes a change of auto-approval in the member's
 // transcript, under m.settings so it orders with the calls autoApprove
 // passes. Cards already open stay open. Turning auto-approval on ends the
 // suggestion; turning it off after it was on stops the suggestion for good,
 // since the member has tried it.
-func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+func (s *Service) setSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
 	if p.Model != nil {
 		if err := s.checkModel(ctx, id, p.ModelAgent, *p.Model); err != nil {
 			return protocol.AssistantSettings{}, err
@@ -316,6 +316,9 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 		if st.Model == "" {
 			st.ModelAgent = ""
 		}
+	}
+	if p.UseAssistant != nil {
+		st.Off = !*p.UseAssistant
 	}
 	if err = s.setTemporary(ctx, id, p.Temporary); err != nil {
 		return protocol.AssistantSettings{}, err

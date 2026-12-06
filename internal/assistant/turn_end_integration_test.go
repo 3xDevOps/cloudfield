@@ -145,6 +145,10 @@ func (h *backgroundHost) PrepareAssistantContainer(context.Context, domain.Membe
 
 func (h *backgroundHost) ReleaseReadyAssistantContainers(context.Context) error { return nil }
 
+func (h *backgroundHost) ReleaseReadyAssistantContainer(context.Context, domain.MemberID) error {
+	return nil
+}
+
 func (h *backgroundHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
 
 func (h *backgroundHost) AssistantAccount(context.Context, domain.MemberID, string) (protocol.AssistantAccount, error) {

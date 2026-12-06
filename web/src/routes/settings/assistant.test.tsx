@@ -227,4 +227,27 @@ describe('approval rules', () => {
     expect(await within(section).findByText('No rules yet')).toBeDefined()
     expect(client.assistantRules).toHaveBeenCalledTimes(2)
   })
+
+  it('turns the assistant off and on with Use the Assistant, hiding Sign-in while off', async () => {
+    const user = userEvent.setup()
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
+    const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => ({ ...settings, use_assistant: p.use_assistant ?? true })) })
+    act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }))
+    const use = await screen.findByRole('switch', { name: 'Use the Assistant' })
+    await waitFor(() => expect(use).toHaveProperty('disabled', false))
+    expect(use.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('region', { name: 'Sign-in' })).toBeDefined()
+
+    await user.click(use)
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: false })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
+    expect(useStore.getState().assistantStatus?.use_assistant).toBe(false)
+    expect(screen.getByText(/^Off\. No assistant panel, button, shortcut or Ask the assistant button shows anywhere but here/)).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Sign-in' })).toBeNull()
+
+    await user.click(use)
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
+    await waitFor(() => expect(useStore.getState().assistantStatus?.use_assistant).toBe(true))
+    expect(await screen.findByRole('region', { name: 'Sign-in' })).toBeDefined()
+  })
 })

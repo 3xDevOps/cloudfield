@@ -148,6 +148,8 @@ export interface AssistantStatus {
   approval_chosen?: boolean
   /** A sign-in for the assistant was started or recorded for some agent; absent from a server without it. */
   sign_in_recorded?: boolean
+  /** The member's Use the Assistant switch; absent from a server without it, which reads as on. */
+  use_assistant?: boolean
 }
 
 export interface AssistantSettings {
@@ -163,6 +165,8 @@ export interface AssistantSettings {
   /** The model the assistant uses while its agent is `model_agent`; absent is the agent's default. */
   model?: string
   model_agent?: string
+  /** Absent from a server without the switch, which reads as on. */
+  use_assistant?: boolean
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -176,6 +180,8 @@ export interface AssistantSettingsParams {
   /** One `agent.models` lists for `model_agent`, or `''` for the agent's default. */
   model?: string
   model_agent?: string
+  /** Off stops the assistant, ending a turn that runs, and refuses to start it until it is turned on. */
+  use_assistant?: boolean
 }
 
 export interface AssistantStartParams {

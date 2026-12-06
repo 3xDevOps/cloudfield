@@ -163,6 +163,17 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	}
 
 	ready = e.prepareAssistant(t)
+	if err := e.sched.ReleaseReadyAssistantContainer(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !e.gone(ready) || e.gone(running) || e.sched.readyAssistant(e.member.ID) != nil {
+		t.Fatalf("turned off: ready gone %v, running gone %v; want only the ready one gone", e.gone(ready), e.gone(running))
+	}
+	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the container released at turn-off is still recorded: %v", err)
+	}
+
+	ready = e.prepareAssistant(t)
 	e.sched.readyAssistant(e.member.ID).timer.Stop()
 	e.sched.setReadyAssistant(e.member.ID, nil)
 	if err := e.sched.ReleaseReadyAssistantContainers(t.Context()); err != nil {

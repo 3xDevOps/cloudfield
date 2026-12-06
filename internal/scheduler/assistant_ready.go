@@ -192,6 +192,15 @@ func (s *Scheduler) releaseReadyAssistant(ctx context.Context, member domain.Mem
 	return removeRecord(assistantReadyRecord(s.cfg.AssistantDir, member))
 }
 
+// ReleaseReadyAssistantContainer destroys the member's ready container, as
+// when they turn the assistant off.
+func (s *Scheduler) ReleaseReadyAssistantContainer(ctx context.Context, member domain.MemberID) error {
+	lock := s.assistantLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	return s.releaseReadyAssistant(ctx, member)
+}
+
 // ReleaseReadyAssistantContainers destroys every member's ready assistant
 // container, those an earlier server process recorded included.
 func (s *Scheduler) ReleaseReadyAssistantContainers(ctx context.Context) error {

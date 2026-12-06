@@ -308,7 +308,7 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	// first: a refused request changes nothing.
 	var settings protocol.AssistantSettings
 	var err error
-	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil
+	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
 	if set {
 		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
@@ -416,7 +416,7 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
-	case errors.Is(err, assistant.ErrNoRule):
+	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrUnknownModel):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}

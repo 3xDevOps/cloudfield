@@ -42,6 +42,14 @@ type queueWorld struct {
 
 func newQueueWorld(t *testing.T) *queueWorld {
 	t.Helper()
+	w := newIdleWorld(t)
+	w.start()
+	return w
+}
+
+// newIdleWorld is a queueWorld whose service has not started yet.
+func newIdleWorld(t *testing.T) *queueWorld {
+	t.Helper()
 	// The tool socket's path must fit in a sockaddr_un.
 	dir, err := os.MkdirTemp("", "queue-")
 	if err != nil {
@@ -59,12 +67,20 @@ func newQueueWorld(t *testing.T) *queueWorld {
 		t.Fatal(err)
 	}
 	w.db, w.member = db, ada.ID
-	w.start()
 	return w
 }
 
 // start starts the service as a server start does, with a fresh agent.
 func (w *queueWorld) start() {
+	w.t.Helper()
+	w.boot()
+	if live, err := w.svc.ensure(w.t.Context(), w.member, "claude"); err != nil || live == nil {
+		w.t.Fatalf("start the assistant = %v, %v", live, err)
+	}
+}
+
+// boot starts the service as a server start does, and starts no agent.
+func (w *queueWorld) boot() {
 	w.t.Helper()
 	w.from = len(w.host.started())
 	svc := New(Config{Dir: w.dir, Store: w.db, Host: w.host,
@@ -85,9 +101,6 @@ func (w *queueWorld) start() {
 	// would send a waiting entry before Resume marks the lost turns.
 	if err := svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
-	}
-	if live, err := svc.ensure(w.t.Context(), w.member, "claude"); err != nil || live == nil {
-		w.t.Fatalf("start the assistant = %v, %v", live, err)
 	}
 }
 
@@ -112,8 +125,9 @@ type mockHost struct {
 	execs []*mockExec
 	// hold, when set, runs before each adapter starts.
 	hold func()
-	// prepared counts the containers asked for the next start.
-	prepared int
+	// prepared counts the containers asked for the next start, and
+	// released the releases of one.
+	prepared, released int
 	// lastModel is the model last set on any adapter, which a loaded
 	// session reports.
 	lastModel atomic.Pointer[string]
@@ -127,6 +141,19 @@ func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) e
 	defer h.mu.Unlock()
 	h.prepared++
 	return nil
+}
+
+func (h *mockHost) ReleaseReadyAssistantContainer(context.Context, domain.MemberID) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.released++
+	return nil
+}
+
+func (h *mockHost) releasedCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.released
 }
 
 func (h *mockHost) preparedCount() int {

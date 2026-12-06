@@ -24,6 +24,16 @@ export function assistantWaiting(s: Pick<RootState, 'assistantConfirmations' | '
   return s.assistantConfirmations.filter(cardPending).length + (s.acpSessions[assistantSessionID]?.pending.length ?? 0)
 }
 
+/**
+ * The member's Use the Assistant switch, from the status or settings last read. Unknown before the first status read,
+ * which reads as off, so no surface shows and then vanishes for a member who turned it off; a failed read reads as on,
+ * so the panel can show the error. A server without the switch sends no `use_assistant`, which reads as on.
+ */
+export function assistantSwitchOn(s: Pick<RootState, 'assistantStatus' | 'assistantStatusError'>): boolean {
+  if (s.assistantStatus) return s.assistantStatus.use_assistant !== false
+  return s.assistantStatusError !== null
+}
+
 export function clampAssistantWidth(width: number): number {
   return Math.min(maxAssistantWidth, Math.max(minAssistantWidth, width))
 }
