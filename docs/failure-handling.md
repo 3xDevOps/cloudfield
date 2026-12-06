@@ -2610,39 +2610,50 @@ symlink, is removed together with its recorded history: that history is read
 through the checkout.
 
 While the checkout is there, git reads its objects from
-`checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
-brings up to date before each read with hard links to the checkout's object
-files. A file it cannot hard-link, as when the checkout is on another
-filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies into `checkout-reader/copies/`,
-once per file however many names the file has; each copy needs what it
-still has to write plus 128 MiB free on that disk beyond other writes in
-progress. Otherwise snapshots, diffs and publishes of the session fail with
-`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds. Unused copies
-leave the reader before anything is copied. Files the checkout no longer
-holds leave after what it holds now is in place. A pack the update saw is
-kept even if the checkout dropped it since, and a loose object the
-checkout no longer holds is dropped only while the checkout's packs are
-still the ones the update linked, so a git reading the reader meanwhile
-finds every object the checkout's history needs; what is kept leaves on a
-later update. When the disk refuses a copy they leave at once and the
-operation fails, and a git reading the reader then may not find every
-object. One update, with
-its wait for another update of the same session, stops after 30 seconds,
-failing that operation, and the next goes on from there, inside a copy too.
+`checkouts/<run-id>.diffsnap/checked-objects/objects/`, which the server
+brings up to date before each read. It takes a loose object of the checkout
+once its content hashes to its name, as a copy the server writes; one whose
+content does not fails that session's snapshots, diffs and publishes with
+`the checkout's object file <id> holds object <other-id>` until the file
+goes. It takes a pack once per file: a pack with the same bytes as a pack of
+the workspace repository is linked from the repository with that pack's own
+index, and any other is indexed again with `git index-pack --strict`; the
+checkout's `.idx`, `.rev` and `.bitmap` are never read. A pack index-pack
+refuses fails that session's reads with `index-pack --strict of the
+checkout's pack: <git's error>` until the pack changes; a pack whose bases
+are in another pack is indexed after that one. Indexing runs apart from the
+read that asked for it, one pack at a time per session and at most two on
+the server, in the order they were asked for, each with one thread. It is
+not bound by a read's deadline and runs once per pack; for 5 seconds from
+its start reads wait for it, then they fail with `the session's objects are
+being checked; try again when the check ends` until it ends. Each copy, and
+each pack indexed, needs its size plus 128 MiB free on that disk beyond
+other writes in progress. Otherwise that session's snapshots, diffs and
+publishes fail with `snapshot input exceeds storage limit: the disk of
+<folder> has <n> bytes free`; free space on that disk and the next one
+succeeds. Files the checkout no longer holds leave after what it holds now
+is in place. A pack the update saw is kept even if the checkout dropped it
+since, and a loose object the checkout no longer holds is dropped only
+while the checkout's packs are still the ones the update took, so a git
+reading the reader meanwhile finds every object the checkout's history
+needs; what is kept leaves on a later update. When the disk refuses a copy
+they leave at once and the operation fails, and a git reading the reader
+then may not find every object. One update, with its wait for another
+update of the same session, stops after 30 seconds, failing that
+operation, and the next goes on from there. The reader of an earlier
+version, `checkout-reader/`, is removed on the session's next read.
 Removing a session's checkout or history waits for its reads and its
 reader update in progress only until the removal's own deadline, then fails
 with `wait for the reads of the index copies of session <run-id>: context
 deadline exceeded` or `wait for the checkout reader of session <run-id>:
-context deadline exceeded` and leaves what it had not yet removed; the next removal finishes it. A file
-with as many names as its filesystem allows (`too many links`) and an
-`objects/pack` of more than 65,536 files fail the operation with that
-error. An object file the server cannot open without waiting fails it with
-`gitengine: the session holds a file lease on <path in .git/objects>; it was
-left out of the server's copy for this pass`. At start the server points each
+context deadline exceeded` and leaves what it had not yet removed; the next
+removal finishes it. An `objects/pack` of more than 65,536 files fails the
+operation with that error. A loose object file the server cannot open
+without waiting fails it with `gitengine: the session holds a file lease on
+<path in .git/objects>; it was left out of the server's copy for this
+pass`. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
-`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
+`.git/objects`, as an earlier version wrote it, at `checked-objects/`. An
 alternates file it cannot read is logged as `gitengine: cannot read the
 alternates of a diff history` and left as it is. When it cannot rewrite one
 that names the checkout it logs `gitengine: cannot point a diff history at

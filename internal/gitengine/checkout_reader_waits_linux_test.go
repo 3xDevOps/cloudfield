@@ -23,6 +23,14 @@ var readerHolds = map[string]func(t *testing.T, e *Engine) (release func()){
 		locks.copies.RLock()
 		return locks.copies.RUnlock
 	},
+	"pack check": func(t *testing.T, e *Engine) func() {
+		checkout, err := e.checkoutPath(readerRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newPack(t, checkout, 1<<10)
+		return holdCheckTurns(t, e)
+	},
 	"alternates once the checkout is gone": func(_ *testing.T, e *Engine) func() {
 		locks := e.storeLocksOf(readerRun)
 		taken := make(chan struct{})
@@ -58,17 +66,18 @@ type readerWait struct {
 
 func readerDir(store string) string { return filepath.Join(store, checkoutReaderDir) }
 
-// readerWaits are the paths that wait for a checkout reader's locks. Two
+// readerWaits are the paths that wait for a checkout reader's locks or its
+// pack check. Two
 // waits are left out. checkoutIndexCopy's copies.RLock: every writer of
 // copies holds alternates, and that RLock is taken under alternates, so it
 // never waits. reserveCopy's vmReceiveMu: it is held for short sections
 // only.
 var readerWaits = []readerWait{
-	{name: "scratchObjects", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, store string) error {
+	{name: "scratchObjects", holds: []string{"alternates", "pack check"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, store string) error {
 		_, err := e.scratchObjects(ctx, store, checkout, readerRun)
 		return err
 	}},
-	{name: "linkOwnObjects", holds: []string{"alternates"}, call: func(ctx context.Context, t *testing.T, e *Engine, checkout, store string) error {
+	{name: "linkOwnObjects", holds: []string{"alternates", "pack check"}, call: func(ctx context.Context, t *testing.T, e *Engine, checkout, store string) error {
 		return e.linkOwnObjects(ctx, readerRun, store, checkout, t.TempDir())
 	}},
 	{name: "checkoutIndexCopy", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
@@ -81,11 +90,11 @@ var readerWaits = []readerWait{
 	{name: "seedCheckoutIndex", holds: []string{"alternates"}, call: func(ctx context.Context, t *testing.T, e *Engine, checkout, _ string) error {
 		return e.seedCheckoutIndex(ctx, readerRun, checkout, filepath.Join(t.TempDir(), "index"))
 	}},
-	{name: "live read", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
+	{name: "live read", holds: []string{"alternates", "pack check"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
 		_, err := e.gitCheckout(ctx, readerRun, checkout, "rev-parse", "HEAD")
 		return err
 	}},
-	{name: "RunPatch", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, _, _ string) error {
+	{name: "RunPatch", holds: []string{"alternates", "pack check"}, call: func(ctx context.Context, _ *testing.T, e *Engine, _, _ string) error {
 		_, err := e.RunPatch(ctx, readerRun, PatchRequest{})
 		return err
 	}},

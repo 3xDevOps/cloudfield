@@ -1,0 +1,587 @@
+package gitengine
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+)
+
+// checkedCheckout is readerRun's checkout of a base holding file.txt
+// ("one\ntwo\n") and dir/inner.txt ("inner\n").
+func checkedCheckout(t *testing.T) (*Engine, string) {
+	t.Helper()
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, readerWS)
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	gitFileTest(t, work, "clone", "-q", "--branch", "main", repo, ".")
+	putFile(t, filepath.Join(work, "dir", "inner.txt"), "inner\n")
+	gitFileTest(t, work, "add", "-A")
+	gitFileTest(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "dir")
+	gitFileTest(t, work, "push", "-q", repo, "HEAD:main")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), readerWS, readerRun, "main", "write", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, checkout
+}
+
+// madeUpObject writes into a new repository a blob of made-up lines, and
+// for a tree, a tree naming it made-up.txt, and returns the repository, the
+// object and the blob.
+func madeUpObject(t *testing.T, kind string) (other, id, blob string) {
+	t.Helper()
+	other = t.TempDir()
+	runCheckoutGit(t, other, "init", "-q")
+	putFile(t, filepath.Join(other, "made-up.txt"), strings.Repeat("made-up line\n", 4))
+	blob = runCheckoutGit(t, other, "hash-object", "-w", "made-up.txt")
+	if kind == "blob" {
+		return other, blob, blob
+	}
+	runCheckoutGit(t, other, "add", "made-up.txt")
+	return other, runCheckoutGit(t, other, "write-tree"), blob
+}
+
+// looseOnly moves every object of the checkout out of its packs into loose
+// files.
+func looseOnly(t *testing.T, checkout string) {
+	t.Helper()
+	dir := filepath.Join(checkout, ".git", "objects", "pack")
+	packs, err := filepath.Glob(filepath.Join(dir, "*.pack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pack := range packs {
+		data, readErr := os.ReadFile(pack)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, ext := range []string{".pack", ".idx", ".rev", ".bitmap"} {
+			if err = os.Remove(strings.TrimSuffix(pack, ".pack") + ext); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("git", "-C", checkout, "unpack-objects", "-q")
+		cmd.Stdin = bytes.NewReader(data)
+		if out, runErr := cmd.CombinedOutput(); runErr != nil {
+			t.Fatalf("unpack-objects: %v: %s", runErr, out)
+		}
+	}
+}
+
+// looseUnder puts object, a loose object of other, in the checkout's
+// objects in place of id.
+func looseUnder(t *testing.T, checkout, other, object, id string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(other, ".git", "objects", object[:2], object[2:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+	if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// packUnder puts into the checkout, newest of its packs, a pack of the
+// objects of other that names lists, whose index lists each under its
+// value.
+func packUnder(t *testing.T, checkout, other string, names map[string]string) {
+	t.Helper()
+	objects := slices.Sorted(func(yield func(string) bool) {
+		for id := range names {
+			if !yield(id) {
+				return
+			}
+		}
+	})
+	cmd := exec.Command("git", "-C", other, "pack-objects", "-q", filepath.Join(other, "made-up"))
+	cmd.Stdin = strings.NewReader(strings.Join(objects, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("pack-objects: %v", err)
+	}
+	base := filepath.Join(other, "made-up-"+strings.TrimSpace(string(out)))
+	data, err := os.ReadFile(base + ".pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := os.ReadFile(base + ".idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A version 2 index: header, fan-out, ids, CRCs, offsets, checksums.
+	n := len(objects)
+	type entry struct{ id, crc, offset []byte }
+	entries := make([]entry, n)
+	for i := range n {
+		id := hex.EncodeToString(index[1032+20*i : 1052+20*i])
+		listed, decodeErr := hex.DecodeString(names[id])
+		if decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		entries[i] = entry{listed, slices.Clone(index[1032+20*n+4*i:][:4]), slices.Clone(index[1032+24*n+4*i:][:4])}
+	}
+	slices.SortFunc(entries, func(a, b entry) int { return bytes.Compare(a.id, b.id) })
+	for i := range 256 {
+		count := 0
+		for _, entry := range entries {
+			if int(entry.id[0]) <= i {
+				count++
+			}
+		}
+		binary.BigEndian.PutUint32(index[8+4*i:], uint32(count)) //nolint:gosec // a handful of entries.
+	}
+	for i, entry := range entries {
+		copy(index[1032+20*i:], entry.id)
+		copy(index[1032+20*n+4*i:], entry.crc)
+		copy(index[1032+24*n+4*i:], entry.offset)
+	}
+	sum := sha1.Sum(index[:len(index)-20]) //nolint:gosec // the index's own checksum.
+	copy(index[len(index)-20:], sum[:])
+	pack := filepath.Join(checkout, ".git", "objects", "pack", "pack-"+strings.Repeat("ab", 20))
+	for ext, content := range map[string][]byte{".pack": data, ".idx": index} {
+		if err = os.WriteFile(pack+ext, content, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		readerFuture(t, pack+ext, time.Hour)
+	}
+}
+
+// historyViews are what a member sees of readerRun's change: the live
+// diff, the stats and the range patch between two snapshots, taken before
+// and after change edits the checkout. Each is "" with the read's error.
+type historyViews struct {
+	patch, stats, rangePatch string
+	errs                     []error
+}
+
+func snapshotTree(t *testing.T, e *Engine, checkout string) (string, error) {
+	t.Helper()
+	lock := e.snapshotLock(readerRun)
+	lock.Lock()
+	defer lock.Unlock()
+	return e.writeSnapshotTreeLocked(t.Context(), readerRun, checkout)
+}
+
+func readHistory(t *testing.T, e *Engine, checkout string, change func()) historyViews {
+	t.Helper()
+	var v historyViews
+	before, beforeErr := snapshotTree(t, e, checkout)
+	change()
+	after, afterErr := snapshotTree(t, e, checkout)
+	if err := errors.Join(beforeErr, afterErr); err != nil {
+		v.errs = append(v.errs, err)
+	} else if patch, err := e.RunPatch(t.Context(), readerRun, PatchRequest{From: before, To: after}); err != nil {
+		v.errs = append(v.errs, err)
+	} else {
+		v.rangePatch = patch.Text
+	}
+	if patch, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err != nil {
+		v.errs = append(v.errs, err)
+	} else {
+		v.patch = patch.Text
+	}
+	meta, err := e.readRunMeta(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files, _, statsErr := e.diffStats(t.Context(), readerRun, checkout, meta.Base); statsErr != nil {
+		v.errs = append(v.errs, statsErr)
+	} else {
+		v.stats = statsText(files)
+	}
+	return v
+}
+
+func statsText(files []events.FileDiffStat) string {
+	var b strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&b, "%s +%d -%d\n", f.Path, f.Additions, f.Deletions)
+	}
+	return b.String()
+}
+
+// requireTrueChange fails unless each view a read returned shows the change
+// as want has it: its stats, and lines its patches hold, none of them made
+// up.
+func requireTrueChange(t *testing.T, v historyViews, stats string, lines ...string) {
+	t.Helper()
+	for name, text := range map[string]string{"live diff": v.patch, "range patch": v.rangePatch, "stats": v.stats} {
+		if text == "" {
+			continue
+		}
+		if strings.Contains(text, "made-up") {
+			t.Errorf("the %s shows made-up content:\n%s", name, text)
+		}
+		if name == "stats" {
+			if text != stats {
+				t.Errorf("the stats are\n%s, want\n%s", text, stats)
+			}
+			continue
+		}
+		for _, line := range lines {
+			if !strings.Contains(text, "\n"+line+"\n") {
+				t.Errorf("the %s lacks %q:\n%s", name, line, text)
+			}
+		}
+	}
+}
+
+// TestHistoryReadsTheBaseByItsContent puts other content in the checkout
+// under the id of a blob or a subtree of the session's base, as a loose
+// object or in a pack, then changes the file there.
+func TestHistoryReadsTheBaseByItsContent(t *testing.T) {
+	for _, c := range []struct {
+		kind, path, edit, stats string
+		lines                   []string
+	}{
+		{"blob", "file.txt", "one\nthree\n", "file.txt +1 -1\n", []string{"-two", "+three"}},
+		{"tree", "dir", "inner changed\n", "dir/inner.txt +1 -1\n", []string{"-inner", "+inner changed"}},
+	} {
+		for _, packed := range []bool{false, true} {
+			t.Run(c.kind+map[bool]string{false: " loose", true: " packed"}[packed], func(t *testing.T) {
+				e, checkout := checkedCheckout(t)
+				id := runCheckoutGit(t, checkout, "rev-parse", "HEAD:"+c.path)
+				other, object, blob := madeUpObject(t, c.kind)
+				if packed {
+					names := map[string]string{object: id}
+					if object != blob {
+						names[blob] = blob
+					}
+					packUnder(t, checkout, other, names)
+				} else {
+					looseOnly(t, checkout)
+					if object != blob {
+						looseUnder(t, checkout, other, blob, blob)
+					}
+					looseUnder(t, checkout, other, object, id)
+				}
+				edited := c.path
+				if c.kind == "tree" {
+					edited = filepath.Join(c.path, "inner.txt")
+				}
+				v := readHistory(t, e, checkout, func() { putFile(t, filepath.Join(checkout, edited), c.edit) })
+				requireTrueChange(t, v, c.stats, c.lines...)
+				if !packed && len(v.errs) == 0 {
+					t.Fatal("every read succeeded with the base's object replaced")
+				}
+				t.Logf("reads that failed: %v", v.errs)
+			})
+		}
+	}
+}
+
+// TestHistoryReadsTheSessionsNewFileByItsContent puts other content in the
+// checkout under the id of a file the session writes and never adds.
+func TestHistoryReadsTheSessionsNewFileByItsContent(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	content := "the session's own new line\n"
+	hash := exec.Command("git", "hash-object", "--stdin")
+	hash.Stdin = strings.NewReader(content)
+	out, err := hash.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(string(out))
+	other, object, _ := madeUpObject(t, "blob")
+	looseUnder(t, checkout, other, object, id)
+	v := readHistory(t, e, checkout, func() { putFile(t, filepath.Join(checkout, "new.txt"), content) })
+	requireTrueChange(t, v, "new.txt +1 -0\n", "+the session's own new line")
+	if len(v.errs) == 0 {
+		t.Fatal("every read succeeded with the new file's object replaced")
+	}
+}
+
+// TestHistoryTakesNoIndexFromTheCheckout puts in the checkout a pack that
+// holds the session's own new file, which a read looks up first, and other
+// content its index lists under the id of the base's file.txt.
+func TestHistoryTakesNoIndexFromTheCheckout(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")
+	other, object, _ := madeUpObject(t, "blob")
+	putFile(t, filepath.Join(other, "own.txt"), "own\n")
+	own := runCheckoutGit(t, other, "hash-object", "-w", "own.txt")
+	v := readHistory(t, e, checkout, func() {
+		putFile(t, filepath.Join(checkout, "own.txt"), "own\n")
+		putFile(t, filepath.Join(checkout, "file.txt"), "one\nthree\n")
+		runCheckoutGit(t, checkout, "add", "-A")
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-m", "own")...)
+		packUnder(t, checkout, other, map[string]string{own: own, object: base})
+	})
+	requireTrueChange(t, v, "file.txt +1 -1\nown.txt +1 -0\n", "-two", "+three", "+own")
+	if len(v.errs) > 0 {
+		t.Fatalf("reads failed: %v", v.errs)
+	}
+}
+
+// countIndexPacks runs e's git through a wrapper that counts index-pack
+// runs, and returns the count.
+func countIndexPacks(t *testing.T, e *Engine) func() int {
+	t.Helper()
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*) echo >> %s;; esac", q(runs)))
+	return func() int {
+		data, err := os.ReadFile(runs)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Count(data, []byte("\n"))
+	}
+}
+
+// newPack commits a made-up file of size random bytes and packs the
+// checkout's loose objects into a new pack.
+func newPack(t *testing.T, checkout string, size int) {
+	t.Helper()
+	randomFile(t, filepath.Join(checkout, "big.bin"), size)
+	runCheckoutGit(t, checkout, "add", "big.bin")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-m", "big")...)
+	runCheckoutGit(t, checkout, "repack", "-dq")
+}
+
+// TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace gives the
+// checkout a copy of the workspace repository's pack.
+func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "repack", "-adq")
+	packs, err := filepath.Glob(filepath.Join(repo, "objects", "pack", "pack-*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("the workspace repository holds packs %v, %v", packs, err)
+	}
+	looseOnly(t, checkout)
+	for _, ext := range []string{".pack", ".idx"} {
+		readerCopy(t, strings.TrimSuffix(packs[0], ".pack")+ext, filepath.Join(checkout, ".git", "objects", "pack", strings.TrimSuffix(filepath.Base(packs[0]), ".pack")+ext))
+	}
+	runs := countIndexPacks(t, e)
+	dst, err := refreshReader(t.Context(), e, checkout)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if n := runs(); n != 0 {
+		t.Fatalf("index-pack ran %d times for a pack the workspace repository holds", n)
+	}
+	repoInfo, err := os.Stat(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerInfo, err := os.Stat(filepath.Join(dst, "pack", filepath.Base(packs[0])))
+	if err != nil || !os.SameFile(repoInfo, readerInfo) {
+		t.Fatalf("the reader's pack is not the workspace repository's: %v", err)
+	}
+	if _, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); err != nil {
+		t.Fatalf("RunPatch: %v", err)
+	}
+}
+
+// holdCheckTurns takes every turn to check a pack until the test ends or
+// release runs.
+func holdCheckTurns(t *testing.T, e *Engine) (release func()) {
+	t.Helper()
+	for range maxObjectChecks {
+		if err := e.checkTurns.take(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	released := false
+	release = func() {
+		if !released {
+			released = true
+			for range maxObjectChecks {
+				e.checkTurns.release()
+			}
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// TestReadsWhileAPackIsCheckedSaySo reads a session whose new pack waits
+// for its turn to be checked, then once it had it.
+func TestReadsWhileAPackIsCheckedSaySo(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	newPack(t, checkout, 1<<10)
+	release := holdCheckTurns(t, e)
+	start := time.Now()
+	_, err := e.RunPatch(t.Context(), readerRun, PatchRequest{})
+	if !errors.Is(err, errObjectsChecking) {
+		t.Fatalf("RunPatch while the pack waits = %v, want %v", err, errObjectsChecking)
+	}
+	if took := time.Since(start); took > checkWait+2*time.Second {
+		t.Fatalf("RunPatch waited %s", took)
+	}
+	release()
+	for range 100 {
+		patch, patchErr := e.RunPatch(t.Context(), readerRun, PatchRequest{})
+		if patchErr == nil {
+			if !strings.Contains(patch.Text, "big.bin") {
+				t.Fatalf("RunPatch once checked = %q", patch.Text)
+			}
+			return
+		}
+		if err = patchErr; !errors.Is(err, errObjectsChecking) {
+			t.Fatalf("RunPatch once the check had its turn: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("RunPatch never saw the check end: %v", err)
+}
+
+// TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
+// turn is taken, then frees one turn at a time.
+func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
+	var turns checkTurns
+	for range maxObjectChecks {
+		if err := turns.take(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := make(chan string, 2)
+	for _, name := range []string{"first", "second"} {
+		go func() {
+			if err := turns.take(t.Context()); err == nil {
+				got <- name
+			}
+		}()
+		for {
+			turns.mu.Lock()
+			waiting := len(turns.waiting)
+			turns.mu.Unlock()
+			if waiting == map[string]int{"first": 1, "second": 2}[name] {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	gaveUp, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := turns.take(gaveUp); !errors.Is(err, context.Canceled) {
+		t.Fatalf("take with an ended context = %v", err)
+	}
+	for _, want := range []string{"first", "second"} {
+		turns.release()
+		if name := <-got; name != want {
+			t.Fatalf("the %s check to ask took the freed turn, want the %s", name, want)
+		}
+	}
+}
+
+// TestAPackCheckShortOfDiskFailsOnlyThatRefresh refreshes a session with a
+// new pack and another with nothing new while the disk is short, then
+// again once it is not.
+func TestAPackCheckShortOfDiskFailsOnlyThatRefresh(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	const other domain.RunID = "run-other"
+	otherCheckout, _, err := e.CreateRunCheckout(t.Context(), readerWS, other, "main", "other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerSnapshot(t, e, checkout)
+	if err = e.writeSnapshotTreeOnce(t, other, otherCheckout); err != nil {
+		t.Fatal(err)
+	}
+	newPack(t, checkout, 1<<10)
+	free, err := disk.Free(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.vmReceiveReserved = int64(free)
+	if _, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); !errors.Is(err, ErrSnapshotStorageLimit) || !strings.Contains(err.Error(), "bytes free") {
+		t.Fatalf("RunPatch short of disk = %v, want %v naming the free disk", err, ErrSnapshotStorageLimit)
+	}
+	if _, err = e.RunPatch(t.Context(), other, PatchRequest{}); err != nil {
+		t.Fatalf("another session's RunPatch short of disk: %v", err)
+	}
+	e.vmReceiveReserved = 0
+	if _, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); err != nil {
+		t.Fatalf("RunPatch once the disk is free: %v", err)
+	}
+}
+
+// TestAPackCheckLongerThanARefreshRunsOnce refreshes with a deadline
+// shorter than the check of a new pack until a refresh succeeds.
+func TestAPackCheckLongerThanARefreshRunsOnce(t *testing.T) {
+	const deadline, attempts = 20 * time.Millisecond, 1000
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	newPack(t, checkout, 64<<20)
+	runs := countIndexPacks(t, e)
+	for i := range attempts {
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		_, err := refreshReader(ctx, e, checkout)
+		cancel()
+		if err == nil {
+			if i == 0 {
+				t.Fatalf("one refresh checked the pack within %s", deadline)
+			}
+			if n := runs(); n != 1 {
+				t.Fatalf("index-pack ran %d times over %d refreshes, want once", n, i+1)
+			}
+			return
+		}
+		if !errors.Is(err, errObjectsChecking) && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("refresh: %v", err)
+		}
+	}
+	t.Fatalf("%d refreshes with a %s deadline never saw the check end", attempts, deadline)
+}
+
+// TestCheckoutReaderChecksAPackOnceWhateverItsNames gives the checkout's
+// pack ten names, each with its own index.
+func TestCheckoutReaderChecksAPackOnceWhateverItsNames(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	pack, idx, dir := readerPack(t, checkout)
+	for i := range 10 {
+		name := filepath.Join(dir, fmt.Sprintf("pack-a%d", i))
+		if err := os.Link(pack, name+".pack"); err != nil {
+			t.Fatal(err)
+		}
+		readerCopy(t, idx, name+".idx")
+	}
+	runs := countIndexPacks(t, e)
+	for range 2 {
+		dst, err := refreshReader(t.Context(), e, checkout)
+		if err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if packs, globErr := filepath.Glob(filepath.Join(dst, "pack", "*.pack")); globErr != nil || len(packs) != 1 {
+			t.Fatalf("the reader holds packs %v, %v; want one", packs, globErr)
+		}
+	}
+	if n := runs(); n != 1 {
+		t.Fatalf("index-pack ran %d times for one pack file", n)
+	}
+}
