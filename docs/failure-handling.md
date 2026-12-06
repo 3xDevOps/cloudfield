@@ -74,6 +74,11 @@ A live session carries a state that says what it is doing. The dashboard and
 When several apply, the first in this order wins: disconnected, needs-you,
 working, failed, finished, waiting-agents, waiting-ci, waiting-tools,
 answered, waiting. An answer never goes stale.
+A waiting or answered summary is the agent's own text, so it is the reason
+only in `waiting-agents`, `waiting-ci`, `waiting-tools` and `answered`. When
+a permission request or another need outranks it, the reason reads
+`turn ended without a report` until the need ends and the summary shows
+again.
 A wait the agent reported with no condition goes stale after three times
 `--stall-threshold` (30 minutes by default) with no activity, unless the session
 still holds background tasks or, as a parent, has a live subsession

@@ -78,6 +78,19 @@ func TestEndedNeedsInputQuestionIsListed(t *testing.T) {
 	}
 }
 
+// Only the session's recorded state says it waits on its needs-input
+// question: a waiting summary that reads like one lists nothing.
+func TestNeedsInputQuestionFollowsTheRecordedState(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	run, q := waitingRun(t, e)
+	if _, err := e.store.UpdateRunStatus(t.Context(), run.ID, domain.RunNeedsAttention, "needs input: which database?", domain.ActivityWaitingAgents, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if asks, _ := asksOf(attentionResult(t, e, e.member.ID).Items); asks[q.ID].Question != nil {
+		t.Fatalf("a session waiting on its agents lists its needs-input question %+v, want none", asks[q.ID].Question)
+	}
+}
+
 // A default taken in a session a teammate controls is listed to them with
 // a late answer, and, like its open questions, not to the owner.
 func TestControllerListsTheDefaultsOfTheirSession(t *testing.T) {
