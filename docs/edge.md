@@ -2336,7 +2336,7 @@ closes the server's control connection with status 1008 and `the edge is busy
 and could not record this in time; try again shortly` (a `503` refusal), counts it in
 `aether_edge_refusals_total{reason="edge busy"}`, and logs `relay:
 enrollments refused in the last second` with the `refused` count, at most once
-a second. The server treats it like
+a second and once more when the edge shuts down. The server treats it like
 any failed connection: it logs the reason, waits 1 second plus a random part
 of a window that doubles from 1 second up to 59 seconds, or up to 14 seconds
 while it holds connections at a regional relay, and enrolls again. Every other write that
