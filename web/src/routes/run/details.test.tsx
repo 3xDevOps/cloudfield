@@ -441,7 +441,7 @@ describe('what the session was given', () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ event: 'open', state: 'not_reached' }) })
     await mount()
     expect(screen.getByText(/^v2 · built when the session reopened,/)).toBeDefined()
-    expect(outcome()).toBe('neutral not sent: the agent kept its conversation')
+    expect(outcome()).toBe('neutral not given: this open sent the running agent nothing')
   })
 
   it('says an open\'s pack was given in the system prompt of the conversation it opened', async () => {
@@ -486,8 +486,8 @@ describe('what the session was given', () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ file_state: 'failed', state: 'failed', file_error: writeErr }) })
     await mount()
     expect(screen.getByText(/^v2 · built at launch,/)).toBeDefined()
-    expect(outcome()).toBe(`failed Giving the pack to the agent failed: ${writeErr}`)
-    expect(screen.getByRole('alert').textContent).toBe(`Giving the pack to the agent failed: ${writeErr}`)
+    expect(outcome()).toBe(`failed not given: ${writeErr}`)
+    expect(screen.getByRole('alert').textContent).toBe(`not given: ${writeErr}`)
   })
 
   it.each([

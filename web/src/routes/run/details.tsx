@@ -398,8 +398,8 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
     first_message: ['working', 'waiting for the session\'s first message'],
     not_written: ['working', 'not yet given: the agent is still starting'],
     not_given: ['neutral', `not given: ${delivery.state_reason ?? ''}`],
-    not_reached: ['neutral', 'not sent: the agent kept its conversation'],
-    failed: ['failed', `Giving the pack to the agent failed: ${delivery.file_error || `its write is ${delivery.file_state}`}`],
+    not_reached: ['neutral', 'not given: this open sent the running agent nothing'],
+    failed: ['failed', `not given: ${delivery.file_error || `its write is ${delivery.file_state}`}`],
   }
   const [tone, outcome] = reached[delivery.state] ?? ['neutral', delivery.state]
   return (

@@ -6350,8 +6350,8 @@ and applies again once there is room. Sections (`details.tsx`):
   the time the pack was built) and Route, each with a muted hint, and
   between them Given: a `StatusDot` in the state's tone before "given",
   "waiting for the session's first message", "not yet given: the agent
-  is still starting", "not given: <reason>", "not sent: the agent kept
-  its conversation", or "Giving the pack to the agent failed: <error>"
+  is still starting", "not given: <reason>", "not given: this open sent
+  the running agent nothing", or "not given: <error>"
   in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
   button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the

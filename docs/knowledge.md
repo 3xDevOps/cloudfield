@@ -411,11 +411,11 @@ the session's newest pack:
   given: the agent is still starting" (working) while its write, which
   lands as the agent starts or reopens, has not completed; "not given:
   <reason>" (muted) when the first message never carried it, with the
-  reason the server recorded; "not sent: the agent kept its
-  conversation" (muted) for an open that sent the agent nothing; and
-  "Giving the pack to the agent failed: <error>" (failed) with the
-  recorded error when its write, or for a Claude pack the agent's
-  start, failed. A purge that deletes the pack's text keeps this row.
+  reason the server recorded; "not given: this open sent the running
+  agent nothing" (muted) for an open that sent the agent nothing; and
+  "not given: <error>" (failed) with the recorded error when its write,
+  or for a Claude pack the agent's start, failed. The response does not
+  say which of the two failed, so the line names neither. A purge that deletes the pack's text keeps this row.
   While a pack waits for the first message, the section reads again
   when the session's title, status or mode changes, and on any open's
   timeline note.
