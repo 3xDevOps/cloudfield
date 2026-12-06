@@ -42,7 +42,9 @@ import {
   maxSidebarWidth,
   minLaunchWidth,
   minRunDetailsWidth,
+  minRunPanelWidth,
   minSidebarWidth,
+  normalizeRunPanelShares,
   normalizeBoardMapFolded,
   normalizeBoardMapViewports,
   normalizeBoardViews,
@@ -108,6 +110,8 @@ const persistedUi = (s: RootState) => ({
   sidebarWidth: s.sidebarWidth,
   launchWidth: s.launchWidth,
   runDetailsWidth: s.runDetailsWidth,
+  runPanelWidth: s.runPanelWidth,
+  runPanelShares: s.runPanelShares,
   sidebarCollapsed: s.sidebarCollapsed,
   // A phone never reopens the sheet on load.
   assistantOpen: s.assistantOpen && !onPhone(),
@@ -264,6 +268,8 @@ export function createRootStore() {
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
             runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
+            runPanelWidth: Math.max(minRunPanelWidth, Number(stored.runPanelWidth) || current.runPanelWidth),
+            runPanelShares: normalizeRunPanelShares(stored.runPanelShares),
             // A card's notification opens the panel whatever was stored.
             assistantOpen: openedForACard() || (stored.assistantOpen === true && !onPhone()),
             assistantWidth: clampAssistantWidth(Number(stored.assistantWidth) || current.assistantWidth),

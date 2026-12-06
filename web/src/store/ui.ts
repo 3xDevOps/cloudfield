@@ -11,7 +11,7 @@ import type {
   SysboxStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
-import { routeTiles, tilesAfter } from '@/store/tiles'
+import { opensBeside, routeTiles, tilesAfter, viewContext } from '@/store/tiles'
 import type { RootState } from '@/store'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -117,6 +117,14 @@ const defaultLaunchWidth = 416
 export const minRunDetailsWidth = 320
 export const maxRunDetailsWidth = 560
 const defaultRunDetailsWidth = 320
+export const minRunPanelWidth = 320
+const defaultRunPanelWidth = 480
+
+/** Each stored share a positive number of a view the session page knows; the rest dropped. */
+export function normalizeRunPanelShares(value: unknown): Partial<Record<RunView, number>> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value).filter(([view, share]) => isRunView(view) && typeof share === 'number' && share > 0 && Number.isFinite(share)))
+}
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -145,6 +153,10 @@ export interface UiSlice {
   sidebarWidth: number
   launchWidth: number
   runDetailsWidth: number
+  /** The session page's column of panels, beside its main view. */
+  runPanelWidth: number
+  /** How the column's height is shared between the panels open in it, by view. */
+  runPanelShares: Partial<Record<RunView, number>>
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   /** Mounted pages showing their own filled action in their header. */
@@ -216,6 +228,8 @@ export interface UiSlice {
   setSidebarWidth: (width: number) => void
   setLaunchWidth: (width: number) => void
   setRunDetailsWidth: (width: number) => void
+  setRunPanelWidth: (width: number) => void
+  setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
   setSidebarDrawerOpen: (open: boolean) => void
   holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
@@ -268,6 +282,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   sidebarWidth: defaultSidebarWidth,
   launchWidth: defaultLaunchWidth,
   runDetailsWidth: defaultRunDetailsWidth,
+  runPanelWidth: defaultRunPanelWidth,
+  runPanelShares: {},
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   headerPrimaries: 0,
@@ -314,6 +330,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     }),
   setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
   setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
+  setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
+  setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),
@@ -380,7 +398,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     set((s) => ({
       route: { name, params },
       ...(name === 'run' && params.runId ? tilesAfter(s, (layout, ctx) => routeTiles(layout, params, ctx)) : {}),
-      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false
+      // A panel opens beside the session's view, so the session keeps reopening on that view.
+      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false && !opensBeside(viewContext(s), params.runId, params.view)
         ? rememberedView(s, params.runId, params.view)
         : {}),
       ...(s.route.name === 'onboarding' && name !== 'onboarding'

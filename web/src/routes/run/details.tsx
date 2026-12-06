@@ -603,11 +603,11 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
   )
 }
 
-function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunView; agent: AgentTerminal; nav: RunNavigation }) {
+function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunView[]; agent: AgentTerminal; nav: RunNavigation }) {
   const now = useClock()
   const waiting = useStore((s) => needsYou(run, stateContextOf(s, now)) !== undefined)
   const presented = useRunPresentation(run)
-  const primary = usePrimaryAction(run, view, agent, nav)
+  const primary = usePrimaryAction(run, shown, agent, nav)
   if (!waiting) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   return (
     <RequestCard
@@ -622,9 +622,10 @@ function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunVie
   )
 }
 
-export function RunDetails({ run, view, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide }: {
+export function RunDetails({ run, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide }: {
   run: RunRecord
-  view: RunView
+  /** The views on screen beside Details. */
+  shown: RunView[]
   agentName: string
   agent: AgentTerminal
   room: RunRoom
@@ -648,8 +649,8 @@ export function RunDetails({ run, view, agent, agentName, room, nav, inset, note
       )}
       <Section id="details-needs-you" title="Needs you" count={waiting} inset={inset}>
         {waiting > 0
-          ? <NeedsYouCards run={run} agent={agent} room={room} nav={nav} docked={view === 'session'} />
-          : <ConditionCard run={run} view={view} agent={agent} nav={nav} />}
+          ? <NeedsYouCards run={run} agent={agent} room={room} nav={nav} docked={shown.includes('session')} />
+          : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
       </Section>
       <WaitConditions run={run} inset={inset} />
       <ChildRuns run={run} inset={inset} />

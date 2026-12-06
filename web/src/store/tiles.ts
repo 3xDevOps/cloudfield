@@ -1,6 +1,7 @@
+import { mobileScreen } from '@/lib/breakpoints'
 import { capability, type Capability } from '@/lib/capability'
 import { randomID } from '@/lib/utils'
-import { defaultView, isRunView, offeredViews, type RunView } from '@/routes/run/views'
+import { defaultView, isPanelView, isRunView, offeredViews, runViews, type RunView } from '@/routes/run/views'
 import type { RootState } from '@/store'
 import type { RunRecord } from '@/store/runs'
 import type { SliceCreator } from '@/store/slice'
@@ -11,6 +12,8 @@ export interface TileTab {
   /** Absent until a view is chosen or the session loads: the tab then follows `runViewMemory`. */
   view?: RunView
   repo?: string
+  /** Views open beside `view` on a desktop, in no order. No tab's view is among them. */
+  panels?: RunView[]
 }
 
 export interface Tile {
@@ -55,6 +58,8 @@ export interface ViewContext {
   runs: Record<string, RunRecord>
   cap: Capability
   memory: Record<string, RunView>
+  /** A phone shows one view at a time, so a panel view replaces the tab's view instead. */
+  phone: boolean
 }
 
 export function emptyTiles(): TileLayout {
@@ -228,7 +233,15 @@ function addTab(layout: TileLayout, tileId: string, tab: TileTab, replace: boole
     const at = tile.tabs.findIndex((other) => other.id === tile.active)
     return { ...tile, tabs: [...tile.tabs.slice(0, replace ? at : at + 1), tab, ...tile.tabs.slice(at + 1)], active: tab.id }
   })
-  return settled(layout, root, tileId)
+  return settled(layout, root && tab.view ? closePanels(root, tab.runId, tab.view) : root, tileId)
+}
+
+/** `root` with no tab of `runId` showing `view` as a panel. */
+function closePanels(root: TileNode, runId: string, view: RunView): TileNode {
+  const open = (tab: TileTab) => tab.runId === runId && tab.panels?.includes(view)
+  return mapTiles(root, (tile) => (tile.tabs.some(open)
+    ? { ...tile, tabs: tile.tabs.map((tab) => (open(tab) ? withPanels(tab, tab.panels!.filter((item) => item !== view)) : tab)) }
+    : tile))!
 }
 
 /**
@@ -240,7 +253,7 @@ function addTab(layout: TileLayout, tileId: string, tab: TileTab, replace: boole
 export function openTab(layout: TileLayout, tileId: string, runId: string, ctx: ViewContext, view?: RunView): TileLayout {
   const tabs = tileList(layout.root).flatMap((tile) => tile.tabs).filter((tab) => tab.runId === runId)
   const run = ctx.runs[runId]
-  const taken = tabs.map((tab) => shownView(tab, ctx))
+  const taken = tabs.flatMap((tab) => [shownView(tab, ctx), ...(tab.panels ?? [])])
   const free = view ?? (tabs.length ? (run ? offeredViews(run, ctx.cap) : []).find((offered) => !taken.includes(offered)) : undefined)
   if (tabs.length && !free) {
     const tile = controlsTile(layout, runId)
@@ -262,7 +275,24 @@ export function pickTab(layout: TileLayout, tileId: string, runId: string, ctx: 
 export function showsRoute(layout: TileLayout, params: Record<string, string>, ctx: ViewContext): boolean {
   const tab = tileList(layout.root).flatMap((tile) => (tile.id === layout.focused ? activeTab(tile) ?? [] : []))[0]
   if (tab?.runId !== params.runId) return false
-  return !isRunView(params.view) || shownView({ runId: params.runId, view: params.view }, ctx) === shownView(tab, ctx)
+  if (!isRunView(params.view)) return true
+  const named = shownView({ runId: params.runId, view: params.view }, ctx)
+  return named === shownView(tab, ctx) || Boolean(named && tab.panels?.includes(named))
+}
+
+/** On a desktop a panel view opens beside the view a tab shows; a phone shows it in place. */
+export function opensBeside(ctx: ViewContext, runId: string, view: RunView): boolean {
+  const run = ctx.runs[runId]
+  return !ctx.phone && run !== undefined && isPanelView(run, view)
+}
+
+export function withoutPanel(layout: TileLayout, runId: string, view: RunView): TileLayout {
+  const root = closePanels(layout.root, runId, view)
+  return root === layout.root ? layout : { ...layout, root }
+}
+
+function withPanels({ panels: _, ...tab }: TileTab, panels: RunView[]): TileTab {
+  return panels.length ? { ...tab, panels } : tab
 }
 
 /**
@@ -279,16 +309,26 @@ export function showsRoute(layout: TileLayout, params: Record<string, string>, c
 export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext): TileLayout {
   const view = isRunView(params.view) ? params.view : undefined
   const shown = view && shownView({ runId: params.runId, view }, ctx)
-  const placed = ({ id, runId, view: own }: TileTab): TileTab =>
-    ({ id, runId, ...((view ?? own) && { view: view ?? own }), ...(params.repo && { repo: params.repo }) })
+  const panel = Boolean(shown && opensBeside(ctx, params.runId, shown))
+  const beside = (tab: TileTab) => Boolean(shown && (tab.panels?.includes(shown) || (panel && shownView(tab, ctx) !== shown)))
+  const placed = (tab: TileTab): TileTab => {
+    const { id, runId, view: own, panels = [] } = tab
+    const repo = params.repo ? { repo: params.repo } : {}
+    if (shown && beside(tab)) return withPanels({ id, runId, ...(own && { view: own }), ...repo }, [...panels.filter((item) => item !== shown), shown])
+    const next = view ?? own
+    return withPanels({ id, runId, ...(next && { view: next }), ...repo }, panels.filter((item) => item !== next))
+  }
   const held = tileList(layout.root).flatMap((tile) => tile.tabs.filter((tab) => tab.runId === params.runId).map((tab) => ({ tile, tab })))
   const active = held.filter(({ tile, tab }) => tile.active === tab.id)
   const target =
-    (shown && held.find(({ tab }) => shownView(tab, ctx) === shown)) ||
+    (shown && held.find(({ tab }) => shownView(tab, ctx) === shown || tab.panels?.includes(shown))) ||
     active.find(({ tile }) => tile.id === layout.focused) ||
     active[0] ||
     held[0]
-  if (!target) return addTab(layout, layout.focused, placed({ id: randomID('tab'), runId: params.runId }), true)
+  if (!target) {
+    const fresh = { id: randomID('tab'), runId: params.runId }
+    return addTab(layout, layout.focused, panel ? withPanels({ ...fresh, ...(params.repo && { repo: params.repo }) }, [shown!]) : placed(fresh), true)
+  }
   const root = inTile(layout, target.tile.id, (tile) => ({
     ...tile,
     active: target.tab.id,
@@ -306,6 +346,11 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
 export function settleTiles(layout: TileLayout, ctx: ViewContext, prune = false, keep: Record<string, unknown> = {}): TileLayout {
   const seen = new Set<string>()
   const gone = new Set<string>()
+  // A view a tab shows leaves every panel, and a panel open in two tabs stays in the first.
+  const tabViews = new Set(tileList(layout.root).flatMap((tile) => tile.tabs.flatMap((tab) => {
+    const run = ctx.runs[tab.runId]
+    return run ? [JSON.stringify([tab.runId, resolveView(tab, run, ctx.cap, ctx.memory)])] : []
+  })))
   const root = mapTiles(layout.root, (tile) => {
     const tabs = tile.tabs.map((tab) => {
       const run = ctx.runs[tab.runId]
@@ -317,7 +362,15 @@ export function settleTiles(layout: TileLayout, ctx: ViewContext, prune = false,
       const key = JSON.stringify([tab.runId, view])
       if (seen.has(key)) gone.add(tab.id)
       seen.add(key)
-      return tab.view === view ? tab : { ...tab, view }
+      const offered = offeredViews(run, ctx.cap)
+      const panels = (tab.panels ?? []).filter((panel) => {
+        const panelKey = JSON.stringify([tab.runId, panel])
+        if (!offered.includes(panel) || !isPanelView(run, panel) || tabViews.has(panelKey) || seen.has(panelKey)) return false
+        seen.add(panelKey)
+        return true
+      })
+      const same = tab.view === view && panels.length === (tab.panels?.length ?? 0)
+      return same ? tab : withPanels({ ...tab, view }, panels)
     })
     return tabs.every((tab, index) => tab === tile.tabs[index]) ? tile : { ...tile, tabs }
   })!
@@ -333,10 +386,11 @@ function normalNode(value: unknown, ids: Set<string>): TileNode | null {
     const kept: TileTab[] = []
     for (const tab of tabs as unknown[]) {
       if (!tab || typeof tab !== 'object') return null
-      const { id: tabId, runId, view, repo } = tab as Record<string, unknown>
+      const { id: tabId, runId, view, repo, panels } = tab as Record<string, unknown>
       if (typeof tabId !== 'string' || ids.has(tabId) || typeof runId !== 'string' || !runId) return null
       ids.add(tabId)
-      kept.push({ id: tabId, runId, ...(typeof view === 'string' && isRunView(view) && { view }), ...(typeof repo === 'string' && repo && { repo }) })
+      const open = Array.isArray(panels) ? runViews.filter((item) => panels.includes(item)) : []
+      kept.push(withPanels({ id: tabId, runId, ...(typeof view === 'string' && isRunView(view) && { view }), ...(typeof repo === 'string' && repo && { repo }) }, open))
     }
     return { id, tabs: kept, active: kept.find((tab) => tab.id === active)?.id ?? kept[0]?.id ?? '' }
   }
@@ -378,7 +432,7 @@ export interface TilesSlice {
 }
 
 export function viewContext(s: RootState): ViewContext {
-  return { runs: s.runs, cap: capability(s.capabilities), memory: s.runViewMemory }
+  return { runs: s.runs, cap: capability(s.capabilities), memory: s.runViewMemory, phone: typeof window !== 'undefined' && window.matchMedia(mobileScreen).matches }
 }
 
 /**

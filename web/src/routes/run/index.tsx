@@ -1,6 +1,7 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAssistantDocked } from '@/components/assistant/panel'
 import type { MenuPoint } from '@/components/run-actions'
+import { changeTiles, openToSide } from '@/components/tiles/area'
 import { TileArea } from '@/components/tiles/tile-area'
 import { replaceRouteKeepingFocus } from '@/components/shell/center-view'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -24,6 +25,7 @@ import { RunDetails } from '@/routes/run/details'
 import { RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
 import { useKeyboardFold } from '@/routes/run/phone-header'
+import { PanelColumn, panelOrder } from '@/routes/run/panels'
 import { dockedRequestID } from '@/routes/run/request-dock'
 import { notesRailMinWidth } from '@/routes/run/session-notes'
 import { SessionView } from '@/routes/run/session-view'
@@ -31,12 +33,12 @@ import { WorkflowChip, WorkflowPanel, workflowPanelID } from '@/routes/run/workf
 import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
 import { TraceView } from '@/routes/run/trace-view'
-import { defaultView, isRunView, offeredViews, runRoute, type RunView } from '@/routes/run/views'
+import { defaultView, isRunView, mainViews, offeredViews, runRoute, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { maxRunDetailsWidth, minRunDetailsWidth } from '@/store/ui'
+import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { resolveView } from '@/store/tiles'
+import { resolveView, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -92,6 +94,8 @@ function RunRoute({ params }: RouteProps) {
 
 /** Where a frame sits among the session tiles. */
 export interface FrameTile {
+  /** The views open beside the tab's view. */
+  panels: RunView[]
   focused: boolean
   /** This tile carries the session's controls: its focused tile, else its first. */
   controls: boolean
@@ -109,7 +113,7 @@ export interface FrameTile {
   onArrow: (tileId: string | null) => void
 }
 
-const lone: FrameTile = { focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {} }
+const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {} }
 
 function useVisited(view: RunView, elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -124,7 +128,8 @@ function useVisited(view: RunView, elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow } = tile ?? lone
+  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow } = tile ?? lone
+  const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
   const mobile = useIsMobile()
@@ -133,8 +138,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const measured = row.width > 0
   const preferredDetailsWidth = useStore((s) => s.runDetailsWidth)
   const setRunDetailsWidth = useStore((s) => s.setRunDetailsWidth)
-  const inline = alone && row.width >= minRunDetailsWidth + minReadableWidth
-  const agentInline = alone && row.width >= agentWidth + minReadableWidth
+  // Open panels keep their least width beside the view: an inspector that does not fit beside both opens as a sheet.
+  const readable = minReadableWidth + (open.length ? minRunPanelWidth : 0)
+  const inline = alone && row.width >= minRunDetailsWidth + readable
+  const agentInline = alone && row.width >= agentWidth + readable
   const navigate = useStore((s) => s.navigate)
   const memory = useStore((s) => s.runViewMemory)
   const detailsPreference = useStore((s) => s.detailsOpen)
@@ -168,6 +175,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const files = views.includes('files')
   const view = resolveView({ runId: run.id, view: isRunView(params.view) ? params.view : undefined }, run, cap, memory)
   const visited = useVisited(view, elsewhere)
+  const shown = [view, ...open]
+  const panelParams = useMemo(() => Object.fromEntries(panelOrder.map((item) => [item, { ...params, view: item }])), [params])
+  const [workRef, work] = useElementSize<HTMLDivElement>()
+  const panelsOver = work.width > 0 && work.width < minRunPanelWidth + minReadableWidth
   const setShownRunView = useStore((s) => s.setShownRunView)
   useEffect(() => {
     if (focused) setShownRunView(run.id, view)
@@ -193,23 +204,23 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const rowBefore = useRef({ width: row.width, docked: assistantDocked })
   const resized = rowBefore.current.width !== row.width
   const squeezed = Boolean(agentID) && resized && !agentInline && assistantDocked && !rowBefore.current.docked
-    && rowBefore.current.width >= agentWidth + minReadableWidth
+    && rowBefore.current.width >= agentWidth + readable
   useEffect(() => {
     if (resized) rowBefore.current = { width: row.width, docked: assistantDocked }
     if (squeezed) replaceRouteKeepingFocus({ name: 'run', params: { runId: run.id, view } })
   }, [resized, squeezed, row.width, assistantDocked, run.id, view])
 
   // The Session tree rail sits beside the session when it fits; otherwise it opens as a sheet.
-  const workflowInline = alone && row.width >= workflowWidth + minReadableWidth
-  const besideDetails = row.width >= workflowWidth + minRunDetailsWidth + minReadableWidth
-  const besideAgent = row.width >= workflowWidth + agentWidth + minReadableWidth
+  const workflowInline = alone && row.width >= workflowWidth + readable
+  const besideDetails = row.width >= workflowWidth + minRunDetailsWidth + readable
+  const besideAgent = row.width >= workflowWidth + agentWidth + readable
   const detailsOpen = inline ? detailsPreference && !agentID : overlayDetails
   const workflowOpen = workflowInline
     ? workflowPreference && (!agentID || besideAgent) && (!(inline && detailsOpen) || besideDetails)
     : overlayWorkflow
   // Inline, Details gives way to the view and to the Session tree beside it; the sheet lies over the window.
   const detailsMaxWidth = inline
-    ? Math.min(maxRunDetailsWidth, row.width - minReadableWidth - (workflowInline && workflowOpen ? workflowWidth : 0))
+    ? Math.min(maxRunDetailsWidth, row.width - readable - (workflowInline && workflowOpen ? workflowWidth : 0))
     : maxRunDetailsWidth
   const detailsWidth = Math.min(preferredDetailsWidth, detailsMaxWidth)
   const setDetails = useCallback((open: boolean) => {
@@ -282,8 +293,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, params])
 
-  const free = views.filter((item) => !elsewhere.includes(item))
-  const step = (delta: number) => go(free[(free.indexOf(view) + delta + free.length) % free.length]!)
+  // A desktop tile steps through its main views; the others are panels, with switches of their own.
+  const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
+  const step = (delta: number) => free.length && go(free[(free.indexOf(view) + delta + free.length) % free.length]!)
   useKeybindings('run', focused ? {
     ...(!tile && { 'leave-run': () => (agentID ? closeAgent() : navigate('board')) }),
     'run-view-next': () => step(1),
@@ -308,7 +320,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
   const details = (inset: boolean) => (
-    <RunDetails run={run} view={view} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} />
+    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} />
   )
 
   return (
@@ -321,6 +333,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           run={run}
           view={view}
           views={views}
+          shown={shown}
+          onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
           arrows={arrows}
           onArrow={onArrow}
           agent={agent}
@@ -359,10 +373,11 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           )}
         />
         {mobile && run.mode === 'acp' && view !== 'browser' && view !== 'files' && shared && !keyboard && view !== 'terminal' && <MultiplayerControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
+        <div ref={workRef} className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
         <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
           {visited.has('session') && (
-            <TabsContent
-              value="session"
+            <TabsContent value="session" aria-label={runViewLabel.session}
               forceMount
               inert={view !== 'session'}
               className={cn(panel, view !== 'session' && 'invisible')}
@@ -403,27 +418,27 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             </TabsContent>
           )}
           {view === 'trace' && (
-            <TabsContent value="trace" className={panel}>
+            <TabsContent value="trace" aria-label={runViewLabel.trace} className={panel}>
               <TraceView run={run} nav={nav} />
             </TabsContent>
           )}
-          {terminalHost && (
-            <TabsContent value="terminal" forceMount inert={view !== 'terminal'} className={cn(panel, view !== 'terminal' && 'invisible')}>
+          {terminalHost && !open.includes('terminal') && (
+            <TabsContent value="terminal" aria-label={runViewLabel.terminal} forceMount inert={view !== 'terminal'} className={cn(panel, view !== 'terminal' && 'invisible')}>
               <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />
             </TabsContent>
           )}
-          {visited.has('changes') && (
-            <TabsContent value="changes" forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
+          {visited.has('changes') && !open.includes('changes') && (
+            <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
               <ChangesView runID={run.id} agent={agent} agentName={agentName} />
             </TabsContent>
           )}
-          {files && visited.has('files') && (
-            <TabsContent value="files" forceMount inert={view !== 'files'} className={cn(panel, view !== 'files' && 'invisible')}>
+          {files && visited.has('files') && !open.includes('files') && (
+            <TabsContent value="files" aria-label={runViewLabel.files} forceMount inert={view !== 'files'} className={cn(panel, view !== 'files' && 'invisible')}>
               <RunFiles run={run} shown={view === 'files'} />
             </TabsContent>
           )}
           {view === 'browser' && (
-            <TabsContent value="browser" className={panel}>
+            <TabsContent value="browser" aria-label={runViewLabel.browser} className={panel}>
               <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />
             </TabsContent>
           )}
@@ -446,6 +461,28 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             }}
           />
         )}
+        </div>
+        {open.length > 0 && work.width > 0 && (
+          <PanelColumn
+            runId={run.id}
+            panels={open}
+            areaWidth={work.width}
+            maxWidth={panelsOver ? work.width : work.width - minReadableWidth}
+            overlay={panelsOver}
+            onClose={(item) => changeTiles((layout) => withoutPanel(layout, run.id, item))}
+            onDetach={(item) => openToSide(run.id, item)}
+          >
+            {(item) => (
+              <RunParamsContext value={panelParams[item]!}>
+                {item === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
+                {item === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
+                {item === 'files' && <RunFiles run={run} shown />}
+                {item === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
+              </RunParamsContext>
+            )}
+          </PanelColumn>
+        )}
+        </div>
       </div>
       {agentInline && agentID && (
         <aside aria-label="Subagent" className="flex w-[28rem] shrink-0 flex-col border-l border-seam bg-canvas">
@@ -454,7 +491,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       )}
       {workflowInline && workflowOpen && (
         <aside id={workflowPanelID} aria-label="Session tree" className="flex w-80 shrink-0 flex-col border-l border-seam bg-canvas">
-          <WorkflowPanel run={run} view={view} agent={agent} nav={nav} onClose={() => setWorkflow(false)} />
+          <WorkflowPanel run={run} shown={shown} agent={agent} nav={nav} onClose={() => setWorkflow(false)} />
         </aside>
       )}
       {!workflowInline && (
@@ -473,7 +510,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             <DialogTitle className="sr-only">Session tree</DialogTitle>
             <WorkflowPanel
               run={run}
-              view={view}
+              shown={shown}
               agent={agent}
               nav={nav}
               onClose={() => setWorkflow(false)}

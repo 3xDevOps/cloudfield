@@ -76,7 +76,7 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
   if (!tab) {
     // An empty tile holds the focus: the route keeps naming the session it was split from while a tile shows it.
     if (!tiles.some((tile) => activeTab(tile)?.runId === s.route.params.runId)) route = { name: 'board', params: {} }
-  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || routed !== view) {
+  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && tab.panels?.includes(routed)))) {
     route = { name: 'run', params: { runId: tab.runId, ...(view && { view }), ...(tab.repo && { repo: tab.repo }) } }
   }
   if (next.tiles === s.tiles && route === s.route) return
@@ -85,14 +85,17 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
   useStore.setState({ ...next, route })
 }
 
-/** Opens a session in a new tile right of the focused one, or as a tab of it when the area, which fills `main`, has no room. */
-export function openToSide(runId: string) {
+/**
+ * Opens a session, or one view of it, in a new tile right of the focused one,
+ * or as a tab of it when the area, which fills `main`, has no room.
+ */
+export function openToSide(runId: string, view?: RunView) {
   const main = document.getElementById('main')?.getBoundingClientRect()
   changeTiles((layout, ctx) => {
     const focused = tileList(layout.root).find((tile) => tile.id === layout.focused)!
     const split = focused.tabs.length ? splitTile(layout, layout.focused, 'right') : layout
     const base = !main?.width || fits(split.root, main) ? split : layout
-    return pickTab(base, base.focused, runId, ctx)
+    return pickTab(base, base.focused, runId, ctx, view)
   }, true)
 }
 

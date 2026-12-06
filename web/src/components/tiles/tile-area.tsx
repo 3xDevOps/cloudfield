@@ -14,7 +14,7 @@ import { runLabel } from '@/lib/status'
 import { redirectRoute } from '@/lib/url-state'
 import type { FrameTile, RunFrame } from '@/routes/run'
 import { RunSession } from '@/routes/run/session-host'
-import type { RunView } from '@/routes/run/views'
+import { runViews, type RunView } from '@/routes/run/views'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -139,7 +139,7 @@ const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view,
  */
 const SessionFrames = memo(function SessionFrames({ Frame, phone, run, route, frames }: SessionProps) {
   return (
-    <RunSession run={run} views={frames.map((frame) => frame.view)}>
+    <RunSession run={run} views={frames.flatMap((frame) => [frame.view, ...frame.tile.panels])}>
       {frames.map(({ slot, ...frame }) => slot && <TileFrame key={frame.tab.id} Frame={Frame} phone={phone} run={run} route={route} slot={slot} {...frame} />)}
     </RunSession>
   )
@@ -166,7 +166,8 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   const epoch = useStore((s) => s.terminalCacheEpoch)
   const navigate = useStore((s) => s.navigate)
   const cap = useCapability()
-  const ctx = useMemo(() => ({ runs, cap, memory }), [runs, cap, memory])
+  const phone = useIsMobile()
+  const ctx = useMemo(() => ({ runs, cap, memory, phone }), [runs, cap, memory, phone])
   const [areaRef, area] = useElementSize<HTMLDivElement>()
   const [slots, setSlots] = useState<Record<string, HTMLElement | null>>({})
   const onSlot = useCallback((tileId: string, slot: HTMLElement | null) => setSlots((before) => ({ ...before, [tileId]: slot })), [])
@@ -180,7 +181,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
     setNoRoom(null)
   }, [])
 
-  const phone = useIsMobile()
   const measured = area.width > 0
   const cramped = tiles.length > 1 && (phone || (measured && !fits(stored.root, area)))
   // A phone has no strip to leave an empty tile by, so it draws the tile that shows the route's session.
@@ -490,7 +490,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
         {arrived && [...new Set(shown.map((frame) => frame.run))].map((run) => {
           const runId = run.id
           const frames = shown.filter((frame) => frame.run === run)
-          const terminalHost = (frames.find((frame) => frame.view === 'terminal') ?? frames[0]).tile.id
+          const terminalHost = (frames.find((frame) => frame.view === 'terminal') ?? frames.find((frame) => frame.tab.panels?.includes('terminal')) ?? frames[0]).tile.id
           return (
             <SessionFrames
               key={JSON.stringify([identityKey, epoch, run.id, run.created_at])}
@@ -506,12 +506,13 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                   view,
                   slot: opening.tiles.includes(tile.id) && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
                   tile: {
+                    panels: phone ? [] : runViews.filter((item) => tab.panels?.includes(item)),
                     focused: tile.id === layout.focused,
                     controls: tile.id === controlsTile(on, runId)?.id,
                     alone: visible.length === 1 && visible.includes(tile),
                     terminalHost: tile.id === terminalHost,
                     chatOnScreen: frames.some((frame) => frame.view === 'session' && frame.tile !== tile && visibleTiles(on).includes(frame.tile)),
-                    elsewhere: tiles.flatMap((other) => other.tabs).filter((other) => other.runId === runId && other.id !== tab.id).map((other) => resolveView(other, run, cap, memory)),
+                    elsewhere: tiles.flatMap((other) => other.tabs).filter((other) => other.runId === runId && other.id !== tab.id).flatMap((other) => [resolveView(other, run, cap, memory), ...(other.panels ?? [])]),
                     arrows: viewsElsewhere(on, tile.id, runId, ctx),
                     onArrow: link,
                   },

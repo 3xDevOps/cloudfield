@@ -1,20 +1,18 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, ScrollText } from '@/components/icons'
+import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunRetention } from '@/components/run-retention'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
-import { useTileDrag } from '@/components/tiles/drag'
 import { ConnectionLine } from '@/components/shell/connection'
 import { Badge } from '@/components/ui/badge'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip } from '@/components/ui/tooltip'
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
 import { memberName } from '@/lib/member-name'
@@ -42,7 +40,8 @@ import { useRunPullRequest } from '@/routes/run/pull-request'
 import { requestCardID } from '@/routes/run/requests'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { runViewIcon } from '@/routes/run/view-icons'
-import { runViewLabel, type RunView } from '@/routes/run/views'
+import { PanelToggles, panelOrder } from '@/routes/run/panels'
+import { isPanelView, isRunView, runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
@@ -66,32 +65,32 @@ interface FrameAction {
   act: () => void
 }
 
-/** The needs-you table names the action; the frame performs it in place. */
-export function usePrimaryAction(run: RunRecord, view: RunView, agent: AgentTerminal, nav: RunNavigation): FrameAction | null {
+/** The needs-you table names the action; the frame performs it in place. `shown` are the views on screen in the frame. */
+export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): FrameAction | null {
   const now = useClock()
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now)))
   const room = useStore((s) => s.roomMessages[run.id])
   const selfID = useStore((s) => s.info?.member.id)
-  const shown = useRunPresentation(run)
+  const presented = useRunPresentation(run)
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
   // A finished run asks nothing of anyone, so Review is not a needs-you action.
   if (!condition) {
-    return shown.state === 'ready' && run.member_id === selfID && view !== 'changes'
+    return presented.state === 'ready' && run.member_id === selfID && !shown.includes('changes')
       ? { label: 'Review', act: () => nav.go('changes', { remember: false }) }
       : null
   }
 
   const action = condition.action(run)
   const openTerminal = (): FrameAction | null =>
-    !agent.hasAgentTerminal || view === 'terminal'
+    !agent.hasAgentTerminal || shown.includes('terminal')
       ? null
       : { label: action.label, act: () => { nav.go('terminal', { remember: false }); if (!agent.localControl && !agent.controlUnavailable) agent.session.takeControl() } }
 
   // Chat answers a pending request on its card, which is the tile's one filled button.
-  if (action.kind === 'reply') return requested && view === 'session' ? null : { label: action.label, act: nav.focusComposer }
+  if (action.kind === 'reply') return requested && shown.includes('session') ? null : { label: action.label, act: nav.focusComposer }
   switch (condition.target) {
     case 'changes':
-      return view === 'changes' ? null : { label: action.label, act: () => nav.go('changes', { remember: false }) }
+      return shown.includes('changes') ? null : { label: action.label, act: () => nav.go('changes', { remember: false }) }
     case 'notes': {
       const question = unansweredQuestions(room ?? []).find((m) => m.actor_id !== run.member_id)
       return { label: action.label, act: () => nav.reveal(question ? requestCardID.question(question.id) : 'details-needs-you') }
@@ -281,81 +280,43 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
   )
 }
 
-/** With `keep` the switch keeps its width, so every view stays in sight;
- * otherwise it scrolls sideways when the row is too narrow for every view. It
- * keeps the shown view's tab in sight as the view or the room for it changes,
- * and fades its right edge while more tabs lie past it. */
-function ViewSwitch({ runId, view, views, go, arrows, onArrow, icons, keep }: {
-  runId: string
+/**
+ * The view that fills the tile, named on a button that drops a menu of the
+ * others. A view on screen in another tile carries an arrow there, and
+ * picking it goes to that tile.
+ */
+function MainViewMenu({ view, views, go, arrows }: {
   view: RunView
   views: RunView[]
   go: (view: RunView) => void
   arrows: FrameTile['arrows']
-  onArrow: FrameTile['onArrow']
-  /** Icons for words, each named by its tooltip, where the words would crowd out the state's reason. */
-  icons: boolean
-  /** Icons beside a login or a per-use badge, which would otherwise push views out of sight. */
-  keep: boolean
 }) {
-  const strip = useRef<HTMLDivElement>(null)
-  const [more, setMore] = useState(false)
-  const dragFrom = useTileDrag()
-  const lifted = useStore((s) => (s.tileDrag?.runId === runId && !s.tileDrag.tabId ? s.tileDrag.view : undefined))
-  const measure = () => {
-    const list = strip.current
-    if (list) setMore(list.scrollLeft + list.clientWidth < list.scrollWidth - 1)
-  }
-  useEffect(() => {
-    const list = strip.current
-    if (!list) return
-    const observer = new ResizeObserver(() => {
-      list.querySelector('[data-state=active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      measure()
-    })
-    observer.observe(list)
-    return () => observer.disconnect()
-  }, [view])
+  const Icon = runViewIcon[view]
   return (
-    <TabsList
-      ref={strip}
-      look="segmented"
-      aria-label="Session views"
-      onScroll={measure}
-      className={cn('overflow-x-auto [scrollbar-width:none]', keep && 'shrink-0', more && '[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]')}
-    >
-      {views.map((item) => {
-        const Icon = runViewIcon[item]
-        const arrow = arrows[item]
-        const hint = [icons && runViewLabel[item], arrow?.where].filter(Boolean).join('\n')
-        return (
-          <Tooltip key={item} content={hint} side="bottom" disabled={!hint}>
-            <TabsTrigger
-              value={item}
-              aria-label={icons ? runViewLabel[item] : undefined}
-              className={cn('scroll-mx-6', lifted === item && 'outline-1 -outline-offset-1 outline-control outline-dashed')}
-              // Every view but the shown one can be dragged to a tile, so it opens on the click, not the press.
-              {...(item !== view && {
-                onPointerDown: dragFrom({ runId, view: item }),
-                onMouseDown: (event: React.MouseEvent<HTMLElement>) => {
-                  event.preventDefault()
-                  event.currentTarget.focus()
-                },
-                onClick: () => go(item),
-              })}
-              {...(arrow && {
-                onPointerEnter: () => onArrow(arrow.tile),
-                onPointerLeave: () => onArrow(null),
-                onFocus: () => onArrow(arrow.tile),
-                onBlur: () => onArrow(null),
-              })}
-            >
-              {icons ? <Icon aria-hidden className="size-3.5" /> : runViewLabel[item]}
-              {arrow && <ArrowUpRight aria-hidden className="size-2.5 text-muted" />}
-            </TabsTrigger>
-          </Tooltip>
-        )
-      })}
-    </TabsList>
+    <Menu>
+      <MenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5">
+          <Icon aria-hidden />
+          {runViewLabel[view]}
+          <ChevronDown aria-hidden className="size-3 text-muted" />
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="start">
+        <MenuRadioGroup value={view} onValueChange={(next) => isRunView(next) && go(next)}>
+          {views.map((item) => {
+            const ItemIcon = runViewIcon[item]
+            const arrow = arrows[item]
+            return (
+              <MenuRadioItem key={item} value={item} title={arrow?.where}>
+                <ItemIcon aria-hidden />
+                {runViewLabel[item]}
+                {arrow && <ArrowUpRight aria-label={arrow.where} className="ml-auto size-3 text-muted" />}
+              </MenuRadioItem>
+            )
+          })}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   )
 }
 
@@ -363,6 +324,8 @@ export function RunHeader({
   run,
   view,
   views,
+  shown,
+  onPanel,
   arrows,
   onArrow,
   agent,
@@ -390,6 +353,10 @@ export function RunHeader({
   onWorkflow: (returnTo: HTMLElement | null) => void
   view: RunView
   views: RunView[]
+  /** The views on screen in the tile: `view` and the panels open beside it. */
+  shown: RunView[]
+  /** Opens or closes a panel. */
+  onPanel: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
   agent: AgentTerminal
@@ -413,7 +380,7 @@ export function RunHeader({
   const narrow = row.width > 0 && row.width < narrowBelow
   const icons = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
-  const primary = usePrimaryAction(run, view, agent, nav)
+  const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const pullRequest = useRunPullRequest(run, agent, agentName)
   const editor = useOpenInEditor(run)
@@ -465,17 +432,28 @@ export function RunHeader({
   }
 
   const Heading = focused ? 'h1' : 'h2'
+  const toggles = (
+    <PanelToggles
+      runId={run.id}
+      views={panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))}
+      shown={shown}
+      arrows={arrows}
+      onArrow={onArrow}
+      onToggle={onPanel}
+    />
+  )
   return (
     <>
       <header ref={rowRef} data-slot="pane-header" className="@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam px-2 coarse:h-11">
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
-        <ViewSwitch runId={run.id} view={view} views={views} go={nav.go} arrows={arrows} onArrow={onArrow} icons={icons} keep={icons && squeeze} />
+        {controls && run.mode === 'acp' && <PresenceControls run={run} agent={agent} wide={!narrow} />}
+        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} arrows={arrows} />
         <StateLine run={run} agentName={agentName} narrow={narrow} compact={icons} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
-        {controls && (
+        {controls ? (
           <div role="toolbar" aria-label="Session actions" className="flex shrink-0 items-center gap-1">
             {!narrow && pullRequest.status}
             {primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
-            {run.mode === 'acp' && <PresenceControls run={run} agent={agent} wide={!narrow} />}
+            {toggles}
             <Button
               variant="ghost"
               size="icon"
@@ -496,7 +474,7 @@ export function RunHeader({
               onAtClose={onMenuClose}
             />
           </div>
-        )}
+        ) : toggles}
         {controls && agent.takeover.holderProgress !== undefined && !agent.takeover.review && (
           <ProgressBar
             role="progressbar"

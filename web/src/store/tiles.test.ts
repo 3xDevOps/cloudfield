@@ -44,7 +44,7 @@ const layout = (root: TileNode, focused: string, maximized = false): TileLayout 
 const everything = capability({ gateway: 'local', methods: ['*'], ws: [] })
 const enhanced = run({ id: 'run_1', mode: 'acp', acp: true })
 const standard = run({ id: 'run_2' })
-const context = (memory: Record<string, RunView> = {}): ViewContext => ({ runs: runRecords(enhanced, standard), cap: everything, memory })
+const context = (memory: Record<string, RunView> = {}, phone = false): ViewContext => ({ runs: runRecords(enhanced, standard), cap: everything, memory, phone })
 
 /** The layout as tile ids with their tabs, the active one starred. */
 function drawn(l: TileLayout): string[] {
