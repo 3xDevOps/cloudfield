@@ -253,3 +253,58 @@ func TestAStartFinishesTurningTheAssistantOff(t *testing.T) {
 		t.Fatalf("after the restart: container running %v, ready %v; want neither", running, ready)
 	}
 }
+
+// TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer: Docker
+// forgets an exec with its container, so once turning off destroys the
+// container the adapter ran in, stopping it finds nothing. That is a
+// stopped adapter: the member gets no error and its record is cleared.
+func TestTurningTheAssistantOffForgetsAnAdapterGoneWithItsContainer(t *testing.T) {
+	w := newQueueWorld(t)
+	first := w.prompt("run echo one", "k0")
+	w.until(first.ID, protocol.AssistantQueueDone)
+	deadline := time.Now().Add(10 * time.Second)
+	for len(w.host.started()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the next adapter did not start after the turn")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for {
+		row, err := w.db.GetAssistantSession(t.Context(), w.member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.ExecIdentity != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the next adapter was never recorded")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	w.host.mu.Lock()
+	w.host.goneWithContainer = true
+	w.host.mu.Unlock()
+	off := false
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &off}); err != nil {
+		t.Fatalf("turn the assistant off = %v, want no error", err)
+	}
+	row, err := w.db.GetAssistantSession(t.Context(), w.member)
+	if err != nil || row.ExecIdentity != "" {
+		t.Fatalf("session after turning off = %+v, %v; want no adapter recorded", row, err)
+	}
+}
+
+// TestStoppingAnAdapterShowsEveryErrorButAGoneExec: only an exec gone with
+// its container counts as stopped; any other stop error is returned.
+func TestStoppingAnAdapterShowsEveryErrorButAGoneExec(t *testing.T) {
+	gone := &mockExec{done: make(chan struct{})}
+	gone.gone.Store(true)
+	if err := stopExec(gone); err != nil {
+		t.Fatalf("stop an exec gone with its container = %v, want nil", err)
+	}
+	daemon := errors.New("Cannot connect to the Docker daemon")
+	if err := stopExec(&mockExec{done: make(chan struct{}), stopErr: daemon}); !errors.Is(err, daemon) {
+		t.Fatalf("stop an exec the daemon cannot reach = %v, want %v", err, daemon)
+	}
+}

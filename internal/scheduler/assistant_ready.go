@@ -203,6 +203,10 @@ func (s *Scheduler) StopAssistantContainers(ctx context.Context, member domain.M
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
+	// Waiting for the lock through an install must not spend the deadline
+	// of the removals.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	defer cancel()
 	return errors.Join(install, s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member),
 		s.removeByCreationKey(ctx, assistantInstallCreationKey(member)))
 }

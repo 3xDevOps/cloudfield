@@ -585,7 +585,10 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 	return info, nil
 }
 
-func (r *fakeRuntime) FindByCreationKey(_ context.Context, key string) (runtime.ID, error) {
+func (r *fakeRuntime) FindByCreationKey(ctx context.Context, key string) (runtime.ID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.findErr != nil {

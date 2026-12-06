@@ -683,7 +683,13 @@ func stopExec(exec runtime.ManagedExec) error {
 	defer cancel()
 	defer func() { _ = exec.Detach() }()
 	if _, err := exec.Stop(ctx, stopGrace); err != nil {
-		if state, statusErr := exec.Status(ctx); statusErr == nil && !state.Running {
+		// ErrNotFound means its container is gone or stopped, so the
+		// adapter in it has ended.
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		state, statusErr := exec.Status(ctx)
+		if errors.Is(statusErr, runtime.ErrNotFound) || statusErr == nil && !state.Running {
 			return nil
 		}
 		return fmt.Errorf("assistant: stop the adapter: %w", err)

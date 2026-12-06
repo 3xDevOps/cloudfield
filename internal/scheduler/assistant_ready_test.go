@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -214,5 +215,41 @@ func TestTurningTheAssistantOffRemovesItsContainers(t *testing.T) {
 	}
 	if _, err := os.Stat(home); err != nil {
 		t.Fatalf("the home lost its files: %v", err)
+	}
+}
+
+// TestTurningTheAssistantOffOutlastsAnInstall: a turn-off whose deadline
+// ends while a cold start's install holds the lock still destroys the
+// container the start creates once the install is done.
+func TestTurningTheAssistantOffOutlastsAnInstall(t *testing.T) {
+	t.Parallel()
+	e, _ := newReadyEnv(t)
+	lock := e.sched.assistantLock(e.member.ID)
+	lock.Lock()
+	unlock := sync.OnceFunc(lock.Unlock)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- e.sched.StopAssistantContainers(ctx, e.member.ID) }()
+	time.Sleep(50 * time.Millisecond)
+	install, err := e.rt.Create(t.Context(), runtime.Spec{Name: "install", Image: "busybox", Command: assistantIdle, CreationKey: assistantInstallCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ctx.Done()
+	if err = e.rt.Destroy(t.Context(), install); err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := e.rt.Create(t.Context(), runtime.Spec{Name: "sign-in", Image: "busybox", Command: assistantIdle, CreationKey: assistantCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !e.gone(signIn) {
+		t.Fatal("the container the start created after its install outlived turning the assistant off")
 	}
 }

@@ -230,6 +230,11 @@ func (e *dockerManagedExec) Status(ctx context.Context) (ExecState, error) {
 	if final == nil {
 		read, err := e.control(ctx, "status", 0)
 		if err != nil {
+			// A container being removed takes the helper with it before
+			// Docker drops the exec's record.
+			if _, goneErr := e.forgotten(ctx, err); errors.Is(goneErr, ErrNotFound) {
+				return state, goneErr
+			}
 			return state, fmt.Errorf("%w: command exit record unavailable: %w", ErrExecUnavailable, err)
 		}
 		final = &read

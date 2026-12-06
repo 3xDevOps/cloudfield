@@ -64,6 +64,10 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	m := s.member(id)
 	m.op.Lock()
 	defer m.op.Unlock()
+	// Waiting for m.op through an install must not spend the deadline of
+	// the steps that follow.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
+	defer cancel()
 	errs := []error{first, s.stop(ctx, m)}
 	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
 	if err != nil {
