@@ -38,9 +38,10 @@ const (
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/aether-internal"
 	// CloudfieldCLIPath is the same CLI under the new product name. A
-	// container made by an older server has only CLIPath, and member homes
-	// are shared across server versions, so the server's own execs and
-	// files written into homes call CLIPath.
+	// container made by an older server has only CLIPath, so the server
+	// runs this path only where it finds that its own mount put it there,
+	// and member homes, shared across server versions, keep files that
+	// call CLIPath.
 	CloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	// SudoPath mounts the same binary as the sudo shim of Default and
 	// Isolated runs, ahead of the image's /usr/bin/sudo on PATH.

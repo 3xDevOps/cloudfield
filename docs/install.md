@@ -439,10 +439,15 @@ names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
 prints `cloudfield`: a release that knows `cfd` makes the link when it
 starts, and an older release, which started as `cfd` would save that path
 into a launchd unit and git's `core.sshCommand`, makes none. A name that
-already holds anything is left as it is. If the filesystem refuses the
+already holds anything is left as it is. Where `aether` is a symlink to a
+`cloudfield` file in the same directory, the script replaces `cloudfield`
+and keeps `aether` the link, so a reinstall, upgrade or downgrade moves
+`aether`, `cloudfield` and `cfd` to the release it installs; an older
+script, or `install -m 0755 ... aether` by hand, writes a file at `aether`
+and leaves `cloudfield` on the release before. If the filesystem refuses the
 link, the script prints the `ln` error and the install still succeeds.
 `next:` names a command on this machine by its new name only where that
-link exists and its directory is on `PATH`.
+name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags

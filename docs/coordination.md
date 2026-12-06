@@ -53,9 +53,26 @@ paths:
 
 The first path serves the hidden MCP entry point and the existing agent
 lifecycle hook. The other two are the agent-facing coordination CLI, which
-behaves the same at either path. Containers created before this release lack
-`/usr/local/bin/cloudfield-internal`, so the server's own commands and every
-file written into a member's home call `/usr/local/bin/aether-internal`.
+behaves the same at either path. Containers created before the second path
+was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
+shared by containers of every age, so every file written into it calls
+`/usr/local/bin/aether-internal`.
+
+In a Docker session, the server runs a keeper, of an Enhanced session's agent
+or of a development terminal, and the bridge to it as
+`/usr/local/bin/cloudfield-internal` only where `docker inspect` shows the
+server's own read-only bind at that path from the same host file as the bind at
+`/usr/local/bin/aether-internal`. This holds also for a Docker container a
+server kept after it switched to micro VMs. A container without that bind, one
+whose image declares a volume there get `/usr/local/bin/aether-internal`. When
+the server cannot inspect a container, the bridge to an existing keeper runs
+`/usr/local/bin/aether-internal`; a new keeper does not start there. Micro VM sessions keep
+`/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
+version when the VM is created. Everything else the server
+starts from these two paths, including the `dev-exec` wrapper, the SFTP
+subsystem, SSH port forwarding and the agent hooks, runs
+`/usr/local/bin/aether-internal`.
+`ps` in a Docker session can show both names.
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role

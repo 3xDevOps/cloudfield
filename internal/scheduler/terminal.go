@@ -49,6 +49,9 @@ type terminalSupervision struct {
 	metadataPending  bool
 	ownershipBlocked bool
 	persistPending   bool
+	// freshShell marks a main shell this server started, which must not
+	// inherit the terminal state recorded from the tab's previous process.
+	freshShell bool
 	// cleanupPending keeps the registry and container identity in place when
 	// an exited terminal cannot yet be destroyed or its row removed.
 	cleanupPending bool
@@ -237,6 +240,7 @@ func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.Memb
 	terminal := &domain.Terminal{Member: member, ContainerID: string(cid), Image: image, StartedAt: st.startedAt}
 	sup := s.registerTerminal(terminal, terminalReservation.userReservation, plan.Home)
 	sup.persistPending = true
+	sup.freshShell = true
 	if err := s.ensureTerminalReady(ctx, sup, terminal); err != nil {
 		return nil, err
 	}
@@ -589,10 +593,13 @@ func (s *Scheduler) ensureTerminalReady(ctx context.Context, sup *terminalSuperv
 		s.mu.Unlock()
 	}
 	if !s.hasTerminalSession(sup.member, terminalTabMain) {
-		if err := s.attachTerminalSession(ctx, sup.member, sup.containerID); err != nil {
+		if err := s.attachTerminalSession(ctx, sup.member, sup.containerID, sup.freshShell); err != nil {
 			return fmt.Errorf("scheduler: attach terminal: %w", err)
 		}
 	}
+	s.mu.Lock()
+	sup.freshShell = false
+	s.mu.Unlock()
 	if sup.persistPending {
 		if err := s.cfg.Store.PutTerminal(ctx, terminal); err != nil {
 			return fmt.Errorf("scheduler: persist terminal: %w", err)
@@ -785,7 +792,7 @@ func (s *Scheduler) hasTerminalSession(member domain.MemberID, tab string) bool 
 	return slices.Contains(s.cfg.PTY.ActiveSessions(terminalPrefix(member)), key)
 }
 
-func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
+func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.MemberID, cid runtime.ID, fresh bool) error {
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err != nil {
 		return err
@@ -794,7 +801,11 @@ func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.Mem
 		_ = att.Close()
 		return nil
 	}
-	if sessionErr := s.cfg.PTY.StartSession(ctx, ptyhost.TerminalSession(member, terminalTabMain), att); sessionErr != nil {
+	start := s.cfg.PTY.StartSession
+	if fresh {
+		start = s.cfg.PTY.StartFreshSession
+	}
+	if sessionErr := start(ctx, ptyhost.TerminalSession(member, terminalTabMain), att); sessionErr != nil {
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal: %w", sessionErr)
 	}
@@ -927,7 +938,7 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 			return fmt.Errorf("scheduler: exec terminal tab %q fallback: %w", tab, err)
 		}
 	}
-	if err := s.cfg.PTY.StartSession(ctx, ptyhost.TerminalSession(member, tab), att); err != nil {
+	if err := s.cfg.PTY.StartFreshSession(ctx, ptyhost.TerminalSession(member, tab), att); err != nil {
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal tab %q: %w", tab, err)
 	}

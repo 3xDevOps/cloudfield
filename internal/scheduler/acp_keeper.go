@@ -36,6 +36,22 @@ type keeperRecord struct {
 // cannot reach the keeper's socket, its token or its memory.
 const keeperUser = "0"
 
+// keeperCLI is the path a keeper runs as in the container or session VM
+// info describes: the new one only where Docker's inspect reports a
+// read-only bind there from the source of the old path's bind, which only
+// this server's own mounts make. An older server's container has no bind
+// there, and an image volume is not a bind. A VM's info has no binds:
+// nothing records whether a VM's guest helper has the new name, so a VM,
+// on this machine or a host, keeps the old one.
+func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
+	old, okOld := info.ReadOnlyBinds[coordtransport.CLIPath]
+	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldCLIPath]
+	if okOld && ok && source == old {
+		return coordtransport.CloudfieldCLIPath
+	}
+	return coordtransport.CLIPath
+}
+
 // startKeeper starts command, which serves the ACP server name, under a keeper
 // and returns the keeper's exec once it listens. The keeper starts command as
 // the container's user, as an exec without a user would run. The run records
@@ -50,7 +66,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.ServeArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), command),
+		Argv:        acpkeeper.ServeArgv(d.s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), command),
 		User:        keeperUser,
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
@@ -207,8 +223,12 @@ func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecR
 			return conn, nil, nil, err
 		}
 	}
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
+	if err != nil {
+		info = runtime.ContainerInfo{}
+	}
 	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, socket),
+		Argv:        acpkeeper.AttachArgv(s.keeperCLI(info), socket),
 		User:        keeperUser,
 		CreationKey: key,
 		Env:         env,

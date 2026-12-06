@@ -148,6 +148,54 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	}
 }
 
+// A directory where cloudfield is the file and aether and cfd lead to it:
+// root replaces cloudfield, makes no link, and every name runs the release.
+func TestUpdateWithAuthorizationReplacesTheFileAetherLinksTo(t *testing.T) {
+	aether := unwritableBinary(t)
+	dir := filepath.Dir(aether)
+	file := filepath.Join(dir, "cloudfield")
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func() error{
+		func() error { return os.Rename(aether, file) },
+		func() error { return os.Symlink("cloudfield", aether) },
+		func() error { return os.Symlink("aether", filepath.Join(dir, "cfd")) },
+		func() error { return os.Chmod(dir, 0o500) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authorizedPlatform(t)
+	body := []byte("new binary contents")
+	srv := release(t, body)
+	var got macinstall.Request
+	stubAdmin(t, func(_ context.Context, req macinstall.Request, _ string) error {
+		got = req
+		return copyAsRoot(t, req)
+	})
+
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", aether, "aether", nil, adminInstall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Dst != file || len(got.Links) != 0 {
+		t.Fatalf("request dst = %s, links = %q; want %s and no links", got.Dst, got.Links, file)
+	}
+	if len(replaced) != 1 || replaced[0] != file {
+		t.Fatalf("replaced = %v, want [%s]", replaced, file)
+	}
+	for _, name := range []string{"aether", "cloudfield", "cfd"} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != string(body) {
+			t.Fatalf("%s = %q, %v; want the release", name, b, err)
+		}
+	}
+	if fi, err := os.Lstat(aether); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("aether is no longer a link: %v", err)
+	}
+}
+
 func TestUpdateWithAuthorizationNeverAsksWhenWritable(t *testing.T) {
 	authorizedPlatform(t)
 	body := []byte("new binary contents")

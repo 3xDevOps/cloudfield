@@ -160,7 +160,10 @@ func newClaudeACPEnv(t *testing.T) (*testEnv, *acpRuntime, *domain.Run) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.opened(t, run.ID)
+	if e.sched.acp.session(run.ID) == nil {
+		t.Fatal("the launch's open ended without an agent session")
+	}
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 	return e, rt, run
 }

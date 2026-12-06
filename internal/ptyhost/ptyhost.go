@@ -272,7 +272,14 @@ func (h *Host) Close() error {
 // The session survives zero attachments; when the agent exits (stdout EOF)
 // it enters the ended state and stays queryable until StopSession.
 func (h *Host) StartSession(ctx context.Context, key SessionKey, att runtime.Attachment) error {
-	return h.startSession(ctx, key, att, false, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
+	return h.startSession(ctx, key, att, false, false, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
+}
+
+// StartFreshSession is StartSession for a process new to key: the terminal
+// state the previous process left in the recording is reset, its scrollback
+// kept.
+func (h *Host) StartFreshSession(ctx context.Context, key SessionKey, att runtime.Attachment) error {
+	return h.startSession(ctx, key, att, false, true, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
 }
 
 // StartDevelopmentSession adopts a run shell launched at cols by rows and opts
@@ -287,7 +294,7 @@ func (h *Host) StartDevelopmentSession(ctx context.Context, key SessionKey, att 
 	if err := validateScreenDimensions(cols, rows); err != nil {
 		return err
 	}
-	return h.startSession(ctx, key, att, true, cols, rows, nil, 0)
+	return h.startSession(ctx, key, att, true, false, cols, rows, nil, 0)
 }
 
 // ResumeDevelopmentSession starts a run shell's session on att, a terminal
@@ -307,7 +314,7 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	if position.Epoch == "" {
 		return errors.New("ptyhost: resumed terminal epoch is required")
 	}
-	if err := h.startSession(ctx, key, att, true, cols, rows, &position, quiet); err != nil {
+	if err := h.startSession(ctx, key, att, true, false, cols, rows, &position, quiet); err != nil {
 		return err
 	}
 	s := h.lookup(key)
@@ -339,7 +346,7 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	}
 }
 
-func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
+func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
 	// Reserve the key before touching the transcript file so a losing
 	// duplicate StartSession can never truncate the winner's transcript.
 	if err := h.reserve(key); err != nil {
@@ -510,6 +517,11 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 		} else {
 			s.ring.write(seed)
 		}
+	}
+	if fresh && recoveredTranscript {
+		s.mu.Lock()
+		s.commitOutputLocked([]byte(freshTerminalReset))
+		s.mu.Unlock()
 	}
 	if h.cfg.OnTitle != nil {
 		s.onTitle = func(title string) {

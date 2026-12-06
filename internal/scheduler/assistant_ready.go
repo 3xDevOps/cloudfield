@@ -131,17 +131,15 @@ func (s *Scheduler) expireReadyAssistant(member domain.MemberID, r *readyAssista
 }
 
 // takeAssistantContainer starts the member's assistant in the ready
-// container, or in a new one when none is ready or the ready one no longer
-// matches the plan or runs. Callers hold assistantLock and removed the
-// running container.
+// container, or in a new one when none is ready or readyUsable refuses the
+// ready one. Callers hold assistantLock and removed the running container.
 func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.MemberID) (runtime.ID, error) {
 	if r := s.readyAssistant(member); r != nil {
 		spec, err := s.assistantContainerPlan(ctx, member, r.key)
 		if err != nil {
 			return "", err
 		}
-		info, err := s.cfg.Runtime.Inspect(ctx, r.id)
-		if err == nil && !info.Exited && reflect.DeepEqual(spec, r.spec) {
+		if s.readyUsable(ctx, r, spec) {
 			r.timer.Stop()
 			s.setReadyAssistant(member, nil)
 			if err = removeRecord(assistantReadyRecord(s.cfg.AssistantDir, member)); err != nil {
@@ -155,6 +153,27 @@ func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.Me
 	}
 	cid, _, err := s.createAssistantContainer(ctx, member, assistantCreationKey(member))
 	return cid, err
+}
+
+// imageIDResolver is implemented by *runtime.Docker and the VM runtime.
+type imageIDResolver interface {
+	ImageID(ctx context.Context, ref string) (string, error)
+}
+
+// readyUsable reports whether r still runs, was made from spec, and from the
+// image spec.Image names now: a tag moved after r was made, or an image id
+// the runtime cannot tell, makes the start create a new container.
+func (s *Scheduler) readyUsable(ctx context.Context, r *readyAssistant, spec runtime.Spec) bool {
+	resolver, ok := s.cfg.Runtime.(imageIDResolver)
+	if !ok || !reflect.DeepEqual(spec, r.spec) {
+		return false
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, r.id)
+	if err != nil || info.Exited || info.ImageID == "" {
+		return false
+	}
+	current, err := resolver.ImageID(ctx, spec.Image)
+	return err == nil && current == info.ImageID
 }
 
 // releaseReadyAssistant destroys the member's ready container. Callers hold

@@ -191,6 +191,13 @@ files to itself.
 SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
 runs the Docker suites with `-race` in the merge queue and on `main`.
 
+`TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
+runs `systemctl daemon-reexec` as root, and a container that starts during the
+re-exec fails. When `INTEGRATION_RUN` is empty and the packages include
+`./internal/hostfreeze`, `make test-integration` therefore skips that test in
+its main `go test`, then runs it alone; it fails if either run failed. With
+`INTEGRATION_RUN` set, or with `INTEGRATION_PKGS=./...`, it runs beside the rest.
+
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
@@ -202,7 +209,7 @@ To repeat a job that failed:
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
-| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
+| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
@@ -1896,6 +1903,10 @@ because the merge queue runs the same jobs on every entry; run it before
 queueing a change whose failure there would hold up the entries behind it,
 such as a change to those jobs. Its checks show as `suite / <job>` and none
 is required. A second run on the same branch cancels the first.
+It never runs `kvm` (it passes `vm: false`), so it proves nothing about the
+VM tests; the merge queue does, for a change in the `vm` mode below, and so
+do a hand run of `kvm.yml` (`gh workflow run kvm.yml --ref <branch>`) and
+[`make test-kvm`](#vm-tests) on a KVM host.
 
 The merge queue runs the jobs a change is likely to break: the pull request
 jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,

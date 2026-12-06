@@ -42,6 +42,171 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	}
 }
 
+// A keeper runs as cloudfield-internal only where Docker reports a
+// read-only bind there from the source of the old path's bind, whether the
+// server runs sessions as containers or VMs. A container an older server
+// created, one where something else is at the path, one never inspected
+// and every VM, whatever its record lists, run aether-internal.
+func TestKeeperCLIIsThePathTheContainerHas(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime()
+	const staged = "/staged/aether-server"
+	cli := func(p string) runtime.Mount {
+		return runtime.Mount{HostPath: staged, ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary}
+	}
+	info := func(name string, mounts ...runtime.Mount) runtime.ContainerInfo {
+		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := rt.Inspect(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	both := info("both", cli(coordtransport.CLIPath), cli(coordtransport.CloudfieldCLIPath))
+	old := info("old", cli(coordtransport.CLIPath))
+	workspace := info("workspace", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/srv/tools/cloudfield-internal", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true})
+	volume := info("volume", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/var/lib/docker/volumes/v/_data", ContainerPath: coordtransport.CloudfieldCLIPath})
+	elsewhere := info("elsewhere", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/srv/tools", ContainerPath: "/opt/tools", ReadOnly: true})
+	// A VM's info, from its stored record or its host's, lists mount
+	// targets and no binds.
+	vmInfo := func(i runtime.ContainerInfo) runtime.ContainerInfo {
+		i.ReadOnlyBinds = nil
+		return i
+	}
+	for mode, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
+		for name, tc := range map[string]struct {
+			info runtime.ContainerInfo
+			want string
+		}{
+			"container with both binds": {both, coordtransport.CloudfieldCLIPath}, "container without the new bind": {old, coordtransport.CLIPath},
+			"container with a workspace mount there": {workspace, coordtransport.CLIPath}, "container with an image volume there": {volume, coordtransport.CLIPath},
+			"container with a file elsewhere": {elsewhere, coordtransport.CLIPath}, "not inspected": {runtime.ContainerInfo{}, coordtransport.CLIPath},
+			"new VM": {vmInfo(both), coordtransport.CLIPath}, "VM with an old record": {vmInfo(old), coordtransport.CLIPath},
+			"VM on a host": {runtime.ContainerInfo{MountTargets: both.MountTargets}, coordtransport.CLIPath},
+		} {
+			if got := s.keeperCLI(tc.info); got != tc.want {
+				t.Errorf("%s server, %s: keeperCLI = %s, want %s", mode, name, got, tc.want)
+			}
+		}
+	}
+}
+
+// vmDockerContainers is a server that runs sessions as VMs and still holds
+// Docker containers, which its fake inspects as Docker does.
+type vmDockerContainers struct{ *acpRuntime }
+
+func (vmDockerContainers) SessionVMs() {}
+
+// A Docker container a session had before its server switched to session
+// VMs keeps it: its keeper runs as cloudfield-internal only where Docker
+// reports the server's own bind there, as in one a server since v0.8.7
+// made, and as aether-internal where an image declares a volume there or
+// an older server made it.
+func TestKeeperInADockerContainerOfAVMServerFollowsItsBinds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		older, volume bool
+		want          string
+	}{
+		"with the server's bind":                      {want: coordtransport.CloudfieldCLIPath},
+		"from an older server":                        {older: true, want: coordtransport.CLIPath},
+		"from an older server, an image volume there": {older: true, volume: true, want: coordtransport.CLIPath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")),
+				func(cfg *Config) { cfg.Runtime = vmDockerContainers{cfg.Runtime.(*acpRuntime)} })
+			withCoordination(t, e)
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			c := e.rt.byName(string(run.ID))
+			c.mu.Lock()
+			if tc.older {
+				c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
+			}
+			if tc.volume {
+				c.spec.Mounts = append(c.spec.Mounts, runtime.Mount{HostPath: "/var/lib/docker/volumes/v/_data", ContainerPath: coordtransport.CloudfieldCLIPath})
+			}
+			c.mu.Unlock()
+			killAgent(t, rt.all()[0])
+			waitFor(t, "the agent restarted", func() bool {
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				return len(rt.specs) == 2 && len(rt.bridges) == 2
+			})
+			rt.mu.Lock()
+			keeper, bridge := rt.specs[1].Argv[0], rt.bridges[1].Argv[0]
+			rt.mu.Unlock()
+			if keeper != tc.want || bridge != tc.want {
+				t.Errorf("keeper ran as %s and its bridge as %s, want %s", keeper, bridge, tc.want)
+			}
+		})
+	}
+}
+
+// An Enhanced session's keeper and its bridge run as cloudfield-internal in
+// the container this server made; an agent restarted in a container that
+// has only aether-internal, as one an older server made, gets them run as
+// that.
+func TestEnhancedRunStartsItsKeeperAsTheCommandItsContainerHas(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	started := func(n int) bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return len(rt.specs) == n && len(rt.bridges) == n
+	}
+	ranAs := func(i int, want string) {
+		t.Helper()
+		rt.mu.Lock()
+		keeper, bridge := rt.specs[i].Argv[0], rt.bridges[i].Argv[0]
+		rt.mu.Unlock()
+		if keeper != want || bridge != want {
+			t.Errorf("keeper %d ran as %s and its bridge as %s, want %s", i, keeper, bridge, want)
+		}
+	}
+	waitFor(t, "the keeper and its bridge", func() bool { return started(1) })
+	ranAs(0, coordtransport.CloudfieldCLIPath)
+	c := e.rt.byName(string(run.ID))
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
+	c.mu.Unlock()
+	killAgent(t, rt.all()[0])
+	waitFor(t, "the agent restarted", func() bool { return started(2) })
+	ranAs(1, coordtransport.CLIPath)
+}
+
+// A development terminal's keeper runs as the command its container has,
+// as an agent's keeper does.
+func TestDevelopmentTerminalKeeperRunsAsTheCommandItsContainerHas(t *testing.T) {
+	e := newTerminalTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
+	rt.keepers = true
+	withCoordination(t, e)
+	run, c := e.launchFake(t, "kept")
+	ranAs := func(name, want string) {
+		t.Helper()
+		startTestTerminal(t, e, run.ID, name)
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		terms := slices.DeleteFunc(slices.Clone(rt.keeperArgv), func(argv []string) bool { return argv[2] != "term" })
+		if got := terms[len(terms)-1][0]; got != want {
+			t.Errorf("terminal %s's keeper ran as %s, want %s", name, got, want)
+		}
+	}
+	ranAs("new", coordtransport.CloudfieldCLIPath)
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
+	c.mu.Unlock()
+	ranAs("old", coordtransport.CLIPath)
+}
+
 // The server runs its binary from the new path only in a container or
 // session VM whose mounts include it: one an older server created, which
 // has only the old path, gets the old one, and so does one it cannot

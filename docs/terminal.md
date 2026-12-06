@@ -27,7 +27,11 @@ navigation** on a narrow screen), or press `g` then `e`. The first open reads
 server's error if the start fails. **Add terminal tab** (`+`) opens another tab,
 up to six. Closing a tab only detaches it. A shell that exits closes its tab.
 When the `main` shell exits, the environment stops, and opening it starts the
-same sandbox again.
+same sandbox again. Each open replays the tab's scrollback and the terminal
+modes its program turned on, such as mouse reporting, so a full-screen program
+keeps working. A new shell keeps the scrollback but starts with those modes off
+and on the normal screen. If a program killed under a running shell leaves
+mouse movement printing text at the prompt, run `reset`.
 
 **Stop environment…** stops the container and every tab process. Your home,
 saved image and unsaved changes remain. Saving, resetting and installing tools
@@ -536,13 +540,16 @@ features added by a later server need a new session.
 
 Session shells, and terminals the agent starts with `cloudfield-internal terminal
 start`, survive a server restart or update too. Each runs under a keeper: an
-`aether-internal acp-keeper term` process in the session sandbox, started as
-root from the staged server binary, that owns the shell's PTY, starts the
+`acp-keeper term` process in the session sandbox, started as root from the
+staged server binary under the name the sandbox provably has
+([coordination.md](coordination.md)), that owns the shell's PTY, starts the
 shell as the session's user and keeps the newest 1 MiB of its output. The server
 attaches to it with a token only the server holds, as it attaches to an
 agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)):
 through the VM's helper, or in a container through a short-lived
-`aether-internal acp-keeper attach` exec. When the next server process recovers the
+`acp-keeper attach` exec, under the name it picks at that attach; a keeper
+that survived a server update keeps the name it started with. When the next
+server process recovers the
 session, or, for a session paused during the restart, when it resumes, it
 reattaches and replays the kept output: the same process keeps
 running, typing, resize and Ctrl-C work, `terminal output` continues from a

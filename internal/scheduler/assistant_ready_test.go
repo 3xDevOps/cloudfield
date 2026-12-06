@@ -103,6 +103,30 @@ func TestAStartWithoutAUsableReadyContainerCreatesOne(t *testing.T) {
 	}
 }
 
+// TestAStartAfterTheImageMovedCreatesOne starts in a new container when the
+// standard image's tag names another image than the ready container was
+// made from.
+func TestAStartAfterTheImageMovedCreatesOne(t *testing.T) {
+	t.Parallel()
+	e, start := newReadyEnv(t)
+	running := start()
+	ready := e.prepareAssistant(t)
+	e.rt.mu.Lock()
+	e.rt.imageIDs = map[string]string{e.sched.cfg.StandardImage: "id-of-a-later-build"}
+	e.rt.mu.Unlock()
+	cid := start()
+	if cid == ready || !e.gone(ready) || !e.gone(running) {
+		t.Fatalf("a start ran in %s; the ready container from the earlier image was %s", cid, ready)
+	}
+	info, err := e.rt.Inspect(t.Context(), cid)
+	if err != nil || info.ImageID != "id-of-a-later-build" {
+		t.Fatalf("the new container's image %q, %v; want id-of-a-later-build", info.ImageID, err)
+	}
+	if e.sched.readyAssistant(e.member.ID) != nil {
+		t.Fatal("the ready container from the earlier image is still kept")
+	}
+}
+
 // TestTheReadyContainerIsReleased destroys the ready container when its
 // window ends, when the member's assistant is removed, and at a server start
 // for one an earlier process recorded; the running container stays.
@@ -125,9 +149,15 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	r.until = time.Now()
 	r.timer.Reset(0)
 	lock.Unlock()
+	// The release runs under the lock, so a free lock means it finished.
 	waitFor(t, "the window's end to release the ready container", func() bool {
-		return e.gone(ready) && e.sched.readyAssistant(e.member.ID) == nil
+		lock.Lock()
+		defer lock.Unlock()
+		return e.sched.readyAssistant(e.member.ID) == nil
 	})
+	if !e.gone(ready) {
+		t.Fatal("the released container still exists")
+	}
 	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the released container is still recorded: %v", err)
 	}

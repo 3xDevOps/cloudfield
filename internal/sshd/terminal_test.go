@@ -545,8 +545,8 @@ func TestTerminalAdmissionSerializesMemberRemoval(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("terminal admission did not reach EnsureTerminal")
+	case result := <-terminalDone:
+		t.Fatalf("terminal admission returned before EnsureTerminal: ack %+v err %v", result.ack, result.err)
 	}
 
 	params, err := json.Marshal(protocol.MemberRemoveParams{MemberID: string(target.ID)})
