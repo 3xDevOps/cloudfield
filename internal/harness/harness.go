@@ -878,11 +878,28 @@ func (p Profile) ModelLaunchEnv(model string) map[string]string {
 // InstructionLaunchArgs are InstructionArgs carrying text for a run whose
 // coordination directory is mounted at dir.
 func (p Profile) InstructionLaunchArgs(dir, text string) []string {
+	quoted, _ := json.Marshal(text)
+	return p.InstructionArgsWith(dir, text, string(quoted))
+}
+
+// InstructionArgValue is what InstructionArgs carry for text: text, or
+// text as a quoted string where they take it quoted.
+func (p Profile) InstructionArgValue(text string) string {
+	if slices.ContainsFunc(p.InstructionArgs, func(a string) bool { return strings.Contains(a, QuotedInstructionsPlaceholder) }) {
+		quoted, _ := json.Marshal(text)
+		return string(quoted)
+	}
+	return text
+}
+
+// InstructionArgsWith are InstructionArgs with plain in place of
+// InstructionsPlaceholder and quoted in place of
+// QuotedInstructionsPlaceholder.
+func (p Profile) InstructionArgsWith(dir, plain, quoted string) []string {
 	if len(p.InstructionArgs) == 0 || dir == "" {
 		return nil
 	}
-	quoted, _ := json.Marshal(text)
-	r := strings.NewReplacer(QuotedInstructionsPlaceholder, string(quoted), InstructionsPlaceholder, text, CoordPlaceholder, dir)
+	r := strings.NewReplacer(QuotedInstructionsPlaceholder, quoted, InstructionsPlaceholder, plain, CoordPlaceholder, dir)
 	out := make([]string, 0, len(p.InstructionArgs))
 	for _, a := range p.InstructionArgs {
 		out = append(out, r.Replace(a))

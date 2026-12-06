@@ -150,8 +150,10 @@ type coordinationLaunch struct {
 
 // newCoordinationLaunch wires lifecycle reporting and, for a launch that
 // does not speak ACP, instructions into context the agent keeps through
-// compaction. dir is the container path of the session directory.
-func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string) (coordinationLaunch, error) {
+// compaction. dir is the container path of the session directory. With
+// marked, the instruction argument holds a marker for the value its file
+// holds, which the next-command script reads as it runs (nextCommand).
+func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string, marked bool) (coordinationLaunch, error) {
 	l := coordinationLaunch{files: make(map[string][]byte), reporter: harness.ReporterNone}
 	maps.Copy(l.files, native.Files)
 	// Lifecycle reporting follows conflict policy; instructions only need the
@@ -172,10 +174,12 @@ func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile ha
 		l.env[coordtransport.WakeEnv] = "1"
 	}
 	if !run.ACP && instructions != "" {
-		l.args = append(l.args, profile.InstructionLaunchArgs(dir, instructions)...)
-		if profile.InstructionsFile != "" {
-			l.files[profile.InstructionsFile] = []byte(instructions + "\n")
+		if marked {
+			l.args = append(l.args, profile.InstructionArgsWith(dir, instructionArgMarker, quotedInstructionArgMarker)...)
+		} else {
+			l.args = append(l.args, profile.InstructionLaunchArgs(dir, instructions)...)
 		}
+		maps.Copy(l.files, instructionFiles(profile, instructions))
 		env := map[string]string{coordtransport.RoleCardEnv: "1"}
 		maps.Copy(env, profile.InstructionLaunchEnv(dir))
 		if l.env == nil {
@@ -224,7 +228,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, given, p); perr != nil {
 			return perr
 		}
-		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions); perr != nil {
+		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions, false); perr != nil {
 			return perr
 		}
 		if p != nil {

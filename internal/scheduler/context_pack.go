@@ -361,7 +361,8 @@ type packFileLock struct {
 }
 
 // lockPackFiles holds run's pack files: its context file, its
-// instructions file where it carries the pack, and its next-command file.
+// instructions file where it carries the pack, and its instruction
+// argument's value.
 // It is held for the store reads and writes and the file writes of one
 // pack's recording or clearing, and nobody waits on ownership, a swap or
 // another session while holding it.
@@ -388,10 +389,15 @@ func (s *Scheduler) lockPackFiles(run domain.RunID) func() {
 	}
 }
 
-// writeContext puts pack in run's context file.
+// writeContext puts pack in run's context file, and takes out the
+// instruction argument's value, which holds an earlier pack.
 func (s *Scheduler) writeContext(run domain.RunID, pack *contextPack) error {
-	if err := s.coordinationSeam().svc.WriteFiles(run, contextFiles(nil, pack)); err != nil {
+	c := s.coordinationSeam()
+	if err := c.svc.WriteFiles(run, contextFiles(nil, pack)); err != nil {
 		return fmt.Errorf("write the session's context file: %w", err)
+	}
+	if err := c.svc.RemoveFile(run, coordtransport.InstructionArgName); err != nil {
+		return fmt.Errorf("%w: %w", errContextStayed, err)
 	}
 	return nil
 }
@@ -433,8 +439,9 @@ func (s *Scheduler) CurrentContextPack(ctx context.Context, run domain.RunID) (s
 	return d.Body, nil
 }
 
-// removeContext takes run's context file out, so it holds no pack: what
-// an open that gives none, or gives what the switch off gives, leaves.
+// removeContext takes run's context file and its instruction argument's
+// value out, so neither holds a pack: what an open that gives none, or
+// gives what the switch off gives, leaves.
 func (s *Scheduler) removeContext(run domain.RunID) error {
 	unlock := s.lockPackFiles(run)
 	defer unlock()
@@ -446,8 +453,10 @@ func (s *Scheduler) removeContextLocked(run domain.RunID) error {
 	if c == nil || c.svc == nil {
 		return nil
 	}
-	if err := c.svc.RemoveFile(run, coordtransport.ContextName); err != nil {
-		return fmt.Errorf("%w: %w", errContextStayed, err)
+	for _, name := range []string{coordtransport.ContextName, coordtransport.InstructionArgName} {
+		if err := c.svc.RemoveFile(run, name); err != nil {
+			return fmt.Errorf("%w: %w", errContextStayed, err)
+		}
 	}
 	return nil
 }
@@ -593,7 +602,21 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	return s.writeInstructionsFile(ctx, entry, run, profile, false, nil)
 }
 
-// writeInstructionsFile writes the instructions file of entry's Standard
+// instructionFiles are the session-directory files that give profile's
+// Standard agent its instructions: its instructions file, and the value
+// of its instruction argument.
+func instructionFiles(profile harness.Profile, instructions string) map[string][]byte {
+	files := map[string][]byte{}
+	if profile.InstructionsFile != "" {
+		files[profile.InstructionsFile] = []byte(instructions + "\n")
+	}
+	if len(profile.InstructionArgs) > 0 {
+		files[coordtransport.InstructionArgName] = []byte(profile.InstructionArgValue(instructions))
+	}
+	return files
+}
+
+// writeInstructionsFile writes the instruction files of entry's Standard
 // agent of profile with what provision writes for run, with pack where
 // packed, and pack in the session's context file. With no pack, the
 // context file is taken out. The caller holds the session's pack files,
@@ -606,7 +629,7 @@ func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised
 	if err != nil {
 		return err
 	}
-	files := map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}
+	files := instructionFiles(profile, instructions)
 	if pack == nil {
 		if err = s.removeContextLocked(run.ID); err != nil {
 			return err

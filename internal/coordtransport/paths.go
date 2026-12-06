@@ -49,6 +49,9 @@ const (
 	// SocketPath is the run's v3 coordination socket inside a container.
 	SocketPath      = MountDir + "/" + SocketName
 	NextCommandName = "next-command"
+	// InstructionArgName holds the value of a Standard agent's instruction
+	// argument, which its next-command script reads as it runs.
+	InstructionArgName = "instruction-arg"
 	// ContextName holds the context pack last given to the session, in
 	// full, where its workspace's knowledge switch is on.
 	ContextName = "context.md"

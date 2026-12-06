@@ -4,12 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -203,6 +198,9 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 // pack it held. It returns writeErr, joined with errContextStayed when the
 // file could not be taken out either.
 func (s *Scheduler) dropInstructionsFile(run domain.RunID, profile harness.Profile, writeErr error) error {
+	if profile.InstructionsFile == "" {
+		return writeErr
+	}
 	if err := s.coordinationSeam().svc.RemoveFile(run, profile.InstructionsFile); err != nil {
 		return errors.Join(writeErr, fmt.Errorf("%w: remove the instructions file: %w", errContextStayed, err))
 	}
@@ -331,11 +329,10 @@ func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervi
 // ClearWithdrawnPacks takes out of each live session's files, in
 // workspace or in every workspace when it is "", a pack it may no longer
 // read: any once its workspace's knowledge switch is off, and one whose
-// text a purge deleted. The context file is removed, a running
-// instructions file that carries the pack gets what the switch off
-// writes, or the role card alone, and a command in the next-command file
-// loses the pack (clearCommandPack). A session whose files cannot be
-// cleared gets the timeline note
+// text a purge deleted. The context file is removed, and a Standard
+// session's instructions file and instruction argument value get what
+// the switch off writes, or the role card alone. A session whose files
+// cannot be cleared gets the timeline note
 // "context pack not taken out of the session's files: <error>"; the
 // change that withdrew the pack stands.
 func (s *Scheduler) ClearWithdrawnPacks(ctx context.Context, workspace domain.WorkspaceID) {
@@ -381,55 +378,11 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 			return purgeErr
 		}
 	}
-	err = errors.Join(s.removeContextLocked(run.ID), s.clearCommandPack(ctx, entry, run, packed))
-	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+	err = s.removeContextLocked(run.ID)
+	if s.entryDriver(entry) == AgentDriver(s.acp) {
 		return err
 	}
 	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
-}
-
-// clearCommandPack rewrites a next-command file that holds a command with
-// the session's new-conversation command, under the same nonce and
-// without a pack: with the role card alone where packed, and what the
-// switch off gives otherwise. It records nothing. The nonce is read from
-// the file, so a file an earlier server wrote is rewritten too. A wake's
-// fallback then starts a new conversation without the pack; a command a
-// switch read stays ignored under its consumed nonce. A switch in
-// progress clears its own command once its swap starts, so its file is
-// left to it. The caller holds the session's pack files.
-func (s *Scheduler) clearCommandPack(ctx context.Context, entry *supervised, run *domain.Run, packed bool) error {
-	s.mu.Lock()
-	dir, cid, switching := entry.coordDir, entry.containerID, entry.switching
-	s.mu.Unlock()
-	if switching != "" {
-		return nil
-	}
-	next, err := os.ReadFile(filepath.Join(dir, coordtransport.NextCommandName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the agent's command: %w", err)
-	}
-	head, body, _ := strings.Cut(string(next), "\n")
-	if body == "" {
-		return nil
-	}
-	nonce := strings.TrimPrefix(head, "# ")
-	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
-	if err != nil {
-		return err
-	}
-	c := s.coordinationSeam()
-	sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
-	script, _, _, _, err := sw.terminalScript(ctx, &standardOpen{packed: packed, run: run}, nonce, argv, run.Model)
-	if err != nil {
-		return err
-	}
-	if err = c.svc.WriteFiles(run.ID, map[string][]byte{coordtransport.NextCommandName: script}); err != nil {
-		return fmt.Errorf("rewrite the agent's command: %w", err)
-	}
-	return nil
 }
 
 // packPurged reports whether a purge deleted the text of delivery d.

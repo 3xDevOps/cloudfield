@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -135,10 +136,24 @@ func TestKnowledgeAPackThatCannotLeaveIsReported(t *testing.T) {
 	}
 }
 
-// After a switch to Standard, the next-command file keeps only its nonce:
-// neither the agent's command nor the pack it carried stays in it, also
-// once the switch is turned off.
-func TestKnowledgeTheNextCommandKeepsNoPackAfterTheSwitch(t *testing.T) {
+// assertNoText fails unless none of texts is in run's next-command file,
+// in its instruction argument value or in its context file.
+func assertNoText(t *testing.T, files sessionFiles, run domain.RunID, why string, texts ...string) {
+	t.Helper()
+	for _, name := range []string{coordtransport.NextCommandName, coordtransport.InstructionArgName, coordtransport.ContextName} {
+		body := files.fileBody(run, name)
+		for _, text := range texts {
+			if strings.Contains(body, text) {
+				t.Fatalf("%s %s %q; want no %q", name, why, body, text)
+			}
+		}
+	}
+}
+
+// After a switch to Standard the agent ran with the pack, which the
+// next-command file never holds: its command reads the instruction
+// argument's value, which a switch-off then rewrites without the pack.
+func TestKnowledgeTheNextCommandNeverHoldsThePack(t *testing.T) {
 	for _, off := range []bool{false, true} {
 		t.Run(map[bool]string{false: "switch to Standard", true: "switch off after"}[off], func(t *testing.T) {
 			h := &hookedMemory{}
@@ -152,14 +167,14 @@ func TestKnowledgeTheNextCommandKeepsNoPackAfterTheSwitch(t *testing.T) {
 			if ran := e.sup.ran(); len(ran) != 1 || !strings.Contains(ran[0], "make fmt-check") {
 				t.Fatalf("the swap ran %q; want the agent's command with the pack", ran)
 			}
+			next := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+			if strings.Contains(next, "make fmt-check") || strings.Contains(next, seed.pinTitle) || !strings.Contains(next, coordtransport.InstructionArgName) {
+				t.Fatalf("next-command file after the switch %q; want the command reading its value, no pack", next)
+			}
 			if off {
 				switchOff(t, e.testEnv)
 				e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
-			}
-			next := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-			nonce, body, _ := strings.Cut(next, "\n")
-			if !strings.HasPrefix(nonce, "# ") || body != "" || strings.Contains(next, seed.pinTitle) {
-				t.Fatalf("next-command file after the switch %q; want its nonce alone", next)
+				assertNoText(t, e.coord, run.ID, "after the switch-off", "<cloudfield-context", "make fmt-check")
 			}
 		})
 	}
@@ -186,7 +201,8 @@ func plantNote(t *testing.T, e *testEnv, text string) string {
 
 // A removed note leaves no copy of its text in a live session's files:
 // not in a Standard Copilot session's context file or instructions file,
-// and not in a switched session's context file or next-command file.
+// and not in a switched session's context file, next-command file or
+// instruction argument value.
 func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 	// The gitleaks generic-api-key sample internal/memory's tests use.
 	const value = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
@@ -240,14 +256,14 @@ func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 			t.Fatalf("context file after the switch %q; want the note in its pack", got)
 		}
 		remove(t, e.testEnv, h, note)
-		files(t, e.coord, run.ID, coordtransport.NextCommandName)
+		files(t, e.coord, run.ID, coordtransport.NextCommandName, coordtransport.InstructionArgName)
 	})
 }
 
 // wokenStandard starts a closed Standard session's VM again from its
 // disk, which leaves in the next-command file the command that starts a
-// new conversation, carrying the pack, in case reopening the old one
-// fails.
+// new conversation, reading the pack from the instruction argument's
+// value, in case reopening the old one fails.
 func wokenStandard(t *testing.T) (*switchEnv, *hookedMemory, packSeed, *domain.Run) {
 	t.Helper()
 	h := &hookedMemory{}
@@ -268,28 +284,28 @@ func wokenStandard(t *testing.T) (*switchEnv, *hookedMemory, packSeed, *domain.R
 	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Relaunch: %v", err)
 	}
-	if before := e.coord.fileBody(run.ID, coordtransport.NextCommandName); !strings.Contains(before, "<cloudfield-context") {
-		t.Fatalf("fallback command after the start %q; want the pack", before)
+	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+	if ran := ranCommand(before, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(before, seed.pinTitle) || !strings.Contains(ran, seed.pinTitle) {
+		t.Fatalf("fallback command after the start %q; want it to read the pack from its value", before)
 	}
 	return e, h, seed, run
 }
 
-// assertPackFreeFallback fails unless the next-command file holds the
-// command of before under its nonce, without the pack.
+// assertPackFreeFallback fails unless the next-command file is before, as
+// the wake wrote it, and neither it nor the instruction argument's value
+// holds the pack.
 func assertPackFreeFallback(t *testing.T, e *switchEnv, run domain.RunID, seed packSeed, before, why string) {
 	t.Helper()
-	after := e.coord.fileBody(run, coordtransport.NextCommandName)
-	nonce, _, _ := strings.Cut(before, "\n")
-	if !strings.HasPrefix(after, nonce+"\n") || !strings.Contains(after, "exec ") || strings.Contains(after, "<cloudfield-context") ||
-		strings.Contains(after, firstLine(seed.ruleText)) {
-		t.Fatalf("fallback command %s %q; want nonce %q and the command without the pack", why, after, nonce)
+	if after := e.coord.fileBody(run, coordtransport.NextCommandName); after != before {
+		t.Fatalf("fallback command %s %q; want the wake's %q", why, after, before)
 	}
+	assertNoText(t, e.coord, run, why, "<cloudfield-context", firstLine(seed.ruleText))
 }
 
 // The command a Standard VM's wake leaves to start a new conversation, in
-// case reopening the old one fails, keeps its nonce and its command and
-// loses its pack once the switch is turned off. A mode switch since then
-// replaced it, and the sweep leaves the switch's file as it is.
+// case reopening the old one fails, starts it without the pack once the
+// switch is turned off. A mode switch since then replaced it with its
+// own, which holds no pack either.
 func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
 	for _, switched := range []bool{false, true} {
 		t.Run(map[bool]string{false: "fallback", true: "switched since"}[switched], func(t *testing.T) {
@@ -303,43 +319,50 @@ func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
 			}
 			switchOff(t, e.testEnv)
 			e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
-			if switched {
-				if after := e.coord.fileBody(run.ID, coordtransport.NextCommandName); after != before {
-					t.Fatalf("next-command file after the sweep %q; want the switch's %q as it was", after, before)
-				}
-				return
-			}
 			assertPackFreeFallback(t, e, run.ID, seed, before, "after the switch-off")
 		})
 	}
 }
 
 // A server that restarted after the wake holds nothing of it in memory: a
-// purge still takes the pack out of the wake's fallback command, and out
-// of the session's context file.
+// purge still takes the pack out of what the wake's fallback command
+// reads, and out of the session's context file.
 func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheFallback(t *testing.T) {
 	e, h, seed, run := wokenStandard(t)
 	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
 	woke := latestDelivery(t, e.testEnv, run.ID).ID
 	s2 := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
 	waitFor(t, "the recovered agent's open", func() bool { return latestDelivery(t, e.testEnv, run.ID).ID != woke })
-	if got := e.coord.fileBody(run.ID, coordtransport.NextCommandName); got != before {
-		t.Fatalf("next-command file after the restart %q; want the wake's %q", got, before)
-	}
 	purgePin(t, e.testEnv, h, seed)
 	s2.ClearWithdrawnPacks(t.Context(), "")
 	assertPackFreeFallback(t, e, run.ID, seed, before, "after the restart and the purge")
-	if after := e.coord.fileBody(run.ID, coordtransport.NextCommandName); strings.Contains(after, seed.pinTitle) {
-		t.Fatalf("fallback command after the restart and the purge %q; want no purged text", after)
-	}
-	if got, ok := contextFile(e.coord.root, run.ID); ok {
-		t.Fatalf("context file after the restart and the purge %q; want it gone", got)
-	}
+	assertNoText(t, e.coord, run.ID, "after the restart and the purge", seed.pinTitle)
 }
 
-// A switch to Enhanced that fails brings the terminal back on a command
-// that carries the pack, which leaves the next-command file once the
-// terminal read it.
+// A note unpinned after the wake leaves the next open's pack while the
+// wake's fallback was written with it; once the note is removed, neither
+// the fallback nor what it reads holds its text.
+func TestKnowledgeAnUnpinnedThenRemovedNoteLeavesTheFallback(t *testing.T) {
+	e, h, seed, run := wokenStandard(t)
+	if _, err := h.Unpin(t.Context(), e.member.ID, protocol.MemoryUnpinParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	purgePin(t, e.testEnv, h, seed)
+	if d := latestDelivery(t, e.testEnv, run.ID); d.Purged {
+		t.Fatalf("latest delivery after the removal %+v; want the resume's, which the removal kept", d)
+	}
+	e.sched.ClearWithdrawnPacks(t.Context(), "")
+	assertNoText(t, e.coord, run.ID, "after the unpinned note's removal", seed.pinTitle)
+}
+
+// A switch to Enhanced that fails brings the terminal back on the pack,
+// which the next-command file does not hold.
 func TestKnowledgeAFailedSwitchToEnhancedLeavesNoPackInTheNextCommand(t *testing.T) {
 	h := &hookedMemory{}
 	e := newSwitchEnv(t, withHookedMemory(t, h))
@@ -355,22 +378,23 @@ func TestKnowledgeAFailedSwitchToEnhancedLeavesNoPackInTheNextCommand(t *testing
 	if ran := e.sup.ran(); len(ran) != 2 || !strings.Contains(ran[1], "'--resume=tui-session'") || !strings.Contains(ran[1], "make fmt-check") {
 		t.Fatalf("the supervisor ran %q; want the shell, then the terminal back with the pack", ran)
 	}
-	next := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-	if nonce, body, _ := strings.Cut(next, "\n"); !strings.HasPrefix(nonce, "# ") || body != "" || strings.Contains(next, seed.pinTitle) {
-		t.Fatalf("next-command file after the failed switch %q; want its nonce alone", next)
+	if next := e.coord.fileBody(run.ID, coordtransport.NextCommandName); strings.Contains(next, "make fmt-check") || strings.Contains(next, seed.pinTitle) {
+		t.Fatalf("next-command file after the failed switch %q; want no pack", next)
 	}
 }
 
-// A sweep while a switch to Standard waits on its swap leaves the switch's
-// command, which reopens the conversation, to that switch.
-func TestKnowledgeASweepLeavesASwitchInProgress(t *testing.T) {
+// A purge while a switch to Standard waits on its swap, which then fails,
+// leaves none of the purged text in the session's files.
+func TestKnowledgeAPurgeDuringAFailingSwitchLeavesNoText(t *testing.T) {
 	h := &hookedMemory{}
 	e := newSwitchEnv(t, withHookedMemory(t, h))
 	seed := seedKnowledge(t, e.testEnv, h.Service, true)
 	run := e.launch(t, "say pong", domain.LaunchACP)
 	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
 	hold := make(chan struct{})
-	e.sup.hold = hold
+	e.sup.mu.Lock()
+	e.sup.hold, e.sup.faults = hold, []string{"down"}
+	e.sup.mu.Unlock()
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
 	waitFor(t, "the switch's command", func() bool {
@@ -378,11 +402,12 @@ func TestKnowledgeASweepLeavesASwitchInProgress(t *testing.T) {
 	})
 	purgePin(t, e.testEnv, h, seed)
 	e.sched.ClearWithdrawnPacks(t.Context(), "")
+	e.sup.mu.Lock()
+	e.sup.hold = nil
+	e.sup.mu.Unlock()
 	close(hold)
-	if err := <-done; err != nil {
-		t.Fatalf("switch to Standard: %v", err)
+	if err := <-done; err == nil {
+		t.Fatal("a switch whose terminal never started succeeded")
 	}
-	if ran := e.sup.ran(); len(ran) != 1 || !strings.Contains(ran[0], "'--resume=") {
-		t.Fatalf("the swap ran %q; want the switch's command that reopens the conversation", ran)
-	}
+	assertNoText(t, e.coord, run.ID, "after the purge and the failed switch", seed.pinTitle)
 }

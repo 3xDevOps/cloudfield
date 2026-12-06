@@ -200,9 +200,10 @@ func diskStart(t *testing.T, exited bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Join(e.coord.root, string(run.ID))
 	for what, script := range map[string]string{"the resume": command[len(command)-1], "the new conversation": string(next)} {
-		if !strings.Contains(script, firstLine(d.InlineBody)) || strings.Contains(script, "<team-memory") {
-			t.Fatalf("%s is %q; want the relaunch's pack", what, script)
+		if ran := ranCommand(script, dir); strings.Contains(script, firstLine(d.InlineBody)) || !strings.Contains(ran, firstLine(d.InlineBody)) || strings.Contains(ran, "<team-memory") {
+			t.Fatalf("%s is %q; want it to read the relaunch's pack from its file", what, script)
 		}
 	}
 }
@@ -296,7 +297,7 @@ func TestKnowledgeAStandardOpenTriesTheHoldOnce(t *testing.T) {
 		next := filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName)
 		waitFor(t, "the terminal's command written", func() bool {
 			body, _ := os.ReadFile(next)
-			return strings.Contains(string(body), "You are Cloudfield session")
+			return strings.Contains(ranCommand(string(body), filepath.Dir(next)), "You are Cloudfield session")
 		})
 		release()
 		// Long enough for a pack given at the release to run while the
@@ -412,7 +413,7 @@ func TestKnowledgeARolledBackSwitchKeepsTheNotice(t *testing.T) {
 			addRule(t, e.testEnv, h.Service)
 			if fault == "command not written" {
 				e.coord.failWrite = func(files map[string][]byte) error {
-					if strings.Contains(string(files[coordtransport.NextCommandName]), "<cloudfield-context") {
+					if strings.Contains(string(files[coordtransport.InstructionArgName]), "<cloudfield-context") {
 						return errors.New("no space left on device")
 					}
 					return nil

@@ -291,22 +291,17 @@ off:
   owner's.
 - Removing or purging a note or rule version a live session's pack
   holds, deleting a session a pack names, and turning the switch off
-  each clear the files of every live session concerned at once: the
-  file is removed, and a running Copilot or opencode instructions file
-  that carries the pack gets the role card alone, or what the switch off
-  writes. An instructions file that cannot be rewritten is removed, with
-  the timeline note `instructions file not rewritten: <error>`. A
-  session whose files cannot be cleared gets the timeline note
+  each clear the files of every live session concerned at once, found
+  from the session alone, also after a server restart: `context.md` is
+  removed, and a Standard session's Copilot or opencode instructions
+  file and its `instruction-arg` file get the role card alone, or what
+  the switch off writes. An instructions file that cannot be rewritten
+  is removed, with the timeline note
+  `instructions file not rewritten: <error>`. A session whose files
+  cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
-  removal, purge or switch-off still stands. A `next-command` file that
-  holds a command, such as the one a Standard VM's wake leaves there to
-  start a new conversation should reopening the old one fail, is
-  rewritten under the same nonce, its first line, with the new
-  conversation's command and no pack. The nonce is read from the file,
-  so this holds after a server restart too. Nothing is recorded, so
-  until the next open such a new conversation starts without the pack.
-  A file a switch between Standard and Enhanced is writing is left to
-  that switch.
+  removal, purge or switch-off still stands. Nothing is recorded, so a
+  new conversation a fallback starts before the next open has no pack.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
@@ -377,13 +372,16 @@ relaunch of a frozen session) gives the agent nothing on a system prompt or deve
 instructions route, so its pack is recorded with no route bytes and
 owes the agent a notice. A task the agent was launched with is never
 sent again, so an open of such a session records its pack the same way.
-A switch to Standard, and a failed switch to Enhanced that brings the
-terminal back, writes the agent's command, with the pack in its
-arguments, to the session's `next-command` file, and once the agent's
-terminal has read it leaves only the file's first line, its nonce, so
-the pack does not stay there. A file that cannot be rewritten is
-removed; one that cannot be removed either gets the timeline note
-`agent command not cleared: <error>`.
+The session's `next-command` file, the command a switch to Standard
+starts and a Standard VM's wake leaves to start a new conversation should
+reopening the old one fail, never holds instructions or a pack. For
+Claude Code, Codex, Pi and omp, which take instructions as an argument,
+the command reads that argument's value from the session's
+`/run/aether/instruction-arg` file as it runs; a missing file gives
+empty instructions. The command a Standard VM's wake starts reads it the
+same way. Every open that records a pack writes that file with the
+pack, or removes it, so it never holds an older pack than the
+session's last.
 A switch to Standard whose terminal does not start, or whose command
 cannot be written, leaves the session Enhanced: its pack is not given,
 and owes the agent a notice, which the pack the reopened Enhanced
