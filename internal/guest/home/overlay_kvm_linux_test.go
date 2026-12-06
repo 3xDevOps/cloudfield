@@ -39,7 +39,7 @@ func TestKVMIsolatedHomeDirectoryCopiesUp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() {
-		_ = Serve(l, Config{Shares: []Share{{Source: home, ReadOnly: true}, {Source: home, Subpath: "dir/login.json"}}}, Reserve{MinFree: -1})
+		_ = Serve(l, Config{Shares: []Share{{Source: home, ReadOnly: true}, {Source: home, Subpath: "dir/login.json"}}}, Reserve{MinFree: -1}, "")
 	}()
 	if err = Mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)

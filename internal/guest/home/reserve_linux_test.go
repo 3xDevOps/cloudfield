@@ -196,7 +196,7 @@ func TestServeMeasuresTheFilesystemOfItsReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: dir}}}
-	go func() { _ = Serve(l, cfg, Reserve{Dir: dir, MinFree: math.MaxInt64}) }()
+	go func() { _ = Serve(l, cfg, Reserve{Dir: dir, MinFree: math.MaxInt64}, "") }()
 	t.Cleanup(func() { _ = l.Close() })
 	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

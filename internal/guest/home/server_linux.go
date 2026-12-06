@@ -47,10 +47,14 @@ const (
 // and directories is opened, a read-only share is never written, device
 // nodes are never created, and new files get cfg's owner and no set-ID bits.
 // While the data filesystem is below reserve, no file takes more space than
-// it has held.
-func Serve(l net.Listener, cfg Config, reserve Reserve) error {
+// it has held. Unless held is "", the file held says whether the VM holds
+// a lock, until Serve returns and removes it.
+func Serve(l net.Listener, cfg Config, reserve Reserve, held string) error {
 	s := newServer(cfg, reserve)
 	defer s.close()
+	if held != "" {
+		s.mark(held)
+	}
 	ticks := time.NewTicker(leaseTick)
 	defer ticks.Stop()
 	stop := make(chan struct{})
@@ -84,6 +88,9 @@ type server struct {
 	mu      sync.Mutex
 	handles map[uint64]*openFile
 	locks   locks
+	marker  marker
+	// markerGap is the constant markerGap; tests shorten it.
+	markerGap time.Duration
 
 	// waitSlice bounds one waiting Lock call; waiting counts them.
 	waitSlice time.Duration
@@ -114,7 +121,7 @@ type share struct {
 
 func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
-		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1,
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1, markerGap: markerGap,
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
 		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 	}
@@ -134,6 +141,7 @@ func (s *server) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.locks.close()
+	s.unmark()
 	for id, f := range s.handles {
 		_ = f.Close()
 		delete(s.handles, id)

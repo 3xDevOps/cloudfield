@@ -8,12 +8,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// LockLease is how long the service keeps the locks of a guest it has not
-// heard a lock call from. It is hostproto.Grace, within which a host and
-// its primary must hear each other for their link to count as up;
-// docs/vm-guest.md states the pair.
-const LockLease = 30 * time.Second
-
 // LockRenewInterval is how often a guest that holds or waits for a lock
 // sends a lock call, LockRenew when it has nothing else to send.
 const LockRenewInterval = 10 * time.Second
@@ -48,9 +42,13 @@ func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() 
 // misses a stall spent waiting for it. A lapse first waits for the calls
 // the gate let through, and holds off the later ones, which then meet the
 // new generation; it reads the time again after that wait, which a freeze
-// of the monitor can stretch.
+// of the monitor can stretch. Each tick also retries a failed write of the
+// marker.
 func (s *server) tick(now func() time.Time) {
 	s.mu.Lock()
+	if s.marker.failing {
+		s.writeMarker(len(s.locks.records)+len(s.locks.flocks) > 0)
+	}
 	s.silent++
 	due := s.lapseDue(now)
 	s.mu.Unlock()
@@ -66,6 +64,7 @@ func (s *server) tick(now func() time.Time) {
 	}
 	held := len(s.locks.records) + len(s.locks.flocks)
 	s.locks.close()
+	s.noteLocks()
 	s.lockSeq++
 	s.lockGen++
 	slog.Warn("home: released the locks of a guest not heard from", "locks", held, "after", LockLease)
