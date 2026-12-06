@@ -40,7 +40,7 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 	of := &openFile{share: e.share, writer: writes(flags)}
 	if e.isRoot() && e.share.Pinned && !e.share.ReadOnly {
 		if of.writer {
-			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0)
+			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0, true)
 		} else {
 			of.stage = s.stageOf(e.share, true)
 		}
@@ -96,7 +96,7 @@ type openFile struct {
 func (f *openFile) Close() error {
 	err := f.File.Close()
 	if f.stage != nil {
-		f.stage.release()
+		f.stage.release(f.writer)
 	}
 	return err
 }
@@ -330,7 +330,7 @@ func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*gues
 	f, errno := s.handle(req.GetPath(), req.GetHandle())
 	switch {
 	case errno != 0:
-	case f.stage != nil:
+	case f.stage != nil && f.writer:
 		errno = f.stage.publish(false)
 	default:
 		errno = withFD(f.File, func(fd int) syscall.Errno {

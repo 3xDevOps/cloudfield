@@ -210,3 +210,41 @@ func TestAPinnedNameRemovedOrReplacedWhileStaged(t *testing.T) {
 	f.release()
 	expectNoLeftovers(t, filepath.Dir(host))
 }
+
+// A reader sharing the stage keeps reading it after the last writer
+// closes, but the stage no longer stands for the file: a mode set by path
+// then reaches the file, and the reader's Fsync publishes nothing, before
+// the writer closes or after.
+func TestAStageHeldOnlyByAReaderIsNotTheFile(t *testing.T) {
+	home := pinnedHome(t)
+	rel := pinnedNames[1]
+	host := filepath.Join(home, rel)
+	old, next := madeUp(rel, "old", 300), madeUp(rel, "new", 120)
+	a, b := pinnedVM(t, home), pinnedVM(t, home)
+
+	w := openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+	w.truncate(0)
+	r := openPinned(t, a, pinnedShare(rel), unix.O_RDONLY)
+	r.fsync()
+	expectWhole(t, "a reader's fsync of the writer's truncate", home, rel, b, old)
+	w.release()
+	r.fsync()
+	expectWhole(t, "a reader's fsync after the writer closed", home, rel, b, old)
+	r.release()
+
+	w = openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+	w.truncate(0)
+	w.write(0, next)
+	r = openPinned(t, a, pinnedShare(rel), unix.O_RDONLY)
+	w.fsync()
+	w.release()
+	r.chmod(0o604)
+	if got := r.readAll(); got != next {
+		t.Errorf("the reader reads %.40q, want the version it opened", got)
+	}
+	r.release()
+	expectWhole(t, "the reader closed", home, rel, b, next)
+	if info, err := os.Stat(host); err != nil || info.Mode().Perm() != 0o604 {
+		t.Errorf("the file's mode after a chmod answered as done: %v, %v; want 604", info.Mode().Perm(), err)
+	}
+}

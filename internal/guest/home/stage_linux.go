@@ -20,13 +20,15 @@ const maxStaged = 1 << 20
 // stage is one VM's version of a pinned file while the VM has it open for
 // writing: an unnamed file in the pinned file's directory that every handle
 // of the VM writing the file, and every one opened while the stage holds an
-// unpublished change, reads and writes.
+// unpublished change, reads and writes. It stands for the file until its
+// last write handle closes; readers that share it keep it until they close.
 type stage struct {
 	s  *server
 	sh *share
 	fd int
-	// users counts the handles bound to the stage, under s.stageMu.
-	users int
+	// users counts the handles bound to the stage, and writers those that
+	// write, under s.stageMu.
+	users, writers int
 	// mu orders publications; dirty is whether the stage changed since the
 	// last.
 	mu    sync.Mutex
@@ -45,12 +47,16 @@ func pinnedDir(sh *share, flags int) (int, error) {
 // to: the VM's current one, or a new one holding the file's content, none
 // with trunc. It returns nil, for a write in place, when sh's file is not a
 // regular file of at most maxStaged bytes, when the data filesystem is below
-// its reserve, and when the filesystem has no unnamed files.
-func (s *server) stageFor(sh *share, trunc bool) *stage {
+// its reserve, and when the filesystem has no unnamed files. A size set by
+// path binds to it as no writer.
+func (s *server) stageFor(sh *share, trunc, writer bool) *stage {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	if st := s.stages[sh.index]; st != nil {
 		st.users++
+		if writer {
+			st.writers++
+		}
 		return st
 	}
 	if s.space.low() != 0 {
@@ -85,6 +91,9 @@ func (s *server) stageFor(sh *share, trunc bool) *stage {
 		return nil
 	}
 	st := &stage{s: s, sh: sh, fd: fd, users: 1}
+	if writer {
+		st.writers = 1
+	}
 	s.stages[sh.index] = st
 	return st
 }
@@ -102,14 +111,29 @@ func (s *server) stageOf(sh *share, dirty bool) *stage {
 	return st
 }
 
-// release drops a reference; the last one discards what is unpublished.
-func (st *stage) release() {
+// written reports whether a write handle holds the stage.
+func (st *stage) written() bool {
 	st.s.stageMu.Lock()
 	defer st.s.stageMu.Unlock()
-	if st.users--; st.users > 0 {
+	return st.writers > 0
+}
+
+// release drops a reference, a writer's with writer. Once no writer holds
+// the stage, the VM's next handle binds to the file again; the last
+// reference discards what is unpublished.
+func (st *stage) release(writer bool) {
+	st.s.stageMu.Lock()
+	defer st.s.stageMu.Unlock()
+	if writer {
+		st.writers--
+	}
+	st.users--
+	if (st.writers == 0 || st.users == 0) && st.s.stages[st.sh.index] == st {
+		delete(st.s.stages, st.sh.index)
+	}
+	if st.users > 0 {
 		return
 	}
-	delete(st.s.stages, st.sh.index)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	_ = unix.Close(st.fd)

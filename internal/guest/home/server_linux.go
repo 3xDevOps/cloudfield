@@ -346,7 +346,7 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 	defer e.close()
 	if e.isRoot() {
 		if st := s.stageOf(e.share, true); st != nil {
-			defer st.release()
+			defer st.release(false)
 			return s.entryReply(statFD(st.fd))
 		}
 	}
@@ -398,16 +398,16 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	}
 	// The kernel sends a chmod or utimes through a descriptor by path.
 	if e.isRoot() {
-		st, own := s.stageOf(e.share, false), false
+		st := s.stageOf(e.share, false)
 		// A size set by path with no stage is a whole rewrite of its own.
 		if st == nil && req.Size != nil && e.share.Pinned {
-			st, own = s.stageFor(e.share, false), true
+			st = s.stageFor(e.share, false, false)
 		}
 		if st != nil {
-			defer st.release()
+			defer st.release(false)
 			st.dirty.Store(true)
 			attr, errno := setattrFD(st.fd, &s.space, req)
-			if errno == 0 && own {
+			if errno == 0 && !st.written() {
 				errno = st.publish(false)
 			}
 			return s.entryReply(attr, errno), nil
