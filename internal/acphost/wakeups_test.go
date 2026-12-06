@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 )
 
@@ -115,6 +117,43 @@ func TestDenyToolsRefusesTimersAndSetsNoWakeup(t *testing.T) {
 		}
 		if got := s.State().WakeupPending; got != tc.pending {
 			t.Errorf("deny %v: wakeup pending %v, want %v", tc.deny, got, tc.pending)
+		}
+	}
+}
+
+// TestDenyToolsDecidesByTheToolCallsName asks permission for a tool call
+// named Bash and for one whose name never arrives: with tools denied, the
+// first is allowed and the second refused once the wait for its name ends.
+func TestDenyToolsDecidesByTheToolCallsName(t *testing.T) {
+	shortenAnnounceWait(t)
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	got := make(chan string, 2)
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "bash-1", "title": "ls", "kind": "execute", "status": "pending",
+			"_meta": map[string]any{"claudeCode": map[string]any{"toolName": "Bash"}}})
+		for _, id := range []string{"bash-1", "unnamed-1"} {
+			res, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
+				"sessionId": m.sessionID(),
+				"toolCall":  map[string]any{"toolCallId": id, "title": id, "kind": "other", "status": "pending"},
+				"options": []any{
+					map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+					map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+				},
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			got <- string(res)
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, _ := startMock(t, m, Config{AutoAllow: true, DenyTools: []string{"ScheduleWakeup", "CronCreate"}})
+	if _, err := s.Prompt(t.Context(), textPrompt("go"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"allow", "reject"} {
+		if res := <-got; res != `{"outcome":{"optionId":"`+want+`","outcome":"selected"}}` {
+			t.Errorf("answer %s, want %s", res, want)
 		}
 	}
 }

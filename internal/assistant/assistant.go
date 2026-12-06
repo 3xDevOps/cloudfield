@@ -591,7 +591,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
-	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), acphost.Config{
+	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
@@ -601,8 +601,11 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		Logger:          slog.Default().With("assistant", m.id),
 		OnState:         s.onState(m, own.Load),
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
-		DenyTools:       scheduler.AssistantDeniedTools,
-	})
+	}
+	if agent == "claude" {
+		cfg.DenyTools = scheduler.AssistantDeniedTools
+	}
+	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), cfg)
 	own.Store(acpSess)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: open the %s session%s: %w", agent, stderr.suffix(), err), stopExec(exec))

@@ -683,9 +683,6 @@ func TestIntegrationAssistantRemoveDuringStart(t *testing.T) {
 	}
 }
 
-// TestIntegrationAssistantCrash ends the adapter behind the assistant's back:
-// the next prompt starts a new one whose recorded identity survives the old
-// session's late cleanup, and a reset after another crash is not undone.
 // TestIntegrationAssistantRefusesTimers has the scripted agent ask for and
 // then complete ScheduleWakeup and CronCreate in the person's assistant
 // session: the container gets managed settings that deny both, and the
@@ -717,6 +714,9 @@ func TestIntegrationAssistantRefusesTimers(t *testing.T) {
 	}
 }
 
+// TestIntegrationAssistantCrash ends the adapter behind the assistant's back:
+// the next prompt starts a new one whose recorded identity survives the old
+// session's late cleanup, and a reset after another crash is not undone.
 func TestIntegrationAssistantCrash(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

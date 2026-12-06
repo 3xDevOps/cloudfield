@@ -122,8 +122,8 @@ type connEvents interface {
 	// flushText writes the streamed text the session still buffers.
 	flushText()
 	// deniedTool reports whether tool call toolCallID is of a tool the
-	// session refuses.
-	deniedTool(toolCallID string) bool
+	// session refuses, or errRequestCancelled once cancelled is closed.
+	deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (bool, error)
 	requestOpened(r Request)
 	requestClosed(r Request)
 	// notice writes a notice item into the session.
@@ -761,7 +761,11 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	for _, o := range p.Options {
 		req.Options = append(req.Options, Option{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
 	}
-	if c.events.deniedTool(tc.ToolCallID) {
+	denied, err := c.events.deniedTool(ctx, tc.ToolCallID, cancelled)
+	if err != nil {
+		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+	}
+	if denied {
 		reject := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "reject_once" })
 		if reject < 0 {
 			reject = slices.IndexFunc(req.Options, func(o Option) bool { return strings.HasPrefix(o.Kind, "reject_") })

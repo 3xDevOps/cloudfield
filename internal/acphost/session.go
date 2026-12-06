@@ -71,7 +71,9 @@ type Config struct {
 	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
 	// DenyTools names tools the session refuses: a permission request for
 	// one is rejected, before AutoAllow and AutoAnswer, and a completed call
-	// of one sets no wakeup.
+	// of one sets no wakeup. With it set, a request whose tool call names no
+	// tool within childAnnounceWait is rejected too, so it suits only an
+	// agent that names every tool call, as Claude's adapter does.
 	DenyTools []string
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
@@ -292,6 +294,7 @@ type Session struct {
 	workflows  map[string]*workflowState
 	wakeups    agentWakeups
 	denied     map[string]bool
+	updated    chan struct{} // closed and replaced at each update while denied is set
 	endedTasks map[string]string
 	endedOrder []string
 	lastUpdate time.Time
@@ -350,6 +353,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		endedTasks: make(map[string]string),
 		wakeups:    newAgentWakeups(denied),
 		denied:     denied,
+		updated:    make(chan struct{}),
 		spend:      Spend{Total: cfg.Cost},
 		openedAt:   time.Now(),
 	}
@@ -904,6 +908,10 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 		}
 	}
 	s.proj.update(parent, raw)
+	if len(s.denied) > 0 {
+		close(s.updated)
+		s.updated = make(chan struct{})
+	}
 	// A background subagent's output is not the main agent working: it does
 	// not keep an autonomous turn open.
 	if main || s.adoptedTurn || s.proj.awaited(launch) {
@@ -918,10 +926,34 @@ func (s *Session) authStatus(raw json.RawMessage) {
 	s.emitLocked(Item{Kind: KindAuthStatus, Auth: raw})
 }
 
-func (s *Session) deniedTool(toolCallID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.denied[s.proj.toolName(toolCallID)]
+// deniedTool reports whether tool call toolCallID is of a denied tool. The
+// SDK runs each request on its own goroutine while notifications queue in
+// order, so the tool call that names the tool may not be handled yet: it
+// waits for the name, and refuses a call still unnamed after
+// childAnnounceWait. It returns errRequestCancelled once cancelled is closed.
+func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (bool, error) {
+	if len(s.denied) == 0 {
+		return false, nil
+	}
+	deadline := time.NewTimer(childAnnounceWait)
+	defer deadline.Stop()
+	for {
+		s.mu.Lock()
+		name, updated := s.proj.toolName(toolCallID), s.updated
+		s.mu.Unlock()
+		if name != "" {
+			return s.denied[name], nil
+		}
+		select {
+		case <-updated:
+		case <-deadline.C:
+			return true, nil
+		case <-cancelled:
+			return false, errRequestCancelled
+		case <-ctx.Done():
+			return false, errRequestCancelled
+		}
+	}
 }
 
 func (s *Session) requestOpened(r Request) {

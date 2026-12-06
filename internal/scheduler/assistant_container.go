@@ -166,8 +166,8 @@ func (s *Scheduler) memberLock(locks *map[domain.MemberID]*sync.Mutex, member do
 
 // assistantContainerPlan is the member's assistant container: the standard
 // image, the assistant home, and read-only the instructions, every agent's
-// install and empty managed-settings directories. It mounts nothing from the
-// member's home, which their runs write.
+// install and the managed settings the server writes. It mounts nothing from
+// the member's home, which their runs write.
 func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.MemberID, key string) (runtime.Spec, error) {
 	if s.cfg.AssistantDir == "" {
 		return runtime.Spec{}, errors.New("scheduler: the assistant needs the server's data directory")
