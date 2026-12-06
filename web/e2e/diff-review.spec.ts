@@ -1,7 +1,10 @@
 // Review comments on the Changes view against a real server: the agent writes
 // a file, the reviewer comments on a line and on a dragged range, and the one
-// message they become reaches the agent's terminal.
+// message they become reaches the agent's terminal. A snapshot that fails
+// shows its error beside the diff until the next one succeeds.
 
+import { renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
@@ -91,4 +94,37 @@ test('comments on the diff reach the agent as one message', async ({ page, aethe
 
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
   await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent read: say why')
+})
+
+test('a failed snapshot says the diff is not current until one succeeds', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server.addr, repo)
+  aether.installAgent(await memberID(alice), 'claude', agent)
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+    workspace_id: workspaces[0].id,
+    harness: 'claude',
+    task: 'write the file under review',
+  })
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`${alice.url}&run=${run.id}&view=changes`)
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+  await expect(async () => {
+    await refresh.click()
+    await expect(page.getByRole('region', { name: 'review.txt' })).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 3 * 60 * 1000 })
+
+  // A file in place of the session's snapshot store fails every snapshot.
+  const checkout = path.join(aether.server.dataDir, 'checkouts', run.id)
+  renameSync(`${checkout}.diffsnap`, `${checkout}.away`)
+  writeFileSync(`${checkout}.diffsnap`, '')
+  writeFileSync(path.join(checkout, 'later.txt'), 'later\n')
+  const line = page.getByText(/^Diff not current since .+: .+/)
+  await expect(line).toBeVisible({ timeout: 60_000 })
+
+  rmSync(`${checkout}.diffsnap`)
+  renameSync(`${checkout}.away`, `${checkout}.diffsnap`)
+  await expect(line).toBeHidden({ timeout: 60_000 })
 })

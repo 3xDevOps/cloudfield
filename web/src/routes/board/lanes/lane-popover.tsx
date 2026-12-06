@@ -14,7 +14,7 @@ import type { Conversation } from '@/routes/board/lanes/mail'
 import type { FamilyLane, RunLane } from '@/routes/board/lanes/model'
 import { segmentLabel } from '@/routes/board/lanes/segments'
 import { useStore } from '@/store'
-import { diffTotals } from '@/store/diff'
+import { diffTotals, notCurrentLine } from '@/store/diff'
 import { messageScopeKey, scopeMessages, useMessageList, type MessageScope } from '@/store/messages'
 
 const iso = (t: number) => new Date(t).toISOString()
@@ -73,7 +73,8 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
           words.label !== stateName(card) && words.label,
           words.detail,
           card.next,
-          run.branch && `${run.branch}${totals ? ` +${totals.additions} −${totals.deletions}` : ''}`,
+          run.branch && `${run.branch}${totals && !snapshot?.notCurrent ? ` +${totals.additions} −${totals.deletions}` : ''}`,
+          snapshot?.notCurrent && notCurrentLine(snapshot.notCurrent, now),
           pending > 0 && `${pending} ${pending === 1 ? 'input' : 'inputs'} waiting`,
           overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${sharedFiles} files`,
           segment && (segment.state === 'unloaded'

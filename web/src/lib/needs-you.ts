@@ -13,7 +13,7 @@ import type {
   ServerEdge,
   Workspace,
 } from '@/lib/types'
-import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
@@ -284,7 +284,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       // Mirrors domain.AgentMailReason.
       if (message?.via === agentMailVia) return 'The agent has unread mail. Cloudfield will type a line telling it to read its inbox.'
       const sender = message ? message.actor_display_name ?? memberName(message.actor_id, ctx) : 'A teammate'
-      return `${sender} sent a message, approve to deliver`
+      return `${sentVia(sender, message?.via)} sent a message, approve to deliver`
     },
     action: () => ({ kind: 'open', label: 'Review message' }),
     since: (run, ctx) => queuedMessages(run, ctx)[0]?.created_at,
@@ -304,7 +304,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     reason: (run, ctx) => {
       const question = openRoomQuestions(run, ctx)[0]
       if (!question) return 'A teammate asked a question'
-      return `${question.actor_display_name ?? memberName(question.actor_id, ctx)} asked you: ${question.body}`
+      return `${sentVia(question.actor_display_name ?? memberName(question.actor_id, ctx), question.via)} asked you: ${question.body}`
     },
     since: (run, ctx) => openRoomQuestions(run, ctx)[0]?.created_at,
   }),

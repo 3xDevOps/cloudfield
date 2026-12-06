@@ -18,6 +18,8 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	due := "2026-11-29T10:00:45Z"
 	kept := map[string]protocol.RoomMessage{
 		"sent":         {State: protocol.RoomMessageSent},
+		"by-assistant": {State: protocol.RoomMessageSent, Via: "the Assistant"},
+		"by-connector": {State: protocol.RoomMessageSent, Via: "the \u0410ssistant"},
 		"queued":       {State: protocol.RoomMessageQueued, DeliverAfter: &due},
 		"refused":      {State: protocol.RoomMessageNotSent, Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: injection}},
 		"uncertain":    {State: protocol.RoomMessageUncertain},
@@ -26,6 +28,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"dropped":      {State: protocol.RoomMessageNotSent, DeliveredAt: &due, AgentDelivery: "queued", Failure: &protocol.RoomMessageFailure{Code: "agent_disconnected", Message: injection}},
 		"taken":        {State: protocol.RoomMessageUncertain, AgentDelivery: "delivered"},
 		"a-reply":      {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
+		"a-comment":    {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageComment, Via: "the Assistant"},
 		"a-notice":     {State: protocol.RoomMessageSent, Via: "agent mail"},
 		"held":         {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
 		"steerable":    {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSteerable: true},
@@ -68,6 +71,18 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 
 	if text, _, m := status("sent"); m["state"] != "sent" || m["write"] != writeDone || text != "Your message to session run-1 with that idempotency_key is sent." {
 		t.Fatalf("a sent message = %q %v", text, m)
+	}
+	if _, _, m := status("by-assistant"); m["state"] != "sent" || m["from_assistant"] != true || m["connector"] != nil {
+		t.Fatalf("a message the assistant sent = %v, want from_assistant", m)
+	}
+	if _, _, m := status("by-connector"); m["from_assistant"] != nil || m["connector"] != "the \u0410ssistant" {
+		t.Fatalf("a message a connector named like the Assistant sent = %v, want its connector and no from_assistant", m)
+	}
+	if _, _, m := status("a-comment"); m["state"] != keyTaken || m["from_assistant"] != true {
+		t.Fatalf("a comment the assistant posted under the key = %v, want from_assistant", m)
+	}
+	if _, _, m := status("sent"); m["from_assistant"] != nil || m["connector"] != nil {
+		t.Fatalf("a message sent in person = %v, want no sender mark", m)
 	}
 	if text, _, m := status("queued"); m["state"] != "queued" || m["write"] != writePending || m["deliver_after"] != due || !strings.Contains(text, "not yet delivered") {
 		t.Fatalf("a queued message = %q %v", text, m)

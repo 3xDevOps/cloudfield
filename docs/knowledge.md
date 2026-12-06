@@ -210,8 +210,11 @@ The **context pack** is the text that replaces the team memory brief in
 a session's instructions where the workspace's knowledge switch is on.
 `knowledge.context` shows what it would hold now, to a member who may view the
 session, refused while the session's owner or that member does not reach
-every workspace it mounts. A member's own rules, pins and decisions appear
-only when that member reads their own session. It has two blocks:
+every workspace it mounts. A member's own rules, pins and decisions go
+only into that member's context packs and are listed in Details only for
+that member; they stay searchable by everyone who reaches the workspace,
+as for any team memory note ([Pin a note](memory.md#pin-a-note)). It has
+two blocks:
 
 - `<cloudfield-context>`: the active rules, directives and decisions a
   person approved whose scope covers the session, each in full with its
@@ -286,7 +289,8 @@ off:
   build one, or cannot write the file removes it.
 - A handoff removes the previous owner's pack under the session's
   ownership hold, before ownership moves, and gives a Copilot or opencode
-  instructions file that carries a pack the role card alone. An
+  instructions file that carries a pack or the owner's team memory brief
+  the role card alone. An
   instructions file that cannot be rewritten is removed, the handoff
   goes on, and the timeline note `instructions file not rewritten: <error>`
   says why. A handoff that cannot remove a file it could not clear is
@@ -299,8 +303,11 @@ off:
   from the session alone, also after a server restart: `context.md` is
   removed, and a Standard session's Copilot or opencode instructions
   file and its `instruction-arg` file get the role card alone, or what
-  the switch off writes. An instructions file that cannot be rewritten
-  is removed, with the timeline note
+  the switch off writes. A Standard session never given a pack gets
+  them each time too: the role card alone with the switch on, and with
+  it off what the switch off writes, the brief as it stands. An
+  instructions file that cannot be rewritten is removed, with the
+  timeline note
   `instructions file not rewritten: <error>`. A session whose files
   cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
@@ -455,7 +462,9 @@ with no task that takes instructions in its first message gets the pack
 with that message, as it stands when the message is sent: the new
 owner's when the session was handed off before it, one resolved again
 when a purge or a newer pack replaced the one held, and what the switch
-off gives once it is off. A message sent while the hold is taken is not
+off gives once it is off. What the switch off gives, after a launch or a
+resume with the switch off too, is built when the message is sent: the
+brief as it stands, for the owner then. A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
@@ -553,10 +562,15 @@ the session's newest pack:
   the server (`text: true`), with a Copy button. For an open that sent
   the agent nothing, the lines and text are the whole pack it recorded.
 
-You see only the lines you may read; a count stands for the rest, items
-removed since or outside the workspaces you reach. Workspace admins read
-the pack's text, and so does the member it was made for, also after a
-handoff; a new owner does not, since the pack may quote what only the
+You see only the lines you may read; a count stands for the rest: items
+outside the workspaces you reach and, for the member the pack was made
+for, items removed since. A member's own rules, pins and decisions are
+listed only for the member the pack was made for: anyone else, admins and a new
+owner after a handoff too, gets no line or count for one, nor for an
+item removed since. `knowledge_packs` records are readable by the member
+they were made for, and by a workspace admin only when the pack holds
+none of another member's own items. The member it was made for reads
+its text also after a handoff; a new owner does not, since the pack may quote what only the
 member it was made for could read. A pack recorded before packs named
 their member is read by the session's owner only if the session was
 never handed off; after a handoff only admins read it, and the section

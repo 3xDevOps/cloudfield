@@ -1,5 +1,6 @@
 import type { Api } from '@/lib/api'
-import type { FileDiffStat, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
+import { clockTime } from '@/lib/format'
+import type { FileDiffStat, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
@@ -19,6 +20,8 @@ export interface DiffSnapshot {
   headSubject?: string
   historyGap?: boolean
   snapshotError?: string
+  /** Set when a snapshot failed: this entry has no files, and the one before it is out of date. */
+  notCurrent?: NotCurrent
 }
 
 export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
@@ -31,7 +34,12 @@ export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
     headSubject: p.head_subject,
     historyGap: p.history_gap,
     snapshotError: p.snapshot_error,
+    notCurrent: p.not_current,
   }
+}
+
+export function notCurrentLine(state: NotCurrent, now?: number): string {
+  return `Diff not current since ${clockTime(state.since, now)}: ${state.error}`
 }
 
 export function diffTotals(files: { additions: number; deletions: number }[] | undefined) {
@@ -254,7 +262,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
             ...current,
             revision: current.revision + 1,
             snapshots,
-            checkpoints: mergeCheckpoints(current.checkpoints, [checkpointOf(snapshot)]),
+            checkpoints: snapshot.notCurrent ? current.checkpoints : mergeCheckpoints(current.checkpoints, [checkpointOf(snapshot)]),
           },
         },
       }
@@ -351,8 +359,11 @@ export async function readCheckpoints(store: RootStore, client: Api, run: Pick<R
       limit: checkpointPage,
       ...(older && { before_seq: before }),
     })
-    const read = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo).map((ev) => checkpointOf(diffSnapshot(ev.time, ev.payload as RunDiffPayload)))
+    const primary = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo).map((ev) => diffSnapshot(ev.time, ev.payload as RunDiffPayload))
+    const read = primary.filter((snapshot) => !snapshot.notCurrent).map(checkpointOf)
     store.getState().applyCheckpoints(run.id, read, { more: page.more, before: page.older_seq })
+    // The newest page answers the same question readPersistedDiff asks.
+    if (!older && primary.length > 0 && store.getState().diffs[run.id]?.persisted === undefined) store.getState().setDiff(run.id, { persisted: primary.at(-1) })
   } catch (err) {
     store.getState().setDiff(run.id, { historyError: err instanceof Error ? err.message : String(err) })
   } finally {

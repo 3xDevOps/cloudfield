@@ -1,15 +1,17 @@
 import type { ReactNode } from 'react'
 import { Participants } from '@/components/messages/message-row'
 import { PerUseBadge } from '@/components/per-use-badge'
+import { SenderName } from '@/components/via-mark'
 import type { EventType } from '@/lib/events'
 import { budgetStateLabel, money } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { plainReason } from '@/lib/reasons'
 import { liveStateOf, stateLabel } from '@/lib/status'
-import type { BudgetState, Event, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
+import type { BudgetState, Event, NotCurrent, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
-import { agentMailVia } from '@/store/collaboration'
+import { agentMailVia, assistantVia } from '@/store/collaboration'
+import { notCurrentLine } from '@/store/diff'
 
 type Payload = Record<string, unknown>
 
@@ -32,6 +34,14 @@ export function Who({ id, fallback = 'Someone', object = false }: { id: unknown;
   const name = useStore((s) => (resolveMember(s, memberID).member ? memberName(s, memberID) : undefined))
   if (memberID && memberID === self) return object ? 'you' : 'You'
   return name ?? fallback
+}
+
+/** A message's sender with its ViaMark; your own assistant's message is "Your" and the badge. */
+function Sender({ id, via, object = false }: { id: unknown; via: unknown; object?: boolean }) {
+  const self = useStore((s) => s.info?.member.id)
+  const through = text(via)
+  if (through === assistantVia && text(id) === self) return <SenderName via={through} own>{object ? 'your' : 'Your'}</SenderName>
+  return <SenderName via={through}><Who id={id} object={object} /></SenderName>
 }
 
 function MemberRenamed({ member, actor, name }: { member: unknown; actor: unknown; name: unknown }) {
@@ -86,7 +96,7 @@ const steerStates: Record<RoomMessageState, string> = {
 }
 
 function roomLine(p: Payload, actor: string): ReactNode {
-  const who = <Who id={p.actor_id} />
+  const who = <Sender id={p.actor_id} via={p.via} />
   switch (text(p.kind) as RoomMessageKind) {
     case 'comment':
       if (p.resolution === 'done') return <><Who id={actor} /> completed a note</>
@@ -101,7 +111,7 @@ function roomLine(p: Payload, actor: string): ReactNode {
     case 'steer_request': {
       const state = steerStates[text(p.state) as RoomMessageState]
       if (p.via === agentMailVia) return `A line telling the agent to read its inbox ${p.state === 'denied' ? 'was dismissed' : state ?? 'was held'}`
-      return state ? <>A message from <Who id={p.actor_id} object /> {state}</> : <>{who} messaged the agent</>
+      return state ? <>A message from <Sender id={p.actor_id} via={p.via} object /> {state}</> : <>{who} messaged the agent</>
     }
     default:
       return <>{who} posted on the session</>
@@ -113,7 +123,7 @@ function timelineLine(p: Payload, actor: string): ReactNode {
   const message = text(p.message)
   switch (text(p.kind)) {
     case 'steer':
-      return <>{who} messaged the agent{message && <>: <Quote>{bounded(message, 240)}</Quote></>}</>
+      return <><Sender id={actor} via={p.via} /> messaged the agent{message && <>: <Quote>{bounded(message, 240)}</Quote></>}</>
     case 'pause':
       return <>{who} paused the session</>
     case 'resume':
@@ -324,7 +334,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   ),
   'run.title': (p) => <>Agent set the title to <Quote>{bounded(p.title, 160)}</Quote></>,
   'run.agent': (p) => agentLine(p),
-  'run.diff': (p) => `${files(p.files)} changed`,
+  'run.diff': (p) => (p.not_current ? notCurrentLine(p.not_current as NotCurrent) : `${files(p.files)} changed`),
   'run.cost': (p) => {
     const used = `Used ${tokens.format(Number(p.input_tokens ?? 0))} input and ${tokens.format(Number(p.output_tokens ?? 0))} output tokens`
     return p.metered && Number(p.cost_usd) > 0 ? `${used}, ${money.format(Number(p.cost_usd))}` : used

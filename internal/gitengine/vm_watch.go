@@ -413,7 +413,7 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 	}
 	// The server computes the file set itself from the snapshot tree, so the
 	// guest's claimed list is dropped rather than validated and trusted.
-	p.Files = nil
+	p.Files, p.NotCurrent = nil, nil
 	if p.SnapshotError != "" && !vmSnapshotErrors[p.SnapshotError] {
 		p.SnapshotError = "Snapshot history unavailable; current change statistics remain live."
 	}

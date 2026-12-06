@@ -385,6 +385,18 @@ type RunDiffPayload struct {
 	HistoryGap bool `json:"history_gap,omitempty"`
 	// SnapshotError is a bounded, path-free explanation of missing history.
 	SnapshotError string `json:"snapshot_error,omitempty"`
+	// NotCurrent is set, by the server's watch alone, when a snapshot
+	// failed: the event carries no stats or trees, and the previous
+	// snapshot no longer shows the checkout. The next snapshot that
+	// succeeds publishes without it.
+	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
+}
+
+// DiffNotCurrent is when a run's diff stopped updating and the error of the
+// latest failed snapshot.
+type DiffNotCurrent struct {
+	Since time.Time `json:"since"`
+	Error string    `json:"error"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }
@@ -465,6 +477,8 @@ type TimelinePayload struct {
 	Kind TimelineKind `json:"kind"`
 	// Message is the entry body, e.g. the injected instruction text.
 	Message string `json:"message,omitempty"`
+	// Via is a steer's room message's, such as domain.ViaAssistant.
+	Via string `json:"via,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`

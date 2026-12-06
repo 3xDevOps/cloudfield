@@ -268,11 +268,11 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 // RevokeHandedOffPack takes the owner's pack out of run's files before a
 // handoff transfers the session, while the handoff holds its ownership,
 // so no open writes it again before the transfer: the context file is
-// removed, and a Standard instructions file that carries the pack gets
-// the role card alone. One whose rewrite fails is removed, the handoff
-// goes on and the timeline says why; one that cannot be removed either
-// refuses the handoff. The next open gives the new owner's. A session
-// never given a pack keeps its files.
+// removed, and a Standard instructions file that carries the pack, or
+// the owner's team memory brief, gets the role card alone. One whose
+// rewrite fails is removed, the handoff goes on and the timeline says
+// why; one that cannot be removed either refuses the handoff. The next
+// open gives the new owner's.
 func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) error {
 	c := s.coordinationSeam()
 	if c == nil || c.svc == nil {
@@ -282,17 +282,16 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return fmt.Errorf("read the session's context pack: %w", err)
 	}
-	if latest == nil {
-		return nil
-	}
-	if err = s.removeContext(run); err != nil {
-		return err
+	if latest != nil {
+		if err = s.removeContext(run); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	entry := s.runs[run]
 	provisioned := entry != nil && entry.coordDir != ""
 	s.mu.Unlock()
-	if !provisioned || latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+	if !provisioned || latest != nil && latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
 		return nil
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -328,7 +327,8 @@ func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervi
 // read: any once its workspace's knowledge switch is off, and one whose
 // text a purge deleted. The context file is removed, and a Standard
 // session's instructions file and instruction argument value get what
-// the switch off writes, or the role card alone. A session whose files
+// the switch off writes, or the role card alone; a Standard session never
+// given a pack gets them on every sweep, with the brief as it stands. A session whose files
 // cannot be cleared gets the timeline note
 // "context pack not taken out of the session's files: <error>"; the
 // change that withdrew the pack stands.
@@ -361,7 +361,7 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 	unlock := s.lockPackFiles(entry.runID)
 	defer unlock()
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
-	if err != nil || latest == nil {
+	if err != nil {
 		return err
 	}
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
@@ -372,7 +372,7 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 	if err != nil {
 		return err
 	}
-	if packed {
+	if packed && latest != nil {
 		if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
 			return purgeErr
 		}

@@ -604,3 +604,58 @@ func TestKnowledgeASwitchOffBeforeTheWriteLeavesNoPack(t *testing.T) {
 		}
 	})
 }
+
+// A Standard Copilot session launched with the switch off keeps no text
+// of a note removed since in its instructions files, and none of its
+// owner's own pins once a handoff takes them out.
+func TestKnowledgeAnUnpackedStandardSessionsFilesHoldTheBriefAsItStands(t *testing.T) {
+	const marker, own = "BRIEF-MARKER-3J8 name the lock", "OWN-MARKER-6T5 keep my notes"
+	for _, name := range []string{"purge", "handoff"} {
+		t.Run(name, func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newTestEnv(t, func(cfg *Config) {
+				withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+				withHookedMemory(t, h)(cfg)
+			})
+			rc := recordingCoordination(t, e)
+			seedKnowledge(t, e, h.Service, false)
+			add := func(text, scope string) string {
+				res, err := h.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{WorkspaceID: string(e.ws.ID), Kind: "convention", Text: text, Scope: scope, Pin: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.Item.ID
+			}
+			note := add(marker, "workspace")
+			add(own, "member")
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile, _ := harness.Lookup("copilot")
+			if got := rc.fileBody(run.ID, profile.InstructionsFile); !strings.Contains(got, "BRIEF-MARKER-3J8") || !strings.Contains(got, "OWN-MARKER-6T5") {
+				t.Fatalf("instructions file after the launch %q; want the brief with both pins", got)
+			}
+			text := "BRIEF-MARKER-3J8"
+			if name == "purge" {
+				if _, err = h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: note}); err != nil {
+					t.Fatal(err)
+				}
+				e.sched.ClearWithdrawnPacks(t.Context(), "")
+			} else {
+				text = "OWN-MARKER-6T5"
+				if err = e.sched.RevokeHandedOffPack(t.Context(), run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{profile.InstructionsFile, coordtransport.InstructionArgName} {
+				if got := rc.fileBody(run.ID, file); strings.Contains(got, text) {
+					t.Fatalf("%s after the %s %q; want none of %q", file, name, got, text)
+				}
+			}
+			if got := rc.fileBody(run.ID, profile.InstructionsFile); !strings.Contains(got, "You are Cloudfield session") {
+				t.Fatalf("instructions file after the %s %q; want the role card", name, got)
+			}
+		})
+	}
+}

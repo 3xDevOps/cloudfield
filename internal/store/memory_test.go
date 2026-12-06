@@ -598,6 +598,31 @@ func TestMemoryCapturesReportOutcome(t *testing.T) {
 	}
 }
 
+// A diff that is not current carries no files, so what a session changed
+// is read from the snapshot before it.
+func TestChangedFilesSkipADiffThatIsNotCurrent(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
+	appendRunDiff(t, db, run, 1, "c0ffee1", "main.go")
+	if _, err := db.db.Exec(`INSERT INTO events (seq, id, ts, workspace_id, run_id, actor_id, type, payload)
+		VALUES (2, 'evt-2', 1, ?, ?, '', 'run.diff', '{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"git diff failed"}}')`, w.ID, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := db.ChangedFiles(ctx, w.ID, run.ID, []domain.WorkspaceID{""}); err != nil || !slices.Equal(files, []string{"main.go"}) {
+		t.Fatalf("changed files = %v, %v, want main.go", files, err)
+	}
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+		Summary: "Done", IdempotencyKey: "success-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if notes := outcomeNotes(t, db, run.ID); len(notes) != 1 || !slices.Equal(notes[0].Files, []string{"main.go"}) || notes[0].Commit != "c0ffee1" {
+		t.Fatalf("outcome notes = %+v, want main.go at c0ffee1", notes)
+	}
+}
+
 func TestMemoryKeepsNoOutcomeOfAnIsolatedRun(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()

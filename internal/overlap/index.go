@@ -209,7 +209,7 @@ func (i *Index) apply(e events.Event) bool {
 	}
 	switch p := e.Payload.(type) {
 	case events.RunDiffPayload:
-		if p.Repo != "" {
+		if p.Repo != "" || p.NotCurrent != nil {
 			return false
 		}
 		files := make(map[string]struct{}, len(p.Files))

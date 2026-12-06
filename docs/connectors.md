@@ -1138,8 +1138,28 @@ call fails with
 ## Attribution
 
 A session launched through a connector shows **Launched via ChatGPT** (or Claude)
-in its header, and a message sent through one shows `<member> via ChatGPT` as its author. The server logs one
-line per write call:
+in its header. A message sent through one shows its member, then the client's
+name and the word connector: `<member> (ChatGPT connector)` in the dashboard,
+Needs you and `cloudfield timeline`; where the sender is text, a client name
+longer than 80 characters is cut to 79 and `…`. The connector's `aether_get_session`
+lookup of a message by key returns the client name under `connector`. Only a
+message your [assistant](assistant.md#what-it-can-do) sends shows the
+**Assistant** badge, so a connector's name never reads as it.
+
+A client name is refused when it holds a control character, an invisible
+(Unicode Default_Ignorable_Code_Point) or other format (Cf) character, a
+Hangul filler (U+115F, U+1160, U+3164, U+FFA0) or a direction character
+(U+202A-U+202E, U+2066-U+2069, U+200E, U+200F, U+061C), or when, trimmed
+and compared without case, it is `the Assistant` or `agent mail`. The consent
+page then
+shows
+`This client's metadata document cannot be used: <client_id>: client name ...`
+in place of the form, and a connector added earlier under such a name has
+every call refused with `connector <id> is refused: client name ...`. Names in
+any script, look-alike letters included, are accepted: they show as connector
+names.
+
+The server logs one line per write call:
 
 ```
 connector: write call connector=con-7k2m9q4xbd member=mem-... method=run.launch target=ws-... result=ok

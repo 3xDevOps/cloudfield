@@ -109,6 +109,25 @@ describe('ChangesBar', () => {
     expect(screen.getByText('3 files changed')).not.toBeNull()
   })
 
+  it('says the diff is not current in place of the last counts, and clears once a snapshot succeeds', () => {
+    render(<ChangesBar run={seed({ files })} />)
+    act(() => {
+      useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
+        files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
+      }))
+    })
+    expect(screen.getByText(/^Diff not current since .*: git diff: exit status 128$/)).not.toBeNull()
+    expect(screen.queryByText(/files? changed/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'changes', diff: 'current' } })
+
+    act(() => {
+      useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files }))
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('2 files changed')).not.toBeNull()
+  })
+
   it('reads the newest persisted snapshot once when none is known, and retries a failure', async () => {
     const timeline = vi.mocked(api.workspaceTimeline)
     const record = seed()

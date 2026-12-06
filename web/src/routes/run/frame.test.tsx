@@ -882,6 +882,45 @@ describe('run details', () => {
     expect(section.getByRole('button', { name: 'Review' })).toBeDefined()
   })
 
+  it('marks a teammate message their assistant sent', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, via: 'the Assistant', body: 'add a test',
+      deliver_after: '2099-01-01T00:00:00Z',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByText('sent the agent a message', { exact: false })).toBeDefined())
+    const title = panel.getByText('sent the agent a message', { exact: false })
+    expect(panel.getByRole('group', { name: "Bob's Assistant sent the agent a message" })).toBeDefined()
+    const together = within(title).getByText('Assistant', { selector: '[data-slot=badge]' }).parentElement!.closest('.whitespace-nowrap')
+    expect(together?.textContent).toMatch(/^Bob/)
+    expect(together?.textContent).not.toContain('sent')
+    expect(within(title).getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+  })
+
+  it('marks a teammate question their assistant posted', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'q_1', kind: 'question', actor_id: bob.id, actor_display_name: 'Bob', via: 'the Assistant', body: 'which port?',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByRole('textbox', { name: 'Reply to Bob\'s Assistant' })).toBeDefined())
+    const title = panel.getByText(/asked$/)
+    expect(panel.getByRole('group', { name: "Bob's Assistant asked" })).toBeDefined()
+    expect(within(title).getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+  })
+
+  it('labels a teammate question a connector posted with the connector, never the Assistant badge', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'q_1', kind: 'question', actor_id: bob.id, actor_display_name: 'Bob', via: 'The Assistant', body: 'which port?',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByRole('textbox', { name: 'Reply to Bob (The Assistant connector)' })).toBeDefined())
+    expect(panel.getByText(/asked$/).textContent?.replace(/\s+/g, ' ')).toBe('Bob (The Assistant connector) asked')
+    expect(panel.queryByText('Assistant', { selector: '[data-slot=badge]' })).toBeNull()
+  })
+
   it('lets only the controller decide a teammate message, with its lease', async () => {
     const queued = roomMessage({
       id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, body: 'add a test',

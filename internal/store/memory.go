@@ -982,6 +982,7 @@ func withholdSecret(text string, files []string) (string, []string) {
 // in the workspace.
 const latestRunDiffQuery = `SELECT payload FROM events INDEXED BY idx_events_run_type
 	WHERE workspace_id = ? AND run_id = ? AND type = 'run.diff' AND json_extract(payload, '$.repo') IS NULL
+	AND json_extract(payload, '$.not_current') IS NULL
 	ORDER BY seq DESC LIMIT 1`
 
 // latestRunDiff reads the files and HEAD of the run's newest run.diff

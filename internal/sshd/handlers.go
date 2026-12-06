@@ -741,6 +741,7 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if perr = assistantLease(ctx, protocol.MethodRunInject, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
+	ctx = messageVia(ctx)
 	out, run, posted, perr := s.inject(ctx, rooms, member, p)
 	if perr != nil {
 		return nil, perr

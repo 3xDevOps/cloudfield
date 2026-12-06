@@ -582,6 +582,7 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 		// the callback.
 		settle(err)
 	}
+	instructions.done()
 	return err
 }
 

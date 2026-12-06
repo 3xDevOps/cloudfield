@@ -1956,6 +1956,28 @@ as a SQLite database, waits for whoever holds it. Run
 - `cloudfield: rpc error -32603: could not read the host's locks; the server
   log has the cause` needs an admin, who reads the cause in the server log.
 
+## A login reads as signed out for a moment
+
+Cloudfield mounts some login files over their own path in a session, so
+an agent's rename over one fails with `EBUSY` and the agent rewrites the file
+in place: Claude Code's `~/.claude/.credentials.json`, an added Claude Code
+login's file mounted there, and, outside Isolated sessions,
+`~/.claude/.claude.json` and an existing `~/.claude/.config.json`; Gemini
+CLI's `~/.gemini/oauth_creds.json`. Claude Code's rewrite empties the file,
+then writes it, so for about a millisecond the file is empty to everything
+that reads it: your other sessions and Environment terminal, sessions on your
+shared account, and the server.
+
+- An agent that reads it then can act as signed out until it reads the file
+  again, while other sessions on the same login keep working.
+- A launch on an added login that reads it then is refused with
+  `scheduler: login is signed out: login <name>: it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`.
+  Launch again.
+- A writer stopped between the two steps, its process or VM killed, leaves the
+  file empty for every session until something writes it, and a paused one
+  until it resumes. Sign in again with `cloudfield agent login <agent>`, or
+  **Sign in again** on an added login ([agents.md](agents.md#sign-a-login-in-again)).
+
 ## Raise file-watch limits
 
 Cloudfield watches each session's checkout for changes with inotify. The kernel

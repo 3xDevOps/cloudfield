@@ -19,8 +19,11 @@ import (
 // knowledge switch is off, only the lines reader may read, and, when asked
 // for, the pack's text only for the workspace's admins and for the member
 // it was resolved for, each when they may read every line
-// (docs/privacy.md). A pack recorded before deliveries named their member
-// goes to the session's owner only while it was never handed off.
+// (docs/privacy.md). For a reader the pack was not made for, a
+// member-scope item, or one no longer stored, leaves no line and no
+// count, and a member-scope item keeps the text from them, admins too. A
+// pack recorded before deliveries named their member goes to the
+// session's owner only while it was never handed off.
 func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeDeliveryParams) (protocol.KnowledgeDeliveryResult, error) {
 	const method = protocol.MethodKnowledgeDelivery
 	if p.RunID == "" {
@@ -70,8 +73,10 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	if d.Unreached {
 		form, text = store.KnowledgeFormFile, d.Body
 	}
+	given := d.Member != "" && reader == d.Member || d.Member == "" && !handedOff && reader == run.MemberID
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
+	anothers := false
 	for _, l := range d.Lines {
 		if l.Form != form {
 			continue
@@ -82,9 +87,14 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 			line.ID, line.Session = string(l.RunID), true
 			line.Title, err = s.sessionTitle(ctx, l.RunID, reach)
 		} else {
-			v, line.Kind, line.Removed, err = s.deliveredVersion(ctx, run.WorkspaceID, l, reach)
+			v, line.Kind, line.Removed, err = s.deliveredVersion(ctx, run.WorkspaceID, l, given, reach)
 		}
 		switch {
+		case errors.Is(err, errAnothersOwn):
+			anothers = true
+			continue
+		case errors.Is(err, errGone):
+			continue
 		case errors.Is(err, store.ErrNotFound):
 			view.Unreadable++
 			continue
@@ -120,14 +130,14 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		}
 	}
 	admin := adminIn(member, run.WorkspaceID)
-	given := d.Member != "" && reader == d.Member || d.Member == "" && !handedOff && reader == run.MemberID
+	withheld := !given && (!admin || anothers)
 	switch {
 	case d.Purged:
-	case !admin && !given && handedOff && d.Member != "":
+	case withheld && handedOff && d.Member != "":
 		view.TextWithheld = protocol.KnowledgeTextMadeForAnother
-	case !admin && !given && handedOff:
+	case withheld && handedOff:
 		view.TextWithheld = protocol.KnowledgeTextHandedOff
-	case !admin && !given:
+	case withheld:
 		view.TextWithheld = protocol.KnowledgeTextNotOwner
 	case view.Unreadable > 0:
 		view.TextWithheld = protocol.KnowledgeTextUnreadable
@@ -138,10 +148,32 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	return out, nil
 }
 
+// A member-scope item in a pack belongs to the member the pack was made
+// for, whatever its scope names now: the resolver puts in no other.
+// errAnothersOwn is such an item read by someone else, and errGone an item
+// no longer stored, which may have been one.
+var (
+	errAnothersOwn = errors.New("another member's own item")
+	errGone        = errors.New("an item no longer stored")
+)
+
 // deliveredVersion is the version line names, as reader reaches it, and
-// its item's kind. An item reader cannot read is store.ErrNotFound; a
-// version no longer stored of an item reader reads is removed.
-func (s *Service) deliveredVersion(ctx context.Context, ws domain.WorkspaceID, l store.KnowledgePackLine, reach []domain.WorkspaceID) (*store.KnowledgeVersion, string, bool, error) {
+// its item's kind; given is whether the pack was made for reader. Its
+// scope is read before reader's reach, so another member's own item is
+// errAnothersOwn and a missing item errGone wherever it lay. For the
+// pack's member a missing item, and for anyone an item they cannot read,
+// is store.ErrNotFound; a version no longer stored of an item reader
+// reads is removed.
+func (s *Service) deliveredVersion(ctx context.Context, ws domain.WorkspaceID, l store.KnowledgePackLine, given bool, reach []domain.WorkspaceID) (*store.KnowledgeVersion, string, bool, error) {
+	item, _, err := s.cfg.Store.GetKnowledge(ctx, ws, l.ItemID, nil)
+	switch {
+	case errors.Is(err, store.ErrNotFound) && !given:
+		return nil, "", false, errGone
+	case err != nil:
+		return nil, "", false, err
+	case item.ScopeKind == store.KnowledgeScopeMember && !given:
+		return nil, "", false, errAnothersOwn
+	}
 	item, versions, err := s.cfg.Store.GetKnowledge(ctx, ws, l.ItemID, reach)
 	if err != nil {
 		return nil, "", false, err

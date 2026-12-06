@@ -75,6 +75,9 @@ func (l *Local) Call(ctx context.Context, method string, params json.RawMessage)
 		ctx = context.WithValue(ctx, assistantCallKey{}, true)
 	}
 	if l.id != nil {
+		if err := domain.CheckClientName(l.id.connectorClient); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("connector %s is refused: %v", l.id.connector, err)}
+		}
 		ctx = domain.WithVia(context.WithValue(ctx, connIdentityKey{}, *l.id), l.id.connectorClient)
 	}
 	return l.s.dispatch(ctx, l.member, method, params)
