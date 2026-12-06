@@ -16,6 +16,37 @@ export function insertTranscript(body: string, text: string, start: number, end:
   return { body: before + lead + text + trail + after, caret: before.length + lead.length + text.length }
 }
 
+/**
+ * The draft and selection under dictated words once something else changed the box from `shown.body`, where the words
+ * stood from `shown.start` to `shown.end`, into `now`. That edit is what lies between the head and the tail `now`
+ * still shares with `shown.body`. Words it left alone come out, with the spaces insertTranscript put beside them that
+ * still stand, and what they replaced goes back. Words it reached into stay as its text, and the selection is the end.
+ */
+export function withoutTranscript(
+  shown: { body: string; start: number; end: number },
+  under: { value: string; start: number; end: number },
+  now: string,
+): { value: string; start: number; end: number } {
+  const { body } = shown
+  const spanEnd = body.length - (under.value.length - under.end)
+  const most = Math.min(body.length, now.length)
+  let head = 0
+  while (head < most && body[head] === now[head]) head++
+  let tail = 0
+  while (tail < most && body[body.length - 1 - tail] === now[now.length - 1 - tail]) tail++
+  const edited = body.length - tail
+  const moved = now.length - body.length
+  let from = under.start
+  let to = spanEnd <= head ? spanEnd : shown.end
+  if (shown.end > head) {
+    if (shown.start < edited) return { value: now, start: now.length, end: now.length }
+    from = (under.start >= edited ? under.start : shown.start) + moved
+    to = spanEnd + moved
+  }
+  const replaced = under.value.slice(under.start, under.end)
+  return { value: now.slice(0, from) + replaced + now.slice(to), start: from, end: from + replaced.length }
+}
+
 /** Names the speaker may say that a speech model would not know: workspaces, repos and the open workspace's sessions, newest first. */
 export function dictationHints(state: Pick<RootState, 'workspaces' | 'runs' | 'route' | 'activeWorkspace'>): string[] {
   const routed = state.route.params.runId ? state.runs[state.route.params.runId]?.workspace_id : state.route.params.workspaceId

@@ -4785,11 +4785,14 @@ that stores the new text, and optional hints. It is mounted left of **Send** in
 the session composer and the assistant composer, and in a row under the New
 session **Task** box (`run-fields.tsx`). It renders nothing unless
 `server.info` lists the `dictation` feature, which the server sets only once
-dictation is installed.
+dictation is installed. When `server.info` also lists `dictation.live` and the
+gateway forwards `dictation.stream`, the words appear in the box while the
+person speaks ([live text](#live-text)); otherwise the whole recording is
+transcribed after it stops.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,
-recording or transcribing) and the current `notice`. While `active`, the
+recording, finishing or transcribing) and the current `notice`. While `active`, the
 composer's text-sending actions (Send, Steer, Queue) are disabled and Enter
 does nothing, so a missed press cannot send the old draft mid-recording;
 Interrupt, Stop waiting and Resume stay available. The mic will not start in
@@ -4806,6 +4809,7 @@ dismisses it and returns focus to the box.
 | Idle | Mic in text colour | - |
 | Starting | Neutral pill: spinner, "Starting mic…" | Starting microphone |
 | Recording | Red pill: stop square, seven-bar level meter, elapsed time | Recording. Press again to stop, Escape to cancel. |
+| Finishing (live text) | Neutral pill: spinner, "Finishing…" | Finishing |
 | Transcribing | Neutral pill: spinner, "Transcribing…" | Transcribing |
 
 The button's name is always **Dictate**; `aria-pressed` says whether it is
@@ -4814,8 +4818,8 @@ between states. A tap starts and a second tap stops. A press held 300 ms or
 more after recording began stops on release (hold to talk); a press that
 outlasted the browser's permission prompt counts as a tap. Enter and Space
 toggle like a tap. A pointer press keeps focus in the box, so a phone keeps its
-keyboard up. Escape pressed in the box or on the mic while starting, recording
-or transcribing drops the audio or the request in flight; an Escape anywhere
+keyboard up. Escape pressed in the box or on the mic while starting, recording,
+finishing or transcribing drops the audio or the request in flight; an Escape anywhere
 else goes to its own owner. Recording stops by
 itself at 2:00.
 
@@ -4844,6 +4848,45 @@ plain http to a non-loopback host is not a secure context and has no
 microphone; the notice names the origin. The meter keeps reading the level
 under reduced motion but drops its transition. On a coarse pointer the mic and
 pills are 44px tall.
+
+#### Live text
+
+`live.ts` streams the recording to `dictation.stream`. When recording starts
+it sends `seq` 0 with the hints and does not wait for the answer, so the
+server loads its model while the person speaks. About once a second it takes
+the samples `capture.ts` recorded since the last take, resamples them with
+`wav.ts`'s `resampler` (the pieces, joined, are sample for sample the whole
+recording's), and sends them as raw PCM16 at 16 kHz with no WAV header.
+Requests go one at a time. A backlog left by a slow answer goes in pieces of
+at most 44000 bytes, which keep a request under the server's 64 KiB frame,
+with `more` on all but the last; less than 0.25 s waits for the next round.
+Each answer puts `committed` and `tentative`, joined by a space, where
+`insertTranscript` would put the final text, through `onInsert`; until the
+first words arrive that place reads "Listening…".
+
+A textarea cannot colour part of its text, so `veil.tsx` greys the live words
+with a copy of the text portalled into the box's parent, which each caller
+makes `relative`. The copy takes the box's computed size, padding, border,
+font, line height, spacing and wrapping, plus room for a classic scrollbar,
+and follows its scroll position and size through a scroll listener and a
+`ResizeObserver`. Its text is transparent; the live range wears the first
+background painted behind the box at 40%. It takes no pointer events and is
+`aria-hidden`. While live words show, the box cancels `beforeinput`, so
+typing, pasting, cutting and dropping do nothing while the caret still moves;
+it is not made read-only, which means "sending" to the composers and drops a
+phone's keyboard. When something else writes the box meanwhile, such as an
+inserted template, its text stays. The button compares the box with what it
+last wrote there: live words the write left alone come out, what they
+replaced goes back and dictation carries on at that place; live words the
+write changed stay as its text and dictation carries on at the end.
+
+Stop sends what is left with `final` and shows "Finishing…"; the committed
+text replaces the live words as plain text and the caret lands after it. An
+empty result puts the box back and shows "No speech was recognized.". Escape
+or leaving the composer puts the box back and sends `cancel` without waiting.
+When any `dictation.stream` request fails, the live words leave the box,
+recording goes on, and stop transcribes the whole recording with
+`dictation.transcribe`; only a failure of that shows.
 
 ### Trace view
 

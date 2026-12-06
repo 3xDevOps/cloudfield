@@ -1,21 +1,51 @@
-/** The rate and length `dictation.transcribe` takes. */
+/** The rate and length `dictation.transcribe` and `dictation.stream` take. */
 export const speechRate = 16_000
 export const maxSeconds = 120
 
-/** Averages each output sample's span of input: decimating from 44.1 or 48 kHz by picking samples would alias. */
-export function resample(input: Float32Array, from: number): Float32Array {
-  if (from === speechRate) return input.slice(0, maxSeconds * speechRate)
+export function joined(a: Float32Array, b: Float32Array): Float32Array {
+  const out = new Float32Array(a.length + b.length)
+  out.set(a)
+  out.set(b, a.length)
+  return out
+}
+
+/**
+ * Averages each output sample's span of input: decimating from 44.1 or 48 kHz by picking samples would alias.
+ * Fed a recording in pieces, the outputs joined are what one call with the whole recording returns.
+ */
+export function resampler(from: number): (input: Float32Array) => Float32Array {
   const ratio = from / speechRate
-  const length = Math.min(Math.floor(input.length / ratio), maxSeconds * speechRate)
-  const output = new Float32Array(length)
-  for (let i = 0; i < length; i++) {
-    const start = Math.floor(i * ratio)
-    const end = Math.max(start + 1, Math.floor((i + 1) * ratio))
-    let sum = 0
-    for (let j = start; j < end; j++) sum += input[j]
-    output[i] = sum / (end - start)
+  let held = new Float32Array(0)
+  let base = 0
+  let made = 0
+  return (input) => {
+    const span = joined(held, input)
+    const length = Math.min(Math.floor((base + span.length) / ratio), maxSeconds * speechRate)
+    const output = new Float32Array(Math.max(0, length - made))
+    for (let i = made; i < length; i++) {
+      const start = Math.floor(i * ratio)
+      const end = Math.max(start + 1, Math.floor((i + 1) * ratio))
+      let sum = 0
+      for (let j = start; j < end; j++) sum += span[j - base]
+      output[i - made] = sum / (end - start)
+    }
+    made += output.length
+    const next = Math.min(Math.floor(made * ratio), base + span.length)
+    held = span.slice(next - base)
+    base = next
+    return output
   }
-  return output
+}
+
+/** PCM 16-bit little-endian, clipped to [-1, 1]. */
+export function pcm16(samples: Float32Array): Uint8Array {
+  const bytes = new Uint8Array(samples.length * 2)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]))
+    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+  }
+  return bytes
 }
 
 /** RIFF PCM 16-bit little-endian mono at `speechRate`. */
@@ -38,10 +68,7 @@ export function encodeWav(samples: Float32Array): Uint8Array {
   view.setUint16(34, 16, true)
   text(36, 'data')
   view.setUint32(40, samples.length * 2, true)
-  for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]))
-    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
-  }
+  bytes.set(pcm16(samples), 44)
   return bytes
 }
 

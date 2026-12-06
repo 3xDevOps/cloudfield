@@ -566,12 +566,33 @@ export interface RunLaunchParams {
   idempotency_key?: string
 }
 
+/** What `dictation.stream` takes: one step of one dictation, `seq` 0 opening it. */
+export interface DictationStreamParams {
+  session: string
+  seq: number
+  /** Raw PCM 16-bit little-endian mono at 16 kHz, no header: the samples after those already sent. */
+  audio_base64?: string
+  /** More audio follows at once: the server stores this without decoding. */
+  more?: boolean
+  final?: boolean
+  cancel?: boolean
+  /** Read only with `seq` 0. */
+  hints?: string[]
+}
+
+/** `committed` is the whole text that will not change any more; `tentative`, the text after it, can. */
+export interface DictationStreamResult {
+  committed: string
+  tentative: string
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
   serverEdgeClaimCode: () => call<ServerEdgeClaimCode>('server.edge.claimcode'),
   dictationTranscribe: (audioBase64: string, hints: string[], signal?: AbortSignal) =>
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
+  dictationStream: (params: DictationStreamParams) => call<DictationStreamResult>('dictation.stream', params),
   memberList: () => call<MemberList>('member.list'),
   accountList: () => call<AccountAccess>('account.list'),
   /** `login` reads one of the caller's own logins; empty is the default login. */
