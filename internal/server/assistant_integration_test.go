@@ -683,6 +683,45 @@ func TestIntegrationAssistantRemoveDuringStart(t *testing.T) {
 	}
 }
 
+// TestIntegrationAssistantRefusesTimers has the scripted agent ask for and
+// then complete ScheduleWakeup and CronCreate in the person's assistant
+// session: the container gets managed settings that deny both, and the
+// server rejects both requests itself instead of asking the person, with a
+// notice in the conversation that says why.
+func TestIntegrationAssistantRefusesTimers(t *testing.T) {
+	requireBinary(t, "git")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := startAssistantServer(t, ctx, nil)
+	defer env.stop()
+	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
+		t.Fatalf("assistant.start: %v", perr)
+	}
+	settings := filepath.Join(env.data, "assistant", string(env.member.ID), "policy", "claude-code", "managed-settings.json")
+	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
+		t.Fatalf("managed settings = %s, %v", b, err)
+	}
+	frames := env.watch(ctx, 0)
+	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptSetTimers, IdempotencyKey: "timers"}, nil); perr != nil {
+		t.Fatalf("assistant.prompt: %v", perr)
+	}
+	wants := []string{`ScheduleWakeup: reject\nCronCreate: reject`,
+		`"title":"ScheduleWakeup is refused: the Assistant has no timers of its own"`,
+		`"title":"CronCreate is refused: the Assistant has no timers of its own"`}
+	seen := map[string]bool{}
+	frames.until(t, "the turn to end", func(f protocol.AssistantFrame) bool {
+		for _, want := range wants {
+			seen[want] = seen[want] || strings.Contains(string(f.Item), want)
+		}
+		return strings.Contains(string(f.Item), `"turn_end"`)
+	})
+	for _, want := range wants {
+		if !seen[want] {
+			t.Errorf("no item in the conversation holds %s", want)
+		}
+	}
+}
+
 // TestIntegrationAssistantCrash ends the adapter behind the assistant's back:
 // the next prompt starts a new one whose recorded identity survives the old
 // session's late cleanup, and a reset after another crash is not undone.
