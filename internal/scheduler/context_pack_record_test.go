@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -96,37 +97,50 @@ func TestKnowledgeTheFirstMessageGivesItsPack(t *testing.T) {
 
 // A taskless session's first message carries the pack as it stands when
 // it is sent: a pack a purge deleted text from is resolved again, and with
-// the switch off the message carries what the switch off gives. The held
-// pack is recorded as not given, for its reason.
+// the switch off the message carries what the switch off gives the owner
+// then, built when it is sent: no purged note, and none of a previous
+// owner's own pins. The held pack is recorded as not given, for its
+// reason.
 func TestKnowledgeAHeldFirstMessageCarriesThePackAsItStands(t *testing.T) {
+	const own = "Ada keeps her own marker here."
 	for _, c := range []struct{ name, reason string }{
 		{"purge", "withdrawn: a purge deleted its text"},
-		{"switch off", "withdrawn: the knowledge switch is off"},
+		{"purge then switch off", "withdrawn: the knowledge switch is off"},
+		{"handoff then switch off", "withdrawn: the knowledge switch is off"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newHandoffEnv(t)
 			withCoordination(t, e.testEnv)
+			if _, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{WorkspaceID: string(e.ws.ID), Kind: "convention", Text: own, Scope: "member", Pin: true}); err != nil {
+				t.Fatal(err)
+			}
 			e.launch(t)
 			held := latestDelivery(t, e.testEnv, e.run.ID).ID
-			if c.name == "purge" {
+			removed := c.name != "handoff then switch off"
+			if removed {
 				purgePin(t, e.testEnv, e.mem, e.seed)
 			} else {
+				<-handOff(t, e.sched, e.testEnv, e.run.ID, e.to.ID, func() bool { return true })
+			}
+			if c.name != "purge" {
 				switchOff(t, e.testEnv)
 			}
 			e.prompt(t, e.sched, e.run.ID, "hello")
 			waitFor(t, "the first message", func() bool { return len(e.prompts(t)) == 1 })
 			got := e.prompts(t)[0]
-			if c.name == "purge" && (strings.Contains(got, e.seed.pinTitle) || !strings.Contains(got, "<cloudfield-context")) {
-				t.Fatalf("first message %q; want the pack resolved again, without the purged note", got)
-			}
-			if c.name == "switch off" && strings.Contains(got, "<cloudfield-context") {
-				t.Fatalf("first message %q; want no pack", got)
+			switch {
+			case removed && strings.Contains(got, e.seed.pinTitle):
+				t.Fatalf("first message %q; want none of the removed note", got)
+			case !removed && strings.Contains(got, own):
+				t.Fatalf("first message %q; want none of the previous owner's own pins", got)
+			case (c.name == "purge") != strings.Contains(got, "<cloudfield-context"):
+				t.Fatalf("first message %q; want the pack resolved again only with the switch on", got)
 			}
 			d, err := e.db.GetKnowledgeDelivery(t.Context(), held)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d.FirstMessage != store.KnowledgeFirstMessageNotGiven || d.FirstMessageReason != c.reason {
+			if d.FirstMessage != store.KnowledgeFirstMessageNotGiven || (removed && d.FirstMessageReason != c.reason) {
 				t.Fatalf("held delivery %+v; want it not given, %q", d, c.reason)
 			}
 		})

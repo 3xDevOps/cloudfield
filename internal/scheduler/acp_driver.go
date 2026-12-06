@@ -404,10 +404,11 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 // ownership a handoff takes, which the caller releases once the prompt
 // carrying c is sent: a pack resolved for an earlier owner is resolved
 // again for the new one, and so is one packWithdrawn finds no longer
-// standing. With the switch off c becomes what the switch off gives. A
-// withdrawn pack is recorded as not given, for its reason. Its callers may hold the session's control, so
-// it never waits for a handoff: it fails with errHandoffInProgress, and the
-// caller gives c back for the delivery after the handoff.
+// standing. With the switch off c becomes what the switch off gives the
+// owner now. A withdrawn pack is recorded as not given, for its reason.
+// Its callers may hold the session's control, so it never waits for a
+// handoff: it fails with errHandoffInProgress, and the caller gives c
+// back for the delivery after the handoff.
 func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *claimedInstructions) (func(), error) {
 	if c.pending == nil {
 		return func() {}, nil
@@ -431,28 +432,35 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		release()
 		return nil, err
 	}
-	if !packed {
-		c.text, c.pending = c.pending.unpacked, nil
+	if packed && owned.MemberID == c.pending.owner && why == nil {
 		return release, nil
 	}
-	if owned.MemberID == c.pending.owner && why == nil {
-		return release, nil
+	var pack *contextPack
+	if packed {
+		if pack, err = d.s.resolvePack(ctx, owned, c.pending.route, d.s.whileStanding(ctx, owned, nil)); errors.Is(err, errPackWithdrawn) {
+			packed, err = false, nil
+		}
 	}
-	pack, err := d.s.resolvePack(ctx, owned, c.pending.route, nil)
-	if err == nil {
+	if err == nil && packed {
 		err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
 	}
+	var unpacked, text string
 	if err == nil {
-		var text string
-		if text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack); err == nil {
-			c.text = text
-			c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: c.pending.unpacked}
-		}
+		unpacked, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, false, nil)
+	}
+	if err == nil && packed {
+		text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack)
 	}
 	if err != nil {
 		release()
 		return nil, err
 	}
+	if !packed {
+		c.text, c.pending = unpacked, nil
+		return release, nil
+	}
+	c.text = text
+	c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: unpacked}
 	return release, nil
 }
 
