@@ -255,10 +255,10 @@ func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
 }
 
 // record checks one snapshot the VM reports, copies its objects and records
-// it as an interval of the run's history.
+// it as an interval of the run's history. Each step has its own limit; the
+// copy of the objects ends once they stop arriving.
 func (w *vmWatch) record(data []byte) error {
-	ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
-	defer cancel()
+	step := w.e.steps(w.ctx)
 	payload, err := decodeVMDiff(data)
 	if err != nil {
 		return err
@@ -270,17 +270,21 @@ func (w *vmWatch) record(data []byte) error {
 		// claimed list; an honest session that hit a gap keeps its overlap.
 		payload.HistoryGap, payload.ParentTree = true, ""
 		payload.Files, payload.Truncated = w.lastFiles, false
+		ctx, cancel := step()
+		defer cancel()
 		return w.e.publishRunDiff(ctx, w.run, payload)
 	}
 	store, err := w.e.snapshotStorePath(w.run)
 	if err != nil {
 		return err
 	}
-	base, err := w.e.checkVMSnapshot(ctx, w.run, w.meta, store, payload, w.lastTree)
+	base, err := w.e.checkVMSnapshot(w.ctx, w.run, w.meta, store, payload, w.lastTree)
 	if err != nil {
 		return err
 	}
-	tree, err := w.e.recordWatchSnapshot(ctx, w.run, base, func() (string, bool, error) {
+	tree, err := w.e.recordWatchSnapshot(step, w.run, base, func() (string, bool, error) {
+		ctx, cancel := step()
+		defer cancel()
 		fresh, retainErr := w.e.retainSnapshot(ctx, store, payload.Tree)
 		if retainErr != nil {
 			return "", false, retainErr
@@ -290,7 +294,9 @@ func (w *vmWatch) record(data []byte) error {
 		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
 			return nil
 		}
-		files, complete, filesErr := w.e.vmSnapshotFiles(ctx, store, base, tree)
+		filesCtx, cancel := step()
+		files, complete, filesErr := w.e.vmSnapshotFiles(filesCtx, store, base, tree)
+		cancel()
 		if filesErr != nil {
 			return filesErr
 		}
@@ -302,7 +308,9 @@ func (w *vmWatch) record(data []byte) error {
 		next := payload
 		next.Base, next.Tree, next.ParentTree, next.HistoryGap = base, tree, w.lastTree, w.historyGap
 		next.Files, next.Truncated = files, false
-		if publishErr := w.e.publishRunDiff(ctx, w.run, next); publishErr != nil {
+		publishCtx, done := step()
+		defer done()
+		if publishErr := w.e.publishRunDiff(publishCtx, w.run, next); publishErr != nil {
 			return publishErr
 		}
 		w.lastFiles = files

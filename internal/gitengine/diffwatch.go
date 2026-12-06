@@ -22,7 +22,7 @@ import (
 // newWatcher is replaced by tests that need the kernel to refuse a watcher.
 var newWatcher = fsnotify.NewWatcher
 
-// snapshotTimeout bounds the git work of a single diff snapshot.
+// snapshotTimeout bounds each step of a diff snapshot.
 const snapshotTimeout = 30 * time.Second
 const diffWarnInterval = time.Minute
 
@@ -78,6 +78,10 @@ type diffWatch struct {
 	lastChange atomic.Int64 // unix nanos of the last fsnotify event; 0 = none
 
 	stopOnce sync.Once
+	// ctx bounds every step the watch runs; FinishWatch ends it when its
+	// caller gives up on the last snapshot.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// final is written before done closes and read by loop after it.
 	final    bool
 	done     chan struct{}
@@ -163,9 +167,12 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if err := os.MkdirAll(refDir, 0o755); err != nil {
 		return fmt.Errorf("gitengine: create ref watch directory %s: %w", refDir, err)
 	}
+	watchCtx, cancel := context.WithCancel(context.Background())
 	w := &diffWatch{
 		e:            e,
 		run:          run,
+		ctx:          watchCtx,
+		cancel:       cancel,
 		checkout:     checkout,
 		base:         meta.Base,
 		baseBranch:   meta.BaseBranch,
@@ -202,6 +209,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	e.mu.Lock()
 	if e.closed || e.watches[run] != nil {
 		e.mu.Unlock()
+		cancel()
 		if w.watcher != nil {
 			_ = w.watcher.Close()
 		}
@@ -620,6 +628,7 @@ func (w *diffWatch) addRecursive(root string) error {
 
 func (w *diffWatch) loop() {
 	defer close(w.finished)
+	defer w.cancel()
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -727,7 +736,7 @@ func (w *diffWatch) loop() {
 			if w.ignoreRefreshPending && !w.ignoreRefreshAt.After(now) {
 				w.ignoreRefreshPending = false
 				w.ignoreRefreshAt = time.Time{}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := w.e.steps(w.ctx)()
 				w.reconcileIgnoreState(ctx)
 				cancel()
 				// The ignore/index transition can reveal a path whose
@@ -743,7 +752,7 @@ func (w *diffWatch) loop() {
 					w.lastEvent = now
 					w.dirty = true
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := w.e.steps(w.ctx)()
 				if w.checkHead(ctx) {
 					w.headDirty = false
 					w.headRetryAt = time.Time{}
@@ -826,9 +835,8 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 // stats against the recorded base, and publishes run.diff when either moved
 // since the last snapshot.
 func (w *diffWatch) snapshot() {
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
-	defer cancel()
-
+	step := w.e.steps(w.ctx)
+	ctx, cancel := step()
 	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
 	if headErr != nil {
 		head = ""
@@ -846,19 +854,36 @@ func (w *diffWatch) snapshot() {
 		headSubject = w.subject
 	}
 	base := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
-	files, truncated, err := w.e.diffStats(ctx, w.run, w.checkout, base)
-	if err != nil {
-		w.warnSnapshot(err)
-		return
+	cancel()
+	// In a VM the server computes the file set from the tree and drops the
+	// one sent.
+	var files []events.FileDiffStat
+	var truncated bool
+	if w.e.cfg.Relay == nil {
+		ctx, cancel = step()
+		var err error
+		files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base)
+		cancel()
+		if err != nil {
+			w.warnSnapshot(err)
+			return
+		}
 	}
 	publish := func(payload events.RunDiffPayload) error {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
-		return w.e.publishRunDiff(ctx, w.run, payload)
+		// A VM's server acknowledges once it recorded the snapshot, which
+		// its own limits bound.
+		if w.e.cfg.Relay != nil {
+			return w.e.publishRunDiff(w.ctx, w.run, payload)
+		}
+		publishCtx, done := step()
+		defer done()
+		return w.e.publishRunDiff(publishCtx, w.run, payload)
 	}
 	attempted := false
-	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string) error {
+	tree, treeErr := w.e.writeWatchSnapshot(step, w.run, w.checkout, base, func(tree string) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
 		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
@@ -904,7 +929,9 @@ func (w *diffWatch) snapshot() {
 		}
 		w.historyGap = false
 	}
+	ctx, cancel = step()
 	w.checkHead(ctx)
+	cancel()
 }
 
 // publishRunDiff publishes run.diff for the checkout key under the scope

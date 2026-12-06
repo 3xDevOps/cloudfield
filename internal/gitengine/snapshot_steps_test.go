@@ -1,0 +1,484 @@
+package gitengine
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
+)
+
+// batchWrapper makes e start git through a script that logs every call's
+// arguments to <dir>/calls. It numbers each staging batch, keeps its input
+// as <dir>/in.<n> and logs "<n> <paths> <exit code>" to <dir>/batches. With
+// <dir>/swap present, the first batch runs it with sh before git starts;
+// with <dir>/slow.<n> present, batch n sleeps instead of running git.
+// With <dir>/hold present, git add sleeps instead.
+func batchWrapper(t *testing.T, e *Engine) string {
+	t.Helper()
+	dir := t.TempDir()
+	real, err := exec.LookPath(e.cfg.GitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`d=%q
+echo "$*" >> "$d/calls"
+case " $* " in
+*" add -A"*) [ -e "$d/hold" ] && exec /bin/sleep 60 ;;
+*" update-index --add --remove -z --stdin"*)
+	p=$PATH
+	PATH=/usr/bin:/bin
+	n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+	echo $n > "$d/count"
+	cat > "$d/in.$n"
+	[ -e "$d/swap" ] && mv "$d/swap" "$d/swapped" && sh "$d/swapped"
+	[ -e "$d/slow.$n" ] && exec sleep 60
+	PATH=$p
+	if [ "$1" = %s ]; then %q "$@" < "$d/in.$n"; else %q "$@" < "$d/in.$n"; fi
+	rc=$?
+	PATH=/usr/bin:/bin
+	echo "$n $(tr -cd '\000' < "$d/in.$n" | wc -c) $rc" >> "$d/batches"
+	exit $rc ;;
+esac`, dir, gitview.Command, self, real))
+	return dir
+}
+
+// batch is one staging batch the wrapper ran to its end.
+type batch struct {
+	n, paths, code int
+}
+
+func batchesRun(t *testing.T, dir string) []batch {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "batches"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []batch
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var b batch
+		if _, err = fmt.Sscan(line, &b.n, &b.paths, &b.code); err != nil {
+			t.Fatalf("batch log line %q: %v", line, err)
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// batchesStarted is how many staging batches the wrapper started.
+func batchesStarted(t *testing.T, dir string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "count"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func batchPaths(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in."+strconv.Itoa(n)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+}
+
+func calls(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// copyIndex copies the run's staging index beside it, for plainTree.
+func copyIndex(t *testing.T, e *Engine, run domain.RunID) string {
+	t.Helper()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(store, "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(store, "plain-index")
+	if err = os.WriteFile(plain, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return plain
+}
+
+// plainTree is the tree one git add -A over index writes, as staging did
+// before it went in batches.
+func plainTree(t *testing.T, e *Engine, checkout, index string) string {
+	t.Helper()
+	if _, _, err := e.gitStaged(t.Context(), checkout, index, 0, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	tree, _, err := e.gitStaged(t.Context(), checkout, index, 256, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(tree)
+}
+
+// writeOld writes a file whose modification time is an hour old, so the
+// staging index never takes it as written in the second it was.
+func writeOld(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func snapshotOnce(t *testing.T, e *Engine, run domain.RunID, checkout string) (string, error) {
+	t.Helper()
+	return e.writeWatchSnapshot(e.steps(t.Context()), run, checkout, "", func(string) error { return nil })
+}
+
+func nestedRepo(t *testing.T, dir, content string) {
+	t.Helper()
+	writeGitFile(t, filepath.Join(dir, "inner.txt"), content)
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		gitFileTest(t, dir, "init", "-q")
+	}
+	gitFileTest(t, dir, "add", "inner.txt")
+	gitFileTest(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-q", "-m", content)
+}
+
+// Staging in batches, then one git add -A, writes the same tree as git add
+// -A alone, whatever the checkout holds, and also when paths change kind
+// or vanish between the listing and their batch.
+func TestStagingInBatchesWritesTheTreeGitAddWould(t *testing.T) {
+	run := domain.RunID("run-batches")
+	e, checkout := gitFilesCheckout(t, "ws-batches", run)
+	at := func(name string) string { return filepath.Join(checkout, name) }
+	for _, name := range []string{"gone.txt", "old.txt", "run.sh", "tolink.txt", "swap/f", "swap/d/x"} {
+		writeOld(t, at(name), []byte(name+"\n"))
+	}
+	nestedRepo(t, at("module"), "one")
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+
+	writeOld(t, at(".gitignore"), []byte("*.log\nbuild/\n!keep.log\n"))
+	for _, name := range []string{"a.log", "keep.log", "build/out.txt"} {
+		writeOld(t, at(name), []byte(name+"\n"))
+	}
+	for i := range 1500 {
+		writeOld(t, at(fmt.Sprintf("bulk/%d/f%d.txt", i%30, i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	for i := range 2 {
+		writeOld(t, at(fmt.Sprintf("big%d.bin", i)), bytes.Repeat([]byte{byte('a' + i)}, 9<<20))
+	}
+	for _, name := range []string{"odd/new\nline.txt", "odd/tab\tname", "odd/quote\"q", "odd/back\\slash",
+		"odd/star*?[x]", "odd/\xff\xfe.bin", "odd/-dash", "odd/:(literal)x", "odd/ space ", "vanish.txt", "newkind.txt"} {
+		writeOld(t, at(name), []byte("odd\n"))
+	}
+	if err := os.Remove(at("gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(at("renamed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(at("old.txt"), at("renamed/new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(at("run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(at("tolink.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"tolink.txt": "file.txt", "link": "renamed/new.txt"} {
+		if err := os.Symlink(target, at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nestedRepo(t, at("module"), "two")
+	nestedRepo(t, at("fresh"), "fresh")
+	writeOld(t, at("swap/f"), []byte("changed\n"))
+	writeOld(t, at("swap/d/x"), []byte("changed\n"))
+
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "swap"), fmt.Sprintf(
+		"rm %[1]s/swap/f && mkdir %[1]s/swap/f && echo in > %[1]s/swap/f/inner\n"+
+			"rm -r %[1]s/swap/d && echo file > %[1]s/swap/d\nrm %[1]s/vanish.txt\n"+
+			"rm %[1]s/newkind.txt && mkdir %[1]s/newkind.txt && echo in > %[1]s/newkind.txt/inner\n", checkout))
+	plain := copyIndex(t, e, run)
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want {
+		t.Fatalf("tree staged in batches = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+	batches := batchesRun(t, dir)
+	refused := slices.ContainsFunc(batches, func(b batch) bool { return b.code != 0 })
+	if len(batches) < 3 || !refused {
+		t.Fatalf("batches = %v, want at least three, one refused for a path that changed kind", batches)
+	}
+	for _, b := range batches {
+		if !slices.Contains(batchPaths(t, dir, b.n), "bulk/0/f0.txt") {
+			continue
+		}
+		if b.paths != stageBatchFiles {
+			t.Fatalf("the first batch staged %d paths, want %d", b.paths, stageBatchFiles)
+		}
+	}
+	for _, b := range batches {
+		if paths := batchPaths(t, dir, b.n); slices.Contains(paths, "big0.bin") && slices.Contains(paths, "big1.bin") {
+			t.Fatalf("batch %d holds both 9 MiB files, over %d bytes", b.n, stageBatchBytes)
+		}
+	}
+	for _, path := range []string{"a.log", "build/out.txt"} {
+		for _, b := range batches {
+			if slices.Contains(batchPaths(t, dir, b.n), path) {
+				t.Fatalf("batch %d staged the ignored %s", b.n, path)
+			}
+		}
+	}
+
+	// The next snapshot stages nothing the refused batch held again.
+	again, err := snapshotOnce(t, e, run, checkout)
+	if err != nil || again != tree {
+		t.Fatalf("snapshot of the unchanged checkout = %s, %v; want %s", again, err, tree)
+	}
+	for _, b := range batchesRun(t, dir)[len(batches):] {
+		if b.code != 0 || slices.Contains(batchPaths(t, dir, b.n), "bulk/0/f0.txt") {
+			t.Fatalf("the snapshot after the refused batch ran batch %v again", b)
+		}
+	}
+}
+
+// A batch cut short by its step ends the attempt, and the batches before
+// it stay staged: the next attempt lists only what is left, and only an
+// attempt that ends writes a tree.
+func TestAKilledBatchKeepsTheBatchesBeforeIt(t *testing.T) {
+	run := domain.RunID("run-killed")
+	e, checkout := gitFilesCheckout(t, "ws-killed", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	const files = 3500
+	for i := range files {
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("bulk/%d/f%d.txt", i%50, i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := func() string {
+		out, refsErr := e.git(t.Context(), store, "for-each-ref", "--format=%(refname) %(objectname)")
+		if refsErr != nil {
+			t.Fatal(refsErr)
+		}
+		return out
+	}
+	before := refs()
+	plain := copyIndex(t, e, run)
+	dir := batchWrapper(t, e)
+	for _, n := range []string{"2", "4"} {
+		writeGitFile(t, filepath.Join(dir, "slow."+n), "")
+	}
+	e.snapshotStep = 5 * time.Second
+
+	var started []int
+	for attempt := 1; attempt <= 2; attempt++ {
+		if tree, attemptErr := snapshotOnce(t, e, run, checkout); attemptErr == nil || tree != "" {
+			t.Fatalf("attempt %d with a batch past its step = %q, %v; want it to fail", attempt, tree, attemptErr)
+		}
+		started = append(started, batchesStarted(t, dir))
+		if _, statErr := os.Stat(filepath.Join(store, "index")); statErr != nil {
+			t.Fatalf("after failed attempt %d the staging index is gone: %v", attempt, statErr)
+		}
+		if strings.Contains(calls(t, dir), "write-tree") {
+			t.Fatalf("failed attempt %d wrote a tree from the index it kept", attempt)
+		}
+		if after := refs(); after != before {
+			t.Fatalf("failed attempt %d moved the store's refs:\n%s\nwant\n%s", attempt, after, before)
+		}
+	}
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started = append(started, batchesStarted(t, dir))
+	if want := []int{2, 4, 6}; !slices.Equal(started, want) {
+		t.Fatalf("batches started by the end of each attempt = %v, want %v", started, want)
+	}
+	staged := map[string]int{}
+	for n := 1; n <= 6; n++ {
+		for _, path := range batchPaths(t, dir, n) {
+			staged[path]++
+		}
+	}
+	for _, n := range []int{1, 3, 5, 6} {
+		for _, path := range batchPaths(t, dir, n) {
+			if staged[path] != 1 && staged[path] != 2 {
+				t.Fatalf("%s went to %d batches", path, staged[path])
+			}
+		}
+	}
+	for _, path := range batchPaths(t, dir, 1) {
+		if staged[path] != 1 {
+			t.Fatalf("%s, which the first attempt staged, was staged again", path)
+		}
+	}
+	if total := len(batchPaths(t, dir, 3)) + len(batchPaths(t, dir, 4)); total != 2000 {
+		t.Fatalf("the second attempt started with %d paths in its two batches, want 2000", total)
+	}
+	if last := len(batchPaths(t, dir, 5)) + len(batchPaths(t, dir, 6)); last != files-2000 {
+		t.Fatalf("the third attempt staged %d paths, want the %d the first two left", last, files-2000)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want {
+		t.Fatalf("tree after two killed attempts = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// A refusal for size still comes from the preflight, before any batch, and
+// still discards the staging index.
+func TestARefusalForSizeStillDiscardsTheStagingIndex(t *testing.T) {
+	run := domain.RunID("run-refused")
+	e, checkout := gitFilesCheckout(t, "ws-refused", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 1200 {
+		writeOld(t, filepath.Join(checkout, fmt.Sprintf("small/f%d.txt", i)), []byte(strconv.Itoa(i)+"\n"))
+	}
+	big := make([]byte, MaxEvidenceInputBytes+1)
+	if _, err := rand.Read(big); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "big.bin"), big)
+	dir := batchWrapper(t, e)
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	_, _, err := e.stageSnapshotTreeLocked(e.steps(t.Context()), run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+	lock.Unlock()
+	if !errors.Is(err, ErrEvidenceStorageLimit) {
+		t.Fatalf("staging %d bytes of new content = %v, want the evidence limit", len(big), err)
+	}
+	if n := batchesStarted(t, dir); n != 0 {
+		t.Fatalf("%d batches ran before the refusal, want none", n)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(store, "index")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging index after a refusal for size: %v, want it removed", err)
+	}
+}
+
+type snapshotRelay struct {
+	Relay
+	diffs chan events.RunDiffPayload
+}
+
+func (r *snapshotRelay) Snapshot(_ context.Context, _ domain.RunID, payload events.RunDiffPayload) error {
+	select {
+	case r.diffs <- payload:
+	default:
+	}
+	return nil
+}
+
+func (r *snapshotRelay) BranchMoved(context.Context, domain.RunID, string) error { return nil }
+
+func (r *snapshotRelay) Missing(_ context.Context, _ domain.RunID, ids []string, _ bool) ([]string, error) {
+	return ids, nil
+}
+
+// In a VM the server computes the file set from the tree, so the watch
+// there sends a snapshot without computing one.
+func TestAVMWatchSendsNoFileStats(t *testing.T) {
+	run := domain.RunID("run-vm-stats")
+	e, checkout := gitFilesCheckout(t, "ws-vm-stats", run)
+	relay := &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+	e.cfg.Relay = relay
+	e.cfg.QuietPeriod = 50 * time.Millisecond
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	dir := batchWrapper(t, e)
+	if err := e.WatchCheckout(t.Context(), "ws-vm-stats", run); err != nil {
+		t.Fatal(err)
+	}
+	defer e.stopDiffWatch(run, false)
+	select {
+	case payload := <-relay.diffs:
+		if payload.Tree == "" || payload.Files != nil {
+			t.Fatalf("the snapshot a VM's watch sent = %+v, want a tree and no files", payload)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch sent no snapshot")
+	}
+	if strings.Contains(calls(t, dir), "--numstat") {
+		t.Fatalf("a VM's watch computed file stats:\n%s", calls(t, dir))
+	}
+}
+
+// FinishWatch gives up the last snapshot when its caller does, and frees
+// the snapshot lock for the commit that follows.
+func TestFinishWatchEndsWithItsContext(t *testing.T) {
+	run := domain.RunID("run-finish")
+	e, checkout := gitFilesCheckout(t, "ws-finish", run)
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = time.Hour, time.Hour, time.Hour
+	dir := batchWrapper(t, e)
+	if err := e.StartDiffWatch(t.Context(), "ws-finish", run); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	start := time.Now()
+	e.FinishWatch(ctx, run)
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("FinishWatch with a 1 s context took %s while git add was held for 60 s", took)
+	}
+	if !strings.Contains(calls(t, dir), "add -A") {
+		t.Fatal("the last snapshot never reached git add")
+	}
+	lock := e.snapshotLock(run)
+	if !lock.TryLock() {
+		t.Fatal("the snapshot lock is still held after FinishWatch returned")
+	}
+	lock.Unlock()
+}

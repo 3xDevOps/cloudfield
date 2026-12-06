@@ -2316,6 +2316,17 @@ Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
 counted the same way); in a VM session both bound every file. These limits do
 not evict history.
+Each step of a watch snapshot has 30 seconds: reading `HEAD` and the base, the
+file stats, the size check, each staging batch, the final `git add -A`, writing
+and checking the tree, and each ref update. Staging runs `git update-index`
+over the changed files the size check listed, at most 1,000 files or 16 MiB a
+batch, then one `git add -A` stages removals, nested repositories and anything
+that changed since the listing. The staging index keeps every batch that
+finished, so the next attempt continues where a cut-short one stopped; a
+refusal for size discards it. Only an attempt that runs to its end records a
+tree. In a VM session the server computes the file stats from the tree, so the
+VM computes none; the server's copy of the snapshot's objects ends only after
+2 minutes without progress, and its other steps get 30 seconds each.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
@@ -2366,7 +2377,7 @@ claim the checkout was removed, and it never returns a partial complete diff.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets, because staging re-hashes every
+  same bound each step of a diff snapshot gets, because staging re-hashes every
   untracked file and a worktree holding a large un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.

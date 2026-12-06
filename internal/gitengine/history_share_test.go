@@ -55,7 +55,7 @@ func historyCaseOf(t *testing.T, e *Engine, ws domain.WorkspaceID, run domain.Ru
 
 func (c *historyCase) snapshot(t *testing.T) {
 	t.Helper()
-	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", func(string) error { return nil }); err != nil {
+	if _, err := c.e.writeWatchSnapshot(sameContext(t.Context()), c.run, c.checkout, "", func(string) error { return nil }); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 }

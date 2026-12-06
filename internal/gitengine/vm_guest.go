@@ -74,8 +74,15 @@ func (e *Engine) ClearStaleLocks(key domain.RunID) error {
 }
 
 // FinishWatch takes the diff watch's last snapshot of key's checkout and
-// stops it, as StopDiffWatch does.
-func (e *Engine) FinishWatch(key domain.RunID) {
+// stops it, as StopDiffWatch does. When ctx ends first it stops the
+// snapshot, whose finished batches stay staged.
+func (e *Engine) FinishWatch(ctx context.Context, key domain.RunID) {
+	e.mu.Lock()
+	w, _ := e.watches[key].(*diffWatch)
+	e.mu.Unlock()
+	if w != nil {
+		defer context.AfterFunc(ctx, w.cancel)()
+	}
 	e.stopDiffWatch(key, true)
 }
 
@@ -115,7 +122,7 @@ func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence b
 	lock.Lock()
 	defer lock.Unlock()
 	if evidence {
-		tree, _, err = e.stageSnapshotTreeLocked(ctx, key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		tree, _, err = e.stageSnapshotTreeLocked(sameContext(ctx), key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	} else {
 		tree, err = e.stageCommitLocked(ctx, key, checkout)
 	}

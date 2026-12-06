@@ -313,7 +313,7 @@ func TestARefusalKeepsTheHistoryOfAnAcceptedTree(t *testing.T) {
 	a, b, c, d, f := tree("A\n"), tree("B\n"), tree("C\n"), tree("D\n"), tree("F\n")
 	gitOutput(t, store, "update-ref", "refs/aether/base", a)
 	record := func(staged string, publishErr error) error {
-		_, recordErr := e.recordWatchSnapshot(ctx, "ses1", "", func() (string, bool, error) {
+		_, recordErr := e.recordWatchSnapshot(sameContext(ctx), "ses1", "", func() (string, bool, error) {
 			fresh, retainErr := e.retainSnapshot(ctx, store, staged)
 			return staged, fresh, retainErr
 		}, func(string) error { return publishErr })

@@ -214,6 +214,8 @@ type Engine struct {
 	// publishIndexing how long it may be indexed once it has arrived.
 	publishIdle     time.Duration
 	publishIndexing time.Duration
+	// snapshotStep bounds each step of a diff snapshot.
+	snapshotStep time.Duration
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -288,6 +290,7 @@ func New(cfg Config) (*Engine, error) {
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,
 		publishIndexing:    publishIndexingTimeout,
+		snapshotStep:       snapshotTimeout,
 	}
 	if err = e.retireCheckoutAlternates(); err != nil {
 		return nil, errors.Join(err, e.Close())

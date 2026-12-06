@@ -406,6 +406,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	// Page cache is reclaimable, so only the git cgroup's anonymous memory
 	// competes with the helper's reserve: sample its peak while git works.
 	h.sh(t, key, `(peak=0; while [ ! -e /tmp/anon-stop ]; do while read -r k v; do [ "$k" = anon ] && [ "$v" -gt "$peak" ] && peak=$v && echo $peak > /tmp/anon-peak; done < /sys/fs/cgroup/git/memory.stat; sleep 0.05; done) >/dev/null 2>&1 &`)
+	h.sampleGitSteps(t, key)
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
 	start := time.Now()
 	// 31 seconds on the KVM test host; CI's nested VMs are slower.
@@ -487,6 +488,82 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	if commit, err = h.git.CommitAll(t.Context(), run, "aether: after", member, nil); err != nil || commit == "" {
 		t.Errorf("commit after the git service was killed mid-commit = %q, %v", commit, err)
 	}
+}
+
+// TestKVMGitServiceSnapshotsALargerChangeSet takes a snapshot of three
+// times the files TestKVMGitServiceBesideAFullSession edits, whose staging
+// alone outlasts one snapshot step, then ends the session as finalize does.
+// It logs each git step and whether the end commit landed within
+// finalize's 60 seconds; when it did not, whether a second commit with the
+// same 60 seconds does. The commits are not asserted.
+func TestKVMGitServiceSnapshotsALargerChangeSet(t *testing.T) {
+	h := newCheckoutHost(t)
+	const files = 120000
+	ws := domain.WorkspaceID("wscheckout" + strconv.Itoa(files))
+	base := h.workspace(t, ws, files)
+	key := fmt.Sprintf("run-vmgitlarge-%x", time.Now().Unix())
+	run := domain.RunID(key)
+	h.session(t, ws, key, base)
+	h.sampleGitSteps(t, key)
+	start := time.Now()
+	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
+	edited := time.Since(start)
+	waitDiff(t, h.diffs, "big.bin", 5*time.Minute)
+	t.Logf("%d edited files and a 100 MiB file: edits took %s; the snapshot with big.bin arrived %s after they began", files, edited, time.Since(start))
+
+	start = time.Now()
+	h.git.StopDiffWatch(run)
+	t.Logf("the last snapshot took %s", time.Since(start))
+	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
+	for _, attempt := range []string{"end commit", "first retry"} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		start = time.Now()
+		commit, err := h.git.CommitAll(ctx, run, "aether: a task", member, nil)
+		cancel()
+		landed := err == nil && commit != ""
+		t.Logf("%s within finalize's 60 s: landed %t after %s (commit %q, error %v)", attempt, landed, time.Since(start), commit, err)
+		if landed {
+			break
+		}
+	}
+}
+
+// gitStepsSampler samples the git commands of the git service in the VM
+// every 100 ms into /tmp/git-steps, until /tmp/steps-stop exists.
+const gitStepsSampler = `(while [ ! -e /tmp/steps-stop ]; do now=$(date +%s%N); ` +
+	`for p in $(cat /sys/fs/cgroup/git/cgroup.procs); do c=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null) && echo "$now $p $c"; done; ` +
+	`sleep 0.1; done) >> /tmp/git-steps 2>/dev/null &`
+
+// gitStepsSummary prints each run of one git command gitStepsSampler saw:
+// when it began after the sampling did, how long it lasted and how many
+// processes ran it.
+const gitStepsSummary = `awk '
+BEGIN { n = split("ls-files update-index add write-tree ls-tree diff hash-object rev-parse cat-file pack-objects for-each-ref update-ref index-pack read-tree commit-tree merge-base", k, " "); for (i = 1; i <= n; i++) known[k[i]] = 1 }
+function flush() { if (cur != "") printf "%s at %.1fs for %.1fs, %d processes\n", cur, (begin - first) / 1000, (last - begin) / 1000, procs }
+{ if (first == "") first = $1 / 1e6
+  label = ""; for (i = 3; i <= NF; i++) if ($i in known) { label = $i; break }
+  if (label == "") next
+  now = $1 / 1e6
+  if (label != cur || now - last > 1000) { flush(); cur = label; begin = now; procs = 0; split("", seen) }
+  if (!($2 in seen)) { seen[$2] = 1; procs++ }
+  last = now }
+END { flush() }' /tmp/git-steps`
+
+// sampleGitSteps starts gitStepsSampler in the VM of key and logs its
+// summary once the test ends, failed or not.
+func (h *checkoutHost) sampleGitSteps(t *testing.T, key string) {
+	t.Helper()
+	h.sh(t, key, gitStepsSampler)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		code, out, errOut, err := h.e.exec(ctx, key, []string{"/bin/sh", "-c", "touch /tmp/steps-stop; sleep 0.2; " + gitStepsSummary}, "/workspace")
+		if err != nil || code != 0 {
+			t.Logf("git steps in the VM: %d %v: %s", code, err, errOut)
+			return
+		}
+		t.Logf("git steps in the VM, from the start of sampling:\n%s", out)
+	})
 }
 
 // TestKVMHelperOutlivesConnectionsHungUpAtBirth checks that PID 1 keeps
