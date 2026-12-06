@@ -1430,7 +1430,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		env[coordtransport.BackgroundEnv] = "1"
 	}
 	if run.Mode.Interactive() || run.ACP {
-		argv = wrapTUICommand(argv)
+		argv = wrapTUICommand(s.createdDir(), argv)
 	}
 	return runtime.Spec{
 		Name:              string(run.ID),

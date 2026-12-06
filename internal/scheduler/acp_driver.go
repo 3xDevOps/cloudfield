@@ -703,7 +703,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			mode = recorded
 		}
 	}
-	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid))
+	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid), d.s.containerDir(ctx, cid))
 	// The launch's open carries the pack its provision resolved, under
 	// the knowledge switch the launch read. A restart or move before the
 	// first conversation was recorded still owes the launch, so it gives

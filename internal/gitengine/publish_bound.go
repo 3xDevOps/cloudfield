@@ -374,10 +374,10 @@ func (e *Engine) forgetRefusal(key domain.RunID) {
 // at the bound, into a quarantine that is dropped on refusal. The pack leaves
 // out everything reachable from the repository's refs that source holds, so
 // a merge of what the repository already holds costs only the merge. source
-// is read only in its view; the pack moves in only once repo, with it, holds
-// every object head reaches. guest marks objects from a VM, indexed under
-// the guest-receive limits.
-func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64, guest bool) error {
+// is read only in its view. The pack moves in only once a checkout's head
+// passes refuseCheckoutUnheld, or a VM's connects to repo's refs. guest
+// marks objects from a VM, indexed under the guest-receive limits.
+func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head, before string, bound int64, guest bool) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
@@ -492,14 +492,46 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
 	}
 	// index-pack checks no links, so this check is what keeps a ref from
-	// naming objects repo lacks.
-	if _, err = e.gitIn(ctx, repo, quarantined, "rev-list", "--objects", "--quiet", head, "--not", "--all"); err != nil {
+	// naming objects repo lacks, or holds only from someone else. A VM's
+	// store borrows repo, so its objects need only connect to repo's refs.
+	if guest {
+		_, err = e.gitIn(ctx, repo, quarantined, "rev-list", "--objects", "--quiet", head, "--not", "--all")
+	} else {
+		err = e.refuseCheckoutUnheld(ctx, run, repo, source, quarantined, head, before, objectList)
+	}
+	if err != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 	}
 	if err = migrateQuarantine(quarantine, filepath.Join(objects, "pack")); err != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 	}
 	return nil
+}
+
+// refuseCheckoutUnheld is refuseUnheld for the publish of a checkout's
+// head into repo, read with env: given are the session's fork point, before
+// and the tips of repo's refs the session holds under their own content;
+// sent are the objects listed in objectList, which repo indexed from the
+// session's bytes.
+func (e *Engine) refuseCheckoutUnheld(ctx context.Context, run domain.RunID, repo, source string, env []string, head, before, objectList string) error {
+	checkout, err := e.existingCheckoutPath(run)
+	if errors.Is(err, ErrCheckoutNotFound) {
+		checkout = ""
+	} else if err != nil {
+		return err
+	}
+	given, err := e.givenTips(ctx, run, repo, source, source, checkout, before)
+	if err != nil {
+		return err
+	}
+	sent := make(map[string]bool)
+	for line := range strings.SplitSeq(objectList, "\n") {
+		if id, _, _ := strings.Cut(line, " "); validObjectID(id) {
+			sent[id] = true
+		}
+	}
+	s := sessionObjects{run: run, store: source, checkout: checkout, repo: repo, given: given}
+	return e.refuseUnheld(ctx, s, repo, env, []string{head}, sent)
 }
 
 // publishPack copies head's objects from source into ws's repository and
@@ -514,7 +546,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
-	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound, guest); err != nil {
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, guest); err != nil {
 		return "", err
 	}
 	// The workspace repository, which now holds head's objects, is what

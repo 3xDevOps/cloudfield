@@ -314,9 +314,10 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
+	dir := m.s.containerDir(ctx, m.cid)
 	var native harness.NativeLaunch
 	if m.c.enabled {
-		if native, err = m.profile.PrepareNativeLaunch(coordtransport.MountDir, argv, base); err != nil {
+		if native, err = m.profile.PrepareNativeLaunch(dir, argv, base); err != nil {
 			return nil, nil, 0, false, fmt.Errorf("prepare native coordination: %w", err)
 		}
 	}
@@ -329,11 +330,11 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	}
 	tui := *m.run
 	tui.Mode, tui.ACP = domain.LaunchTUI, false
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), false, nil)
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, false, nil)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	launch, err := newCoordinationLaunch(m.c.enabled, &tui, m.profile, native, instructions)
+	launch, err := newCoordinationLaunch(m.c.enabled, dir, &tui, m.profile, native, instructions)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}

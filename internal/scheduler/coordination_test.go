@@ -550,11 +550,11 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), CLI: coordhooks.NewCLI})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
-			for _, arg := range profile.InstructionLaunchArgs(coordtransport.MountDir, card) {
+			for _, arg := range profile.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, card) {
 				if !slices.Contains(spec.Command, arg) {
 					t.Fatalf("instruction argument %q missing from %v", arg, spec.Command)
 				}
@@ -599,7 +599,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI}
+				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -626,7 +626,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI, Dir: g.Dir})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return
@@ -654,20 +654,20 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				switch name {
 				case "copilot":
-					if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != coordtransport.MountDir {
-						t.Fatalf("COPILOT_CUSTOM_INSTRUCTIONS_DIRS = %q, want %s", env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], coordtransport.MountDir)
+					if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != coordtransport.CloudfieldMountDir {
+						t.Fatalf("COPILOT_CUSTOM_INSTRUCTIONS_DIRS = %q, want %s", env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], coordtransport.CloudfieldMountDir)
 					}
 					return
 				case "opencode":
 					var config struct {
 						Instructions []string `json:"instructions"`
 					}
-					if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil || !slices.Contains(config.Instructions, coordtransport.MountDir+"/"+harness.InstructionsFileName) {
+					if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil || !slices.Contains(config.Instructions, coordtransport.CloudfieldMountDir+"/"+harness.InstructionsFileName) {
 						t.Fatalf("OPENCODE_CONFIG_CONTENT %q does not load the instructions file: %v", env["OPENCODE_CONFIG_CONTENT"], err)
 					}
 					return
 				}
-				if args := strings.Join(profile.InstructionLaunchArgs(coordtransport.MountDir, card), "\x00"); !strings.Contains(command, args) {
+				if args := strings.Join(profile.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, card), "\x00"); !strings.Contains(command, args) {
 					t.Fatalf("command %q lacks the instruction arguments %q", command, args)
 				}
 			})
@@ -742,7 +742,7 @@ func TestOpenCodeDiscoveryReferencesOnlyProvisionedAssets(t *testing.T) {
 			}
 			for _, path := range append(config.Instructions, config.Plugins...) {
 				path = strings.TrimPrefix(path, "file://")
-				if filepath.Dir(path) != coordtransport.MountDir || coord.file(run.ID, filepath.Base(path)) == nil {
+				if filepath.Dir(path) != coordtransport.CloudfieldMountDir || coord.file(run.ID, filepath.Base(path)) == nil {
 					t.Fatalf("launch references unprovisioned asset %q", path)
 				}
 			}

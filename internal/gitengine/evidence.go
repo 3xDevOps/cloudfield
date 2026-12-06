@@ -201,7 +201,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	} else {
 		var held heldContent
 		if held, err = e.heldRepo(run); err == nil {
-			err = e.retainNewObjects(ctx, staging, held, commit, base, ref)
+			err = e.retainNewObjects(ctx, run, store, checkout, staging, held, commit, base, ref)
 		}
 	}
 	if err != nil {
