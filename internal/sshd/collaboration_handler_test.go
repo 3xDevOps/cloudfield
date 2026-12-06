@@ -100,7 +100,7 @@ func (f *persistentRoomService) Post(ctx context.Context, in collab.MessageInput
 	m := &store.RoomMessage{
 		WorkspaceID: in.WorkspaceID, RunID: in.RunID, ActorID: in.ActorID,
 		Kind: in.Kind, Body: in.Body, Attachments: in.Attachments, Anchor: in.Anchor,
-		CorrelationID: in.CorrelationID, IdempotencyKey: in.IdempotencyKey,
+		CorrelationID: in.CorrelationID, IdempotencyKey: in.IdempotencyKey, Via: domain.ViaFrom(ctx),
 	}
 	if err := f.db.CreateRoomMessage(ctx, m); err != nil {
 		return collab.Result{}, err
@@ -598,5 +598,61 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	}
 	if runs.behindReads != 1 {
 		t.Errorf("the run's queue was read %d times for one page, want once", runs.behindReads)
+	}
+}
+
+// A message the member's assistant sends into a session or posts to its room
+// is stored under the member with the assistant's via, which the call cannot
+// name; the dashboard's carries none, and a connector client cannot take the
+// assistant's name.
+func TestAssistantMessagesCarryTheAssistantsVia(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	ws, run := string(e.ws.ID), string(e.run.ID)
+	call := func(l *Local, method, params string) *protocol.Error {
+		_, perr := l.Call(ctx, method, json.RawMessage(params))
+		return perr
+	}
+	inject := func(key string) string {
+		return `{"run_id":"` + run + `","message":"hello","idempotency_key":"` + key + `","via":"ChatGPT"}`
+	}
+	post := func(key string) string {
+		return `{"workspace_id":"` + ws + `","run_id":"` + run + `","kind":"comment","body":"note","idempotency_key":"` + key + `","via":"ChatGPT"}`
+	}
+	assistant, dashboard := e.srv.AssistantLocal(e.member.ID), e.srv.Local(e.member.ID)
+	for _, c := range []struct {
+		l      *Local
+		method string
+		params string
+	}{
+		{assistant, protocol.MethodRunInject, inject("assistant-inject")},
+		{assistant, protocol.MethodRunRoomPost, post("assistant-post")},
+		{dashboard, protocol.MethodRunInject, inject("dashboard-inject")},
+		{dashboard, protocol.MethodRunRoomPost, post("dashboard-post")},
+	} {
+		if perr := call(c.l, c.method, c.params); perr != nil {
+			t.Fatalf("%s %s: %v", c.method, c.params, perr)
+		}
+	}
+	page, err := e.db.ListRoomMessages(ctx, e.ws.ID, e.run.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"assistant-inject": domain.ViaAssistant, "assistant-post": domain.ViaAssistant, "dashboard-inject": "", "dashboard-post": ""}
+	for _, m := range page.Items {
+		if v, ok := want[m.IdempotencyKey]; !ok || m.Via != v || m.ActorID != e.member.ID {
+			t.Errorf("%s: via %q actor %s, want via %q actor %s", m.IdempotencyKey, m.Via, m.ActorID, v, e.member.ID)
+		}
+		delete(want, m.IdempotencyKey)
+	}
+	if len(want) != 0 {
+		t.Fatalf("not stored: %v", want)
+	}
+
+	named := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "The Assistant", []string{ConnectorScopeRead, ConnectorScopeWrite})
+	for method, params := range map[string]string{protocol.MethodRunInject: inject("named-inject"), protocol.MethodRunRoomPost: post("named-post")} {
+		if perr := call(named, method, params); perr == nil || !strings.Contains(perr.Message, "marks the messages your assistant sends") {
+			t.Errorf("%s from a connector named The Assistant = %v, want it refused", method, perr)
+		}
 	}
 }

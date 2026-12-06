@@ -882,6 +882,16 @@ describe('run details', () => {
     expect(section.getByRole('button', { name: 'Review' })).toBeDefined()
   })
 
+  it('marks a teammate message their assistant sent', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, via: 'the Assistant', body: 'add a test',
+      deliver_after: '2099-01-01T00:00:00Z',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByText('Bob sent the agent a message via the Assistant')).toBeDefined())
+  })
+
   it('lets only the controller decide a teammate message, with its lease', async () => {
     const queued = roomMessage({
       id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, body: 'add a test',

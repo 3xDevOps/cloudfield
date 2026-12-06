@@ -122,6 +122,13 @@ describe('note thread', () => {
     expect(screen.getByText(/via ChatGPT/)).toBeDefined()
   })
 
+  it('marks a question your assistant posted', () => {
+    seed([note(1, { kind: 'question', actor_id: alice.id, body: 'anyone?', via: 'the Assistant' })])
+    render(thread())
+    expect(screen.getByText('Alice')).toBeDefined()
+    expect(screen.getByText(/via the Assistant/)).toBeDefined()
+  })
+
   it('shows a note being sent in place of its time, muted', () => {
     seed([note(1, { id: 'key-1', idempotency_key: 'key-1' })])
     render(thread())

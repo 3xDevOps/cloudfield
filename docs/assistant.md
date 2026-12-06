@@ -278,6 +278,14 @@ no control lease: a message, room post or mode switch from it that sets
 `control_session_id` or `control_generation` to a non-empty value is refused
 before any card.
 
+A message the assistant sends into a session, or posts to its room, is yours:
+it counts as sent by you for permissions and delivery. The server marks it
+`via the Assistant` from the assistant's connection, never from the message,
+and the session view, its room and `cloudfield timeline` show it as
+`<you> via the Assistant`. A connector whose client name reads as that mark
+cannot post or answer a question. An answer the assistant gives to a session's
+question carries no mark.
+
 Installing a toolchain or editing a file is not a Cloudfield action. The
 assistant does it in its own shell in your environment, then offers to save the
 environment.
