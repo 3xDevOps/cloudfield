@@ -19,6 +19,24 @@ describe('checkpoints', () => {
     ])
   })
 
+  it('leave out a diff that is not current, live or read from history', async () => {
+    const store = createRootStore()
+    const client = fakeApi()
+    const notCurrent = { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' }
+    vi.mocked(client.workspaceTimeline).mockResolvedValue({
+      events: [
+        { seq: 1, time: '2026-08-14T10:01:00Z', type: 'run.diff', payload: { files: [], tree: 'tree1' } },
+        { seq: 2, time: '2026-08-14T10:02:00Z', type: 'run.diff', payload: { files: null, not_current: notCurrent } },
+      ] as never,
+      next_seq: 3,
+      more: false,
+    })
+    await readCheckpoints(store, client, run({ id: 'run-1' }))
+    store.getState().noteDiffSnapshot('run-1', { time: '2026-08-14T10:03:00Z', files: [], notCurrent })
+
+    expect(store.getState().diffs['run-1'].checkpoints.map((c) => c.tree)).toEqual(['tree1'])
+  })
+
   it('leave out the snapshots of an extra repo', async () => {
     const store = createRootStore()
     const client = fakeApi()

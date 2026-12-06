@@ -352,7 +352,7 @@ func (s *Service) head(ctx context.Context, run *domain.Run) (string, error) {
 			return "", fmt.Errorf("read the latest diff of session %s: %w", run.ID, err)
 		}
 		for _, event := range diffs {
-			if diff, ok := event.Payload.(events.RunDiffPayload); ok && diff.Repo == "" {
+			if diff, ok := event.Payload.(events.RunDiffPayload); ok && diff.Repo == "" && diff.NotCurrent == nil {
 				return diff.Head, nil
 			}
 		}

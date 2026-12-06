@@ -4,6 +4,7 @@ import { StateLine } from '@/routes/run/header'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
+import { diffSnapshot } from '@/store/diff'
 import { run, runRecords } from '@/test/fixtures'
 
 describe('the header state of a launched Enhanced session', () => {
@@ -53,5 +54,30 @@ describe('the header state of a launched Enhanced session', () => {
 
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: true }))
     expect(screen.getByRole('status').textContent).toBe('Running')
+  })
+})
+
+describe('the phone Changes tab', () => {
+  const record = runRecords(run({ id: 'run_1', status: 'running' })).run_1!
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+
+  it('says not current in place of the last counts, until a snapshot succeeds', () => {
+    useStore.setState({ diffs: {} })
+    useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.ts', additions: 4, deletions: 1 }] }))
+    useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
+      files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
+    }))
+    render(
+      <Tabs value="session">
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    const tab = screen.getByRole('tab', { name: /Changes/ })
+    expect(tab.textContent).toContain('not current')
+    expect(tab.textContent).not.toContain('+4')
+
+    act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files: [{ path: 'a.ts', additions: 4, deletions: 1 }] })))
+    expect(tab.textContent).not.toContain('not current')
+    expect(tab.textContent).toContain('+4')
   })
 })

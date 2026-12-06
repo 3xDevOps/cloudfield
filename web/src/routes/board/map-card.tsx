@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 import { CardActionButton, cardAction, ReplyComposer } from '@/routes/board/card-action'
 import type { MapCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { diffTotals } from '@/store/diff'
+import { diffTotals, notCurrentLine } from '@/store/diff'
 
 interface FoldProps {
   unitKey: string
@@ -77,7 +77,9 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
           <div className="mt-auto flex min-h-6 min-w-0 items-center gap-1.5 text-ui-sm text-muted">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip">
               {showOwner && <Avatar name={owner} color={card.owner?.color} />}
-              {snapshot?.truncated ? (
+              {snapshot?.notCurrent ? (
+                <span className="shrink-0 text-state-failed" title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
+              ) : snapshot?.truncated ? (
                 <span className="shrink-0 tabular-nums">{snapshot.files.length} files</span>
               ) : (
                 totals && (

@@ -125,7 +125,7 @@ function Disclosure({ id, label, count, children }: { id: string; label: string;
 
 export function touchedPaths(runID: string): Set<string> {
   const snapshots = useStore.getState().diffs[runID]?.snapshots
-  return new Set(snapshots?.[0]?.files.map((file) => file.path) ?? [])
+  return new Set(snapshots?.find((snapshot) => !snapshot.notCurrent)?.files.map((file) => file.path) ?? [])
 }
 
 const noPaths = new Set<string>()

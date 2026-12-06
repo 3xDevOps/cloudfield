@@ -1972,7 +1972,9 @@ A card (`run-card.tsx`, on the `Card` primitive) has three parts:
    across several repos, which truncates first; then the agent name
    (`agent.list` `display_name`, else the session's `harness` value), owner
    avatar, `+added −deleted` from the newest `run.diff` snapshot (`N files`
-   when that snapshot is `truncated`, because its counts are only a floor),
+   when that snapshot is `truncated`, because its counts are only a floor,
+   and **Diff not current** in `state-failed`, titled with the time and the
+   server's error, when it carries `not_current`),
    the `card:meta` slot (file overlaps, sync) and the Needs you action.
 
 The agent name shows once the card is 365px wide, where the description and
@@ -2129,7 +2131,8 @@ session's label over a muted line (agent display name, model, and the workspace
 for a session outside the active one) and a state pill (`Badge` with the
 `StatusDot`); the reason, two lines at most, in the text colour when it
 needs you and muted otherwise; and a meta row with the owner avatar when
-it differs from the section's, `+added −deleted`, the compact age, the
+it differs from the section's, `+added −deleted` (or **Diff not current**,
+as on a board card), the compact age, the
 `card:meta` slot, the card's action on hover, focus or a touch screen and, on
 a parent session, the fold button. The action and fold button keep their full
 width; when the row runs out of room, the rest is clipped from the
@@ -4220,7 +4223,10 @@ once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
-The bar is hidden while nothing has changed and once the session is merged or
+A snapshot with `not_current` replaces the bar with one `state-failed` line,
+"Diff not current since 14:02: " and the server's error, beside **Review**,
+until a snapshot succeeds; the phone header's Changes tab says "not current"
+in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout; a
 failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
 
@@ -5617,7 +5623,12 @@ both what it renders and the overlap set the conflict chips read.
   and then be cleared by the response: the answer records the revision it was
   issued at, and anything newer asks again. A failure records the revision
   too, so it cannot spin, and the patch already on screen stays beside the
-  server's error; the next snapshot or **Refresh** asks again. One fetch per
+  server's error and "The changes below are from the last diff that
+  loaded."; the next snapshot or **Refresh** asks again. While the newest
+  `run.diff` carries `not_current`, a `failed` `Callout` above the patch
+  says "Diff not current since 14:02: " and the server's error; the next
+  snapshot that succeeds removes it. The view learns of one from before the
+  page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
   frozen or reshuffled mid-read: the strip's button becomes **New changes ·
@@ -5663,6 +5674,7 @@ both what it renders and the overlap set the conflict chips read.
   snapshot with no tree - from a server that predates them, or one whose
   capture failed with `snapshot_error` - is a disabled row whose description
   says why; a `history_gap` before a recorded tree does not disable it. A
+  `not_current` event is not a checkpoint and has no row. A
   failed history read shows the server's error with **Retry**. A link
   with `file` or `diff: 'current'` selects **All changes**.
 - **Big files start closed.** Each file (`patch-view.tsx`, `FilePatch`) has a

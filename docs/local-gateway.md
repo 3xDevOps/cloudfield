@@ -2346,6 +2346,18 @@ Staging refusal returns unavailable with
 `files.diff` uses the same explanation with its own method name. It does not
 claim the checkout was removed, and it never returns a partial complete diff.
 
+When the server cannot read a session's stats at all, its watch publishes a
+`run.diff` with `not_current: {"since": "<RFC 3339 time>", "error": "<the
+real error>"}` and no `files`, `tree` or `parent_tree`: the previous snapshot
+no longer shows the checkout. It publishes once when snapshots start failing
+and again only when the error text changes, keeping `since`, and retries on
+the watch's timer. The next snapshot that succeeds publishes the stats without
+`not_current`, even when the tree has not changed; a `not-current` file in the
+session's snapshot store carries that across a server restart. Only the server's watch of
+a checkout on its own disk sets the field: a session in a VM publishes none,
+and the server drops one a VM sends. Memory notes, session context and file
+overlaps read the newest `run.diff` without `not_current`.
+
 ```json
 {"run_id":"run_01H...","base":"9f2c1e...","patch":"diff --git a/main.go b/main.go\n...","truncated":false,"fork_tree":"4b825d..."}
 ```

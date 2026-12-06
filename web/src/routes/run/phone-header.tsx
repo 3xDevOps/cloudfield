@@ -67,6 +67,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     const snapshot = s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted
     return snapshot?.truncated ? undefined : diffTotals(snapshot?.files)
   }))
+  const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
   const order: readonly RunView[] = defaultView(run) === 'terminal' ? standardTabs : tabViews
   const tabs = [...order.filter((item) => views.includes(item)), ...(order.includes(view) ? [] : [view])]
   const elsewhere: ExtraItem[] = views
@@ -112,6 +113,9 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
           {tabs.map((item) => (
             <TabsTrigger key={item} value={item} className="min-w-0 flex-1 justify-center px-2">
               {runViewLabel[item]}
+              {item === 'changes' && notCurrent && (
+                <span className="text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
+              )}
               {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
                 <span aria-hidden className={cn('text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
               )}

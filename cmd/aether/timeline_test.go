@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -46,6 +47,8 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		{events.RunStatusPayload{From: "needs-attention", To: "needs-attention", Reason: "turn interrupted", Warning: "Codex dismissed questions that could not be recorded for you to see: no space left on device", Activity: "needs-you"},
 			"needs-attention -> needs-attention (turn interrupted) · needs-you · warning: Codex dismissed questions that could not be recorded for you to see: no space left on device"},
 		{events.TimelinePayload{Kind: events.TimelineReport, Outcome: "waiting", WaitingFor: "ci", Summary: "CI on PR 12"}, "waiting for ci: CI on PR 12"},
+		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "git diff: exit status 128"}},
+			"diff not current since 2026-12-06 14:02:00: git diff: exit status 128"},
 	} {
 		raw, err := json.Marshal(tc.payload)
 		if err != nil {

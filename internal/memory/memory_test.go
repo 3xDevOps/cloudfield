@@ -725,6 +725,7 @@ func TestAgentAddFindsPrimaryHeadBehindManyExtraSnapshots(t *testing.T) {
 	for range 70 {
 		publish(events.RunDiffPayload{Head: "fff0000", Repo: "ws-extra"})
 	}
+	publish(events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Now(), Error: "git diff failed"}})
 	added, err := f.agentAdd(run, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Keep the primary commit link."})
 	if err != nil || added.Item.Commit != "abc1234" {
 		t.Fatalf("agent note = %+v, %v; want commit abc1234", added.Item, err)
