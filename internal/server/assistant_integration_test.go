@@ -236,7 +236,9 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 	}
 	out := &assistantFrames{frames: make(chan protocol.AssistantFrame, 256)}
 	// Each turn's end ends the stream with its adapter; like the dashboard,
-	// the viewer then subscribes again after the last item it read.
+	// the viewer then subscribes again after the last item it read, and an
+	// ack in a new epoch starts it over as a reset frame does.
+	epoch := ack.Epoch
 	go func() {
 		defer close(out.frames)
 		for {
@@ -249,12 +251,19 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 				var f protocol.AssistantFrame
 				if json.Unmarshal(line, &f) == nil {
 					afterSeq = max(afterSeq, f.Seq)
+					if f.Reset {
+						epoch, afterSeq = f.Epoch, 0
+					}
 					out.frames <- f
 				}
 			}
 			_ = stream.Close()
-			if stream, _, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq}); err != nil {
+			if stream, ack, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq, Epoch: epoch}); err != nil {
 				return
+			}
+			if ack.Epoch != epoch {
+				epoch, afterSeq = ack.Epoch, 0
+				out.frames <- protocol.AssistantFrame{ACPFrame: protocol.ACPFrame{Reset: true, Epoch: epoch}}
 			}
 		}
 	}()
