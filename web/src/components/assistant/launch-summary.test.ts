@@ -26,7 +26,7 @@ describe('launchTitle', () => {
 
   it("stops before the saved-defaults note and the assistant's reason that follow the task", () => {
     const defaults = { applied: ['agent', 'mode'], skipped: [{ field: 'model', reason: 'not offered: "x"' }] }
-    expect(launchTitle(launch('Launch claude (acp) in api: "Fix it". From your saved defaults: agent, mode. Saved model not used: not offered: "x"', 'Fix it', { defaults }))).toBe('Launch claude (acp) in api')
+    expect(launchTitle(launch('Launch claude (acp) in api: "Fix it". Matches your saved defaults: agent, mode. Saved model not used: not offered: "x"', 'Fix it', { defaults }))).toBe('Launch claude (acp) in api')
     expect(launchTitle(launch('Launch claude (acp) in api: "Fix it". The assistant\'s reason: "Fix it"', 'Fix it', { reason: 'Fix it' }))).toBe('Launch claude (acp) in api')
     expect(launchTitle(launch('Launch claude (acp) in api: "Fix it". The assistant\'s reason: "say \\": \\"Fix it\\""', 'Fix it', { reason: 'say ": "Fix it"' }))).toBe('Launch claude (acp) in api')
   })

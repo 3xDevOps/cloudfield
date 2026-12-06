@@ -44,6 +44,15 @@ func fromAssistant(ctx context.Context) bool {
 	return via
 }
 
+// assistantLease refuses a control lease the Assistant names: only a client
+// that took control holds one, and the Assistant never does.
+func assistantLease(ctx context.Context, method string, lease protocol.ACPLease) *protocol.Error {
+	if !fromAssistant(ctx) || lease == (protocol.ACPLease{}) {
+		return nil
+	}
+	return invalidParams(method + ": control_session_id and control_generation are not accepted from the Assistant; it holds no control lease")
+}
+
 // ConnectorLocal is Local for connector connectorID, which client (such as
 // ChatGPT) holds under grant with scopes: its calls are judged by the
 // grant's device, as a relayed connection on that device is, each method

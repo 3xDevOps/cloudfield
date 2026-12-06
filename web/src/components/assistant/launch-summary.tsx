@@ -48,7 +48,6 @@ const savedFields: Record<string, string> = {
   model: 'model',
   account_member_id: 'account',
   fallback: 'fallback',
-  fallback_account_member_ids: 'fallback account',
 }
 
 /** The rows a launch card shows, or undefined when `method` launches nothing. */
@@ -67,19 +66,8 @@ function launchRows(s: RootState, method: string, params: unknown, defaults?: As
     ['Account', owner ? `${owner}'s account, shared with you` : 'Yours'],
     ['Fallback', fallbackLine(s, p)],
   ]
-  if (defaults?.applied?.length) rows.push(['From your saved defaults', defaults.applied.map((field) => savedFields[field] ?? field).join(', ')])
-  // Several notes on one field, such as two fallback members that stopped
-  // sharing, share a label, so they are one row.
-  const noted = (notes: { field: string; reason: string }[] | undefined, verb: string) => {
-    const byLabel = new Map<string, string[]>()
-    for (const n of notes ?? []) {
-      const label = `Saved ${savedFields[n.field] ?? n.field} ${verb}`
-      byLabel.set(label, [...(byLabel.get(label) ?? []), n.reason])
-    }
-    for (const [label, reasons] of byLabel) rows.push([label, reasons.join('; ')])
-  }
-  noted(defaults?.skipped, 'not used')
-  noted(defaults?.unchecked, 'not checked')
+  if (defaults?.applied?.length) rows.push(['Matches your saved defaults', defaults.applied.map((field) => savedFields[field] ?? field).join(', ')])
+  for (const n of defaults?.skipped ?? []) rows.push([`Saved ${savedFields[n.field] ?? n.field} not used`, n.reason])
   const brief = str(p.task)
   if (brief) rows.push(['Task', brief])
   rows.push(['You hear back', hearBack.run])
@@ -113,9 +101,8 @@ function quotedLine(task: string): string {
 /** What the server appends after the quoted task for saved defaults (`defaultsNote`, internal/assistant/tools/tools.go). */
 function defaultsNote(d: AssistantConfirmation['defaults']): string {
   const parts = [
-    ...(d?.applied?.length ? [`From your saved defaults: ${d.applied.join(', ')}`] : []),
+    ...(d?.applied?.length ? [`Matches your saved defaults: ${d.applied.join(', ')}`] : []),
     ...(d?.skipped ?? []).map((n) => `Saved ${n.field} not used: ${n.reason}`),
-    ...(d?.unchecked ?? []).map((n) => `Saved ${n.field} not checked: ${n.reason}`),
   ]
   return parts.length ? `. ${parts.join('. ')}` : ''
 }

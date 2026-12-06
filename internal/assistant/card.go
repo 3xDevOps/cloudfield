@@ -617,7 +617,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	}
 	srv := s.toolServer(m)
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
-	rpcErr := srv.Summarize(ctx, &fresh)
+	rpcErr := srv.Resummarize(ctx, &fresh)
 	if rpcErr == nil && fresh.Summary != c.Summary {
 		rpcErr = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
 	}

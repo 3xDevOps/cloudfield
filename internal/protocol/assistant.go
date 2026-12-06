@@ -107,9 +107,9 @@ type AssistantConfirmation struct {
 	// card only; the call sends neither.
 	Reason string `json:"reason,omitempty"`
 	Task   string `json:"task,omitempty"`
-	// Defaults is what the member's saved launch defaults filled into a
-	// launch, as the assistant's launch tool reported it. It is shown on the
-	// card and decides nothing.
+	// Defaults compares a launch with the member's saved launch defaults,
+	// as the server read them for the card. It is shown on the card and
+	// decides nothing.
 	Defaults *AssistantDefaultsUse `json:"defaults,omitempty"`
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
@@ -202,13 +202,12 @@ type AssistantRuleRevokeParams struct {
 	ID string `json:"id"`
 }
 
-// AssistantDefaultsUse names the launch fields saved defaults filled, each
-// saved choice the launch skipped, and each it used without being able to
-// check it on the launch's account, with the reason.
+// AssistantDefaultsUse names the launch fields set as the member saved
+// them, and each saved choice the launch replaces, with what it asks for
+// instead.
 type AssistantDefaultsUse struct {
-	Applied   []string               `json:"applied,omitempty"`
-	Skipped   []AssistantDefaultSkip `json:"skipped,omitempty"`
-	Unchecked []AssistantDefaultSkip `json:"unchecked,omitempty"`
+	Applied []string               `json:"applied,omitempty"`
+	Skipped []AssistantDefaultSkip `json:"skipped,omitempty"`
 }
 
 type AssistantDefaultSkip struct {

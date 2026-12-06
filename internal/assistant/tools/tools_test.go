@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,6 +114,43 @@ func TestAllowlistAndMemberID(t *testing.T) {
 	}
 	if got := fc.called(); len(got) != 0 {
 		t.Fatalf("caller reached: %v", got)
+	}
+}
+
+// The Assistant holds no control lease, so the socket refuses a call that
+// names one before any card or call; the same call without one gets its
+// card.
+func TestSocketRefusesAControlLease(t *testing.T) {
+	var cards atomic.Int32
+	sock, fc := start(t, func(context.Context, protocol.AssistantConfirmation) error {
+		cards.Add(1)
+		return nil
+	})
+	calls := map[string]map[string]any{
+		protocol.MethodRunModeSwitch: {"run_id": "run-1", "mode": "tui"},
+		protocol.MethodRunInject:     {"run_id": "run-1", "message": "hi", "idempotency_key": "k"},
+		protocol.MethodRunRoomPost:   {"workspace_id": "ws-1", "run_id": "run-1", "kind": "steer_request", "body": "hi", "idempotency_key": "k"},
+	}
+	for method, params := range calls {
+		for _, lease := range []map[string]any{{"control_session_id": "tab-1"}, {"control_generation": 3}} {
+			named := maps.Clone(params)
+			maps.Copy(named, lease)
+			err := coordtransport.Call(t.Context(), sock, method, named, nil)
+			if rpcCode(t, err) != protocol.CodeInvalidParams || !strings.Contains(err.Error(), "not accepted from the Assistant") {
+				t.Fatalf("%s with %v: %v", method, lease, err)
+			}
+		}
+		if got := fc.called(); len(got) != 0 || cards.Load() != 0 {
+			t.Fatalf("%s with a lease reached the caller %v and showed %d cards", method, got, cards.Load())
+		}
+	}
+	for method, params := range calls {
+		if err := coordtransport.Call(t.Context(), sock, method, params, nil); err != nil {
+			t.Fatalf("%s without a lease: %v", method, err)
+		}
+	}
+	if int(cards.Load()) != len(calls) {
+		t.Fatalf("%d cards for %d calls without a lease", cards.Load(), len(calls))
 	}
 }
 

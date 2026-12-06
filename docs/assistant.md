@@ -273,7 +273,10 @@ After each action the assistant says what it did, to which session, and the resu
 
 An approved message reaches the agent at once when you control the session, or
 when it is your own session and no one controls it. Otherwise it waits about 45
-seconds for the member in control to approve or deny it.
+seconds for the member in control to approve or deny it. The assistant holds
+no control lease: a message, room post or mode switch from it that sets
+`control_session_id` or `control_generation` to a non-empty value is refused
+before any card.
 
 Installing a toolchain or editing a file is not a Cloudfield action. The
 assistant does it in its own shell in your environment, then offers to save the
@@ -362,11 +365,12 @@ your request or your saved choices, as in `Launch claude (acp) in api,
 permission root`, and the model and effort when the launch sets them. A template launch's card shows the whole task its
 parameters fill in. When the assistant gives a one-line reason for a launch,
 the card shows it as a **Reason** row above the rest. The assistant fills what you did not say from
-your [saved launch choices](teams.md#saved-launch-choices): **From your saved
-defaults** names each choice that came from them, **Saved mode not used** (or
-agent, fallback account) gives the reason a saved one was skipped, such as an
-Enhanced mode not installed on that account, and **Saved model not checked**
-says why a saved model could not be checked on the launch's account. A saved account a
+your [saved launch choices](teams.md#saved-launch-choices). The server reads
+those choices for the card and compares the launch with them: **Matches your
+saved defaults** names each of agent, mode, model, account, fallback and
+permission tier the launch sets as you saved it, and **Saved mode not used**
+(or agent, model) names what the launch asks for instead of a saved one, or
+that it leaves it to Cloudfield's default. A saved account a
 teammate no longer shares with you fails the launch with the server's reason
 rather than starting it on your own. With nothing saved, the assistant
 launches on your own account with automatic [usage

@@ -40,7 +40,7 @@ export interface AssistantConfirmation {
   /** A template launch's task as its params render it; shown on the card, never sent with the call. */
   task?: string
   /** What the member's saved launch defaults filled into a launch, each saved choice it skipped and each it could not check, with the reason. */
-  defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[]; unchecked?: { field: string; reason: string }[] }
+  defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[] }
   /** The approval rule approving with always saves, in the server's wording; absent when the card cannot become one. */
   rule?: AssistantRuleOffer
   /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
