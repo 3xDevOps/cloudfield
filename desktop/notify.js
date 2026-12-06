@@ -542,8 +542,12 @@ const disconnects = [
   ['enhanced session ended: ', 'Agent disconnected: '],
 ]
 
+// Mirrors domain.UnshownWarningPrefix: an Enhanced session's warning after
+// the reason, which the reason is read without.
+const unshownWarning = '; the session could not show '
+
 function statusBody(run) {
-  const reason = run.reason || ''
+  const reason = (run.reason || '').split(unshownWarning)[0]
   if (!needsAttention(run)) {
     if (awaitsReview(run)) return 'Finished: review the result'
     if (outcomeHeld(run) || !run.outcome_unseen || run.status !== 'failed') return ''

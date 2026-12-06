@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { needsInputPrefix, plainReason, withoutWarning } from '@/lib/reasons'
+import { needsInputPrefix, plainReason, warned, withoutWarning } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   Device,
@@ -338,9 +338,11 @@ export const needsYouConditions: NeedsYouCondition[] = [
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)
+      const reason = withoutWarning(run.reason ?? '')
+      const warning = warned(run.reason ?? '')
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
-      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
-      if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
+      if (stalled) return `Stalled: ${waitBroken(run) ? reason.slice(waitBrokenPrefix.length) : reason}${warning}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
+      if (waitBroken(run)) return `Wait broken: ${reason.slice(waitBrokenPrefix.length)}${warning} · reply to continue`
       return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.

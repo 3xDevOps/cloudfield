@@ -73,6 +73,9 @@ var plainReasons = []struct {
 
 // plainReason is plainReason in web/src/lib/reasons.ts.
 func plainReason(reason string) string {
+	if base, warning := domain.CutUnshownWarning(reason); warning != "" {
+		return plainReason(base) + warned(warning)
+	}
 	if rest, ok := strings.CutSuffix(reason, domain.RetainedReasonSuffix); ok {
 		return plainReason(rest)
 	}
@@ -87,6 +90,15 @@ func plainReason(reason string) string {
 // waitBrokenPrefix mirrors waitBrokenReasonPrefix in
 // internal/scheduler/wait.go.
 const waitBrokenPrefix = "wait broken: "
+
+// warned is how a reason shows the warning an Enhanced session added to it,
+// "" for none.
+func warned(warning string) string {
+	if warning == "" {
+		return ""
+	}
+	return " — " + strings.ToUpper(warning[:1]) + warning[1:]
+}
 
 func turnCutShort(reason string) bool {
 	return reason == "turn interrupted" || strings.HasPrefix(reason, "turn ended: ")

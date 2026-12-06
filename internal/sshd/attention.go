@@ -506,23 +506,23 @@ var attentionRows = []attentionRow{
 		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			reason := r.run.Reason
+			reason, warning := domain.CutUnshownWarning(r.run.Reason)
 			switch {
 			case turnCutShort(reason):
-				item.Reason = plainReason(reason) + " · reply to continue"
+				item.Reason = plainReason(r.run.Reason) + " · reply to continue"
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
 				// The reason says what to do, and it is not a reply: one
 				// would wait behind the same turn, and merging is not the
 				// agent's.
 				item.Stalled = string(r.stalled)
-				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warned(warning)
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Stalled = string(r.stalled)
-				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warned(warning) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
-				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
+				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warned(warning) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
-				item.Reason = plainReason(reason)
+				item.Reason = plainReason(r.run.Reason)
 			default:
 				item.Reason = "Open the session to see its request"
 			}

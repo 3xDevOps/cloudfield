@@ -10,6 +10,14 @@ const unshownWarning = /^(.*?); (the session could not show .*)$/s
 /** The reason without the warning an Enhanced session adds to it. */
 export const withoutWarning = (reason: string) => unshownWarning.exec(reason)?.[1] ?? reason
 
+const shownWarning = (warning: string) => ` — ${warning[0].toUpperCase()}${warning.slice(1)}`
+
+/** How a reason shows the warning an Enhanced session added to it, '' for none. */
+export const warned = (reason: string) => {
+  const warning = unshownWarning.exec(reason)?.[2]
+  return warning ? shownWarning(warning) : ''
+}
+
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {
   max_tokens: 'the reply reached its token limit',
@@ -37,7 +45,7 @@ const stallPhases: Record<string, string> = {
 const savedResults = "the subsession's saved results"
 
 const plainReasons: [RegExp, (...groups: string[]) => string][] = [
-  [unshownWarning, (rest, warning) => `${plainReason(rest)} — ${warning[0].toUpperCase()}${warning.slice(1)}`],
+  [unshownWarning, (rest, warning) => `${plainReason(rest)}${shownWarning(warning)}`],
   [/^(.*); retained container$/, (rest) => plainReason(rest)],
   [/^agent reported success$/, () => 'Agent reported success'],
   [/^agent reported failure$/, () => 'Agent reported failure'],
