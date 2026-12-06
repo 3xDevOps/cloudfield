@@ -110,13 +110,53 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == "" })
+	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountPinned })
 	state := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot" && m.Kind == runtime.MountState })
 	seed := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool {
 		return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountSeed
 	})
 	if login < 0 || state < login || seed < state {
 		t.Fatalf("login %d, state %d, seed %d in %+v", login, state, seed, plan.Mounts)
+	}
+}
+
+// A login pinned over its own path is marked for whole rewrites only where
+// every container is a VM: a Docker bind would keep the replaced file.
+func TestPinnedLoginsAreMarkedOnlyOnVMServers(t *testing.T) {
+	t.Parallel()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homePath, err := homes.Path("member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json"}
+	for _, rel := range pinned {
+		if err = os.MkdirAll(filepath.Join(homePath, filepath.Dir(rel)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(homePath, rel), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, vm := range []bool{false, true} {
+		s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, StateDir: t.TempDir()}}
+		want := runtime.MountKind("")
+		if vm {
+			s.cfg.Runtime, want = vmRuntime{}, runtime.MountPinned
+		}
+		pins, err := s.pinnedLogins(t.Context(), "member", homePath, "/root", nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rel := range pinned {
+			i := slices.IndexFunc(pins, func(m runtime.Mount) bool { return m.Subpath == rel })
+			if i < 0 || pins[i].Kind != want {
+				t.Errorf("VM %v: pin of %s at %d in %+v, want kind %q", vm, rel, i, pins, want)
+			}
+		}
 	}
 }
 

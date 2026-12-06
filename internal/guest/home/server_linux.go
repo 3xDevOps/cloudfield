@@ -108,6 +108,11 @@ type server struct {
 	// it runs, and for writing by a lapse, which alone moves lockGen; it is
 	// taken before mu.
 	genMu sync.RWMutex
+
+	// stages holds each pinned share's stage, by share index; stageMu is
+	// taken after mu.
+	stageMu sync.Mutex
+	stages  map[uint32]*stage
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -123,11 +128,15 @@ func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
 		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1, markerGap: markerGap,
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
-		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
+		locks:  locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
+		stages: map[uint32]*stage{},
 	}
 	for i, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
 		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err), index: uint32(i)})
+		if sh.Pinned && !sh.ReadOnly && err == nil {
+			sweep(&s.shares[i])
+		}
 	}
 	return s
 }
@@ -327,7 +336,7 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 			return &guestpb.HomeEntryReply{Errno: int32(errno)}
 		}
 		var st unix.Statx_t
-		errno = withFD(f, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
+		errno = withFD(f.File, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
 		return s.entryReply(st, errno)
 	}
 	e, errno := s.resolve(p)
@@ -335,6 +344,12 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}
 	}
 	defer e.close()
+	if e.isRoot() {
+		if st := s.stageOf(e.share, true); st != nil {
+			defer st.release()
+			return s.entryReply(statFD(st.fd))
+		}
+	}
 	return s.entryReply(e.stat())
 }
 
@@ -379,6 +394,23 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	defer e.close()
 	if errno = s.writable(e); errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+	}
+	// The kernel sends a chmod or utimes through a descriptor by path.
+	if e.isRoot() {
+		st, own := s.stageOf(e.share, false), false
+		// A size set by path with no stage is a whole rewrite of its own.
+		if st == nil && req.Size != nil && e.share.Pinned {
+			st, own = s.stageFor(e.share, false), true
+		}
+		if st != nil {
+			defer st.release()
+			st.dirty.Store(true)
+			attr, errno := setattrFD(st.fd, &s.space, req)
+			if errno == 0 && own {
+				errno = st.publish(false)
+			}
+			return s.entryReply(attr, errno), nil
+		}
 	}
 	return s.entryReply(e.statAfter(e.setattr(&s.space, req))), nil
 }
@@ -504,6 +536,9 @@ func (s *server) Readdir(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 		}
 		errno = withFD(dir, func(fd int) syscall.Errno {
 			for _, name := range names {
+				if strings.HasPrefix(name, publishPrefix) {
+					continue
+				}
 				var st unix.Statx_t
 				if err := unix.Statx(fd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_TYPE|unix.STATX_INO|unix.STATX_BTIME, &st); err != nil {
 					continue

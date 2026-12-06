@@ -48,6 +48,10 @@ type Share struct {
 	Source   string `json:"source"`
 	Subpath  string `json:"subpath,omitempty"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// Pinned marks a Subpath that is one file the guest mounts over its own
+	// path, which every reader opens by name: a write through the share goes
+	// to a staged copy, renamed over the file whole at Fsync and Release.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // Config is what one VM's service serves. Every file the VM sees is owned
@@ -86,7 +90,7 @@ func split(p string, shares int) (share int, rel string, ok bool) {
 	if err != nil || i < 0 || i >= shares || strconv.Itoa(i) != first {
 		return 0, "", false
 	}
-	if nested && (rel == "." || !filepath.IsLocal(rel) || path.Clean(rel) != rel) {
+	if nested && (rel == "." || !filepath.IsLocal(rel) || path.Clean(rel) != rel || strings.Contains("/"+rel, "/"+publishPrefix)) {
 		return 0, "", false
 	}
 	return i, rel, true

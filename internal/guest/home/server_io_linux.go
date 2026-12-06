@@ -37,18 +37,34 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 			return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 		}
 	}
-	f, errno := s.open(e, flags, req.GetCreate(), req.GetMode())
-	if errno != 0 {
-		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+	of := &openFile{share: e.share, writer: writes(flags)}
+	if e.isRoot() && e.share.Pinned && !e.share.ReadOnly {
+		if of.writer {
+			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0)
+		} else {
+			of.stage = s.stageOf(e.share, true)
+		}
+	}
+	if of.stage != nil {
+		of.File, errno = reopen(of.stage.fd, flags&^(unix.O_TRUNC|unix.O_EXCL)|unix.O_NONBLOCK)
+		if errno == 0 && flags&unix.O_TRUNC != 0 {
+			_, errno = of.setattr(&s.space, &guestpb.HomeSetattrRequest{Size: new(uint64)})
+		}
+	} else {
+		of.File, errno = s.open(e, flags, req.GetCreate(), req.GetMode())
 	}
 	var st unix.Statx_t
-	if errno = withFD(f, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno }); errno != 0 {
-		_ = f.Close()
+	if errno == 0 {
+		errno = withFD(of.File, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
+	}
+	if errno != 0 {
+		_ = of.Close()
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
 	index := e.share.index
 	bound := &guestpb.HomeHandle{Id: h.GetId(), Node: nodeID(&st), Share: &index}
-	if errno = s.keep(bound.GetId(), &openFile{File: f, share: e.share, node: bound.GetNode()}); errno != 0 {
+	of.node = bound.GetNode()
+	if errno = s.keep(bound.GetId(), of); errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
 	if r, ok := ctx.Value(resultKey{}).(*result); ok {
@@ -65,11 +81,24 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 	return &guestpb.HomeEntryReply{Attr: s.attr(&st)}, nil
 }
 
-// openFile is a handle's file, its node and the share it was opened in.
+// openFile is a handle's file, its node and the share it was opened in. A
+// handle of a pinned file that writes, or was opened while the VM's write
+// was unpublished, has the file's stage.
 type openFile struct {
 	*os.File
-	share *share
-	node  uint64
+	share  *share
+	node   uint64
+	stage  *stage
+	writer bool
+}
+
+// Close is called once, by whoever took f out of the handles.
+func (f *openFile) Close() error {
+	err := f.File.Close()
+	if f.stage != nil {
+		f.stage.release()
+	}
+	return err
 }
 
 // setattr changes the open file itself, which may have been renamed over
@@ -78,28 +107,35 @@ func (f *openFile) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Sta
 	if f.share.ReadOnly {
 		return unix.Statx_t{}, unix.EROFS
 	}
+	if f.stage != nil {
+		f.stage.dirty.Store(true)
+	}
 	var st unix.Statx_t
 	errno := withFD(f.File, func(fd int) syscall.Errno {
-		if req.Size != nil {
-			if errno := sp.truncate(fd, int64(req.GetSize())); errno != 0 {
-				return errno
-			}
-		}
-		if req.Mode != nil {
-			if err := unix.Fchmod(fd, req.GetMode()&0o1777); err != nil {
-				return errnoOf(err)
-			}
-		}
-		if ts := times(req); ts != nil {
-			if err := unix.UtimesNanoAt(unix.AT_FDCWD, procPath(fd), ts, 0); err != nil {
-				return errnoOf(err)
-			}
-		}
 		var errno syscall.Errno
-		st, errno = statFD(fd)
+		st, errno = setattrFD(fd, sp, req)
 		return errno
 	})
 	return st, errno
+}
+
+func setattrFD(fd int, sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
+	if req.Size != nil {
+		if errno := sp.truncate(fd, int64(req.GetSize())); errno != 0 {
+			return unix.Statx_t{}, errno
+		}
+	}
+	if req.Mode != nil {
+		if err := unix.Fchmod(fd, req.GetMode()&0o1777); err != nil {
+			return unix.Statx_t{}, errnoOf(err)
+		}
+	}
+	if ts := times(req); ts != nil {
+		if err := unix.UtimesNanoAt(unix.AT_FDCWD, procPath(fd), ts, 0); err != nil {
+			return unix.Statx_t{}, errnoOf(err)
+		}
+	}
+	return statFD(fd)
 }
 
 func (s *server) open(e *entry, flags int, create bool, mode uint32) (*os.File, syscall.Errno) {
@@ -174,12 +210,12 @@ func (s *server) keep(id uint64, f *openFile) syscall.Errno {
 // handle returns the file h names, opening p again when the service does
 // not know h, as after a restore; a file gone or replaced since then is
 // stale, as is h when the service holds its id for another file.
-func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errno) {
+func (s *server) handle(p string, h *guestpb.HomeHandle) (*openFile, syscall.Errno) {
 	switch f, errno := s.known(h); {
 	case errno != 0:
 		return nil, errno
 	case f != nil:
-		return f.File, 0
+		return f, 0
 	}
 	e, errno := s.resolve(p)
 	if errno != 0 {
@@ -215,13 +251,14 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 		return nil, errno
 	case kept != nil:
 		_ = f.Close()
-		return kept.File, 0
+		return kept, 0
 	case len(s.handles) >= maxHandles:
 		_ = f.Close()
 		return nil, unix.ENFILE
 	}
-	s.handles[h.GetId()] = &openFile{File: f, share: e.share, node: node}
-	return f, 0
+	of := &openFile{File: f, share: e.share, node: node}
+	s.handles[h.GetId()] = of
+	return of, 0
 }
 
 // stale maps a failure to open h's path again: a file gone is stale, and
@@ -249,7 +286,7 @@ func (s *server) Read(_ context.Context, req *guestpb.HomeReadRequest) (*guestpb
 	}
 	buf := make([]byte, min(req.GetSize(), maxIO))
 	n := 0
-	errno = withFD(f, func(fd int) syscall.Errno {
+	errno = withFD(f.File, func(fd int) syscall.Errno {
 		var err error
 		n, err = unix.Pread(fd, buf, req.GetOffset())
 		return errnoOf(err)
@@ -272,9 +309,12 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 		return &guestpb.HomeWriteReply{Errno: int32(errno)}, nil
 	}
 	n := 0
-	errno = withFD(f, func(fd int) syscall.Errno {
+	errno = withFD(f.File, func(fd int) syscall.Errno {
 		if refused := s.space.write(fd, req.GetOffset(), int64(len(req.GetData()))); refused != 0 {
 			return refused
+		}
+		if f.stage != nil {
+			f.stage.dirty.Store(true)
 		}
 		var err error
 		n, err = unix.Pwrite(fd, req.GetData(), req.GetOffset())
@@ -288,8 +328,12 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 
 func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*guestpb.HomeErrnoReply, error) {
 	f, errno := s.handle(req.GetPath(), req.GetHandle())
-	if errno == 0 {
-		errno = withFD(f, func(fd int) syscall.Errno {
+	switch {
+	case errno != 0:
+	case f.stage != nil:
+		errno = f.stage.publish(false)
+	default:
+		errno = withFD(f.File, func(fd int) syscall.Errno {
 			if req.GetDatasync() {
 				return errnoOf(unix.Fdatasync(fd))
 			}
@@ -315,9 +359,12 @@ func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*gu
 	seq, gen := s.lockSeq, s.lockGen
 	s.mu.Unlock()
 	if f != nil {
+		if f.stage != nil && f.writer && f.stage.publish(true) != 0 {
+			errno = unix.EIO
+		}
 		_ = f.Close()
 	}
-	return &guestpb.HomeErrnoReply{LockSeq: seq, LockGen: gen}, nil
+	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: gen}, nil
 }
 
 func (s *server) Statfs(_ context.Context, req *guestpb.HomeNodeRequest) (*guestpb.HomeStatfsReply, error) {

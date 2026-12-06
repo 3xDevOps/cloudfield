@@ -265,6 +265,11 @@ const (
 	// session VM copies into the MountState mount covering it at every boot;
 	// HostPath is that mount's.
 	MountSeed MountKind = "seed"
+	// MountPinned is a login file, Subpath, mounted over the path the agent
+	// rewrites in place. The scheduler marks it only when every container
+	// is a VM: a session VM's file service then publishes each rewrite by
+	// a rename, which would strand a Docker bind on the old file.
+	MountPinned MountKind = "pinned"
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,
