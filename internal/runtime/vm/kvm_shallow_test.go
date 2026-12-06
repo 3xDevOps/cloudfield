@@ -39,10 +39,11 @@ func TestKVMPublishesAShallowOrFilteredHistory(t *testing.T) {
 				hostGit(t, work, "commit", "--quiet", "-m", fmt.Sprintf("upstream %d", i))
 			}
 			hostGit(t, work, "push", "--quiet", "origin", "HEAD:main")
-			hostGit(t, work, "push", "--quiet", repo, "HEAD:refs/heads/upstream")
 			key := fmt.Sprintf("run-fetch-%s-%x", name, time.Now().Unix())
 			run := domain.RunID(key)
 			h.session(t, ws, key, base, runtime.Mount{HostPath: up, ContainerPath: "/upstream", ReadOnly: true})
+			// Pushed after the checkout exists, so only the fetch can bring it into the session.
+			hostGit(t, work, "push", "--quiet", repo, "HEAD:refs/heads/upstream")
 			const git = "git -c safe.directory='*' -c user.name=Test -c user.email=test@localhost"
 			h.sh(t, key, "echo mine > mine.txt && "+git+" add mine.txt && "+git+" commit --quiet -m mine && "+
 				git+" fetch --quiet "+fetch+" file:///upstream main && "+
