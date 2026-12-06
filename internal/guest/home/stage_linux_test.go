@@ -2,6 +2,7 @@ package home
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,7 +239,8 @@ func TestAPinnedFileWriterStoppedAfterItsTruncateLeavesTheOldFile(t *testing.T) 
 
 // A service that died between the link and the rename left a staged
 // version; the next service on the home removes it, unless a live one holds
-// it, and never follows a symlink named so.
+// it, and never follows a symlink named so. A file of that name the
+// service did not mark, or with a second link, is left too.
 func TestAServiceRemovesTheStagedVersionsDeadServicesLeft(t *testing.T) {
 	home := pinnedHome(t)
 	dir := filepath.Join(home, ".claude")
@@ -247,10 +249,19 @@ func TestAServiceRemovesTheStagedVersionsDeadServicesLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead, live, link := publishPrefix+rand.Text(), publishPrefix+rand.Text(), publishPrefix+rand.Text()
-	for _, name := range []string{dead, live, ".cloudfield-publish-mine"} {
+	unmarked, linked := publishPrefix+rand.Text(), publishPrefix+rand.Text()
+	for _, name := range []string{dead, live, ".cloudfield-publish-mine", unmarked, linked} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if name != unmarked {
+			if err := unix.Setxattr(filepath.Join(dir, name), stagedMark, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Link(filepath.Join(dir, linked), filepath.Join(home, "kept")); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(dir, link)); err != nil {
 		t.Fatal(err)
@@ -264,7 +275,7 @@ func TestAServiceRemovesTheStagedVersionsDeadServicesLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinnedVM(t, home)
-	for name, want := range map[string]bool{dead: false, live: true, link: true, ".cloudfield-publish-mine": true} {
+	for name, want := range map[string]bool{dead: false, live: true, link: true, ".cloudfield-publish-mine": true, unmarked: true, linked: true} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); (err == nil) != want {
 			t.Errorf("%s is there: %v, want %v", name, err == nil, want)
 		}
@@ -541,6 +552,9 @@ func TestAPublishedFileKeepsItsOwnerAndMode(t *testing.T) {
 		}
 		if after.Mode&0o7777 != want || after.Uid != before.Uid || after.Gid != before.Gid || after.Ino == before.Ino {
 			t.Errorf("published with mode %o, owner %d:%d, inode %d; want %o, %d:%d, a new inode", after.Mode&0o7777, after.Uid, after.Gid, after.Ino, want, before.Uid, before.Gid)
+		}
+		if _, err := unix.Getxattr(host, stagedMark, nil); !errors.Is(err, unix.ENODATA) {
+			t.Errorf("the published file's %s: %v, want none", stagedMark, err)
 		}
 	}
 }

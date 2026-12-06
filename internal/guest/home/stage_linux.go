@@ -17,6 +17,10 @@ import (
 // written in place.
 const maxStaged = 1 << 20
 
+// stagedMark is the extended attribute a publication sets on its file
+// before naming it, so sweep removes only files the service made.
+const stagedMark = "user.cloudfield.staged"
+
 // stage is one VM's version of a pinned file while the VM has it open for
 // writing: an unnamed file in the pinned file's directory that every handle
 // of the VM writing the file, and every one opened while the stage holds an
@@ -205,6 +209,12 @@ func (st *stage) link() syscall.Errno {
 		err = unix.UtimesNanoAt(unix.AT_FDCWD, procPath(fd), ts, 0)
 	}
 	if err == nil {
+		err = unix.Fsetxattr(fd, stagedMark, nil, 0)
+		if errors.Is(err, unix.EOPNOTSUPP) {
+			err = nil
+		}
+	}
+	if err == nil {
 		err = unix.Fsync(fd)
 	}
 	if err != nil {
@@ -224,13 +234,16 @@ func (st *stage) link() syscall.Errno {
 	}
 	if err != nil {
 		_ = unix.Unlinkat(dir, name, 0)
+		return errnoOf(err)
 	}
-	return errnoOf(err)
+	_ = unix.Fremovexattr(fd, stagedMark)
+	return 0
 }
 
 // sweep removes from the directory of sh's pinned file every staged version
 // a service that died between link and rename left: a name publishPrefix
-// starts that no live service holds locked.
+// starts that no live service holds locked, a file with one link, owned as
+// the directory is, with stagedMark where the filesystem keeps it.
 func sweep(sh *share) {
 	fd, err := pinnedDir(sh, unix.O_RDONLY)
 	if err != nil {
@@ -238,6 +251,10 @@ func sweep(sh *share) {
 	}
 	dir := os.NewFile(uintptr(fd), "home")
 	defer func() { _ = dir.Close() }()
+	owner, errno := statFD(fd)
+	if errno != 0 {
+		return
+	}
 	for {
 		names, err := dir.Readdirnames(readdirBatch)
 		if err != nil {
@@ -257,7 +274,10 @@ func sweep(sh *share) {
 			if errno != 0 {
 				continue
 			}
-			if unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &unix.Flock_t{Type: unix.F_RDLCK}) == nil {
+			st, errno := statFD(int(f.Fd()))
+			_, err = unix.Fgetxattr(int(f.Fd()), stagedMark, nil)
+			if errno == 0 && st.Nlink == 1 && st.Uid == owner.Uid && (err == nil || errors.Is(err, unix.EOPNOTSUPP)) &&
+				unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &unix.Flock_t{Type: unix.F_RDLCK}) == nil {
 				_ = unix.Unlinkat(fd, name, 0)
 			}
 			_ = f.Close()
