@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
 	"encoding/binary"
@@ -508,12 +509,11 @@ func TestARefreshUnderTheEngineLocksChecksNothingItself(t *testing.T) {
 	}
 }
 
-// TestADiffWatchShowsNoDiffOlderThanTheLastCheck has a watched session
-// repack again and again. While a check waits for its turn, the newest
-// run.diff says the diff is not current; once it ends, the newest is a diff
-// holding that round's file.
-func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
-	e, checkout := checkedCheckout(t)
+// watchDiffs starts readerRun's diff watch, publishing to a bus of its
+// own, and returns until, which reads its run.diff events until done says
+// the newest is the one wanted, failing on any that check refuses.
+func watchDiffs(t *testing.T, e *Engine) (until func(what string, check, done func(events.RunDiffPayload) bool)) {
+	t.Helper()
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -530,12 +530,7 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.StopDiffWatch(readerRun) })
-	holds := func(p events.RunDiffPayload, path string) bool {
-		return slices.ContainsFunc(p.Files, func(f events.FileDiffStat) bool { return f.Path == path })
-	}
-	// until reads run.diff events until done says the newest is the one
-	// wanted, failing on any that check refuses.
-	until := func(what string, check, done func(events.RunDiffPayload) bool) {
+	return func(what string, check, done func(events.RunDiffPayload) bool) {
 		t.Helper()
 		timeout := time.After(30 * time.Second)
 		for {
@@ -553,6 +548,19 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 			}
 		}
 	}
+}
+
+func holds(p events.RunDiffPayload, path string) bool {
+	return slices.ContainsFunc(p.Files, func(f events.FileDiffStat) bool { return f.Path == path })
+}
+
+// TestADiffWatchShowsNoDiffOlderThanTheLastCheck has a watched session
+// repack again and again. While a check waits for its turn, the newest
+// run.diff says the diff is not current; once it ends, the newest is a diff
+// holding that round's file.
+func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	until := watchDiffs(t, e)
 	any := func(events.RunDiffPayload) bool { return true }
 	putFile(t, filepath.Join(checkout, "first.txt"), "first\n")
 	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "first.txt") })
@@ -607,6 +615,131 @@ func TestAShallowFetchPackIsChecked(t *testing.T) {
 	}
 	if err = e.RemoveRunCheckout(t.Context(), readerRun); err != nil {
 		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+}
+
+// checkedGit runs git on readerRun's checkout once its objects are checked.
+func checkedGit(t *testing.T, e *Engine, checkout string, args ...string) (string, error) {
+	t.Helper()
+	for {
+		out, err := e.gitCheckout(t.Context(), readerRun, checkout, args...)
+		if !errors.Is(err, errObjectsChecking) {
+			return out, err
+		}
+	}
+}
+
+// aheadOfMain is a clone of readerWS's repository whose main is two
+// commits ahead, served with object filters, and its main.
+func aheadOfMain(t *testing.T, e *Engine) (dir, main string) {
+	t.Helper()
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	gitFileTest(t, dir, "clone", "-q", "--branch", "main", repo, ".")
+	gitFileTest(t, dir, "config", "uploadpack.allowFilter", "true")
+	for _, name := range []string{"ahead-1.txt", "ahead-2.txt"} {
+		putFile(t, filepath.Join(dir, name), name+"\n")
+		gitFileTest(t, dir, "add", name)
+		gitFileTest(t, dir, append(strings.Fields(testAuthor), "commit", "-q", "-m", name)...)
+	}
+	return dir, runCheckoutGit(t, dir, "rev-parse", "HEAD")
+}
+
+// TestAFilteredFetchPackIsChecked fetches main without its blobs, as a
+// pack, into the checkout: the pack's commits read through the checkout
+// reader.
+func TestAFilteredFetchPackIsChecked(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	ahead, main := aheadOfMain(t, e)
+	runCheckoutGit(t, checkout, "remote", "add", "ahead", "file://"+ahead)
+	runCheckoutGit(t, checkout, "-c", "fetch.unpackLimit=1", "fetch", "-q", "--filter=blob:none", "ahead", "main")
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", main); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s = %q, %v", main, kind, err)
+	}
+}
+
+// TestAPartialClonePackIsChecked puts the pack of a clone made without
+// blobs into the checkout: its commits read through the checkout reader.
+func TestAPartialClonePackIsChecked(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	ahead, main := aheadOfMain(t, e)
+	partial := filepath.Join(t.TempDir(), "partial")
+	gitFileTest(t, filepath.Dir(partial), "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+ahead, partial)
+	packs, err := filepath.Glob(filepath.Join(partial, ".git", "objects", "pack", "pack-*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("the partial clone's packs: %v, %v", packs, err)
+	}
+	base := strings.TrimSuffix(packs[0], ".pack")
+	for _, ext := range []string{".pack", ".idx"} {
+		data, readErr := os.ReadFile(base + ext)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		putFile(t, filepath.Join(checkout, ".git", "objects", "pack", filepath.Base(base)+ext), string(data))
+	}
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", main); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s = %q, %v", main, kind, err)
+	}
+}
+
+// TestAPackLinkingToAnObjectNobodyHasIsTaken puts into the checkout a
+// commit and its tree, as a pack, without the tree's blob, which no store
+// holds, and has the checkout's index name that blob.
+func TestAPackLinkingToAnObjectNobodyHasIsTaken(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	until := watchDiffs(t, e)
+	any := func(events.RunDiffPayload) bool { return true }
+	putFile(t, filepath.Join(checkout, "seen.txt"), "seen\n")
+	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen.txt") })
+
+	other := t.TempDir()
+	runCheckoutGit(t, other, "init", "-q")
+	putFile(t, filepath.Join(other, "gone.txt"), "held by no store\n")
+	runCheckoutGit(t, other, "add", "gone.txt")
+	runCheckoutGit(t, other, append(strings.Fields(testAuthor), "commit", "-q", "-m", "gone")...)
+	commit, tree := runCheckoutGit(t, other, "rev-parse", "HEAD"), runCheckoutGit(t, other, "rev-parse", "HEAD^{tree}")
+	blob := runCheckoutGit(t, other, "rev-parse", "HEAD:gone.txt")
+	pack := exec.Command("git", "-C", other, "pack-objects", "-q", filepath.Join(checkout, ".git", "objects", "pack", "pack"))
+	pack.Stdin = strings.NewReader(commit + "\n" + tree + "\n")
+	if out, err := pack.CombinedOutput(); err != nil {
+		t.Fatalf("git pack-objects: %v: %s", err, out)
+	}
+	if listing, err := checkedGit(t, e, checkout, "cat-file", "-p", tree); err != nil || !strings.Contains(listing, blob) {
+		t.Fatalf("cat-file -p %s = %q, %v", tree, listing, err)
+	}
+	if patch, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err != nil || !strings.Contains(patch.Text, "seen.txt") {
+		t.Fatalf("RunPatch with the pack = %q, %v", patch.Text, err)
+	}
+
+	runCheckoutGit(t, checkout, "update-index", "--add", "--cacheinfo", "100644,"+blob+",gone.txt")
+	runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "gone.txt")
+	putFile(t, filepath.Join(checkout, "seen-2.txt"), "seen\n")
+	until("a change naming the missing blob",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, "seen-2.txt") },
+		func(p events.RunDiffPayload) bool {
+			return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, blob)
+		})
+	if _, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err == nil || !strings.Contains(err.Error(), blob) {
+		t.Fatalf("RunPatch naming the missing blob = %v", err)
+	}
+	if _, err := checkedGit(t, e, checkout, "cat-file", "-p", tree); err != nil {
+		t.Fatalf("cat-file -p %s once the index names the missing blob: %v", tree, err)
+	}
+
+	var planted bytes.Buffer
+	z := zlib.NewWriter(&planted)
+	_, _ = z.Write([]byte("blob 10\x00not gone!\n"))
+	_ = z.Close()
+	putFile(t, filepath.Join(checkout, ".git", "objects", blob[:2], blob[2:]), planted.String())
+	putFile(t, filepath.Join(checkout, "seen-3.txt"), "seen\n")
+	until("a planted file under the missing blob's name",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil },
+		func(p events.RunDiffPayload) bool { return strings.Contains(p.NotCurrent.Error, "holds object") })
+	if _, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err == nil || !strings.Contains(err.Error(), "holds object") {
+		t.Fatalf("RunPatch with the planted file = %v", err)
 	}
 }
 

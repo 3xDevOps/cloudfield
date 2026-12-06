@@ -202,10 +202,6 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		return err
 	}
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
-	shallow, err := checkoutShallow(gitDir)
-	if err != nil {
-		return err
-	}
 	src, err := rootfs.OpenRoot(objects, "pack")
 	if err != nil {
 		return err
@@ -253,7 +249,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 			if err = e.checkTurns.take(ctx); err != nil {
 				return err
 			}
-			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store, shallow)
+			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store)
 			e.checkTurns.release()
 			switch {
 			case checkErr == nil:
@@ -283,11 +279,10 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 // checkPack puts the objects of the checkout pack in, of size bytes, into
 // the reader and returns the names of the files it put there. A pack
 // holding the same bytes as one of repo's is taken from repo; any other
-// goes through index-pack --strict in a quarantine, so its objects are
-// named by their content and its index is the server's. The quarantine
-// takes the checkout's shallow list, so a shallow fetch's pack needs no
-// parent beyond it.
-func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string, shallow []byte) ([]string, error) {
+// goes through index-pack --fsck-objects in a quarantine, so its objects
+// are named by their content and well-formed, and its index is the
+// server's. The objects it links to need not be anywhere.
+func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string) ([]string, error) {
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects", "pack")
 	sum, err := fileSum(ctx, in, size)
@@ -318,21 +313,18 @@ func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, s
 	if err == nil {
 		err = os.WriteFile(filepath.Join(quarantine, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
 	}
-	if err == nil && shallow != nil {
-		err = os.WriteFile(filepath.Join(quarantine, "shallow"), shallow, 0o600)
-	}
 	if err != nil {
 		return nil, err
 	}
 	argv := append([]string{"-C", quarantine, "-c", "safe.directory=*"}, guestReceiveConfig...)
-	argv = append(argv, "index-pack", "--strict", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
+	argv = append(argv, "index-pack", "--fsck-objects", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
 	cmd.Env = guestReceiveEnv(e.gitEnv())
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
-		return nil, fmt.Errorf("gitengine: index-pack --strict of the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("gitengine: index-pack --fsck-objects of the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	entries, err := os.ReadDir(filepath.Join(quarantine, "objects", "pack"))
 	if err != nil {

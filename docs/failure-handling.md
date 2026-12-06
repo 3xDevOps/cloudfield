@@ -2617,14 +2617,15 @@ content does not fails that session's snapshots, diffs and publishes with
 `the checkout's object file <id> holds object <other-id>` until the file
 goes. It takes a pack once per file: a pack with the same bytes as a pack of
 the workspace repository is linked from the repository with that pack's own
-index, and any other is indexed again with `git index-pack --strict`; the
-checkout's `.idx`, `.rev` and `.bitmap` are never read. A pack index-pack
-refuses fails that session's reads with `index-pack --strict of the
-checkout's pack: <git's error>` until the pack changes. Damaged packs are
-refused, and so are packs from a partial clone or `git fetch --filter`, which
-lack objects they name; a shallow fetch's pack is indexed with the checkout's
-`.git/shallow`. A pack whose bases are in another pack is indexed after that
-one. Indexing runs apart from the
+index, and any other is indexed again with `git index-pack --fsck-objects`;
+the checkout's `.idx`, `.rev` and `.bitmap` are never read. Indexing checks
+that each object is named by its content and well-formed, not that the
+objects it links to exist, so packs from a shallow fetch, a partial clone or
+`git fetch --filter` are taken; a read that needs an object no store holds
+fails with git's error. A pack index-pack refuses, such as a damaged one,
+fails that session's reads with `index-pack --fsck-objects of the checkout's
+pack: <git's error>` until the pack changes. A pack whose bases are in
+another pack is indexed after that one. Indexing runs apart from the
 read that asked for it, one pack at a time per session and at most two on
 the server, in the order they were asked for, each with one thread. It is
 not bound by a read's deadline and runs once per pack; for 5 seconds from
