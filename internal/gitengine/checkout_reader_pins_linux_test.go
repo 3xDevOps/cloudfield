@@ -342,3 +342,49 @@ func TestReadQueuedBehindTheReaderStopsAtItsDeadline(t *testing.T) {
 		t.Fatalf("RunPatch with a %s deadline still waited for the reader after %s", deadline, time.Since(start).Round(time.Millisecond))
 	}
 }
+
+// TestRemovingAHistoryKeepsReaderFilesOpenUntilItsReadsEnd starts a
+// history removal while a live read holds its index copy, takes a lease on
+// the checkout's pack once the removal waits, then has the read open the
+// pack.
+func TestRemovingAHistoryKeepsReaderFilesOpenUntilItsReadsEnd(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	readerSnapshot(t, e, checkout)
+	pack, _, _ := readerPack(t, checkout)
+	_, release, err := e.checkoutGit(t.Context(), readerRun, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks := e.storeLocksOf(readerRun)
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- e.RemoveRunHistory(context.Background(), readerRun) }()
+	for waiting := true; waiting; {
+		select {
+		case err = <-done:
+			release()
+			t.Fatalf("the removal ended while a read held its index copy: %v", err)
+		case <-time.After(time.Millisecond):
+		}
+		if waiting = locks.alternates.TryLock(); waiting {
+			locks.alternates.Unlock()
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	leased := takeLease(t, pack)
+	opened := time.Now()
+	f, err := os.Open(pack)
+	if err == nil {
+		_ = f.Close()
+	}
+	opening := time.Since(opened)
+	release()
+	err = <-done
+	if took := time.Since(start); took > leaseBound {
+		t.Fatalf("the removal held its locks for %s; the read's pack took %s to open (leased: %v)", took.Round(time.Millisecond), opening.Round(time.Millisecond), leased)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}

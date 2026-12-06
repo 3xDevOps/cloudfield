@@ -368,15 +368,16 @@ func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
 // removing them, the store that holds them or the checkout they copy. It
 // takes the run's alternates lock first, which checkoutIndexCopy holds from
 // seeding a copy to read-locking it, then the copies write lock, which waits
-// for the gits reading a copy. It also closes the files the run's checkout
-// reader holds open, which the reader's next update opens again.
+// for the gits reading a copy. Once those are done it closes the files the
+// run's checkout reader holds open, which the reader's next update opens
+// again; a git still reading may need them.
 func (e *Engine) holdIndexCopies(run domain.RunID) (unlock func()) {
 	locks := e.storeLocksOf(run)
 	locks.alternates.Lock()
+	locks.copies.Lock()
 	if locks.readerPins != nil {
 		locks.readerPins.release()
 	}
-	locks.copies.Lock()
 	return func() {
 		locks.copies.Unlock()
 		locks.alternates.Unlock()
