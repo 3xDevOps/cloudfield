@@ -465,7 +465,7 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		return nil, err
 	}
 	if !packed {
-		c.text, c.pending = unpacked, nil
+		c.text, c.pending = unpacked, &pendingPack{route: c.pending.route, guide: c.pending.guide}
 		return release, nil
 	}
 	c.text = text

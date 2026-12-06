@@ -149,11 +149,12 @@ func TestKnowledgeAHeldFirstMessageCarriesThePackAsItStands(t *testing.T) {
 
 // A taskless session launched, or resumed, with the switch off sends its
 // first message what the switch off gives the owner when it is sent: none
-// of a note removed after the launch or resume, and none of a previous
-// owner's own pins once a handoff moved it.
+// of a note removed after the launch or resume, or after a first message
+// the agent refused, and none of a previous owner's own pins once a
+// handoff moved it.
 func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *testing.T) {
 	const marker, own = "RESUME-MARKER-4K1 name the lock", "OWN-MARKER-9Q2 keep my notes"
-	for _, opened := range []string{"launched", "resumed"} {
+	for _, opened := range []string{"launched", "resumed", "refused"} {
 		for _, name := range []string{"purge", "handoff"} {
 			t.Run(opened+", "+name, func(t *testing.T) {
 				e := newHandoffEnv(t)
@@ -167,7 +168,7 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 				}
 				note := add(marker, "workspace")
 				add(own, "member")
-				if opened == "launched" {
+				if opened != "resumed" {
 					switchOff(t, e.testEnv)
 					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
 					if err != nil {
@@ -184,6 +185,16 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 					if err := e.sched.Resume(t.Context(), e.run.ID, e.member.ID); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if opened == "refused" {
+					// A first message the agent refused gives its instructions back.
+					c, settle := e.sched.acp.claimInstructions(e.run.ID, e.sched.acp.session(e.run.ID), false)
+					release, err := e.sched.acp.ownInstructions(t.Context(), e.run.ID, c)
+					if err != nil {
+						t.Fatal(err)
+					}
+					release()
+					settle(errors.New("refused"))
 				}
 				if name == "purge" {
 					if _, err := e.mem.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: note}); err != nil {
