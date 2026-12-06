@@ -213,8 +213,8 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 	}
 }
 
-// A session VM has only the old path, and Relaunch starts it with a
-// supervisor that reads the next command there.
+// A session VM is told the old path, which every helper has, and Relaunch
+// starts it with a supervisor that reads the next command there.
 func TestRelaunchedVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
 	t.Parallel()
 	var sr *saveRuntime
