@@ -226,6 +226,7 @@ func turnStateReport(params json.RawMessage) bool {
 	var p struct {
 		State        string `json:"state"`
 		Reason       string `json:"reason"`
+		Tasks        int    `json:"tasks"`
 		TurnStart    bool   `json:"turn_start"`
 		InputUpdates []struct {
 			Operation string `json:"operation"`
@@ -234,8 +235,8 @@ func turnStateReport(params json.RawMessage) bool {
 	if json.Unmarshal(params, &p) != nil {
 		return false
 	}
-	if p.State == string(agentstatus.Idle) || p.TurnStart ||
-		(p.State == string(agentstatus.Working) && strings.HasPrefix(p.Reason, agentstatus.ReasonBackground)) {
+	if _, legacyTasks := agentstatus.Legacy(agentstatus.State(p.State), p.Reason); p.State == string(agentstatus.Idle) || p.TurnStart ||
+		(p.State == string(agentstatus.Working) && (p.Tasks > 0 || legacyTasks > 0)) {
 		return true
 	}
 	for _, u := range p.InputUpdates {

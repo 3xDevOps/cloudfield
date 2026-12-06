@@ -1,0 +1,189 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// recordedEvents keeps the member events a recorder writes.
+type recordedEvents struct {
+	memberevent.Store
+	mu  sync.Mutex
+	got []*store.MemberEvent
+}
+
+func (r *recordedEvents) RecordMemberEvent(ctx context.Context, e *store.MemberEvent) (bool, error) {
+	r.mu.Lock()
+	r.got = append(r.got, e)
+	r.mu.Unlock()
+	return r.Store.RecordMemberEvent(ctx, e)
+}
+
+// reportingSocket is a test scheduler behind a real coordination service, so
+// a run.report takes the path a reporter's does.
+func reportingSocket(t *testing.T) (*testEnv, func() (*domain.Run, *protocol.Client)) {
+	t.Helper()
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	// Unix socket paths must stay short.
+	dir, err := os.MkdirTemp("", "rr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	svc, err := coord.New(coord.Config{Dir: filepath.Join(dir, "coord"), Store: e.db, Mail: e.db, Bus: e.bus, Peers: noOverlaps{}, Reports: e.sched})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	e.sched.UseCoordination(svc, filepath.Join(dir, "bin"))
+	return e, func() (*domain.Run, *protocol.Client) {
+		t.Helper()
+		run, _ := e.launchOn(t, "claude")
+		e.waitStoreStatus(t, run.ID, domain.RunRunning)
+		conn, err := net.Dial("unix", filepath.Join(dir, "coord", string(run.ID), coordtransport.SocketName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		client := protocol.NewClient(conn)
+		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Working), TurnStart: true}, nil); err != nil {
+			t.Fatalf("run.report working: %v", err)
+		}
+		return run, client
+	}
+}
+
+// A run.report's reason is only shown: one that reads like a reason the
+// server writes leaves the run waiting, as any other text does.
+func TestAReportedReasonDecidesNoState(t *testing.T) {
+	t.Parallel()
+	e, launch := reportingSocket(t)
+	for _, reason := range []string{
+		"agent reported failure",
+		"agent reported success",
+		"stalled: possibly — no output for 12m",
+		"needs input: which database?",
+		domain.UsageLimitReasonPrefix + "claude",
+		domain.BlockedReasonPrefix + "the build",
+		domain.WaitBrokenReasonPrefix + "nothing to wait on",
+		domain.InterruptedReason,
+		"enhanced session failed: gone",
+	} {
+		run, client := launch()
+		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), Reason: reason}, nil); err != nil {
+			t.Fatalf("run.report %q: %v", reason, err)
+		}
+		got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+		e.sched.mu.Lock()
+		cause := e.sched.runs[run.ID].cause
+		e.sched.mu.Unlock()
+		if got.Activity != domain.ActivityWaiting || cause == events.CauseStall || cause == events.CauseReport {
+			t.Errorf("reason %q: activity %s, cause %s, reason %q; want waiting with no stall or report cause", reason, got.Activity, cause, got.Reason)
+		}
+	}
+}
+
+// A run that needs its member for what it reported as values, here an open
+// permission request, keeps its member's inbox event in a workspace with
+// questions on, and its delegates' act-message capability, whatever its
+// reason reads like.
+func TestAReportedReasonKeepsTheMembersEvent(t *testing.T) {
+	t.Parallel()
+	e, launch := reportingSocket(t)
+	ctx := t.Context()
+	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.ws.ID,
+		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: e.member.ID, Via: "cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"needs input: which database?", domain.UsageLimitReasonPrefix + "claude"} {
+		run, client := launch()
+		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), Reason: reason,
+			InputUpdates: []domain.RunInputUpdate{{Operation: "open", SessionID: "s", Kind: "permission", ID: "p-" + string(run.ID)}}}, nil); err != nil {
+			t.Fatalf("run.report %q: %v", reason, err)
+		}
+		got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+		if got.Activity != domain.ActivityNeedsYou {
+			t.Fatalf("reason %q: activity %s, want needs-you for the open permission", reason, got.Activity)
+		}
+		recorded := &recordedEvents{Store: e.db}
+		rec := memberevent.New(recorded)
+		if err := rec.Record(ctx, memberevent.Event{Member: e.member.ID, Run: got, Kind: memberevent.KindReport,
+			NeedKey: domain.ReportNeed(got.ID, got.StatusSeq)}); err != nil {
+			t.Fatal(err)
+		}
+		if len(recorded.got) != 1 {
+			t.Errorf("reason %q: recorded %d member events, want the run's one", reason, len(recorded.got))
+			continue
+		}
+		ev := recorded.got[0]
+		if ev.State != store.MemberEventInbox {
+			t.Errorf("reason %q: event %s routed %q, want it in the member's inbox", reason, ev.State, ev.Payload.Route)
+		}
+		if c, ok := memberevent.Capability(memberevent.Facts{Kind: ev.Kind, Payload: ev.Payload}); !ok || c != store.CapActMessage {
+			t.Errorf("reason %q: delegates need %q (%v) to act on it, want %q", reason, c, ok, store.CapActMessage)
+		}
+	}
+}
+
+// The reported values decide the state, whatever the reason beside them
+// says; a staged reporter's exact wording still says what they say.
+func TestReportedValuesDecideTheState(t *testing.T) {
+	t.Parallel()
+	e, launch := reportingSocket(t)
+	for _, tc := range []struct {
+		name     string
+		report   protocol.RunReportParams
+		activity domain.RunActivity
+		reason   string
+	}{
+		{"failed", protocol.RunReportParams{TurnEnd: "failed", Reason: "needs input: which database?"}, domain.ActivityFailed, agentstatus.ReasonFailed},
+		{"done", protocol.RunReportParams{TurnEnd: "done", Reason: "agent reported failure"}, domain.ActivityWaiting, turnEndedReason},
+		{"cancelled", protocol.RunReportParams{TurnEnd: "cancelled"}, domain.ActivityWaiting, agentstatus.ReasonCancelled},
+		{"staged failed", protocol.RunReportParams{Reason: "agent failed"}, domain.ActivityFailed, agentstatus.ReasonFailed},
+		{"staged done", protocol.RunReportParams{Reason: "agent idle"}, domain.ActivityWaiting, turnEndedReason},
+		{"text", protocol.RunReportParams{Reason: "compiling"}, domain.ActivityWaiting, "agent: compiling"},
+	} {
+		run, client := launch()
+		tc.report.State = string(agentstatus.Idle)
+		if err := client.Call(protocol.MethodRunReport, tc.report, nil); err != nil {
+			t.Fatalf("%s: run.report: %v", tc.name, err)
+		}
+		got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+		if got.Activity != tc.activity || got.Reason != tc.reason {
+			t.Errorf("%s: activity %s, reason %q; want %s, %q", tc.name, got.Activity, got.Reason, tc.activity, tc.reason)
+		}
+	}
+	run, client := launch()
+	if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Working), Tasks: 2, Reason: "needs input: x"}, nil); err != nil {
+		t.Fatalf("run.report tasks: %v", err)
+	}
+	waitFor(t, "the background reason", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.Reason == "working in background: 2 tasks" && r.Activity == domain.ActivityWaitingAgents
+	})
+	err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), TurnEnd: "over"}, nil)
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams {
+		t.Errorf("run.report turn_end over = %v, want invalid params", err)
+	}
+}

@@ -23,7 +23,7 @@ const (
 
 // Idle reasons of an interactive enhanced turn that did not end normally.
 const (
-	acpCancelledReason   = "turn cancelled"
+	acpCancelledReason   = agentstatus.ReasonCancelled
 	acpInterruptedReason = domain.InterruptedReason
 	acpStoppedReason     = domain.StoppedShortReasonPrefix
 )
