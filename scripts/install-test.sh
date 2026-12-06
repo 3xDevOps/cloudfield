@@ -113,7 +113,7 @@ make_release() {
 	rm -rf "$rel"
 	mkdir -p "$rel"
 	for platform in $platforms; do
-		{ cat "$fixtures/aether"; echo "# release $1 $platform"; } >"$rel/aether-$platform"
+		{ cat "$fixtures/aether"; echo "# release $1 $platform"; printf '# path\tgithub.com/3xDevOps/cloudfield/cmd/aether\n'; } >"$rel/aether-$platform"
 		case "$platform" in linux-*)
 			{ cat "$fixtures/aether-server"; echo "# release $1 $platform"; } >"$rel/aether-server-$platform"
 			;;
@@ -767,17 +767,18 @@ sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
 
 # Whatever else holds a new name was not made here: it is left as it is,
-# no warning, and the printed commands keep the old names. Only cfd, a
-# name other programs use, gets one line saying so.
+# no warning, and the printed commands keep the old names. The CLI's names
+# get one line each saying so.
 reset "a new name that holds something else is left alone"
-ln -s elsewhere "$bindir/cloudfield"
+printf 'not ours' >"$bindir/cloudfield"
 ln -s elsewhere "$bindir/cloudfield-server"
 ln -s aether-server "$bindir/cfd"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
-[ "$(readlink "$bindir/cloudfield")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield"
+[ "$(cat "$bindir/cloudfield")" = "not ours" ] || fail "the installer replaced $bindir/cloudfield"
 [ "$(readlink "$bindir/cloudfield-server")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield-server"
 [ "$(readlink "$bindir/cfd")" = aether-server ] || fail "the installer replaced $bindir/cfd"
 not_printed "warning"
+printed "cloudfield install: $bindir/cloudfield is not Cloudfield's, so it was left as it is; type aether"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -863,24 +864,22 @@ done
 printed "installed $bindir/cloudfield v0.0.0-test"
 
 # Half-swapped: what a swap cut short, or an older installer or updater run
-# in the middle of one, leaves. Two names of one file end as the old
-# layout; a cloudfield that runs any other file stops the install before
-# anything is written.
+# in the middle of one, or a hand-made link, leaves. Every name of ours
+# ends as the old layout on the new release.
 release_cli() {
 	cp "$fixtures/releases/$1/aether-linux-amd64" "$2"
 	chmod 0755 "$2"
 }
 
-reset "two names of one file end as the old layout on the new release"
-release_cli v0.0.0-test "$bindir/aether"
-ln "$bindir/aether" "$bindir/cloudfield"
-ln -s aether "$bindir/cfd"
-AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
-layout_is old v0.0.1-test
-
-for half in two-releases two-copies no-aether dangling-aether link-elsewhere; do
-	reset "half-swapped, $half: stops and changes nothing"
+for half in hard-links hard-links-cfd two-releases two-copies no-aether dangling-aether link-elsewhere links-to-one-file link-chain; do
+	reset "half-swapped, $half: every name ends on the new release"
+	rm -f "$tmp/old-aether"
 	case $half in
+	hard-links | hard-links-cfd)
+		release_cli v0.0.0-test "$bindir/aether"
+		ln "$bindir/aether" "$bindir/cloudfield"
+		[ "$half" = hard-links ] || ln "$bindir/aether" "$bindir/cfd"
+		;;
 	two-releases)
 		release_cli v0.0.0-test "$bindir/aether"
 		release_cli v0.0.1-test "$bindir/cloudfield"
@@ -901,16 +900,44 @@ for half in two-releases two-copies no-aether dangling-aether link-elsewhere; do
 		release_cli v0.0.0-test "$tmp/old-aether"
 		ln -s "$tmp/old-aether" "$bindir/cloudfield"
 		;;
+	links-to-one-file | link-chain)
+		release_cli v0.0.0-test "$tmp/old-aether"
+		ln -s "$tmp/old-aether" "$bindir/cloudfield"
+		if [ "$half" = link-chain ]; then
+			ln -s cloudfield "$bindir/aether"
+		else
+			ln -s "$tmp/old-aether" "$bindir/aether"
+		fi
+		;;
 	esac
-	ln -s aether "$bindir/cfd"
-	ls -liA "$bindir" >"$tmp/before"
-	status=0
-	AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || status=$?
-	[ "$status" = 1 ] || fail "installer exited $status, want 1"
-	printed "cloudfield install: $bindir/cloudfield is not $bindir/aether under another name, so installing would leave the two on different releases; nothing was changed."
-	ls -liA "$bindir" | diff "$tmp/before" - || fail "the installer changed $bindir"
-	rm -f "$tmp/old-aether"
+	[ -e "$bindir/cfd" ] || ln -s aether "$bindir/cfd"
+	AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+	layout_is old v0.0.1-test
+	printed "cloudfield install: linked $bindir/cloudfield to aether"
+	not_printed "not Cloudfield's"
 done
+
+# A rename that fails leaves every name on the release it had.
+for half in hard-links no-aether; do
+	reset "half-swapped, $half: a failed rename splits no names"
+	release_cli v0.0.0-test "$bindir/cloudfield"
+	[ "$half" = no-aether ] || ln "$bindir/cloudfield" "$bindir/aether"
+	ln -s aether "$bindir/cfd"
+	if STUB_MV_FAIL=aether AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1; then
+		fail "a failed rename succeeded"
+	fi
+	printed "cannot install $bindir/aether"
+	[ "$("$bindir/cloudfield" version)" = v0.0.0-test ] || fail "cloudfield prints $("$bindir/cloudfield" version), want v0.0.0-test"
+	[ "$half" = no-aether ] || [ "$("$bindir/aether" version)" = v0.0.0-test ] || fail "aether prints $("$bindir/aether" version), want v0.0.0-test"
+done
+
+reset "macOS: an older copy at cloudfield becomes a link and cfd is not made"
+release_cli v0.0.0-test "$bindir/aether"
+release_cli v0.0.0-test "$bindir/cloudfield"
+STUB_OS=Darwin AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+[ ! -e "$bindir/cfd" ] && [ ! -L "$bindir/cfd" ] || fail "the installer made $bindir/cfd"
+not_ran "aether version"
 
 reset "a stale /usr/local/bin in the swapped layout names its file"
 lay_out swapped v0.0.0-test
