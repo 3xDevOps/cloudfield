@@ -2572,8 +2572,8 @@ checkout no longer holds is dropped only while the checkout's packs are
 still the ones the update linked, so a git reading the reader meanwhile
 finds every object the checkout's history needs; what is kept leaves on a
 later update. When the disk refuses a copy they leave at once and the
-operation fails, and a git reading the reader then may fail with git's own
-missing-object error. One update, with
+operation fails, and a git reading the reader then may not find every
+object. One update, with
 its wait for another update of the same session, stops after 30 seconds,
 failing that operation, and the next goes on from there, inside a copy too.
 Removing a session's checkout or history waits for its reads and its

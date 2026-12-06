@@ -1,11 +1,7 @@
 package gitengine
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"os/exec"
 	"strings"
 	"unicode/utf8"
 
@@ -19,58 +15,28 @@ const snapshotUpstreamRef = "refs/aether/upstream"
 // HEAD and the checkout's origin/<baseBranch>. A run that merged or rebased
 // onto newer upstream work is then charged only for its own changes. The
 // result never precedes forkPoint: whenever the merge base is not a
-// descendant of it, there is none, the ref is missing or invalid, or a
-// shallow checkout's history ends before it, forkPoint is used. Any other
-// failure is returned.
+// descendant of it, or any input is missing or invalid, forkPoint is used.
 //
 // head is the checkout's validated HEAD commit, empty when it could not be
 // read. The tracking ref is read as inert data and validated in the
 // server-owned scratch store; Git never reads the checkout's own repository.
-func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, head, forkPoint, baseBranch string) (string, error) {
+func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, head, forkPoint, baseBranch string) string {
 	tip := e.upstreamTip(checkout, baseBranch)
 	if tip == "" || head == "" {
-		return forkPoint, nil
+		return forkPoint
 	}
 	store, err := e.checkedStore(ctx, run)
 	if err != nil {
-		return "", err
+		return forkPoint
 	}
-	// merge-base exits 1 with nothing on stderr for no answer; a commit it
-	// cannot read also exits 1, saying so on stderr.
-	var answered bool
-	mergeBase := func(args ...string) (string, error) {
-		cmd, cmdErr := e.repoCommand(ctx, store, append([]string{"-C", store, "-c", "safe.directory=*", "merge-base"}, args...)...)
-		if cmdErr != nil {
-			return "", cmdErr
-		}
-		cmd.Env = e.gitEnv()
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		runErr := cmd.Run()
-		var exit *exec.ExitError
-		answered = runErr == nil || errors.As(runErr, &exit) && exit.ExitCode() == 1 && stderr.Len() == 0
-		if runErr != nil {
-			return "", fmt.Errorf("gitengine: git merge-base %s: %w: %s", strings.Join(args, " "), runErr, strings.TrimSpace(stderr.String()))
-		}
-		return strings.TrimSpace(stdout.String()), nil
+	base, err := e.git(ctx, store, "merge-base", head, tip)
+	if err != nil || !validObjectID(base) {
+		return forkPoint
 	}
-	base, err := mergeBase(head, tip)
-	if err == nil && validObjectID(base) {
-		if _, err = mergeBase("--is-ancestor", forkPoint, base); err == nil {
-			return base, nil
-		}
+	if _, ancestorErr := e.git(ctx, store, "merge-base", "--is-ancestor", forkPoint, base); ancestorErr != nil {
+		return forkPoint
 	}
-	if answered {
-		return forkPoint, nil
-	}
-	if gitDir, openErr := e.openCheckoutGit(checkout); openErr == nil {
-		shallow, _ := checkoutShallow(gitDir)
-		_ = gitDir.Close()
-		if shallow != nil {
-			return forkPoint, nil
-		}
-	}
-	return "", err
+	return base
 }
 
 // upstreamTip is the commit the checkout's origin/<baseBranch> names, read as
@@ -90,20 +56,20 @@ func (e *Engine) upstreamTip(checkout, baseBranch string) string {
 // publishedBaseTree is the tree of the base the published snapshot's stats
 // were measured against: refs/aether/upstream, or the fork-point tree for a
 // store written before it was recorded. Empty when nothing is published.
-func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) (string, error) {
+func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) string {
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
 	store, err := e.checkedStore(ctx, run)
 	if err != nil {
-		return "", err
+		return ""
 	}
 	for _, ref := range []string{snapshotUpstreamRef, "refs/aether/base"} {
-		if tree, refErr := e.refTip(ctx, store, ref); refErr != nil || tree != "" {
-			return tree, refErr
+		if tree, _, refErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", ref); refErr == nil {
+			return strings.TrimSpace(tree)
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // maxHeadSubjectBytes bounds the commit subject a run.diff event carries.

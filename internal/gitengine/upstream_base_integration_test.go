@@ -15,8 +15,7 @@ import (
 )
 
 // upstreamRun is a run on a workspace whose upstream main has two commits.
-// Unless made by newUpstreamRunEvery, its timers never fire, so the only
-// snapshot is the one StopDiffWatch takes.
+// Its timers never fire, so the only snapshot is the one StopDiffWatch takes.
 type upstreamRun struct {
 	e        *Engine
 	diffs    events.Subscription
@@ -29,13 +28,6 @@ type upstreamRun struct {
 
 func newUpstreamRun(t *testing.T) *upstreamRun {
 	t.Helper()
-	return newUpstreamRunEvery(t, time.Hour)
-}
-
-// newUpstreamRunEvery is newUpstreamRun whose watch snapshots once a
-// change has been quiet for quiet.
-func newUpstreamRunEvery(t *testing.T, quiet time.Duration) *upstreamRun {
-	t.Helper()
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +38,9 @@ func newUpstreamRunEvery(t *testing.T, quiet time.Duration) *upstreamRun {
 		ReposDir:     filepath.Join(dir, "repos"),
 		CheckoutsDir: filepath.Join(dir, "checkouts"),
 		Bus:          bus,
-		QuietPeriod:  quiet,
-		MinInterval:  quiet,
-		MaxInterval:  2 * quiet,
+		QuietPeriod:  time.Hour,
+		MinInterval:  time.Hour,
+		MaxInterval:  2 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)

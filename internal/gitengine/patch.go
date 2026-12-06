@@ -124,10 +124,7 @@ func (e *Engine) renderPatch(ctx context.Context, run domain.RunID, checkout str
 	if headErr != nil {
 		head = ""
 	}
-	base, err := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
-	if err != nil {
-		return Patch{}, err
-	}
+	base := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
 	patch, err := e.livePatch(ctx, run, checkout, base, "", maxBytes)
 	if err != nil {
 		return Patch{}, err

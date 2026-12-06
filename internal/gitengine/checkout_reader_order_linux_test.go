@@ -13,7 +13,7 @@ import (
 
 // upstreamCheckout gives the checkout an upstream commit, named by
 // origin/<base branch>, and a commit of its own on top, and returns both.
-func upstreamCheckout(t *testing.T) (e *Engine, checkout, upstream, head string, meta runMeta) {
+func upstreamCheckout(t *testing.T) (e *Engine, checkout, upstream, head string) {
 	t.Helper()
 	e, checkout = writeCheckout(t, readerWS, readerRun)
 	meta, err := e.readRunMeta(readerRun)
@@ -23,14 +23,14 @@ func upstreamCheckout(t *testing.T) (e *Engine, checkout, upstream, head string,
 	upstream = commitInCheckout(t, checkout, "upstream")
 	runCheckoutGit(t, checkout, "update-ref", "refs/remotes/origin/"+meta.BaseBranch, upstream)
 	head = commitInCheckout(t, checkout, "own")
-	return e, checkout, upstream, head, meta
+	return e, checkout, upstream, head
 }
 
 // TestAReadDuringARepackFindsEveryObject repacks the checkout, then has a
 // git read the session's history as soon as a refresh of the same session
 // has put its first file in place.
 func TestAReadDuringARepackFindsEveryObject(t *testing.T) {
-	e, checkout, upstream, head, meta := upstreamCheckout(t)
+	e, checkout, upstream, head := upstreamCheckout(t)
 	readerSnapshot(t, e, checkout)
 	store, err := e.snapshotStorePath(readerRun)
 	if err != nil {
@@ -51,8 +51,8 @@ func TestAReadDuringARepackFindsEveryObject(t *testing.T) {
 	if duringErr != nil || during != upstream {
 		t.Fatalf("merge-base during the refresh = %q, %v; want %s", during, duringErr, upstream)
 	}
-	if base, baseErr := e.effectiveBase(t.Context(), readerRun, checkout, head, meta.Base, meta.BaseBranch); baseErr != nil || base != upstream {
-		t.Fatalf("effectiveBase after the refresh = %q, %v; want %s", base, baseErr, upstream)
+	if out, gitErr := exec.Command("git", "--git-dir", store, "merge-base", head, upstream).CombinedOutput(); gitErr != nil || strings.TrimSpace(string(out)) != upstream {
+		t.Fatalf("merge-base after the refresh = %q, %v; want %s", out, gitErr, upstream)
 	}
 }
 

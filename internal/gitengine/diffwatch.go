@@ -141,15 +141,11 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 
 	// Left empty when the published stats were measured against another
 	// base, so a restarted watch republishes them over an unchanged tree.
-	lastBase, baseErr := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
-	publishedTree, publishedErr := e.publishedBaseTree(ctx, run)
-	if publishedTree != "" {
-		if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != publishedTree {
+	lastBase := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
+	if published := e.publishedBaseTree(ctx, run); published != "" {
+		if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != published {
 			lastBase = ""
 		}
-	}
-	if baseErr != nil || publishedErr != nil {
-		lastBase = ""
 	}
 	// A branch that cannot be read leaves what was published unknown: the
 	// watch's first check reads it again before it publishes. Inside a VM
@@ -849,11 +845,7 @@ func (w *diffWatch) snapshot() {
 	if head != "" && head == w.subjectHead {
 		headSubject = w.subject
 	}
-	base, err := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
-	if err != nil {
-		w.warnSnapshot(err)
-		return
-	}
+	base := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
 	files, truncated, err := w.e.diffStats(ctx, w.run, w.checkout, base)
 	if err != nil {
 		w.warnSnapshot(err)
