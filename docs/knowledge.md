@@ -286,7 +286,8 @@ off:
   build one, or cannot write the file removes it.
 - A handoff removes the previous owner's pack under the session's
   ownership hold, before ownership moves, and gives a Copilot or opencode
-  instructions file that carries a pack the role card alone. An
+  instructions file that carries a pack or the owner's team memory brief
+  the role card alone. An
   instructions file that cannot be rewritten is removed, the handoff
   goes on, and the timeline note `instructions file not rewritten: <error>`
   says why. A handoff that cannot remove a file it could not clear is
@@ -299,8 +300,11 @@ off:
   from the session alone, also after a server restart: `context.md` is
   removed, and a Standard session's Copilot or opencode instructions
   file and its `instruction-arg` file get the role card alone, or what
-  the switch off writes. An instructions file that cannot be rewritten
-  is removed, with the timeline note
+  the switch off writes. A Standard session never given a pack gets
+  them each time too: the role card alone with the switch on, and with
+  it off what the switch off writes, the brief as it stands. An
+  instructions file that cannot be rewritten is removed, with the
+  timeline note
   `instructions file not rewritten: <error>`. A session whose files
   cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
@@ -455,7 +459,9 @@ with no task that takes instructions in its first message gets the pack
 with that message, as it stands when the message is sent: the new
 owner's when the session was handed off before it, one resolved again
 when a purge or a newer pack replaced the one held, and what the switch
-off gives once it is off. A message sent while the hold is taken is not
+off gives once it is off. What the switch off gives, after a launch or a
+resume with the switch off too, is built when the message is sent: the
+brief as it stands, for the owner then. A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
