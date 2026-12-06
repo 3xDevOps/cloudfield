@@ -545,7 +545,7 @@ func TestKnowledgeDeliveryKeepsAnUnpinnedOwnItemWithThePacksMember(t *testing.T)
 // A member's own pin removed after the pack leaves no line or count for
 // anyone else; the pack's member still sees it counted.
 func TestKnowledgeDeliveryCountsARemovedOwnItemOnlyForThePacksMember(t *testing.T) {
-	f, svc, _ := ownFixture(t)
+	f, svc, ada := ownFixture(t)
 	ctx := context.Background()
 	ola := f.member("Ola", domain.RoleViewer)
 	f.grant(f.ws.ID, ola)
@@ -559,6 +559,9 @@ func TestKnowledgeDeliveryCountsARemovedOwnItemOnlyForThePacksMember(t *testing.
 	}
 	if d, _, ids := f.delivered(svc, ola, r, false); ids[pin.ID] || d.Unreadable != 0 {
 		t.Errorf("Ola's delivery = %+v; want no line and no count for Dana's removed pin", d)
+	}
+	if d, raw, ids := f.delivered(svc, ada, r, true); ids[pin.ID] || strings.Contains(raw, pin.Title) || d.Unreadable != 0 || !d.Purged || d.Text != "" {
+		t.Errorf("admin's delivery = %s; want the pack purged, no text, and no line or count for Dana's removed pin", raw)
 	}
 	if d, _, _ := f.delivered(svc, f.dana, r, false); d.Unreadable != 1 {
 		t.Errorf("Dana's delivery = %+v; want her removed pin counted", d)
