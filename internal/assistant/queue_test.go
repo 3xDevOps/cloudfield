@@ -551,6 +551,20 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.until(first.ID, protocol.AssistantQueueFailed)
+	// endTurn may have started the next adapter under the queue lock that
+	// ended the entry; stop it so the prompt below starts the one held.
+	m := w.svc.member(w.member)
+	m.queue.Lock()
+	restarted := m.live() != nil
+	m.queue.Unlock()
+	if restarted {
+		m.op.Lock()
+		err := w.svc.stop(t.Context(), m)
+		m.op.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	spy := &pauseSpy{reached: make(chan struct{})}
 	w.svc.cfg.Caller = func(domain.MemberID) tools.Caller { return spy }
@@ -567,6 +581,13 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		next <- err
 	}()
 	<-starting
+	m.mu.Lock()
+	running := m.running
+	m.mu.Unlock()
+	if running == "" {
+		close(release)
+		t.Fatal("the next adapter starts with no entry running, want the next entry's start")
+	}
 	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), socketName)
 	called := make(chan error, 1)
 	go func() {
