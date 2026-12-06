@@ -99,16 +99,24 @@ func (c *Conn) openChannel(ctx context.Context, kind string, extra []byte) (ssh.
 			}
 		}
 	}()
-	ended := c.ended()
 	select {
 	case o := <-result:
 		return o.ch, o.reqs, o.err
-	case <-ended:
-		close(abandoned)
-		return nil, nil, fmt.Errorf("the connection ended: %w", c.endErr)
+	case <-c.ended():
 	case <-ctx.Done():
-		close(abandoned)
-		return nil, nil, ctx.Err()
+	}
+	close(abandoned)
+	return nil, nil, c.gaveUp(ctx)
+}
+
+// gaveUp is why a wait on the connection stopped. An end that coincides
+// with a cancel wins, so the caller learns the connection is dead.
+func (c *Conn) gaveUp(ctx context.Context) error {
+	select {
+	case <-c.ended():
+		return fmt.Errorf("the connection ended: %w", c.endErr)
+	default:
+		return ctx.Err()
 	}
 }
 
@@ -119,19 +127,18 @@ func (c *Conn) openSubsystem(ctx context.Context, name string, pty *ptyGeometry)
 	}
 	exit := make(chan error, 1)
 	go func() { exit <- awaitRequests(reqs) }()
-	if pty != nil {
-		if perr := requestPTY(ch, pty.cols, pty.rows); perr != nil {
-			_ = ch.Close()
-			return nil, perr
-		}
-	}
-	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Subsystem string }{name}))
-	if err == nil && !ok {
-		err = errSubsystemRefused
+	setup := make(chan error, 1)
+	go func() { setup <- requestSubsystem(ch, name, pty) }()
+	select {
+	case err = <-setup:
+	case <-c.ended():
+		err = fmt.Errorf("cli: subsystem %s: %w", name, c.gaveUp(ctx))
+	case <-ctx.Done():
+		err = fmt.Errorf("cli: subsystem %s: %w", name, c.gaveUp(ctx))
 	}
 	if err != nil {
 		_ = ch.Close()
-		return nil, fmt.Errorf("cli: subsystem %s: %w", name, err)
+		return nil, err
 	}
 	return &sessionStream{
 		Reader:  ch,
@@ -140,6 +147,24 @@ func (c *Conn) openSubsystem(ctx context.Context, name string, pty *ptyGeometry)
 		closeCh: ch.Close,
 		wait:    func() error { return <-exit },
 	}, nil
+}
+
+// requestSubsystem leaves closing ch to its caller, which may give up on
+// it while a request here still waits for its reply.
+func requestSubsystem(ch ssh.Channel, name string, pty *ptyGeometry) error {
+	if pty != nil {
+		if err := requestPTY(ch, pty.cols, pty.rows); err != nil {
+			return err
+		}
+	}
+	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Subsystem string }{name}))
+	if err == nil && !ok {
+		err = errSubsystemRefused
+	}
+	if err != nil {
+		return fmt.Errorf("cli: subsystem %s: %w", name, err)
+	}
+	return nil
 }
 
 type RemoteExitError = protocol.RemoteExitError

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -479,5 +480,98 @@ func TestChannelOpenEndsWithTheConnection(t *testing.T) {
 		t.Logf("Control: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("Control still waiting 5s after the connection ended")
+	}
+}
+
+// A request given up while the server has confirmed the channel but not
+// yet answered its subsystem request returns at once with the cancel, and
+// closes that channel only.
+func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	asked := make(chan struct{})
+	channelClosed := make(chan struct{})
+	go func() {
+		raw, aerr := listener.Accept()
+		if aerr != nil {
+			return
+		}
+		conn, chans, reqs, serr := ssh.NewServerConn(raw, serverConfig)
+		if serr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		go func() {
+			for req := range reqs {
+				_ = req.Reply(true, nil)
+			}
+		}()
+		nc, ok := <-chans
+		if !ok {
+			return
+		}
+		_, requests, cerr := nc.Accept()
+		if cerr != nil {
+			return
+		}
+		for req := range requests {
+			if req.Type == "subsystem" {
+				close(asked)
+			}
+		}
+		close(channelClosed)
+		_ = conn.Wait()
+	}()
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &Conn{client: client}
+	defer func() { _ = conn.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opened := make(chan error, 1)
+	go func() {
+		_, cerr := conn.ControlContext(ctx)
+		opened <- cerr
+	}()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server got no subsystem request within 5s")
+	}
+	cancel()
+	select {
+	case err = <-opened:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ControlContext after a cancel = %v, want context.Canceled", err)
+		}
+		t.Logf("ControlContext: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ControlContext still waiting 5s after its context was cancelled")
+	}
+	select {
+	case <-channelClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the abandoned channel was not closed within 5s")
+	}
+	pingCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if err := conn.Ping(pingCtx); err != nil {
+		t.Fatalf("connection after the abandoned channel: %v, want it open", err)
 	}
 }

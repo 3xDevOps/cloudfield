@@ -151,6 +151,62 @@ func TestStreamReturnsACancelledOpenWithoutProbing(t *testing.T) {
 	}
 }
 
+// A call cancelled on a connection that has ended still drops it, so the
+// next call redials instead of failing on the dead one.
+func TestSSHBackendDropsAnEndedConnectionOnACancelledCall(t *testing.T) {
+	shortenKeepalive(t, time.Minute, time.Minute)
+	home := testhome.Isolate(t)
+	server := listen(t)
+	signer, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+	endServer := make(chan struct{})
+	go func() {
+		raw, aerr := server.Accept()
+		if aerr != nil {
+			return
+		}
+		conn, _, reqs, serr := ssh.NewServerConn(raw, serverConfig)
+		if serr != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		<-endServer
+		_ = conn.Close()
+	}()
+	b := NewSSHBackend(cli.Config{Addr: server.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")}).(*sshBackend)
+	t.Cleanup(func() { _ = b.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := b.live(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(endServer)
+	for {
+		_, err = conn.ControlContext(ctx)
+		if err != nil && strings.Contains(err.Error(), "the connection ended") {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the client did not see the connection end within 10s: %v", err)
+		}
+	}
+
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	_, err = b.callOnce(gone, protocol.MethodServerInfo, nil, false)
+	b.mu.Lock()
+	cached := b.conn
+	b.mu.Unlock()
+	if cached == conn {
+		t.Fatalf("a cancelled call on an ended connection (%v) kept the connection", err)
+	}
+}
+
 // A call whose connection went silent after the request left may have
 // reached the server. One unsafe to repeat fails without a replay, since a
 // replayed run.launch starts a second run; a read is answered over a new
