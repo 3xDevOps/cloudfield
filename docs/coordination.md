@@ -57,8 +57,9 @@ The server runs a keeper, of an Enhanced session's agent or of a development
 terminal, and the bridge to it as `/usr/local/bin/cloudfield-internal` only
 where it finds its own mount at that path: in a container, a read-only bind
 from the same host file as the bind at `/usr/local/bin/aether-internal`; in a
-micro VM, a mount in its stored record. Everywhere else, including a container
-it cannot inspect, it runs `/usr/local/bin/aether-internal`. In a micro VM
+micro VM, a mount in its stored record. Everywhere else it runs
+`/usr/local/bin/aether-internal`, and so does the bridge to a keeper in a
+container it cannot inspect; a new keeper does not start there. In a micro VM
 the same rule covers every command the server starts with
 `/usr/local/bin/aether-internal` as its program, including the `dev-exec`
 wrapper around the commands above; in a container that wrapper runs as

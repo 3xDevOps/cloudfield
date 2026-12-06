@@ -543,7 +543,9 @@ shell as the session's user and keeps the newest 1 MiB of its output. The server
 attaches to it with a token only the server holds, as it attaches to an
 agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)):
 through the VM's helper, or in a container through a short-lived
-`acp-keeper attach` exec under the same name. When the next server process recovers the
+`acp-keeper attach` exec, under the name it picks at that attach; a keeper
+that survived a server update keeps the name it started with. When the next
+server process recovers the
 session, or, for a session paused during the restart, when it resumes, it
 reattaches and replays the kept output: the same process keeps
 running, typing, resize and Ctrl-C work, `terminal output` continues from a
