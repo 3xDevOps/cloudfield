@@ -276,10 +276,12 @@ before each read the server brings it up to date with copies of the
 checkout's loose objects and hard links to its complete packs (`.pack` with
 its `.idx`, and that pack's `.rev` and `.bitmap`), or copies where a
 link is refused, each opened without following a link, without waiting on a
-file lease, and only when it is a regular file. The server keeps each pack
-file of the reader open until it leaves the reader, so no other process can
-take a write lease on it, and leaves out a pack that another process holds
-a lease on.
+file lease, and only when it is a regular file. The server keeps each
+linked pack file of the reader open until it leaves the reader, so no other
+process can take a write lease on it, and leaves out a pack that another
+process holds a lease on. Past the open-file limits in
+[Failure handling](failure-handling.md) it copies the pack file instead,
+and no other process can take a lease on that copy.
 A git that reads the checkout's work tree borrows only
 the checkout reader and the command's scratch folders: the
 session-end commit stages there and moves the tree it wrote, as a pack, to

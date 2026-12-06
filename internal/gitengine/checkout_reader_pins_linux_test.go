@@ -90,26 +90,6 @@ func TestCheckoutReaderRefusesPastItsPackCap(t *testing.T) {
 	}
 }
 
-func TestCheckoutReaderRefusesPastTheServerCap(t *testing.T) {
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	e.heldFiles.Store(maxHeldFiles)
-	dst, err := refreshReader(t.Context(), e, checkout)
-	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(maxHeldFiles)) {
-		t.Fatalf("refresh = %v, want an error naming %d files", err, maxHeldFiles)
-	}
-	if dst == "" {
-		store, storeErr := e.snapshotStorePath(readerRun)
-		if storeErr != nil {
-			t.Fatal(storeErr)
-		}
-		dst = filepath.Join(store, checkoutReaderDir, "objects")
-	}
-	if packs, _ := filepath.Glob(filepath.Join(dst, "pack", "*")); len(packs) > 0 {
-		t.Fatalf("the reader took %v without holding them open", packs)
-	}
-}
-
 // leaveFree makes the engine count all but free bytes of the disk of path
 // as held for other writes.
 func leaveFree(t *testing.T, e *Engine, path string, free int64) {

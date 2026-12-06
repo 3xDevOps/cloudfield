@@ -65,10 +65,10 @@ const maxReaderPacks = 64
 // at once (filePins).
 const maxHeldFiles = 8192
 
-// maxSessionFiles bounds the files one session's pins hold open at once:
-// room for its reader and one ownership check's scratch (linkOwnObjects),
-// each up to maxReaderPacks packs of four files (packExtensions).
-const maxSessionFiles = 2 * maxReaderPacks * 4
+// maxSessionFiles bounds the files the pins of one run and its extra
+// repositories hold open at once. Past it, or past maxHeldFiles, a pack
+// file is copied instead (objectCopies).
+const maxSessionFiles = 128
 
 // objectCopies is what one operation has copied of a checkout's objects
 // that it could not link, across all of its passes, within
@@ -78,10 +78,12 @@ const maxSessionFiles = 2 * maxReaderPacks * 4
 // copied from that file is a link to it; a copy cut short stays there as a
 // partial file, one per file copied from (parts, by copyKey), the next copy
 // of the same file goes on from. With copyLoose set, loose objects are
-// copied, not linked. With pins set, every pack file of dst is kept open in
+// copied, not linked. With pins set, every pack file of dst that pinSource,
+// when set, reports for its name in the folder linked from is kept open in
 // pins from before git can read it, so no other process can take a write
 // lease on it; a file another process holds a lease on is left out, and the
-// update fails naming it (leasedFile).
+// update fails naming it (leasedFile). A pack file pins have no room for
+// is copied instead.
 type objectCopies struct {
 	bytes     int64
 	reserve   func(size int64) (release func(), err error)
@@ -89,62 +91,105 @@ type objectCopies struct {
 	parts     map[string]string
 	copyLoose bool
 	pins      *filePins
+	pinSource func(name string) bool
 }
 
-// filePins are files of session run kept open by path, counted in session,
-// which all of run's pins share and maxSessionFiles bounds, and in total,
-// which all of the server's pins share and maxHeldFiles bounds.
+// filePins are files kept open by path, counted in session, which the pins
+// of one run and its extra repositories share and maxSessionFiles bounds,
+// and in total, which all of the server's pins share and maxHeldFiles
+// bounds. copied names the files put in as copies, which need no pin.
 type filePins struct {
 	files   map[string]*os.File
-	run     domain.RunID
+	copied  map[string]bool
 	session *atomic.Int64
 	total   *atomic.Int64
 }
 
 func (e *Engine) newFilePins(run domain.RunID) *filePins {
-	return &filePins{files: make(map[string]*os.File), run: run, session: &e.storeLocksOf(run).heldFiles, total: &e.heldFiles}
+	parent, _ := domain.ParentRun(run)
+	return &filePins{files: make(map[string]*os.File), copied: make(map[string]bool), session: &e.storeLocksOf(parent).heldFiles, total: &e.heldFiles}
 }
 
-// release closes every file p holds.
+// release closes every file p holds and forgets its copies.
 func (p *filePins) release() {
 	for path := range p.files {
 		p.close(path)
 	}
+	clear(p.copied)
 }
 
 func (p *filePins) close(path string) {
 	if f := p.files[path]; f != nil {
 		_ = f.Close()
 		delete(p.files, path)
-		p.session.Add(-1)
-		p.total.Add(-1)
+		p.give()
 	}
 }
 
-// hold opens dst into c.pins when c keeps pack files open.
-func (c *objectCopies) hold(dst string) error {
-	if c.pins == nil || c.pins.files[dst] != nil || !strings.HasPrefix(filepath.Base(dst), "pack-") {
-		return nil
+// take counts one more held file, or reports there is no room for it.
+func (p *filePins) take() bool {
+	if p.session.Add(1) > maxSessionFiles {
+		p.session.Add(-1)
+		return false
 	}
-	if c.pins.session.Add(1) > maxSessionFiles {
-		c.pins.session.Add(-1)
-		return fmt.Errorf("gitengine: session %s already holds %d files of its checkout's objects open, its limit; git repack -ad in the checkout joins packs", c.pins.run, maxSessionFiles)
+	if p.total.Add(1) > maxHeldFiles {
+		p.give()
+		return false
 	}
-	if c.pins.total.Add(1) > maxHeldFiles {
-		c.pins.session.Add(-1)
-		c.pins.total.Add(-1)
-		return fmt.Errorf("gitengine: the server already holds %d files of checkout readers open, its limit", maxHeldFiles)
-	}
+	return true
+}
+
+func (p *filePins) give() {
+	p.session.Add(-1)
+	p.total.Add(-1)
+}
+
+// open holds dst open in the place take counted.
+func (p *filePins) open(dst string) error {
 	f, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		c.pins.session.Add(-1)
-		c.pins.total.Add(-1)
+		p.give()
 		if errors.Is(err, syscall.EAGAIN) {
 			return errLeasedFile
 		}
 		return err
 	}
-	c.pins.files[dst] = f
+	p.files[dst] = f
+	return nil
+}
+
+// pinned reports whether dst, linked from name, is to be held open.
+func (c *objectCopies) pinned(name, dst string) bool {
+	return c.pins != nil && strings.HasPrefix(filepath.Base(dst), "pack-") && (c.pinSource == nil || c.pinSource(name))
+}
+
+// keep holds open dst, linked from name by an earlier update, unless it is
+// held or a copy already; without room it puts a copy of dst in its place.
+func (c *objectCopies) keep(ctx context.Context, name, dst string) error {
+	if !c.pinned(name, dst) || c.pins.files[dst] != nil || c.pins.copied[dst] {
+		return nil
+	}
+	if c.pins.take() {
+		return c.pins.open(dst)
+	}
+	in, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.EAGAIN) {
+		return errLeasedFile
+	} else if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	tmp := dst + ".copy"
+	if err = removeFile(tmp); err != nil {
+		return err
+	}
+	if _, err = linkOrCopy(ctx, in, tmp, c, false); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	c.pins.copied[dst] = true
 	return nil
 }
 
@@ -152,6 +197,7 @@ func (c *objectCopies) hold(dst string) error {
 func (c *objectCopies) drop(path string) error {
 	if c.pins != nil {
 		c.pins.close(path)
+		delete(c.pins.copied, path)
 	}
 	return removeFile(path)
 }
@@ -666,7 +712,7 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	if _, err = os.Lstat(dst); err == nil {
-		return false, copies.hold(dst)
+		return false, copies.keep(ctx, name, dst)
 	}
 	in, err := rootfs.Open(src, name)
 	if errors.Is(err, syscall.EAGAIN) {
@@ -679,12 +725,25 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	defer func() { _ = in.Close() }()
+	pin := copies.pinned(name, dst)
+	copied := pin && !copies.pins.take()
+	if copied {
+		pin, link = false, false
+	}
 	if gone, err = linkOrCopy(ctx, in, dst, copies, link); err != nil || gone {
+		if pin {
+			copies.pins.give()
+		}
 		return gone, err
 	}
-	if err = copies.hold(dst); err != nil {
-		_ = removeFile(dst)
-		return false, err
+	if copied {
+		copies.pins.copied[dst] = true
+	}
+	if pin {
+		if err = copies.pins.open(dst); err != nil {
+			_ = removeFile(dst)
+			return false, err
+		}
 	}
 	if objectLinked != nil {
 		objectLinked(name)

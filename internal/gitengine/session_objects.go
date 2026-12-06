@@ -420,17 +420,20 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 // and, when there is a checkout, of run's checkout reader, brought up to
 // date first, within snapshotTimeout, which includes the wait for the
 // reader: its callers may hold repoMaintenanceMu. The scratch's pack files
-// stay open until release, so no write lease delays a git reading them.
+// that the reader holds open, the checkout's own, stay open until release,
+// or are copied when the session's pins have no room, so no write lease
+// delays a git reading them.
 func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) (release func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
-	copies := objectCopies{dir: filepath.Join(scratch, "copies"), pins: e.newFilePins(run)}
+	copies := objectCopies{reserve: e.reserveCopy(scratch), dir: filepath.Join(scratch, "copies"), pins: e.newFilePins(run)}
 	defer func() {
 		if err != nil {
 			copies.pins.release()
 		}
 	}()
 	dirs := []string{filepath.Join(store, "objects")}
+	var readerPins *filePins
 	if checkout != "" {
 		locks := e.storeLocksOf(run)
 		if err = locks.alternates.LockContext(ctx); err != nil {
@@ -442,8 +445,12 @@ func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, ch
 			return nil, readerErr
 		}
 		dirs = append(dirs, reader)
+		readerPins = locks.readerPins
 	}
-	for _, dir := range dirs {
+	for i, dir := range dirs {
+		copies.pinSource = func(name string) bool {
+			return i > 0 && readerPins != nil && readerPins.files[filepath.Join(dir, "pack", name)] != nil
+		}
 		objects, openErr := os.OpenRoot(dir)
 		if openErr == nil {
 			openErr = linkCheckoutObjects(ctx, objects, filepath.Join(scratch, "objects"), &copies)

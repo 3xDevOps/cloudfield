@@ -2568,14 +2568,13 @@ deadline exceeded` and leaves what it had not yet removed; the next removal
 finishes it. A file with as many names as its filesystem allows
 (`too many links`), an `objects/pack` of more than 65,536 files, and
 more than 64 packs fail the operation with that error; `git repack -ad` in
-the checkout joins packs. One session holds at most 512 pack files open,
-its reader's together with those of the scratch repositories a publish or
-capture checks the session's objects in; past that its operation
-fails with `session <run-id> already holds 512 files of its checkout's
-objects open, its limit; git repack -ad in the checkout joins packs`, and
-other sessions are not affected. The server holds at most 8,192 files of all
-checkout readers open; past that an update fails with `the server already
-holds 8192 files of checkout readers open, its limit`. A pack or loose object that another process holds
+the checkout joins packs. The server keeps at most 128 pack files open for
+one session's checkout and its extra repositories together, counting
+the scratch repositories a publish or capture checks the session's objects
+in, and at most 8,192 for all sessions. Each subsession counts as a session
+of its own. Past either limit it copies the pack file instead, as above,
+so the operation needs the free disk a copy does and is never refused for
+what other sessions hold open. A pack or loose object that another process holds
 a lease on is left out of that update, and the operation fails with
 `gitengine: the session holds a file lease on <path in .git/objects>; it was
 left out of the server's copy for this pass`. At start the server points each
