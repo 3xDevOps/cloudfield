@@ -332,11 +332,12 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 // the checkout's object files; source borrows the workspace repository and
 // receives as a pack the commits the checkout names. work stages and writes
 // the tree under the fork point's attributes, as a diff snapshot does. In a
-// view, work borrows only reader, which the view holds read-only, and the
-// tree comes to source as a pack, where the commit is made. Without one,
-// git would refresh the times of reader's files, which the checkout's share,
-// so work borrows source, the blobs the index names come to source as a
-// pack first, and the commit is made in work.
+// view, work borrows only reader, which the view holds read-only, the tree
+// comes to source as a pack, where the commit is made, and the commit alone
+// comes back to work, so the checkout's pack holds only what work reads.
+// Without one, git would refresh the times of reader's files, which the
+// checkout's share, so work borrows source, the blobs the index names come
+// to source as a pack first, and the commit is made in work.
 // A pack of the new objects, the branch and the index are then written into
 // the checkout's .git through handles opened without following a link, with
 // git's lock files.
@@ -498,7 +499,17 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), committer, []string{commit}, parents)
+	if committer != work {
+		if err = e.sendObjects(ctx, source, work, []string{commit}, append([]string{tree}, parents...)); err != nil {
+			return "", err
+		}
+	}
+	if repo != "" {
+		if err = e.refuseCommitUnheld(ctx, run, checkout, repo, reader, work, source, index, commit); err != nil {
+			return "", err
+		}
+	}
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
 	if err != nil {
 		return "", err
 	}
