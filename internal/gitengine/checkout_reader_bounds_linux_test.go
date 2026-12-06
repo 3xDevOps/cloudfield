@@ -506,6 +506,16 @@ func TestASessionsLeaseLeavesTheLocksAlone(t *testing.T) {
 					t.Fatalf("the capture held the locks for %s: %v", took.Round(time.Millisecond), err)
 				}
 				t.Logf("capture: %v", err)
+				if when == "before" {
+					rel, relErr := filepath.Rel(filepath.Join(checkout, ".git", "objects"), target)
+					if relErr != nil {
+						t.Fatal(relErr)
+					}
+					want := "the session holds a file lease on " + rel + "; it was left out of the server's copy for this pass"
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("the capture = %v, want an error saying %q", err, want)
+					}
+				}
 				store, err := e.snapshotStorePath(readerRun)
 				if err != nil {
 					t.Fatal(err)

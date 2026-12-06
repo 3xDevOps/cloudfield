@@ -2567,8 +2567,9 @@ more than 64 packs fail the operation with that error; `git repack -ad` in
 the checkout joins packs. The server holds at most 8,192 files of all
 checkout readers open; past that an update fails with `the server already
 holds 8192 files of checkout readers open, its limit`. A pack or loose object that another process holds
-a lease on is left out of that update, and an operation that needs it fails
-naming the missing object. At start the server points each
+a lease on is left out of that update, and the operation fails with
+`gitengine: the session holds a file lease on <path in .git/objects>; it was
+left out of the server's copy for this pass`. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
 `.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
 alternates file it cannot read is logged as `gitengine: cannot read the

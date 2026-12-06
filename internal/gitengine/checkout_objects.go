@@ -38,6 +38,12 @@ var errDeletedFile = errors.New("the file was deleted")
 // a lease on, which a non-blocking open meets at once.
 var errLeasedFile = errors.New("another process holds a lease on the file")
 
+// leasedFile is the error of an update that left out name, a path in the
+// checkout's objects, because the session holds a lease on it.
+func leasedFile(name string) error {
+	return fmt.Errorf("gitengine: the session holds a file lease on %s; it was left out of the server's copy for this pass", name)
+}
+
 // linkObject and maxObjectCopyBytes are variables so tests can refuse links
 // and lower the cap.
 var (
@@ -69,7 +75,8 @@ const maxHeldFiles = 8192
 // of the same file goes on from. With copyLoose set, loose objects are
 // copied, not linked. With pins set, every pack file of dst is kept open in
 // pins from before git can read it, so no other process can take a write
-// lease on it; a file another process holds a lease on is left out.
+// lease on it; a file another process holds a lease on is left out, and the
+// update fails naming it (leasedFile).
 type objectCopies struct {
 	bytes     int64
 	reserve   func(size int64) (release func(), err error)
@@ -537,7 +544,7 @@ func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies, !copies.copyLoose)
 		changed = changed || gone
 		if errors.Is(linkErr, errLeasedFile) {
-			return nil
+			return leasedFile(filepath.Base(dst) + "/" + file.Name())
 		}
 		return linkErr
 	})
@@ -617,13 +624,15 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 			}
 			if gone || leased {
 				// git is removing this pack, and the next pass takes what
-				// replaced it, or another process holds a lease on it, and
-				// a later update takes it.
+				// replaced it, or the session holds a lease on it.
 				changed = changed || gone
 				for _, ext := range packExtensions {
 					if err = copies.drop(filepath.Join(dst, "pack-"+id+ext)); err != nil {
 						return false, err
 					}
+				}
+				if leased {
+					return false, leasedFile("pack/" + base + ext)
 				}
 				break
 			}
