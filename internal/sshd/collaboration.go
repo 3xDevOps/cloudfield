@@ -300,6 +300,9 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = assistantLease(ctx, protocol.MethodRunRoomPost, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
+		return nil, perr
+	}
 	if p.WorkspaceID == "" || p.RunID == "" || p.Body == "" || p.IdempotencyKey == "" {
 		return nil, invalidParams("workspace_id, run_id, body, and idempotency_key are required")
 	}

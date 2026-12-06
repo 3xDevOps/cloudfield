@@ -273,7 +273,9 @@ After each action the assistant says what it did, to which session, and the resu
 
 An approved message reaches the agent at once when you control the session, or
 when it is your own session and no one controls it. Otherwise it waits about 45
-seconds for the member in control to approve or deny it.
+seconds for the member in control to approve or deny it. The assistant holds
+no control lease: a message, room post or mode switch from it that names
+`control_session_id` or `control_generation` is refused before any card.
 
 Installing a toolchain or editing a file is not a Cloudfield action. The
 assistant does it in its own shell in your environment, then offers to save the

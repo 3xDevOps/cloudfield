@@ -249,6 +249,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if rpcErr := refusedWatch(req); rpcErr != nil {
 		return nil, rpcErr
 	}
+	if rpcErr := refusedLease(req); rpcErr != nil {
+		return nil, rpcErr
+	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -300,6 +303,19 @@ func refusedWatch(req protocol.Request) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: idempotency_key %q: keys starting %q are the server's own", req.Method, p.IdempotencyKey, protocol.WatchServerKeyPrefix)}
 	}
 	return nil
+}
+
+// refusedLease refuses, before any card is made, a call naming a control
+// lease: the server refuses one from the Assistant once approved.
+func refusedLease(req protocol.Request) *protocol.Error {
+	if !slices.Contains([]string{protocol.MethodRunModeSwitch, protocol.MethodRunInject, protocol.MethodRunRoomPost}, req.Method) {
+		return nil
+	}
+	lease, err := protocol.DecodeParams[protocol.ACPLease](req.Params)
+	if err != nil || lease == (protocol.ACPLease{}) {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": control_session_id and control_generation are not accepted from the Assistant; it holds no control lease"}
 }
 
 // relayed is the sessions a watch.create or watch.update leaves the watch
