@@ -275,8 +275,9 @@ also enforces these bounds:
   run's state uses a third: one whose `state` is `waiting` (the agent's turn end),
   one with `turn_start` (a prompt starting a turn), one whose `input_updates` open,
   close or clear a question (a full `replace` snapshot, which pi and omp send with
-  every heartbeat, does not count), or a `working` one whose reason is
-  `working in background` (a turn end that waits on background tasks).
+  every heartbeat, does not count), or a `working` one with `tasks` above zero
+  (a turn end that waits on background tasks; an older reporter's exact
+  `working in background: N task(s)` counts the same).
   Native inbox observations and lifecycle reports cannot spend foreground
   orchestration allowance or each other's allowance, and the reports a harness
   sends for every tool use cannot spend the allowance those reports need;

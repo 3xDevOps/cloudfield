@@ -24,12 +24,13 @@ const (
 // Facts is what the policy step routes on: typed fields only, never text.
 // Own is false for another member's session or one they received and have
 // not adopted; Inside is whether a grant covers the capability the need
-// takes (Capability).
+// takes (Capability); UsageLimit is Event.UsageLimit.
 type Facts struct {
-	Kind    string
-	Own     bool
-	Inside  bool
-	Payload store.MemberEventPayload
+	Kind       string
+	Own        bool
+	Inside     bool
+	UsageLimit bool
+	Payload    store.MemberEventPayload
 }
 
 // Route is where the policy step puts an event: its state, and why.
@@ -61,7 +62,12 @@ func Decide(f Facts) Route {
 
 // Capability is the capability a delegate needs to act on the need f
 // records, false for a need no grant covers: a finish, a card, or a usage
-// limit, which only a person lifts.
+// limit, which only a person lifts. The usage-limit reason prefix is for runs
+// stopped on a usage limit before the scheduler recorded the value, and only
+// takes a capability away; an older reason that merely starts with it costs
+// that run its delegates. Remove it once no run that is not finished has a
+// reason with this prefix and a sidecar without agent_usage_limit set. A
+// reporter's text carries the agent: marker, so it cannot produce the prefix.
 func Capability(f Facts) (store.GrantCapability, bool) {
 	switch f.Kind {
 	case KindQuestion:
@@ -71,7 +77,7 @@ func Capability(f Facts) (store.GrantCapability, bool) {
 	case KindStall:
 		return store.CapActMessage, true
 	case KindReport:
-		if f.Payload.Finished || f.Payload.ReasonPrefix == domain.UsageLimitReasonPrefix {
+		if f.Payload.Finished || f.UsageLimit || f.Payload.ReasonPrefix == domain.UsageLimitReasonPrefix {
 			return "", false
 		}
 		return store.CapActMessage, true

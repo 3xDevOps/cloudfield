@@ -112,6 +112,8 @@ func report(args []string) {
 	err := coordtransport.Call(ctx, *socket, protocol.MethodRunReport, protocol.RunReportParams{
 		State:        string(rep.State),
 		Reason:       rep.Reason,
+		TurnEnd:      string(rep.TurnEnd),
+		Tasks:        rep.Tasks,
 		InputUpdates: rep.InputUpdates,
 		SessionID:    rep.SessionID,
 		UsageLimit:   rep.UsageLimit,

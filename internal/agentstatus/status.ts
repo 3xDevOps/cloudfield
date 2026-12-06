@@ -40,7 +40,7 @@ function spawnReport(body: string): Promise<void> {
 function report(): void {
   const body = JSON.stringify({
     ...(shared.state ? { state: shared.state } : {}),
-    ...(shared.state === 'waiting' ? { reason: 'agent idle' } : {}),
+    ...(shared.state === 'waiting' ? { turn_end: 'done' } : {}),
     ...(shared.session ? { session_id: shared.session } : {}),
     input_updates: [{ operation: 'replace', requests: [...shared.pending.values()] }],
   })

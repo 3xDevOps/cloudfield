@@ -20,7 +20,7 @@ export default {
     let child
     let warned = false
     let executionKnown = false
-    let idleReason = 'agent idle'
+    let turnEnd = 'done'
     const warn = error => {
       if (warned || lifetime.signal.aborted) return
       warned = true
@@ -40,7 +40,7 @@ export default {
       const working = prompted || busy.size > 0
       const body = JSON.stringify({
         ...(executionKnown || prompted ? { state: working ? 'working' : 'waiting' } : {}),
-        ...(executionKnown && !working ? { reason: idleReason ?? 'agent idle' } : {}),
+        ...(executionKnown && !working ? { turn_end: turnEnd ?? 'done' } : {}),
         input_updates: [{ operation: 'replace', requests: [...pending.values()] }],
       })
       // Concurrent execution starts still refresh liveness when this body is unchanged.
@@ -160,7 +160,7 @@ export default {
           case 'session.execution.started':
             if (!data.sessionID) break
             executionKnown = true
-            if (busy.size === 0) idleReason = undefined
+            if (busy.size === 0) turnEnd = undefined
             busy.add(data.sessionID)
             report()
             break
@@ -170,11 +170,10 @@ export default {
             if (!data.sessionID) break
             executionKnown = true
             busy.delete(data.sessionID)
-            // The scheduler reads a turn's end from its reason (agentstatus.go).
             // Events do not say which session is the turn's own, so any session
             // that succeeded makes the turn's end a clean one.
-            if (idleReason !== 'agent idle') {
-              idleReason = { 'session.execution.failed': 'agent failed', 'session.execution.interrupted': 'turn cancelled' }[event.type] ?? 'agent idle'
+            if (turnEnd !== 'done') {
+              turnEnd = { 'session.execution.failed': 'failed', 'session.execution.interrupted': 'cancelled' }[event.type] ?? 'done'
             }
             reconcilePermissions(data.sessionID)
             report()

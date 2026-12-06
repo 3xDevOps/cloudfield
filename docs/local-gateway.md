@@ -890,7 +890,7 @@ yet). Other sessions omit `liveness`.
 Native reporters send `run.report` through their session-scoped coordination
 socket, not the member's gateway control endpoint. The socket supplies the session
 identity. The report accepts the existing `state` (`working` or `waiting`),
-optional `reason`, and optional `input_updates`:
+optional `turn_end`, `tasks` and `reason`, and optional `input_updates`:
 
 ```json
 {
@@ -903,8 +903,31 @@ optional `reason`, and optional `input_updates`:
 
 `waiting` reports that the turn ended, not an unresolved question. `state` can be
 omitted only when `input_updates` is nonempty; an input-only report preserves
-execution, including when the last request closes. `reason` is execution
-metadata, not a prompt body or evidence of input. An optional `session_id`
+execution, including when the last request closes.
+
+`reason` is display text: the session's state comes from the report's other
+fields, never from its reason. `turn_end` on a `waiting` report is `done`
+(the turn ended), `failed` (the agent could not finish it) or `cancelled`;
+any other value is refused with `-32602`. `tasks` on a `working` report is
+how many background tasks the agent waits for; with either, the session
+shows Cloudfield's own reason. Reporters send these values; any other
+reason on a `waiting` report is free text, which Cloudfield always shows as
+`agent: <reason>`, even when it already starts with `agent: `, and which
+decides nothing, except that a `usage_limit` report whose reason is Claude
+Code's usage-limit message shows that message as it is. Any other reason on
+a `working` report is not shown. A session keeps the
+reporter it started with, and reporters older than `turn_end` and `tasks`
+send these exact reasons instead, which mean what the values mean:
+
+| `state` | `reason` | Means |
+| --- | --- | --- |
+| `waiting` | `agent idle` | `turn_end: done` |
+| `waiting` | `agent failed` | `turn_end: failed` |
+| `waiting` | `turn cancelled` | `turn_end: cancelled` |
+| `working` | `working in background: 1 task` | `tasks: 1` |
+| `working` | `working in background: <N> tasks`, N of 2 or more | `tasks: N` |
+
+An optional `session_id`
 names the agent's own top-level session; a Standard session stores the latest one
 as `harness_session_id` so [a mode switch](enhanced-sessions.md#switching-a-running-agent)
 can resume it. One that is not 1-128 characters of letters, digits, `.`,

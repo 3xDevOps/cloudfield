@@ -239,7 +239,7 @@ agent lifecycle command:
 
 ```sh
 printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/aether/aether-server report pi --json '{"state":"waiting","turn_end":"done"}'
 /opt/aether/aether-server report opencode --json '{"state":"working","input_updates":[{"operation":"replace","requests":[]}]}'
 ```
 
