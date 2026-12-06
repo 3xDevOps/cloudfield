@@ -114,7 +114,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <TabsTrigger key={item} value={item} className="min-w-0 flex-1 justify-center px-2">
               {runViewLabel[item]}
               {item === 'changes' && notCurrent && (
-                <span className={cn('text-ui-sm font-normal text-state-failed', tabs.length > 3 && 'max-[399px]:hidden')}>not current</span>
+                <span className="text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
               )}
               {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
                 <span aria-hidden className={cn('text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>

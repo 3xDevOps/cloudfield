@@ -446,7 +446,7 @@ test('says beside the patch that the diff is not current, until a snapshot succe
   act(() => useStore.getState().noteDiffSnapshot(active.id, {
     time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' },
   }))
-  expect(screen.getByText(/^Diff not current since .*: git diff: exit status 128$/)).toBeTruthy()
+  expect(screen.getByText(/^Diff not current since /).closest('[role=status]')?.textContent).toContain('git diff: exit status 128')
   expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
@@ -461,7 +461,7 @@ test('reads whether the diff is current when the view opens before any live snap
     more: false,
   })
   renderDiff()
-  expect(await screen.findByText(/^Diff not current since .*: git diff: exit status 128$/)).toBeTruthy()
+  expect((await screen.findByText(/^Diff not current since /)).closest('[role=status]')?.textContent).toContain('git diff: exit status 128')
 })
 
 test('a large checkpoint patch waits for Refresh like a large cumulative one', async () => {

@@ -28,7 +28,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { hasFiles } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
-import { comparisonFrom, comparisonScope, initialDiff, notCurrentLine, readCheckpoints, type Comparison } from '@/store/diff'
+import { comparisonFrom, comparisonScope, initialDiff, readCheckpoints, type Comparison } from '@/store/diff'
 
 /** A stored patch longer than this is not re-fetched on a new snapshot: the reader chooses when. */
 const largeStored = 1024 * 1024
@@ -208,7 +208,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             </Callout>
           )}
           {notCurrent && (
-            <Callout tone="failed" role="status" className="m-2">{notCurrentLine(notCurrent)}</Callout>
+            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>{notCurrent.error}</Callout>
           )}
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">

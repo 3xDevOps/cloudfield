@@ -42,7 +42,7 @@ export function ChangesBar({ run }: { run: RunRecord }) {
   if (snapshot?.notCurrent) {
     return (
       <div role="status" className={cn(sessionColumn, 'flex shrink-0 items-center gap-2 pb-2 text-ui-sm text-state-failed')}>
-        <span className="min-w-0 flex-1 break-words">{notCurrentLine(snapshot.notCurrent)}</span>
+        <span className="min-w-0 flex-1 break-words [text-wrap:pretty]">{notCurrentLine(snapshot.notCurrent)}</span>
         <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
       </div>
     )
