@@ -139,6 +139,11 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 	if !slices.Contains(w.RelayTo, r.RunID) {
 		return settle(protocol.WatchStatusCleared, "Not delivered: the session was removed from relay_to", nil)
 	}
+	if off, perr := s.assistantPaused(ctx, w); perr != nil {
+		return perr
+	} else if off {
+		return settle(protocol.WatchStatusSkipped, "Not relayed: "+errAssistantOff.Error(), nil)
+	}
 	member, err := s.store.GetMember(ctx, w.MemberID)
 	if err != nil {
 		return err

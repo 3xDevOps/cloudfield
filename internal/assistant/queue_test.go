@@ -38,6 +38,8 @@ type queueWorld struct {
 	from int
 	// crash ends the service as a server that stops at once does.
 	crash func()
+	// wrap, when set before boot, stands between the service and db.
+	wrap func(Store) Store
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -83,7 +85,11 @@ func (w *queueWorld) start() {
 func (w *queueWorld) boot() {
 	w.t.Helper()
 	w.from = len(w.host.started())
-	svc := New(Config{Dir: w.dir, Store: w.db, Host: w.host,
+	var st Store = w.db
+	if w.wrap != nil {
+		st = w.wrap(st)
+	}
+	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
 		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
 	w.svc = svc
 	w.crash = func() {
@@ -147,7 +153,10 @@ func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) e
 	return nil
 }
 
-func (h *mockHost) StopAssistantContainers(context.Context, domain.MemberID) error {
+func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.running, h.ready = false, false

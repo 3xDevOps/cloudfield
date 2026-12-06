@@ -869,9 +869,12 @@ launch sessions (`useAssistantAllowed`) and their **Use the Assistant** switch
 is on (`useAssistantAvailable`); the same check gates every entry point. The
 switch is `use_assistant` in `assistant.status` and `assistant.settings`, read
 by `assistantSwitchOn` in `store/assistant.ts`. Until the first status read
-answers, every entry point stays hidden, so none shows and then vanishes for a
-member who turned the assistant off; a failed read shows them, so the panel can
-show the error, and a server that sends no `use_assistant` reads as on. With
+succeeds, every entry point stays hidden, so none shows and then vanishes for a
+member who turned the assistant off; a failed read keeps them hidden and
+Settings → Assistant shows its error under **Use the Assistant** with **Try
+again**, and a server that sends no `use_assistant` reads as on. A status read
+that fails on the assistant stream keeps the switch last read; before one was
+read the stream sends no status. With
 the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
 session menu's **Assistant** item, the shortcut, the palette's assistant
 commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
@@ -8644,7 +8647,10 @@ Categories:
   settings update `assistantStatus`, so every entry point appears or goes at
   once. While it is off, **Sign-in** is hidden, and with no agent yet the
   Model row reads **Turn on Use the Assistant above to choose its agent and
-  sign in.** Model and Approvals stay settable.
+  sign in.** With an agent, the Model row shows the stored model as text and
+  reads **Turn on Use the Assistant above to change the model.**, since listing
+  the models (`agent.models`) can start the member's environment; the picker
+  comes back once it is on. Approvals stay settable.
   **Model the assistant uses** is the launch dialog's `ModelPicker` for the
   assistant's agent (`assistantStatus.agent`), reading and setting
   `assistant.settings` `model` with `model_agent`; a model stored for

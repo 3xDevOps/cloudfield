@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -12,6 +13,10 @@ import (
 // ErrOff refuses what would start a member's assistant while they have it
 // turned off.
 var ErrOff = errors.New("the assistant is off: turn on Settings → Assistant → Use the Assistant to use it")
+
+// turnOffTimeout bounds stopping the assistant and destroying its
+// containers once the switch is stored off.
+const turnOffTimeout = 2 * time.Minute
 
 // refuseOff returns ErrOff while the member has the assistant off.
 func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
@@ -31,8 +36,15 @@ func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
 // the assistant ran in and the one kept ready for the next start; the
 // conversation stays. Turning it on starts nothing.
 func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+	if p.UseAssistant == nil || *p.UseAssistant {
+		return s.setSettings(ctx, id, p)
+	}
+	// A request that ends once "off" is stored must not leave the
+	// assistant running behind it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
+	defer cancel()
 	out, err := s.setSettings(ctx, id, p)
-	if err != nil || p.UseAssistant == nil || *p.UseAssistant {
+	if err != nil {
 		return out, err
 	}
 	if err = s.turnOff(ctx, id); err != nil {

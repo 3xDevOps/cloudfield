@@ -25,13 +25,12 @@ export function assistantWaiting(s: Pick<RootState, 'assistantConfirmations' | '
 }
 
 /**
- * The member's Use the Assistant switch, from the status or settings last read. Unknown before the first status read,
- * which reads as off, so no surface shows and then vanishes for a member who turned it off; a failed read reads as on,
- * so the panel can show the error. A server without the switch sends no `use_assistant`, which reads as on.
+ * The member's Use the Assistant switch, from the status or settings last read. Unknown until a status read
+ * succeeds, which reads as off, so no surface shows and then vanishes for a member who turned it off; Settings →
+ * Assistant shows a failed read's error. A server without the switch sends no `use_assistant`, which reads as on.
  */
-export function assistantSwitchOn(s: Pick<RootState, 'assistantStatus' | 'assistantStatusError'>): boolean {
-  if (s.assistantStatus) return s.assistantStatus.use_assistant !== false
-  return s.assistantStatusError !== null
+export function assistantSwitchOn(s: Pick<RootState, 'assistantStatus'>): boolean {
+  return s.assistantStatus ? s.assistantStatus.use_assistant !== false : false
 }
 
 export function clampAssistantWidth(width: number): number {

@@ -144,6 +144,8 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
     }).finally(() => setSaving(null))
   }
   const on = saving ?? used
+  // The other assistant surfaces stay hidden until a status read succeeds; this is where a failed one shows.
+  const statusError = useStore((s) => (s.assistantStatus ? null : s.assistantStatusError))
   const surfaces = `The Assistant button and phone tab, its panel, ${shortcutLabel('assistant')}, and the Ask Cloudfield and Fix this buttons`
   const help = on === null
     ? 'Reading the setting…'
@@ -166,6 +168,12 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
         )}
       >
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        {statusError && (
+          <>
+            <Callout tone="failed" role="alert">{`Could not read the assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
+            <TryAgain onClick={() => void refreshAssistant(useStore, client)} />
+          </>
+        )}
       </SettingRow>
     </SettingsSection>
   )
@@ -191,7 +199,9 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
     ? used === false ? 'Turn on Use the Assistant above to choose its agent and sign in.' : 'Choose the assistant’s agent first: open the assistant and sign in.'
     : settings === null
       ? 'Reading the setting…'
-      : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`
+      : used === false
+        ? 'Turn on Use the Assistant above to change the model.'
+        : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`
   return (
     <SettingsSection title="Model" id="assistant-model" scope="Your account">
       <SettingRow
@@ -199,7 +209,10 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
         labelFor="settings-assistant-model"
         help={help}
         stackControl
-        control={agent && settings && (
+        control={agent && settings && (used === false ? (
+          // Listing the models can start the member's environment, which nothing does for the assistant while it is off.
+          <span id="settings-assistant-model" className="text-ui-sm">{value ? (listed?.find((model) => model.id === value)?.name ?? value) : 'Agent default'}</span>
+        ) : (
           <ModelPicker
             id="settings-assistant-model"
             harness={agent}
@@ -210,7 +223,7 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
             plainDefault
             className="w-full sm:w-64"
           />
-        )}
+        ))}
       >
         {unlisted && <p className="text-ui-sm text-muted">{`Not in ${name}’s list now. The assistant still asks for it; pick another model or Agent default to change it.`}</p>}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}

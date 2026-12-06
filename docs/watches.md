@@ -221,15 +221,18 @@ Each notice of an assistant watch is also written into your assistant
 conversation, with a link to the watch, and raises the assistant's toast and
 badge.
 
-While you have [the assistant turned off](assistant.md#turn-it-off), its
-watches still check their sessions, and one that reaches its end is done,
-but they record no notice: nothing in the watch's history, the
+While you have [the assistant turned off](assistant.md#turn-it-off), the
+watches it made still check their sessions, and one that reaches its end is
+done, but they record no notice: nothing in the watch's history, the
 conversation, a toast, a push or a relay to a session. What happens
 meanwhile counts as seen, so turning the assistant on again sends only what
-happens after. A notice that was still to be written into the conversation
-when you turned it off is not written; its assistant delivery is `skipped` with
-`the assistant is off: turn on Settings → Assistant → Use the Assistant`. A
-push or relay already queued before you turned it off is still sent.
+happens after. What was still to be sent when you turned it off is dropped
+with `the assistant is off: turn on Settings → Assistant → Use the Assistant`:
+the conversation's delivery and a push not yet sent are `skipped`, a push
+held for a digest is `cleared`, and a relay is `skipped` with `Not relayed: `
+before it. A watch you made yourself that the assistant then asked for too
+keeps recording, pushing and relaying its notices; only the write into the
+conversation is `skipped`.
 
 Servers upgraded from a release before watches turn each session the assistant
 followed into such a watch, expiring 14 days after the upgrade. The state each

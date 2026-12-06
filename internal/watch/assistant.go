@@ -328,15 +328,25 @@ var errAssistantOff = errors.New("the assistant is off: turn on Settings → Ass
 // pushed. Their keys still count as fired, so turning the assistant on
 // again delivers nothing that happened while it was off.
 func (s *Service) pausedForAssistant(ctx context.Context, w *store.Watch, notes []*store.WatchNotification) ([]*store.WatchNotification, error) {
-	if len(notes) == 0 || w.Source != protocol.WatchSourceAssistant {
+	if len(notes) == 0 {
 		return notes, nil
+	}
+	if off, err := s.assistantPaused(ctx, w); err != nil || off {
+		return nil, err
+	}
+	return notes, nil
+}
+
+// assistantPaused is whether w is a watch the assistant made, not one its
+// member made and the assistant adopted, and its member has the assistant
+// off.
+func (s *Service) assistantPaused(ctx context.Context, w *store.Watch) (bool, error) {
+	if w.Source != protocol.WatchSourceAssistant || w.Adopted {
+		return false, nil
 	}
 	st, err := s.store.AssistantSettings(ctx, w.MemberID)
 	if err != nil {
-		return nil, fmt.Errorf("watch %s: %w", w.ID, err)
+		return false, fmt.Errorf("watch %s: %w", w.ID, err)
 	}
-	if st.Off {
-		return nil, nil
-	}
-	return notes, nil
+	return st.Off, nil
 }

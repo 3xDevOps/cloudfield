@@ -15,7 +15,7 @@ import (
 // The notice an export or import tells a member's devices also reaches the
 // assistant panel once, with the device notice's text and no session, when
 // the member has an assistant conversation, and does not when they have
-// none.
+// none or turned the assistant off.
 func TestSignInsNoticeReachesAssistantPanel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -23,7 +23,13 @@ func TestSignInsNoticeReachesAssistantPanel(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.Services.Push = notices })
 	_, talker := addMember(t, e, "Talker", domain.RoleCollaborator, false)
 	_, quiet := addMember(t, e, "Quiet", domain.RoleCollaborator, false)
-	if err := e.store.PutAssistantSession(ctx, &store.AssistantSession{MemberID: talker.ID}); err != nil {
+	_, off := addMember(t, e, "Off", domain.RoleCollaborator, false)
+	for _, m := range []domain.MemberID{talker.ID, off.ID} {
+		if err := e.store.PutAssistantSession(ctx, &store.AssistantSession{MemberID: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.store.PutAssistantSettings(ctx, off.ID, store.AssistantSettings{Off: true}); err != nil {
 		t.Fatal(err)
 	}
 	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeAssistantNotice}}})
@@ -40,7 +46,7 @@ func TestSignInsNoticeReachesAssistantPanel(t *testing.T) {
 			return errors.Join(e.srv.tellSignInsImported(ctx, m))
 		},
 	} {
-		for _, m := range []domain.MemberID{quiet.ID, talker.ID} {
+		for _, m := range []domain.MemberID{quiet.ID, off.ID, talker.ID} {
 			if err := tell(ctx, m); err != nil {
 				t.Fatalf("telling %s = %v", m, err)
 			}

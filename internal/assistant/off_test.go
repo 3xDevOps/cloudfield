@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func useAssistant(w *queueWorld, on bool) {
@@ -150,5 +153,45 @@ func TestTurningTheAssistantOffKeepsTheConversation(t *testing.T) {
 	}
 	if got := items(); !slices.Contains(got, "run echo one") || !slices.Contains(got, "run echo two") {
 		t.Fatalf("transcript after turning it on = %q, want both turns", got)
+	}
+}
+
+// endsRequest cancels the request that stored the settings right after
+// they are stored, as a client that disconnects then does.
+type endsRequest struct {
+	Store
+	cancel atomic.Pointer[context.CancelFunc]
+}
+
+func (e *endsRequest) PutAssistantSettings(ctx context.Context, id domain.MemberID, st store.AssistantSettings) error {
+	err := e.Store.PutAssistantSettings(ctx, id, st)
+	if cancel := e.cancel.Load(); cancel != nil {
+		(*cancel)()
+	}
+	return err
+}
+
+// TestTurningTheAssistantOffFinishesAfterTheRequestEnds: a request that
+// ends once "off" is stored still stops the assistant and destroys its
+// containers.
+func TestTurningTheAssistantOffFinishesAfterTheRequestEnds(t *testing.T) {
+	w := newIdleWorld(t)
+	ends := &endsRequest{}
+	w.wrap = func(st Store) Store { ends.Store = st; return ends }
+	w.start()
+	ctx, cancel := context.WithCancel(t.Context())
+	ends.cancel.Store(&cancel)
+	off := false
+	if _, err := w.svc.SetSettings(ctx, w.member, protocol.AssistantSettingsParams{UseAssistant: &off}); err != nil {
+		t.Fatalf("turn the assistant off = %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the request did not end once the settings were stored")
+	}
+	if !w.host.started()[0].stopped() {
+		t.Fatal("the adapter still runs after the request that turned the assistant off ended")
+	}
+	if running, ready := w.host.containers(); running || ready {
+		t.Fatalf("container running %v, ready %v; want neither", running, ready)
 	}
 }

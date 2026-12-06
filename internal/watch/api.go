@@ -311,7 +311,7 @@ func (s *Service) existing(ctx context.Context, member domain.MemberID, t protoc
 		}
 		now := s.now()
 		if adopt {
-			w.Source, w.UpdatedAt = source, now
+			w.Source, w.Adopted, w.UpdatedAt = source, true, now
 		}
 		if w.State == protocol.WatchPaused {
 			w.State, w.UpdatedAt, w.NextCheckAt = protocol.WatchActive, now, &now

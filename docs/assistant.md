@@ -132,6 +132,10 @@ during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,
 **Watch PR** and **Add your repository** or **New session** on the board.
+The shortcuts reference stops listing the assistant's resize handle, the
+sign-ins export and import notice stays on your devices and Slack but not in
+the panel, and Settings → Assistant shows the stored model without listing
+the agent's models.
 
 The server starts nothing for a member who turned it off and keeps no
 sandbox ready. `assistant.start`, `assistant.prompt`, a sign-in for the

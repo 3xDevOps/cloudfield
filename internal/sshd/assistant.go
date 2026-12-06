@@ -479,10 +479,19 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		ack.State, _ = json.Marshal(stream.State)
 	}
 	var lastStatus []byte
+	var used *bool
 	sendStatus := func() error {
 		status, err := svc.Status(ctx, member)
 		if err != nil {
-			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+			// A failed read does not say whether the member has the
+			// assistant on: the error goes with the switch last read, and
+			// before any was read the dashboard's own status read reports it.
+			if used == nil {
+				return nil
+			}
+			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), UseAssistant: *used, Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+		} else {
+			used = &status.UseAssistant
 		}
 		b, err := json.Marshal(status)
 		if err != nil || bytes.Equal(b, lastStatus) {

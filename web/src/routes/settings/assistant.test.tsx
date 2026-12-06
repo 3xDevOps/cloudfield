@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ApiError } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import type { AssistantAccount } from '@/lib/assistant-types'
 import { AssistantSection, autoApproveLabel, autoApproveWarning } from '@/routes/settings/assistant'
 import { useStore } from '@/store'
-import { alice, fakeApi, serverInfo } from '@/test/fixtures'
+import { assistantSwitchOn } from '@/store/assistant'
+import { alice, assistantOn, fakeApi, serverInfo } from '@/test/fixtures'
 
 /** The account check's whole line, which mixes plain text and code. */
 const line = (text: string) => (_: string, element: Element | null) => element?.getAttribute('role') === 'status' && element.textContent === text
@@ -250,5 +251,38 @@ describe('approval rules', () => {
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
     await waitFor(() => expect(useStore.getState().assistantStatus?.use_assistant).toBe(true))
     expect(await screen.findByRole('region', { name: 'Sign-in' })).toBeDefined()
+  })
+
+  it('shows the stored model while off without listing the models, and lists them once on', async () => {
+    const user = userEvent.setup()
+    const listing = vi.spyOn(api, 'agentModels').mockResolvedValue({ models: [], source: 'none' })
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, model: 'claude-opus-4-1', model_agent: 'claude' }
+    let use_assistant = false
+    const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => {
+      use_assistant = p.use_assistant ?? use_assistant
+      return { ...settings, use_assistant }
+    }) })
+    act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: false }))
+    expect(await screen.findByText('Turn on Use the Assistant above to change the model.')).toBeDefined()
+    expect(screen.getByText('claude-opus-4-1')).toBeDefined()
+    expect(listing).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Use the Assistant' }))
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
+    await waitFor(() => expect(listing).toHaveBeenCalledWith('claude', undefined, false))
+    listing.mockRestore()
+  })
+
+  it('keeps the other surfaces hidden on a failed status read and shows its error here', async () => {
+    const user = userEvent.setup()
+    const client = show(['*'], { assistantStatus: vi.fn(async () => assistantOn) })
+    act(() => useStore.getState().setAssistantStatusError('assistant.status: store: database is locked'))
+    expect(await screen.findByText('Could not read the assistant’s status, so its other surfaces stay hidden: assistant.status: store: database is locked')).toBeDefined()
+    expect(assistantSwitchOn(useStore.getState())).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(assistantSwitchOn(useStore.getState())).toBe(true))
+    expect(client.assistantStatus).toHaveBeenCalled()
+    expect(screen.queryByText(/Could not read the assistant’s status/)).toBeNull()
   })
 })

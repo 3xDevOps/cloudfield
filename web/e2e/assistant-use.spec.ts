@@ -118,13 +118,19 @@ test('switching the assistant off and on brings back the same conversation', asy
   await assistantButton(page).click()
   await expect(panel.getByText(earlier)).toBeVisible()
 
-  await (await openSetting(page, alice.url)).click()
+  const off = await openSetting(page, alice.url)
+  await off.click()
+  await expect(off).not.toBeChecked()
+  await expect(off).toBeEnabled()
   expect((await alice.api.rpc<{ use_assistant: boolean }>('assistant.status')).use_assistant).toBe(false)
   await openBoard(page, alice.url)
   await expect(assistantButton(page)).toHaveCount(0)
   await expect(page.getByText(earlier)).toHaveCount(0)
 
-  await (await openSetting(page, alice.url)).click()
+  const on = await openSetting(page, alice.url)
+  await on.click()
+  await expect(on).toBeChecked()
+  await expect(on).toBeEnabled()
   // The panel was left open, which persists, so it opens again by itself.
   await openBoard(page, alice.url)
   await expect(panel.getByText(earlier)).toBeVisible()
