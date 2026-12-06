@@ -284,7 +284,13 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	if w.State == protocol.WatchPaused {
 		return nil
 	}
-	if err = s.allowed(ctx, w); err == nil {
+	st, err := s.store.AssistantSettings(ctx, n.MemberID)
+	if err != nil {
+		return err
+	}
+	if st.Off {
+		err = errAssistantOff
+	} else if err = s.allowed(ctx, w); err == nil {
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
 			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID,
 			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
@@ -301,6 +307,8 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	switch {
 	case errors.Is(err, ErrNotAnnounced):
 		d.Detail = err.Error()
+	case errors.Is(err, errAssistantOff):
+		d.Status, d.Detail = protocol.WatchStatusSkipped, err.Error()
 	case err != nil:
 		d.Status, d.Detail = protocol.WatchStatusFailed, err.Error()
 	}
@@ -309,4 +317,26 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	}
 	s.changed(ctx, w, "")
 	return nil
+}
+
+// errAssistantOff skips writing a notice that was pending when its member
+// turned the assistant off.
+var errAssistantOff = errors.New("the assistant is off: turn on Settings → Assistant → Use the Assistant")
+
+// pausedForAssistant drops notes of a watch the assistant made while its
+// member has the assistant off: no notice is recorded, written, shown or
+// pushed. Their keys still count as fired, so turning the assistant on
+// again delivers nothing that happened while it was off.
+func (s *Service) pausedForAssistant(ctx context.Context, w *store.Watch, notes []*store.WatchNotification) ([]*store.WatchNotification, error) {
+	if len(notes) == 0 || w.Source != protocol.WatchSourceAssistant {
+		return notes, nil
+	}
+	st, err := s.store.AssistantSettings(ctx, w.MemberID)
+	if err != nil {
+		return nil, fmt.Errorf("watch %s: %w", w.ID, err)
+	}
+	if st.Off {
+		return nil, nil
+	}
+	return notes, nil
 }
