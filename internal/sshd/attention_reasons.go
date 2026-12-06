@@ -71,12 +71,8 @@ var plainReasons = []struct {
 	{regexp.MustCompile(`(?s)^retained evidence (?:is )?unavailable(.*)$`), func(g []string) string { return "The agent's saved results are unavailable" + g[0] }},
 }
 
-// plainReason is plainReason in web/src/lib/reasons.ts, followed by the
-// warning the dashboard shows on a line of its own.
+// plainReason is plainReason in web/src/lib/reasons.ts.
 func plainReason(reason string) string {
-	if base, warning := domain.CutUnshownWarning(reason); warning != "" {
-		return plainReason(base) + warned(warning)
-	}
 	if rest, ok := strings.CutSuffix(reason, domain.RetainedReasonSuffix); ok {
 		return plainReason(rest)
 	}
@@ -92,8 +88,8 @@ func plainReason(reason string) string {
 // internal/scheduler/wait.go.
 const waitBrokenPrefix = "wait broken: "
 
-// warned is how a reason shows the warning an Enhanced session added to it,
-// "" for none.
+// warned is how an item shows the warning an Enhanced session's run shows
+// beside its reason, "" for none.
 func warned(warning string) string {
 	if warning == "" {
 		return ""

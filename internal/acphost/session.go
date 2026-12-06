@@ -651,7 +651,7 @@ func (s *Session) notice(n Notice) error {
 		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 			shown = pathErr.Err.Error()
 		}
-		s.warning = domain.UnshownWarningPrefix + shown
+		s.warning = "Codex dismissed questions that could not be recorded for you to see: " + shown
 	}
 	return err
 }

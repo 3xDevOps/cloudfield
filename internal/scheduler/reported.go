@@ -429,7 +429,7 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	}
 	s.judgeExposed(ctx, run, outcome)
 	if e := s.runs[run]; e != nil {
-		e.status, e.reason, e.activity, e.cause = outcome, reason, "", ""
+		e.status, e.reason, e.warned, e.activity, e.cause = outcome, reason, "", "", ""
 	}
 	s.publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID,
@@ -484,9 +484,6 @@ func (s *Scheduler) ReportAnswered(ctx context.Context, run domain.RunID, id, su
 }
 
 func (s *Scheduler) reportIdle(ctx context.Context, run domain.RunID, id, reason string, at time.Time, what string, finished error) error {
-	// Cut here, not only where the run's reason is written: activity
-	// derivation compares that reason with the stored one.
-	reason, _ = domain.CutUnshownWarning(reason)
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason && !strings.HasPrefix(reason, needsInputReasonPrefix) {
 		reason = string(runes[:maxPublicRunStatusReason])
 	}

@@ -183,34 +183,13 @@ type derived struct {
 	reason   string
 	cause    events.RunStatusCause
 	workers  bool
-	// warning is the session's warning the run shows after reason.
+	// warning is the session's warning the run shows beside reason.
 	warning string
 	wait    *domain.RunWait
 	// stalled names the fact that made the run need a member, and under is
 	// the raw reason it would show without it.
 	stalled domain.Stall
 	under   string
-}
-
-// shown is the reason the run shows: reason, then the warning, both within
-// maxPublicRunStatusReason. The warning keeps at least half of it, cut at
-// its end, so it still says what could not be recorded.
-func (d derived) shown() string {
-	if d.warning == "" {
-		return d.reason
-	}
-	reason, warning := []rune(d.reason), []rune("; "+d.warning)
-	if len(reason)+len(warning) > maxPublicRunStatusReason {
-		if room := max(maxPublicRunStatusReason-len(reason), maxPublicRunStatusReason/2); len(warning) > room {
-			warning = append(warning[:room-3:room-3], []rune("...")...)
-		}
-		if room := maxPublicRunStatusReason - len(warning); len(reason) > room {
-			head := room * 2 / 5
-			tail := room - head - 5
-			reason = append(append(reason[:head:head], []rune(" ... ")...), reason[len(reason)-tail:]...)
-		}
-	}
-	return string(reason) + string(warning)
 }
 
 // activityLocked derives the activity of run moving to status to with
@@ -394,7 +373,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	}
 	// A shown wait's public reason is the agent's summary alone; deriving
 	// from it would read the summary as a reason.
-	reason, _ := domain.CutUnshownWarning(entry.reason)
+	reason := entry.reason
 	switch {
 	case entry.stalled == domain.StallMessageBehindTurn:
 		// The turn is still in progress, whatever it reported on the way.
@@ -413,7 +392,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	if err != nil {
 		return err
 	}
-	if d.activity == entry.activity && d.shown() == entry.reason && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
+	if d.activity == entry.activity && d.reason == entry.reason && d.warning == entry.warned && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
 		// Recovery restores the activity from the row but not its cause or
 		// what stalled it.
 		entry.cause, entry.stalled, entry.stalledOver = d.cause, d.stalled, d.under

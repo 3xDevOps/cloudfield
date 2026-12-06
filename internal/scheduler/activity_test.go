@@ -271,32 +271,6 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 	}
 }
 
-// A waiting summary that reads like a reason and a session's warning stays
-// the agent's summary, before and after a refresh.
-func TestAWaitingSummaryWithAWarningStaysTheAgentsText(t *testing.T) {
-	t.Parallel()
-	for _, summary := range []string{domain.InterruptedReason, reportedSuccessReason} {
-		e := newReportingEnv(t, nil)
-		ctx := t.Context()
-		run, _ := e.launchReporting(t)
-		e.waitStoreStatus(t, run.ID, domain.RunRunning)
-		if err := e.sched.ReportWaiting(ctx, run.ID, "wait-1", "", summary+"; "+domain.UnshownWarningPrefix+"x", time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
-			t.Fatal(err)
-		}
-		e.sched.refreshActivities(ctx)
-		r, err := e.db.GetRun(ctx, run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r.Reason != summary || r.Activity != domain.ActivityWaitingAgents {
-			t.Errorf("summary %q: the run shows %q, %s; want %q, %s", summary, r.Reason, r.Activity, summary, domain.ActivityWaitingAgents)
-		}
-	}
-}
-
 // TestEveryTurnStartIsRecorded: worker mail is new to an children when it
 // arrived after its last turn started, so a prompt that starts a turn while
 // the agent still works counts as a start too.

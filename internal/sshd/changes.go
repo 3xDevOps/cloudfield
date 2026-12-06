@@ -236,7 +236,7 @@ func changeOf(ev events.Event) (protocol.Change, bool) {
 	switch v := ev.Payload.(type) {
 	case events.RunStatusPayload:
 		c.Kind = protocol.ChangeKindStatus
-		c.Status = &protocol.ChangeStatus{From: string(v.From), To: string(v.To), State: string(v.Activity), Cause: string(v.Cause)}
+		c.Status = &protocol.ChangeStatus{From: string(v.From), To: string(v.To), State: string(v.Activity), Cause: string(v.Cause), Warning: v.Warning}
 		if v.Wait != nil {
 			c.Status.Wait = string(v.Wait.Kind)
 		}

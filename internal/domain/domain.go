@@ -188,22 +188,6 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
-// UnshownWarningPrefix starts the warning an Enhanced session adds to a
-// run's reason, after "; ", when it could not record the notice of Codex
-// questions it dismissed (web/src/lib/reasons.ts and desktop/notify.js
-// mirror it).
-const UnshownWarningPrefix = "Codex dismissed questions that could not be recorded for you to see: "
-
-// CutUnshownWarning splits a reason into the reason before the warning and
-// the warning.
-func CutUnshownWarning(reason string) (base, warning string) {
-	base, rest, ok := strings.Cut(reason, "; "+UnshownWarningPrefix)
-	if !ok {
-		return reason, ""
-	}
-	return base, UnshownWarningPrefix + rest
-}
-
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

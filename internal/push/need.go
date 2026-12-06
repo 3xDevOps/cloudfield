@@ -233,25 +233,24 @@ func statusBody(run *domain.Run) string {
 		}
 		return "Failed, review the result"
 	}
-	reason, _ := domain.CutUnshownWarning(run.Reason)
 	switch run.Activity {
 	case domain.ActivityNeedsYou:
-		if rest, ok := strings.CutPrefix(reason, domain.BlockedReasonPrefix); ok {
+		if rest, ok := strings.CutPrefix(run.Reason, domain.BlockedReasonPrefix); ok {
 			return "Blocked: " + rest
 		}
-		if rest, ok := strings.CutPrefix(reason, needsInputPrefix); ok {
+		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(reason, usageLimitPrefix) {
-			return reason
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) {
+			return run.Reason
 		}
-		if reason == interrupted {
+		if run.Reason == interrupted {
 			return "Turn interrupted, send a message to continue"
 		}
-		if rest, ok := strings.CutPrefix(reason, turnEndedPrefix); ok {
+		if rest, ok := strings.CutPrefix(run.Reason, turnEndedPrefix); ok {
 			return "Turn ended (" + rest + "), send a message to continue"
 		}
-		if rest, ok := strings.CutPrefix(reason, waitBrokenPrefix); ok {
+		if rest, ok := strings.CutPrefix(run.Reason, waitBrokenPrefix); ok {
 			// A message behind a turn is shown and not announced: its
 			// stall can end and form again with nothing new to say, and a
 			// repeated push is not harmless.
@@ -266,16 +265,16 @@ func statusBody(run *domain.Run) string {
 		return "Waiting for your reply"
 	case domain.ActivityDisconnected:
 		for _, d := range disconnects {
-			if rest, ok := strings.CutPrefix(reason, d.prefix); ok {
+			if rest, ok := strings.CutPrefix(run.Reason, d.prefix); ok {
 				return d.label + rest
 			}
 		}
 		return "Agent disconnected"
 	}
-	if rest, ok := strings.CutPrefix(reason, turnFailedPrefix); ok {
+	if rest, ok := strings.CutPrefix(run.Reason, turnFailedPrefix); ok {
 		return "Turn failed: " + rest
 	}
-	if reason != reportedFailure {
+	if run.Reason != reportedFailure {
 		return "Agent failed"
 	}
 	return "Agent reported failure, review the result"

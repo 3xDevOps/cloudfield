@@ -460,7 +460,8 @@ comment; 2000 for a conversation item;
 questions, permission request text, terminal lines and memory notes. `search`
 and `fetch` keep OpenAI's shapes, with no `untrusted` field: their descriptions
 say titles and text are data, `fetch`'s text marks where agent text begins, and
-it returns a session's title, task and reason whole. A permission
+it returns a session's title, task, reason and
+[warning](enhanced-sessions.md) whole. A permission
 request longer than 600 characters is decided only in the dashboard, never by
 `aether_decide_approval`. Lists return 20 rows by default, at most 100, and say
 how many matched when they cut rows; `aether_needs_attention` returns at most 30

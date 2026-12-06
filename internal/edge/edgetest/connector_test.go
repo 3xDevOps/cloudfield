@@ -125,6 +125,7 @@ func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest           {
 func (launcher) InputState(domain.RunID) ([]domain.RunInputRequest, bool)      { return nil, false }
 func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
 func (launcher) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
+func (launcher) Warning(domain.RunID, domain.RunActivity) string               { return "" }
 func (launcher) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
 func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait         { return nil }
 func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)              { return domain.RunLiveness{}, false }

@@ -97,6 +97,9 @@ func fetchRun(ctx context.Context, read Call, l links, id string) (fetchResult, 
 	if r.Reason != "" {
 		fmt.Fprintf(&b, "Reason: %s\n", r.Reason)
 	}
+	if r.Warning != "" {
+		fmt.Fprintf(&b, "Warning: %s\n", r.Warning)
+	}
 	for _, rep := range reps {
 		fmt.Fprintf(&b, "Report %s at %s: %s\n", rep.Outcome, rep.At, rep.Summary)
 	}

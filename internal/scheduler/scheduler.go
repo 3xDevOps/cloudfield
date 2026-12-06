@@ -682,8 +682,9 @@ type supervised struct {
 	// betweenTurns says an Enhanced agent works only on background tasks
 	// with no turn running, which settles a needs-input outcome's turn.
 	betweenTurns bool
-	// warning is an Enhanced session's TurnState.Warning, in memory only.
-	warning string
+	// warning is an Enhanced session's TurnState.Warning, and warned the
+	// one the run shows beside reason; both in memory only.
+	warning, warned string
 	// parkedSince is when the run last left running for needs-attention; a
 	// restart sets it to its own time unless the run already showed a
 	// broken wait. owedWake names the mail a parked run was to be woken by

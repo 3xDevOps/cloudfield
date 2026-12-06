@@ -478,7 +478,6 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // turn failed or was cut short, a Standard agent's usage limit Aether did not
 // act on included, or its wait's wake was never delivered.
 func stopped(activity domain.RunActivity, reason string) bool {
-	reason, _ = domain.CutUnshownWarning(reason)
 	switch activity {
 	case domain.ActivityDisconnected:
 		return true
@@ -498,14 +497,13 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
-		reason, _ := domain.CutUnshownWarning(c.Run.Reason)
-		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(reason, domain.InterruptOrWait) {
+		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
 			// A message to it would wait behind the same turn.
 			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
 				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
 				"\nTo go on without it: aether-internal subsession cancel --run-id " + id
 		}
-		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(reason, domain.MergeOrQueueIt) {
+		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.MergeOrQueueIt) {
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
 				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: aether-internal send --to " + id + " --body <text>." +

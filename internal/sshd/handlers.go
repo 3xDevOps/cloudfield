@@ -598,6 +598,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) {
 			out.Stalled = string(s.cfg.Runs.Stalled(run.ID, run.Activity))
 		}
+		out.Warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		out.Wait = s.cfg.Runs.Wait(run.ID, run.Activity)
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)

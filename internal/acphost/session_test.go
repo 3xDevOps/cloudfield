@@ -18,7 +18,6 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -956,7 +955,7 @@ func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
 	if res := receive(t, got); res != `{"action":"cancel"}` {
 		t.Fatalf("the async question was answered %s, want cancel", res)
 	}
-	const warning = domain.UnshownWarningPrefix + "file already closed"
+	const warning = "Codex dismissed questions that could not be recorded for you to see: file already closed"
 	rec.mu.Lock()
 	var warnings []string
 	for _, st := range rec.turns {

@@ -313,8 +313,6 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if !legalTransition(from, to) {
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, from, to)
 	}
-	// The warning comes from the entry alone: one in an agent's text is cut.
-	reason, _ = domain.CutUnshownWarning(reason)
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
 	if to == domain.RunRunning && from == domain.RunProvisioning {
@@ -339,14 +337,14 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		unsettle()
 		return err
 	}
-	public, activity := d.shown(), d.activity
+	public, activity := d.reason, d.activity
 	// The child-runs reason Aether wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
 		switch {
 		case d.workers:
-			workersReason = d.reason
-		case d.reason == e.workersReason:
+			workersReason = public
+		case public == e.workersReason:
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
@@ -386,12 +384,12 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	s.judgeExposed(ctx, run, to)
 	payload := events.RunStatusPayload{
-		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
+		From: from, To: to, Reason: public, Warning: d.warning, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
 		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
 	}
 	if e != nil {
-		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
+		payload.Reread = from == to && e.activity == activity && e.reason == public && e.warned == d.warning && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
 		// A state the rule does not replace, such as a disconnected agent,
 		// is one no wake reaches: what was read as owed before it is not
@@ -399,7 +397,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
 			e.parkedSince, e.owedWake = now, ""
 		}
-		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
+		e.status, e.reason, e.warned, e.activity, e.cause, e.wait = to, public, d.warning, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
 		e.midTurn = to == domain.RunNeedsAttention && turnShown(reason)
