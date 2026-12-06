@@ -2547,35 +2547,25 @@ through the checkout.
 
 While the checkout is there, git reads its objects from
 `checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
-brings up to date before each read with copies of the checkout's loose
-objects and hard links to its pack files, which it keeps open. A pack file
-it cannot hard-link, as when the checkout is on another
+brings up to date before each read with hard links to the checkout's object
+files. A file it cannot hard-link, as when the checkout is on another
 filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies too. Copies go into
-`checkout-reader/copies/`, once per file however many names the file has;
-each needs what it still has to write plus 128 MiB free on that disk beyond
-other writes in progress. Otherwise snapshots, diffs and publishes of the
-session fail with `snapshot input exceeds storage limit: the disk of
-<folder> has <n> bytes free`; free space on that disk and the next one
-succeeds. Files the checkout
+the server's user does not own, it copies into `checkout-reader/copies/`,
+once per file however many names the file has; each copy needs what it
+still has to write plus 128 MiB free on that disk beyond other writes in
+progress. Otherwise snapshots, diffs and publishes of the session fail with
+`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
+free`; free space on that disk and the next one succeeds. Files the checkout
 no longer holds leave the reader before anything is copied. One update, with
 its wait for another update of the same session, stops after 30 seconds,
-failing that operation, and the next goes on from there,
-inside a copy too. Removing a session's checkout or history waits for its
-reads in progress only until the removal's own deadline, then fails with
-`wait for the reads of the index copies of session <run-id>: context
-deadline exceeded` and leaves what it had not yet removed; the next removal
-finishes it. A file with as many names as its filesystem allows
-(`too many links`), an `objects/pack` of more than 65,536 files, and
-more than 64 packs fail the operation with that error; `git repack -ad` in
-the checkout joins packs. The server keeps at most 128 pack files open for
-one session's checkout and its extra repositories together, and at most
-8,192 for all sessions; the scratch repositories a publish or capture checks
-the session's objects in share those files and open none of their own. Each subsession counts as a session
-of its own. Past either limit it copies the pack file instead, as above,
-so the operation needs the free disk a copy does and is never refused for
-what other sessions hold open. A pack or loose object that another process holds
-a lease on is left out of that update, and the operation fails with
+failing that operation, and the next goes on from there, inside a copy too.
+Removing a session's checkout or history waits for its reads in progress
+only until the removal's own deadline, then fails with `wait for the reads
+of the index copies of session <run-id>: context deadline exceeded` and
+leaves what it had not yet removed; the next removal finishes it. A file
+with as many names as its filesystem allows (`too many links`) and an
+`objects/pack` of more than 65,536 files fail the operation with that
+error. An object file the server cannot open without waiting fails it with
 `gitengine: the session holds a file lease on <path in .git/objects>; it was
 left out of the server's copy for this pass`. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's

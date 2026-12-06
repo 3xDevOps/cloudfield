@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,77 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
-
-// readerOpen is how many files under the run's checkout reader this
-// process has open.
-func readerOpen(t *testing.T, e *Engine) int {
-	t.Helper()
-	store, err := e.snapshotStorePath(readerRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fds, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, fd := range fds {
-		if path, readErr := os.Readlink("/proc/self/fd/" + fd.Name()); readErr == nil && strings.HasPrefix(path, filepath.Join(store, checkoutReaderDir)) {
-			n++
-		}
-	}
-	return n
-}
-
-func TestRemovingAHistoryClosesItsReaderFiles(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		remove func(e *Engine) error
-	}{
-		{"remove the history", func(e *Engine) error { return e.RemoveRunHistory(t.Context(), readerRun) }},
-		{"restart a spare's history", func(e *Engine) error {
-			meta, err := e.readRunMeta(readerRun)
-			if err != nil {
-				return err
-			}
-			repo, err := e.existingRepoPath(meta.Workspace)
-			if err != nil {
-				return err
-			}
-			_ = e.restartSpareHistory(t.Context(), readerRun, repo, meta, meta.Base, meta.BaseBranch, func(string) {})
-			return nil
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			e, checkout := writeCheckout(t, readerWS, readerRun)
-			runCheckoutGit(t, checkout, "repack", "-adq")
-			putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
-			readerSnapshot(t, e, checkout)
-			if readerOpen(t, e) == 0 {
-				t.Fatal("the reader holds no file open")
-			}
-			if err := c.remove(e); err != nil {
-				t.Fatal(err)
-			}
-			if n := readerOpen(t, e); n != 0 {
-				t.Fatalf("%d files of the removed reader are still open", n)
-			}
-		})
-	}
-}
-
-func TestCheckoutReaderRefusesPastItsPackCap(t *testing.T) {
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	_, idx, dir := readerPack(t, checkout)
-	for i := range maxReaderPacks {
-		putFile(t, filepath.Join(dir, fmt.Sprintf("pack-n%d.pack", i)), "pack\n")
-		readerCopy(t, idx, filepath.Join(dir, fmt.Sprintf("pack-n%d.idx", i)))
-	}
-	if _, err := refreshReader(t.Context(), e, checkout); err == nil || !strings.Contains(err.Error(), strconv.Itoa(maxReaderPacks)) {
-		t.Fatalf("refresh = %v, want an error naming %d packs", err, maxReaderPacks)
-	}
-}
 
 // leaveFree makes the engine count all but free bytes of the disk of path
 // as held for other writes.
@@ -105,6 +33,7 @@ func TestCheckoutReaderCopiesALooseObjectWithLittleFreeDisk(t *testing.T) {
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	putFile(t, filepath.Join(checkout, "own.txt"), "own content\n")
 	runCheckoutGit(t, checkout, "add", "own.txt")
+	refuseCheckoutLinks(t, syscall.EPERM)
 	leaveFree(t, e, checkout, 200<<20)
 	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
 		t.Fatalf("refresh with 200 MiB free: %v", err)
@@ -259,44 +188,6 @@ func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
 	t.Fatalf("100 updates never finished: %v", err)
 }
 
-// TestOwnershipCheckKeepsItsPacksOpen prunes the reader's pack while an
-// ownership check's scratch still names it, then takes a lease on it.
-func TestOwnershipCheckKeepsItsPacksOpen(t *testing.T) {
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	readerSnapshot(t, e, checkout)
-	_, idx, dir := readerPack(t, checkout)
-	alias := filepath.Join(dir, "kept-by-the-session")
-	if err := os.Link(idx, alias); err != nil {
-		t.Fatal(err)
-	}
-	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
-	store, err := e.snapshotStorePath(readerRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scratch, release, err := e.ownObjectsScratch(t.Context(), readerRun, store, checkout, len(head))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { release(); _ = os.RemoveAll(scratch) }()
-	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
-	runCheckoutGit(t, checkout, "add", "new.txt")
-	runCheckoutGit(t, checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "new")
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	if _, err = refreshReader(t.Context(), e, checkout); err != nil {
-		t.Fatal(err)
-	}
-	if takeLease(t, alias) {
-		t.Fatal("a lease was taken on a pack the ownership check's scratch names")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), leaseBound)
-	defer cancel()
-	if out, gitErr := exec.CommandContext(ctx, "git", "--git-dir", scratch, "cat-file", "-e", head).CombinedOutput(); gitErr != nil {
-		t.Fatalf("git in the scratch: %v: %s", gitErr, out)
-	}
-}
-
 func TestReadQueuedBehindTheReaderStopsAtItsDeadline(t *testing.T) {
 	const deadline, slack = 300 * time.Millisecond, 2 * time.Second
 	e, checkout := writeCheckout(t, readerWS, readerRun)
@@ -322,52 +213,6 @@ func TestReadQueuedBehindTheReaderStopsAtItsDeadline(t *testing.T) {
 		locks.alternates.Unlock()
 		<-done
 		t.Fatalf("RunPatch with a %s deadline still waited for the reader after %s", deadline, time.Since(start).Round(time.Millisecond))
-	}
-}
-
-// TestRemovingAHistoryKeepsReaderFilesOpenUntilItsReadsEnd starts a
-// history removal while a live read holds its index copy, takes a lease on
-// the checkout's pack once the removal waits, then has the read open the
-// pack.
-func TestRemovingAHistoryKeepsReaderFilesOpenUntilItsReadsEnd(t *testing.T) {
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	readerSnapshot(t, e, checkout)
-	pack, _, _ := readerPack(t, checkout)
-	_, release, err := e.checkoutGit(t.Context(), readerRun, checkout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	locks := e.storeLocksOf(readerRun)
-	done := make(chan error, 1)
-	start := time.Now()
-	go func() { done <- e.RemoveRunHistory(context.Background(), readerRun) }()
-	for waiting := true; waiting; {
-		select {
-		case err = <-done:
-			release()
-			t.Fatalf("the removal ended while a read held its index copy: %v", err)
-		case <-time.After(time.Millisecond):
-		}
-		if waiting = locks.alternates.TryLock(); waiting {
-			locks.alternates.Unlock()
-		}
-	}
-	time.Sleep(100 * time.Millisecond)
-	leased := takeLease(t, pack)
-	opened := time.Now()
-	f, err := os.Open(pack)
-	if err == nil {
-		_ = f.Close()
-	}
-	opening := time.Since(opened)
-	release()
-	err = <-done
-	if took := time.Since(start); took > leaseBound {
-		t.Fatalf("the removal held its locks for %s; the read's pack took %s to open (leased: %v)", took.Round(time.Millisecond), opening.Round(time.Millisecond), leased)
-	}
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -432,21 +277,8 @@ func TestRemovingACheckoutFinishesAnExtrasReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := filepath.Join(store, checkoutReaderDir)
-	open := func() int {
-		fds, readErr := os.ReadDir("/proc/self/fd")
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		n := 0
-		for _, fd := range fds {
-			if path, linkErr := os.Readlink("/proc/self/fd/" + fd.Name()); linkErr == nil && strings.HasPrefix(path, reader) {
-				n++
-			}
-		}
-		return n
-	}
-	if open() == 0 {
-		t.Fatal("the extra's reader holds no file open")
+	if _, err = os.Lstat(reader); err != nil {
+		t.Fatalf("the extra's reader before the removal: %v", err)
 	}
 	locks := e.storeLocksOf(key)
 	remove := e.cfg.RemoveCheckout
@@ -477,8 +309,5 @@ func TestRemovingACheckoutFinishesAnExtrasReader(t *testing.T) {
 	}
 	if _, err = os.Lstat(reader); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the extra's reader is still there after the next removal: %v", err)
-	}
-	if n := open(); n != 0 {
-		t.Fatalf("%d files of the extra's reader are still open", n)
 	}
 }

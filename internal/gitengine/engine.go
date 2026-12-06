@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -148,8 +147,6 @@ type Engine struct {
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
-	// heldFiles counts the files all checkout readers' pins hold open.
-	heldFiles atomic.Int64
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.

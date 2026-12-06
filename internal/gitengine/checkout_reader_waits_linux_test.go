@@ -69,11 +69,7 @@ var readerWaits = []readerWait{
 		return err
 	}},
 	{name: "linkOwnObjects", holds: []string{"alternates"}, call: func(ctx context.Context, t *testing.T, e *Engine, checkout, store string) error {
-		release, err := e.linkOwnObjects(ctx, readerRun, store, checkout, t.TempDir())
-		if err == nil {
-			release()
-		}
-		return err
+		return e.linkOwnObjects(ctx, readerRun, store, checkout, t.TempDir())
 	}},
 	{name: "checkoutIndexCopy", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
 		_, _, release, err := e.checkoutIndexCopy(ctx, readerRun, checkout)
@@ -93,12 +89,10 @@ var readerWaits = []readerWait{
 		_, err := e.RunPatch(ctx, readerRun, PatchRequest{})
 		return err
 	}},
-	{name: "holdIndexCopies", holds: []string{"alternates", "copies read"}, call: func(ctx context.Context, t *testing.T, e *Engine, _, _ string) error {
+	{name: "holdIndexCopies", holds: []string{"alternates", "copies read"}, call: func(ctx context.Context, _ *testing.T, e *Engine, _, _ string) error {
 		unlock, err := e.holdIndexCopies(ctx, readerRun)
 		if err == nil {
 			unlock()
-		} else if readerOpen(t, e) == 0 {
-			t.Errorf("a hold that gave up closed the reader's files")
 		}
 		return err
 	}},

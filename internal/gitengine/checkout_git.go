@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -206,11 +205,6 @@ const checkoutIndexPrefix = "checkout-index-"
 type storeLocks struct {
 	alternates ctxMutex
 	copies     sync.RWMutex
-	// readerPins, under alternates, holds open each pack file of the run's
-	// checkout reader (checkoutReader).
-	readerPins *filePins
-	// heldFiles counts the files all of the run's pins hold open.
-	heldFiles atomic.Int64
 }
 
 // ctxMutex is a mutex whose waiter can give up when its context ends.
@@ -376,10 +370,8 @@ func (e *Engine) removeIndexCopies(ctx context.Context, run domain.RunID, store 
 // removing them, the store that holds them or the checkout they copy. It
 // takes the run's alternates lock first, which checkoutIndexCopy holds from
 // seeding a copy to read-locking it, then the copies write lock, which waits
-// for the gits reading a copy. Once those are done it closes the files the
-// run's checkout reader holds open, which the reader's next update opens
-// again; a git still reading may need them. Both waits end with ctx, and
-// then nothing is held or closed.
+// for the gits reading a copy. Both waits end with ctx, and then nothing is
+// held.
 func (e *Engine) holdIndexCopies(ctx context.Context, run domain.RunID) (unlock func(), err error) {
 	locks := e.storeLocksOf(run)
 	if err = locks.alternates.LockContext(ctx); err != nil {
@@ -394,9 +386,6 @@ func (e *Engine) holdIndexCopies(ctx context.Context, run domain.RunID) (unlock 
 			return nil, fmt.Errorf("gitengine: wait for the reads of the index copies of session %s: %w", run, ctx.Err())
 		case <-time.After(10 * time.Millisecond):
 		}
-	}
-	if locks.readerPins != nil {
-		locks.readerPins.release()
 	}
 	return func() {
 		locks.copies.Unlock()
