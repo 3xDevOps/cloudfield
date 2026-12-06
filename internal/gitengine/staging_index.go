@@ -21,8 +21,8 @@ const (
 )
 
 // stepContext starts the steps of a snapshot under ctx, each with limit
-// when it is set. A wait that no step bounds, such as for the snapshot
-// lock, runs under ctx.
+// when it is set. A wait that no step bounds, such as the copy of a VM
+// snapshot's objects, runs under ctx.
 type stepContext struct {
 	ctx   context.Context
 	limit time.Duration

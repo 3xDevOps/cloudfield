@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -60,15 +61,15 @@ func (e *Engine) snapshotStorePath(run domain.RunID) (string, error) {
 	return path + snapshotStoreSuffix, nil
 }
 
-func (e *Engine) snapshotLock(run domain.RunID) ctxMutex {
+func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.snapshotLocks == nil {
-		e.snapshotLocks = make(map[domain.RunID]ctxMutex)
+		e.snapshotLocks = make(map[domain.RunID]*sync.Mutex)
 	}
 	lock := e.snapshotLocks[run]
 	if lock == nil {
-		lock = make(ctxMutex, 1)
+		lock = &sync.Mutex{}
 		e.snapshotLocks[run] = lock
 	}
 	return lock
@@ -672,9 +673,7 @@ func (e *Engine) writeWatchSnapshot(step stepContext, run domain.RunID, checkout
 // context from step.
 func (e *Engine) recordWatchSnapshot(step stepContext, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
 	lock := e.snapshotLock(run)
-	if err := lock.LockContext(step.ctx); err != nil {
-		return "", fmt.Errorf("gitengine: wait for the snapshot lock of session %s: %w", run, err)
-	}
+	lock.Lock()
 	defer lock.Unlock()
 	next, end := step.sequence()
 	defer end()
