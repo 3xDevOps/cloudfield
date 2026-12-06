@@ -89,6 +89,25 @@ describe('session rows', () => {
     ])
   })
 
+  it('marks a delivered steer an assistant sent when its room message is not loaded', () => {
+    const events = [
+      event('workspace.timeline', { kind: 'steer', message: 'add a test', via: 'the Assistant' }, '2026-08-14T10:04:01Z', bob.id),
+      event('workspace.timeline', { kind: 'steer', message: 'read your inbox', via: 'agent mail' }, '2026-08-14T10:05:01Z', bob.id),
+    ]
+    const users = rows({ run: toRecord(run()), events, room: [], memberName, paused: false }).filter((row) => row.kind === 'user')
+    expect(users).toMatchObject([{ body: 'add a test', via: 'the Assistant' }, { body: 'read your inbox', via: undefined }])
+  })
+
+  it('marks a question and a reply an assistant posted', () => {
+    const room = [
+      roomMessage({ id: 'q1', kind: 'question', actor_id: bob.id, via: 'the Assistant', body: 'keep the prefix?', created_at: '2026-08-14T10:05:00Z' }),
+      roomMessage({ id: 'r1', kind: 'reply', actor_id: alice.id, via: 'the Assistant', body: 'yes', correlation_id: 'q1', created_at: '2026-08-14T10:06:00Z' }),
+    ]
+    expect(rows({ run: toRecord(run({ status: 'needs-attention' })), events: [], room, memberName, paused: false }).at(-1)).toMatchObject({
+      kind: 'request', title: 'Bob asked', via: 'the Assistant', reply: { authorID: alice.id, via: 'the Assistant', body: 'yes' },
+    })
+  })
+
   it('records Not yet in the session, and no other review answer', () => {
     const events = [
       event('run.review', { review: 'later', status_seq: 5 }, '2026-08-14T10:03:00Z', alice.id),

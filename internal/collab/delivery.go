@@ -165,7 +165,7 @@ func handoffFailure(err error) *store.RoomMessageFailure {
 }
 
 func (s *Service) inject(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, steer bool) (string, error) {
-	prompt := domain.AgentPrompt{Text: msg.Body, Attachments: msg.Attachments, MessageID: msg.ID}
+	prompt := domain.AgentPrompt{Text: msg.Body, Attachments: msg.Attachments, MessageID: msg.ID, Via: msg.Via}
 	if s.cfg.Inject == nil {
 		return "", ErrNoInjector
 	}

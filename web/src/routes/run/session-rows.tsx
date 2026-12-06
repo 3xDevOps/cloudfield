@@ -11,6 +11,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
@@ -27,7 +28,7 @@ import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
-import { agentMailVia } from '@/store/collaboration'
+import { agentMailVia, assistantVia } from '@/store/collaboration'
 import { useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
@@ -256,7 +257,10 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
   const authorID = row.authorID ?? (row.images?.length || row.files?.length ? undefined : ctx.ownerID)
   const color = useStore((s) => (authorID ? resolveMember(s, authorID).member?.color : undefined))
-  const author = authorID === self && !row.via ? undefined : `${authorID ? name(authorID) : 'User'}${row.via ? ` via ${row.via}` : ''}`
+  const own = authorID === self
+  const yours = own && row.via === assistantVia
+  const sender = yours ? 'Your' : own && !row.via && !row.door ? undefined : `${authorID ? name(authorID) : 'User'}${row.door ? ` via ${row.door}` : ''}`
+  const author = sender && <SenderLine name={sender} via={row.via} own={yours} />
   const other = authorID !== undefined && authorID !== self
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
@@ -281,7 +285,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
       meta={
         <>
-          {author && <span aria-hidden className="-ml-1">·</span>}
+          {author && <span aria-hidden>·</span>}
           {row.delivery && (
             <>
               <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
@@ -345,17 +349,18 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
           {ctx.hasAgentTerminal && <Button variant="link" size="sm" onClick={ctx.openTerminal}>Open terminal</Button>}
         </p>
       )
-    case 'request':
+    case 'request': {
+      const title = row.via && row.authorID ? <><SenderName via={row.via}>{name(row.authorID)}</SenderName> asked</> : row.title
       if (row.reply) {
         return (
           <EventRow trailing={<RelativeTime at={row.at} />}>
-            {row.title}: {row.body} · {name(row.reply.authorID)} replied: {row.reply.body}
+            {title}: {row.body} · <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
           </EventRow>
         )
       }
       return (
         <RequestCard
-          title={row.title}
+          title={title}
           meta={<RelativeTime at={row.at} />}
           description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body}
           footer={(row.answer !== 'input' || ctx.hasAgentTerminal) && (
@@ -369,6 +374,7 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
           )}
         />
       )
+    }
     case 'event':
       return <EventRow tone={row.tone} full={row.full} detail={row.detail && <span className="whitespace-pre-wrap">{row.plain ? row.detail : <LinkedText text={row.detail} />}</span>} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'finished':

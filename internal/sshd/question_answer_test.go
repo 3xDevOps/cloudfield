@@ -289,6 +289,74 @@ func TestQuestionsSettingKeepsControl(t *testing.T) {
 	}
 }
 
+// An answer the member's assistant gives stays the member's: the message it
+// delivers carries no via, unlike the assistant's run.inject.
+func TestAssistantQuestionAnswerCarriesNoVia(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if state, perr := answerQuestion(t, e.srv.AssistantLocal(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr != nil || state != protocol.QuestionAnswered {
+		t.Fatalf("assistant answer = %q, %v", state, perr)
+	}
+	page, err := e.db.ListRoomMessages(t.Context(), e.ws.ID, e.run.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Body != "eu-west" || page.Items[0].ActorID != e.member.ID || page.Items[0].Via != "" {
+		t.Fatalf("delivered answer = %+v, want one message from the member with no via", page.Items)
+	}
+}
+
+// A connector whose client name is the Assistant's mark or holds a hidden
+// or direction character is refused before any call changes state: it
+// answers no question of any kind, hands no session over and posts nothing.
+func TestConnectorNamedTheAssistantIsRefused(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	asked := askOwner(t, svc, e.run.ID, "ask", protocol.CoordQuestionChoice{})
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	ws, run := string(e.ws.ID), string(e.run.ID)
+	calls := map[string]any{
+		protocol.MethodQuestionAnswer + " needs-input": protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"},
+		protocol.MethodQuestionAnswer + " ask":         protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"},
+		protocol.MethodRunHandoff:                      protocol.RunHandoffParams{RunID: run, ToMemberID: string(bob.ID)},
+		protocol.MethodRunInject:                       protocol.RunInjectParams{RunID: run, Message: "hello", IdempotencyKey: "named-inject"},
+		protocol.MethodRunRoomPost: protocol.RunRoomPostParams{WorkspaceID: ws, RunID: run, Kind: protocol.RoomMessageComment,
+			Body: "note", IdempotencyKey: "named-post"},
+		protocol.MethodRunList: struct{}{},
+	}
+	for _, name := range []string{"the Assistant", "THE ASSISTANT ", "Chat\u202eGPT", "Chat\u3164GPT", "Chat\u200bGPT"} {
+		named := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", name,
+			[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+		for call, params := range calls {
+			raw, _ := json.Marshal(params)
+			method, _, _ := strings.Cut(call, " ")
+			if _, perr := named.Call(t.Context(), method, raw); perr == nil || perr.Code != protocol.CodeDenied ||
+				!strings.Contains(perr.Message, "connector con-test is refused: client name") {
+				t.Errorf("%s from a connector named %q = %v, want it refused", call, name, perr)
+			}
+		}
+	}
+	for _, id := range []string{needs.ID, asked} {
+		if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
+			t.Errorf("question %s = %+v, %v; want it still open", id, q, err)
+		}
+	}
+	if r, err := e.db.GetRun(t.Context(), e.run.ID); err != nil || r.MemberID != e.run.MemberID {
+		t.Errorf("run owner = %+v, %v; want it unchanged", r, err)
+	}
+	if page, err := e.db.ListRoomMessages(t.Context(), e.ws.ID, e.run.ID, "", 10); err != nil || len(page.Items) != 0 {
+		t.Errorf("room = %+v, %v; want nothing posted", page, err)
+	}
+}
+
 // An answer to a needs-input question that the session's terminal did not
 // take is refused with why, and the question is open again.
 func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {

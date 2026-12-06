@@ -291,6 +291,15 @@ func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw 
 
 func collaborationTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// messageVia marks a message the member's assistant sends with
+// domain.ViaAssistant.
+func messageVia(ctx context.Context) context.Context {
+	if fromAssistant(ctx) {
+		return domain.WithVia(ctx, domain.ViaAssistant)
+	}
+	return ctx
+}
+
 func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	rooms, perr := s.rooms()
 	if perr != nil {
@@ -352,7 +361,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	if p.Anchor != nil {
 		input.Anchor = &store.RoomAnchor{Kind: p.Anchor.Kind, Path: p.Anchor.Path, StartLine: p.Anchor.StartLine, EndLine: p.Anchor.EndLine, TranscriptOffset: p.Anchor.TranscriptOffset}
 	}
-	result, err := rooms.Post(ctx, input)
+	result, err := rooms.Post(messageVia(ctx), input)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}

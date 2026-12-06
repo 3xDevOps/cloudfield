@@ -413,6 +413,17 @@ export function queuedSteers(messages: RoomMessage[]): RoomMessage[] {
 /** Mirrors domain.ViaAgentMail: the notice of a mail wake held for the member in control, which the server writes as the session's owner. */
 export const agentMailVia = 'agent mail'
 
+/** Mirrors domain.ViaAssistant: a message the member's assistant sent. */
+export const assistantVia = 'the Assistant'
+
+/** Mirrors domain.Sender: name, then "'s Assistant" for exactly assistantVia, or the connector client, cut to 80 characters, and the word connector. */
+export function sentVia(name: string, via: string | undefined): string {
+  if (!via || via === agentMailVia) return name
+  if (via === assistantVia) return `${name}'s Assistant`
+  const client = [...via]
+  return `${name} (${client.length > 80 ? `${client.slice(0, 79).join('')}\u2026` : via} connector)`
+}
+
 /** The queued messages memberID has to decide: everyone else's, and mail wake notices. */
 export function heldFor(messages: RoomMessage[], memberID: string | undefined): RoomMessage[] {
   return queuedSteers(messages).filter((message) => message.via === agentMailVia || message.actor_id !== memberID)

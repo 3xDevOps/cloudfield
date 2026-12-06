@@ -303,7 +303,7 @@ func TestInject(t *testing.T) {
 	ctx := t.Context()
 
 	run, c := e.launchFake(t, "task")
-	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests"}, false, nil); err != nil {
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests", Via: domain.ViaAssistant}, false, nil); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
 	inj := e.pty.injected()
@@ -315,8 +315,8 @@ func TestInject(t *testing.T) {
 	})
 	ev := waitTimelineEvent(t, sub, run.ID, events.TimelineSteer)
 	p := ev.Payload.(events.TimelinePayload)
-	if p.Message != "focus on the tests" {
-		t.Fatalf("steer message = %q", p.Message)
+	if p.Message != "focus on the tests" || p.Via != domain.ViaAssistant {
+		t.Fatalf("steer message = %q via %q", p.Message, p.Via)
 	}
 	if ev.ActorID != e.member.ID {
 		t.Fatalf("steer actor = %s", ev.ActorID)

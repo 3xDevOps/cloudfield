@@ -551,7 +551,17 @@ describe('queue', () => {
     session.send({ status: status({ queue: [
       { id: 'turn-1', state: 'done', text: 'What is running?', origin: { door: 'connector', client: 'ChatGPT', connector_id: 'con_1' }, message_id: 'u1', created_at: at },
     ] }) })
-    expect(await within(aside).findByText(/via ChatGPT/)).toBeDefined()
+    expect(await within(aside).findByText('(ChatGPT connector)')).toBeDefined()
+  })
+
+  it('names a phone as the door a past prompt came through', async () => {
+    const aside = await openPanel()
+    const session = acpOpen([say(1, 'user', 'What is running?', 'u1'), say(1, 'assistant', 'Two sessions.', 'a1')])
+    session.send({ status: status({ queue: [
+      { id: 'turn-1', state: 'done', text: 'What is running?', origin: { door: 'phone' }, message_id: 'u1', created_at: at },
+    ] }) })
+    expect(await within(aside).findByText(/via phone$/)).toBeDefined()
+    expect(within(aside).queryByText(/connector/)).toBeNull()
   })
 })
 

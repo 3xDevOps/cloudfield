@@ -833,7 +833,8 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	// depend on the caller staying connected.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), steerRecordTimeout)
 	defer cancel()
-	s.publishTimeline(recordCtx, workspace, run, actor, events.TimelineSteer, prompt.Text)
+	s.publish(recordCtx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineSteer, Message: prompt.Text, Via: prompt.Via}})
 	s.RecordSteer(recordCtx, run, actor)
 	return outcome, nil
 }

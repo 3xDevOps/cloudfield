@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { ClampedBody } from '@/components/ui/timeline'
+import { SenderLine } from '@/components/via-mark'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { play, type Motion } from '@/lib/motion'
@@ -202,10 +203,7 @@ function StickyCard({ note, index, run, error, retryable, onResolve, onDismissEr
       <ScratchStrokes draw={scratch} />
       <div className="flex min-w-0 items-center gap-2 text-ui">
         <Avatar name={name} color={member?.color} size="header" />
-        <span className="sticky-note__header min-w-0 truncate font-medium">
-          {name}
-          {note.via && <span className="font-normal"> via {note.via}</span>}
-        </span>
+        <SenderLine name={name} via={note.via} className="sticky-note__header font-medium" />
         {isProvisional(note)
           ? <span className="ml-auto shrink-0 pl-2 text-ui-sm">Sending…</span>
           : <RelativeTime at={note.created_at} className="ml-auto shrink-0 pl-2 text-ui-sm tabular-nums" />}

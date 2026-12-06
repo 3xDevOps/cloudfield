@@ -119,7 +119,23 @@ describe('note thread', () => {
     seed([note(1, { actor_id: 'mem_gone', actor_display_name: 'Gone Person', via: 'ChatGPT' })])
     render(thread())
     expect(screen.getByText('Gone Person')).toBeDefined()
-    expect(screen.getByText(/via ChatGPT/)).toBeDefined()
+    expect(screen.getByText('(ChatGPT connector)')).toBeDefined()
+  })
+
+  it('marks a question your assistant posted with the Assistant badge', () => {
+    seed([note(1, { kind: 'question', actor_id: alice.id, body: 'anyone?', via: 'the Assistant' })])
+    render(thread())
+    expect(screen.getByText('Alice')).toBeDefined()
+    expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+    expect(screen.queryByText(/connector/)).toBeNull()
+  })
+
+  it('shows a connector named like the Assistant as a connector, without the badge', () => {
+    const alike = `the ${String.fromCharCode(0x410)}ssistant`
+    seed([note(1, { actor_id: alice.id, body: 'anyone?', via: alike })])
+    render(thread())
+    expect(screen.getByText(`(${alike} connector)`)).toBeDefined()
+    expect(screen.queryByText('Assistant', { selector: '[data-slot=badge]' })).toBeNull()
   })
 
   it('shows a note being sent in place of its time, muted', () => {
@@ -156,6 +172,15 @@ describe('note arrival', () => {
     animate.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Show 3 earlier notes' }))
     expect(animate).not.toHaveBeenCalled()
+  })
+
+  it('announces a note a teammate\'s assistant posted with its mark', () => {
+    seed([note(1)])
+    render(thread())
+    act(() => useStore.getState().upsertRoomMessage(note(2, { id: 'n2', actor_id: bob.id, via: 'the Assistant', body: 'check the port' })))
+    expect(screen.getByRole('status').textContent).toBe('Bob\'s Assistant added a note: check the port')
+    act(() => useStore.getState().upsertRoomMessage(note(3, { id: 'n3', actor_id: bob.id, via: 'ChatGPT', body: 'and the host' })))
+    expect(screen.getByRole('status').textContent).toBe('Bob (ChatGPT connector) added a note: and the host')
   })
 
   it('announces a teammate\'s reply under a question', () => {

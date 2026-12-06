@@ -1525,7 +1525,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Post(context.Background(), MessageInput{
+	result, err := service.Post(domain.WithVia(context.Background(), domain.ViaAssistant), MessageInput{
 		WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
 		Kind: store.RoomMessageSteerRequest, Body: "inspect this",
 		Attachments:    []string{"home/.aether/image-1.png", "home/.aether/image-2.png"},
@@ -1540,7 +1540,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	if injectedActor != other.ID {
 		t.Fatalf("injected actor=%q, want request actor %q", injectedActor, other.ID)
 	}
-	if injectedPrompt.Text != "inspect this" || injectedPrompt.MessageID != result.Message.ID {
+	if injectedPrompt.Text != "inspect this" || injectedPrompt.MessageID != result.Message.ID || injectedPrompt.Via != domain.ViaAssistant {
 		t.Fatalf("injected prompt=%+v, persisted message=%+v", injectedPrompt, result.Message)
 	}
 	if len(injectedPrompt.Attachments) != len(result.Message.Attachments) {
