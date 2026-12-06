@@ -90,16 +90,21 @@ func (s *Scheduler) cleanupDue(run domain.RunID, finished time.Time) bool {
 	return s.cleanupRetries[run].due(finished, s.cfg.Now())
 }
 
-func (s *Scheduler) cleanupFailed(run domain.RunID, finished time.Time, err error) {
+// cleanupFailed backs off r's next cleanup. A first failure that keeps the
+// checkout for its unpublished commits is noted on the session's timeline.
+func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cleanupRetries == nil {
 		s.cleanupRetries = make(map[domain.RunID]cleanupRetry)
 	}
-	retry := s.cleanupRetries[run].failed(finished, s.cfg.Now())
-	s.cleanupRetries[run] = retry
-	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", run,
+	retry := s.cleanupRetries[r.ID].failed(*r.FinishedAt, s.cfg.Now())
+	s.cleanupRetries[r.ID] = retry
+	s.mu.Unlock()
+	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", r.ID,
 		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
+	if retry.attempts == 1 && errors.Is(err, gitengine.ErrCheckoutKept) {
+		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
+	}
 }
 
 // captureStoppedVM captures run, whose VM stopped before the session's

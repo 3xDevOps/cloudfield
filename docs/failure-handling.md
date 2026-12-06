@@ -2650,6 +2650,21 @@ with no history line. When the error is `Permission denied` for an object
 under `checkouts/<run-id>/.git/objects/` or
 `checkouts/<run-id>.diffsnap/objects/`, make that file readable to the
 server's user and the next retry finishes.
+For a session VM, the removal first ends the session's diff watch, which
+sends the checkout's last changes, then decides. A running VM is asked for
+its HEAD, which is copied to the server and published first; an error
+asking or copying keeps the disk. The server does not read a stopped VM's
+disk: it keeps the disk while the HEAD the VM last reported, or the one
+the session's final commit installed, recorded in
+`checkouts/<run-id>.diffsnap/reported-head`, never reached the server, as
+when the final commit's publish failed or ran out of time. The error then
+ends `its VM reported HEAD <commit>, which was never copied to the server`.
+A HEAD over the 4 GiB one copy from a VM may bring is not waited for
+([Push and publish bounds](teams.md#push-and-publish-bounds)), and its disk
+goes. On the first failed removal
+after a server start that keeps the checkout this way, the session's
+timeline notes `Cloudfield keeps this session's checkout and tries again
+later:` with the error. Deleting the session frees such a disk.
 To give up the history instead, delete the session with **Delete run** or
 `cloudfield delete <session-id>`, which removes the checkout with its
 recorded history.

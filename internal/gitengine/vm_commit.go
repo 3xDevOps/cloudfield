@@ -94,6 +94,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		return "", err
 	}
 	if strings.TrimSpace(headTree) == tree {
+		if head != meta.Base {
+			if err = recordVMHead(run, store, head); err != nil {
+				return "", err
+			}
+		}
 		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
@@ -103,6 +108,9 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	// The VM holds the tree it staged; it gets the commit object alone.
 	var pack bytes.Buffer
 	if err = e.packObjects(ctx, store, []string{commit}, []string{head, tree}, &pack); err != nil {
+		return "", err
+	}
+	if err = recordVMHead(run, store, commit); err != nil {
 		return "", err
 	}
 	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)

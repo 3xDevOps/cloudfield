@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -601,8 +602,10 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // cleanup tries again later. Only a checkout with no identity record or no
 // workspace repository, whose HEAD no publish could ever carry, goes, and
 // so does a spare no session claimed, whose commits are its setup's alone.
-// A VM may be stopped, so its HEAD is the one its last publish staged, and
-// a VM that staged none goes as before.
+// A running VM is asked for its HEAD, which is published first. A stopped
+// VM's HEAD is the one its last publish staged, unless the VM reported, or
+// the server's commit installed, one that was never staged; a VM that
+// staged none and holds nothing of the session goes as before.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -619,6 +622,20 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	var repo, tip, head, store string
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
+	}
+	if err == nil && meta.VM {
+		var g *guest.Git
+		if g, err = e.vmGit(ctx, run); errors.Is(err, guest.ErrVMNotRunning) {
+			err = nil
+		} else if err == nil {
+			var vmHead string
+			if vmHead, err = g.Head(ctx, string(run)); err != nil {
+				err = fmt.Errorf("ask its VM for its HEAD: %w", vmErr(err))
+			} else if _, err = e.publishVMHead(ctx, run, meta, vmHead); errors.Is(err, ErrSnapshotStorageLimit) {
+				// The stored state decides: no copy can bring this HEAD.
+				err = nil
+			}
+		}
 	}
 	if err == nil && meta.VM {
 		var reported string
@@ -658,10 +675,14 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
-		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
+		return fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)
 	}
 	return nil
 }
+
+// ErrCheckoutKept is the error of a checkout removal that keeps the
+// checkout because its commits are not published.
+var ErrCheckoutKept = errors.New("whose commits are not published")
 
 // publishedBySession reports whether tip is the session's own: the fork
 // point the server made its branch at, the last tip a publish of the
@@ -898,6 +919,17 @@ func (e *Engine) stagedHead(ctx context.Context, run domain.RunID, meta runMeta)
 // vmReportedFile, in a VM session's store, holds the HEAD the VM last
 // reported, which may not be staged yet.
 const vmReportedFile = "reported-head"
+
+// recordVMHead records head as the HEAD run's VM holds. Until it is staged,
+// it may be on the VM's disk alone: cleanup keeps that disk while what the
+// VM reported is not what is staged. git keeps no ref to an object it
+// lacks, so this is a file.
+func recordVMHead(run domain.RunID, store, head string) error {
+	if err := os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
+		return fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
+	}
+	return nil
+}
 
 // publishStaged publishes, from the session's store alone, the HEAD a VM's
 // last publish staged there, when it is ahead of the run branch: the VM may

@@ -1088,6 +1088,9 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
 	p.down.Store(true)
 	revision, err := p.host.CaptureEvidence(ctx, testRun, "committed")
 	if err != nil || revision.Tree != runGit(t, p.checkout, "rev-parse", commit+"^{tree}") {

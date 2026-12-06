@@ -845,10 +845,10 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if err != nil {
 		return err
 	}
+	e.stopDiffWatch(run, true)
 	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
-	e.stopDiffWatch(run, true)
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}

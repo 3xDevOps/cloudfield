@@ -439,11 +439,8 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return "", err
 	}
-	// Until head is staged, it may be on the VM's disk alone: cleanup keeps
-	// that disk while what the VM reported is not what is staged. git keeps
-	// no ref to an object it lacks, so this is a file.
-	if err = os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
-		return "", fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
+	if err = recordVMHead(run, store, head); err != nil {
+		return "", err
 	}
 	have, err := e.refTip(ctx, repo, ref)
 	if err != nil {
