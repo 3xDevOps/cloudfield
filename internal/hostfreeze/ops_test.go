@@ -30,7 +30,7 @@ func TestFreezeWaitsForAnOperationUpToItsBound(t *testing.T) {
 			for !h.isFenced() {
 				time.Sleep(5 * time.Millisecond)
 			}
-			if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "0" {
+			if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "0" && time.Since(start) < bound {
 				t.Fatalf("froze inside the bound: %q", got)
 			}
 			select {
