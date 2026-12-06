@@ -66,6 +66,7 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 		o.locks, o.runs = newLockTable(), map[string]bool{}
 		fsys.lockOn(o.locks)
 		fsys.writeBack = func(f *file) syscall.Errno { return f.inode.NotifyContent(0, 0) }
+		go fsys.recoverLosses()
 	}
 	conn, err := grpc.NewClient("passthrough:///home",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -173,6 +174,10 @@ type filesystem struct {
 	blocked                      atomic.Int32
 	// writeBack drops a file's cached pages, writing the dirty ones back.
 	writeBack func(*file) syscall.Errno
+	// With locks, files maps each handle id from its Open to the end of its
+	// Release to its *file, for the recovery to reopen and name it;
+	// sliceCancels holds the cancel of each wait slice's attempt out.
+	files, sliceCancels sync.Map
 }
 
 func (fsys *filesystem) lockOn(t *lockTable) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -78,6 +79,39 @@ func TestEnrollmentRefused(t *testing.T) {
 	}
 	if m := e.r.Metrics(); m.Servers+m.UnclaimedServers != 0 {
 		t.Fatalf("refused servers registered: %+v", m)
+	}
+}
+
+// An enrollment whose write the edge's database could not start in time
+// closes with edgeproto.RefusalBusy and counts as "edge busy", not as an
+// enrollment refused.
+func TestEnrollmentBusyIsRefusedBusy(t *testing.T) {
+	var logged lockedLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
+	e := newEnv(t)
+	e.dir.enrollErr = edgeproto.RefusalBusy
+	ws := dialControl(t, e)
+	send(t, ws, helloFor(t, newSigner(t), e.origin, challenge(t, ws).Nonce))
+	err := waitClosed(t, ws)
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusPolicyViolation || closed.Reason != string(edgeproto.RefusalBusy) {
+		t.Fatalf("closed with %v, want policy violation %q", err, edgeproto.RefusalBusy)
+	}
+	m := e.r.Metrics()
+	if m.Refusals["edge busy"] != 1 || m.Refusals["enrollment refused"] != 0 {
+		t.Fatalf("refusals %v, want one %q and no enrollment refused", m.Refusals, "edge busy")
+	}
+	// A shutdown within the second logs the pending count once.
+	if err := e.r.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, after := range []string{"at shutdown", "a second later"} {
+		if got := strings.Count(logged.String(), "enrollments refused in the last second"); got != 1 || !strings.Contains(logged.String(), "refused=1") {
+			t.Fatalf("busy log lines %s = %d, want one with refused=1:\n%s", after, got, logged.String())
+		}
+		time.Sleep(1500 * time.Millisecond)
 	}
 }
 

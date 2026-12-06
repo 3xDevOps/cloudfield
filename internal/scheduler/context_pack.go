@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,15 +13,47 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A session's pack is given once, at its launch: every retry of that
-// launch, and a launch given its pack again for a new owner, records under
-// this attempt.
+// A session's launch gives its pack under this attempt: every retry of
+// that launch, and a launch given its pack again for a new owner, records
+// under it. Each open after it is its own attempt.
 const launchAttempt = "launch"
+
+// packRoute is the launch or open that gives a session its context pack:
+// attempt is the same on every retry of it, channel the route the pack
+// rides, and unreached an open whose route gives the running agent
+// nothing, so the pack is recorded with no route form and owes a notice.
+// atStart is a route the agent's own start gives, an Enhanced
+// conversation's system prompt: its write is recorded by startedPack once
+// that start opened the conversation or failed.
+type packRoute struct {
+	event     store.KnowledgeDeliveryEvent
+	attempt   string
+	channel   string
+	unreached bool
+	atStart   bool
+}
+
+func launchRoute(channel string) packRoute {
+	return packRoute{event: store.KnowledgeLaunch, attempt: launchAttempt, channel: channel}
+}
+
+func openRoute(channel string, unreached bool) packRoute {
+	return packRoute{event: store.KnowledgeOpen, attempt: "open-" + rand.Text(), channel: channel, unreached: unreached}
+}
+
+// acpLaunchRoute is the route an Enhanced launch of profile gives the
+// pack on.
+func acpLaunchRoute(profile harness.Profile) packRoute {
+	route := launchRoute(acpChannel(profile))
+	route.atStart = profile.ACPSystemPrompt
+	return route
+}
 
 // The channels a delivery names.
 const (
@@ -78,14 +111,16 @@ func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error)
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, harness.TaskPlaceholder) }), nil
 }
 
-// contextPack is what a launch carries in the brief's slot: the pack
-// recorded as delivery, with text the bytes its route gives, and owner
-// the member it was resolved for.
+// contextPack is what a launch or open carries in the brief's slot: the
+// pack recorded as delivery, with text the bytes its route gives, "" for
+// an open that reaches no agent, and owner the member it was resolved
+// for. atStart is a pack whose write waits for its agent's start.
 type contextPack struct {
 	channel  string
 	text     string
 	owner    domain.MemberID
 	delivery *store.KnowledgeDelivery
+	atStart  bool
 }
 
 // packsIn reports whether sessions in ws carry the context pack in place
@@ -262,13 +297,16 @@ const maxPackResolves = 3
 // fence, because a purge came between, is resolved again. A pack that
 // cannot be built refuses the launch with the error. A failed write, or a
 // failure to record it, is returned with the pack it was for.
-func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, channel string, publish func(*contextPack) error) (*contextPack, error) {
+func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, route packRoute, publish func(*contextPack) error) (*contextPack, error) {
 	for try := 1; ; try++ {
-		pack, gen, err := s.recordPack(ctx, run, channel)
+		pack, gen, err := s.recordPack(ctx, run, route)
 		if err == nil {
 			var writeErr error
 			if publish != nil {
 				writeErr = publish(pack)
+			}
+			if route.atStart && writeErr == nil {
+				return pack, nil
 			}
 			err = s.cfg.Store.RecordKnowledgeWrite(ctx, pack.delivery.ID, writeErr)
 			switch {
@@ -293,10 +331,44 @@ func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, channel st
 	}
 }
 
+// openPack is resolvePack for an open, which gives no pack when it cannot
+// build one: the open goes on without, and the session's timeline says
+// why.
+func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRoute) *contextPack {
+	pack, err := s.resolvePack(ctx, run, route, nil)
+	if err != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
+		return nil
+	}
+	if !route.atStart {
+		s.notePack(ctx, run, pack)
+	}
+	return pack
+}
+
+// startedPack records the write of a pack its agent's start gives:
+// written once the conversation opened with it, failed with startErr, the
+// error that kept the conversation from opening.
+func (s *Scheduler) startedPack(ctx context.Context, run *domain.Run, pack *contextPack, startErr error) {
+	ctx = context.WithoutCancel(ctx)
+	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, startErr); err != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not recorded: "+err.Error())
+		return
+	}
+	s.notePack(ctx, run, pack)
+}
+
+// notePack says in the session's timeline that pack's delivery was
+// recorded, which a mounted Context section reads again on.
+func (s *Scheduler) notePack(ctx context.Context, run *domain.Run, pack *contextPack) {
+	s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+		fmt.Sprintf("context pack v%d recorded at %s", pack.delivery.Seq, pack.delivery.Event))
+}
+
 // recordPack is one resolve of run's pack under a new resolve mark, which
-// it returns, 0 when none was given.
-func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel string) (*contextPack, int64, error) {
-	gen, err := s.cfg.Store.MarkKnowledgeResolve(ctx, run.ID, string(store.KnowledgeLaunch))
+// it returns, 0 when none was given. Both forms come from one resolve.
+func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, route packRoute) (*contextPack, int64, error) {
+	gen, err := s.cfg.Store.MarkKnowledgeResolve(ctx, run.ID, string(route.event))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -307,42 +379,75 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel str
 	var seq int
 	// Developer instructions reach the agent as a quoted string (codex's
 	// -c developer_instructions=...), so that route is measured quoted.
-	quoted := channel == channelDeveloper
-	pack, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
+	quoted := route.channel == channelDeveloper
+	whole, given, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
 		seq = store.NextKnowledgeSeq(latest, hash)
 		return seq
 	})
 	if err != nil {
 		return nil, gen, err
 	}
-	p := &store.KnowledgePack{RunID: run.ID, Resolve: gen, Seq: seq, Hash: pack.Hash, Event: store.KnowledgeLaunch, Channel: channel,
-		Attempt: launchAttempt, Body: pack.Text}
+	if route.unreached {
+		given = protocol.KnowledgeContextResult{}
+	}
+	p := &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: seq, Hash: whole.Hash, Event: route.event, Channel: route.channel,
+		Attempt: route.attempt, Unreached: route.unreached, Body: whole.Text, InlineBody: given.Text}
 	if latest != nil {
 		p.After = latest.ID
 	}
-	for _, l := range pack.Lines {
-		line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why}
-		if l.Session {
-			line.ItemID, line.RunID = "", domain.RunID(l.ID)
-		}
-		p.Lines = append(p.Lines, line)
-	}
+	p.Lines = append(packLines(store.KnowledgeFormFile, whole.Lines), packLines(store.KnowledgeFormInline, given.Lines)...)
 	d, err := s.cfg.Store.RecordKnowledgePack(ctx, p)
 	if err != nil {
 		return nil, gen, err
 	}
-	return &contextPack{channel: channel, text: pack.Text, owner: run.MemberID, delivery: d}, gen, nil
+	return &contextPack{channel: route.channel, text: given.Text, owner: run.MemberID, delivery: d, atStart: route.atStart}, gen, nil
+}
+
+// withPack is a session's instructions followed by the context pack they
+// carry on its route. A session given no instructions is given no pack.
+func withPack(instructions string, pack *contextPack) string {
+	if instructions == "" || pack == nil || pack.text == "" {
+		return instructions
+	}
+	return instructions + "\n\n" + pack.text
+}
+
+// packLines are a pack's lines in form.
+func packLines(form string, lines []protocol.KnowledgeContextLine) []store.KnowledgePackLine {
+	out := make([]store.KnowledgePackLine, 0, len(lines))
+	for _, l := range lines {
+		line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Form: form, Block: l.Block, Shown: l.Shown, Why: l.Why}
+		if l.Session {
+			line.ItemID, line.RunID = "", domain.RunID(l.ID)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// settleFirstMessage records the pack session run's newest delivery
+// still waits to give with the first message as given, or as not given
+// for reason: what gives the agent its instructions now gives what the
+// switch off gives.
+func (s *Scheduler) settleFirstMessage(ctx context.Context, run domain.RunID, given bool, reason string) error {
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting {
+		return nil
+	}
+	if given {
+		reason = ""
+	}
+	return s.cfg.Store.SettleKnowledgeFirstMessage(ctx, latest.ID, given, reason)
 }
 
 // restoreInstructionsFile gives the open of a Standard agent whose process
-// survives what the switch off gives it: where its launch gave the pack in
-// its instructions file, the file gets what provision writes without the
-// pack. It records no delivery.
+// survives what the switch off gives it: where an earlier launch or open
+// gave the pack in its instructions file, the file gets what provision
+// writes without the pack. It records no delivery.
 func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervised) error {
-	c := s.coordinationSeam()
-	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
-		return nil
-	}
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
 	if err != nil {
 		return fmt.Errorf("read the session's context pack: %w", err)
@@ -358,14 +463,21 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return err
 	}
+	return s.writeInstructionsFile(ctx, entry, run, profile, false, nil)
+}
+
+// writeInstructionsFile writes the instructions file of entry's Standard
+// agent of profile with what provision writes for run, with pack where
+// packed.
+func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
 	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), false, nil)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), packed, pack)
 	if err != nil {
 		return err
 	}
-	if err = c.svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
+	if err = s.coordinationSeam().svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
 		return fmt.Errorf("write the session's instructions: %w", err)
 	}
 	return nil

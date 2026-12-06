@@ -390,7 +390,8 @@ bodies, including `/local/v1` calls, are capped at 1 MiB. `terminal.image` has
 a 12 MiB HTTP body cap for base64 and JSON framing; decoded images are capped
 separately at 8 MiB. `terminal.file` has 96 MiB for a decoded 64 MiB file.
 `dictation.transcribe` has 6 MiB for a 120 s clip in base64, and `cfd gui`
-waits 4 minutes for its answer and never repeats it
+waits 4 minutes for its answer and never repeats it; it waits as long for a
+`dictation.stream` call and may repeat one, which the server applies once
 ([dictation.md](dictation.md)).
 File and configuration exceptions are listed below.
 
@@ -889,7 +890,7 @@ yet). Other sessions omit `liveness`.
 Native reporters send `run.report` through their session-scoped coordination
 socket, not the member's gateway control endpoint. The socket supplies the session
 identity. The report accepts the existing `state` (`working` or `waiting`),
-optional `reason`, and optional `input_updates`:
+optional `turn_end`, `tasks` and `reason`, and optional `input_updates`:
 
 ```json
 {
@@ -902,8 +903,31 @@ optional `reason`, and optional `input_updates`:
 
 `waiting` reports that the turn ended, not an unresolved question. `state` can be
 omitted only when `input_updates` is nonempty; an input-only report preserves
-execution, including when the last request closes. `reason` is execution
-metadata, not a prompt body or evidence of input. An optional `session_id`
+execution, including when the last request closes.
+
+`reason` is display text: the session's state comes from the report's other
+fields, never from its reason. `turn_end` on a `waiting` report is `done`
+(the turn ended), `failed` (the agent could not finish it) or `cancelled`;
+any other value is refused with `-32602`. `tasks` on a `working` report is
+how many background tasks the agent waits for; with either, the session
+shows Cloudfield's own reason. Reporters send these values; any other
+reason on a `waiting` report is free text, which Cloudfield always shows as
+`agent: <reason>`, even when it already starts with `agent: `, and which
+decides nothing, except that a `usage_limit` report whose reason is Claude
+Code's usage-limit message shows that message as it is. Any other reason on
+a `working` report is not shown. A session keeps the
+reporter it started with, and reporters older than `turn_end` and `tasks`
+send these exact reasons instead, which mean what the values mean:
+
+| `state` | `reason` | Means |
+| --- | --- | --- |
+| `waiting` | `agent idle` | `turn_end: done` |
+| `waiting` | `agent failed` | `turn_end: failed` |
+| `waiting` | `turn cancelled` | `turn_end: cancelled` |
+| `working` | `working in background: 1 task` | `tasks: 1` |
+| `working` | `working in background: <N> tasks`, N of 2 or more | `tasks: N` |
+
+An optional `session_id`
 names the agent's own top-level session; a Standard session stores the latest one
 as `harness_session_id` so [a mode switch](enhanced-sessions.md#switching-a-running-agent)
 can resume it. One that is not 1-128 characters of letters, digits, `.`,
@@ -1645,7 +1669,7 @@ The dashboard also calls these methods through the same route:
 | `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to the assistant's own calls and to connectors (`-32001`); the tool socket does not serve it |
 | `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused like `assistant.rules` |
 | `assistant.reset` | none | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home |
-| `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}` or `{"suggestion":"never"}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. The assistant's tool socket does not serve this method |
+| `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}`, `{"suggestion":"never"}` or `{"model":"sonnet","model_agent":"claude"}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true,"model":"sonnet","model_agent":"claude"}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. `model` is the model the assistant uses while its agent is `model_agent` ([Model](assistant.md#model)); it must be one `agent.models` lists for that agent, else the call fails with invalid params (`assistant: unknown model: claude does not offer "gpt-9"; it offers opus, sonnet`), and `""` clears both without that check, which leaves the agent's default. The assistant's tool socket does not serve this method |
 | `assistant.account` | `{"agent":"claude"}` | `AssistantAccount` (`{"agent":"claude","state":"other","environment":"account <uuid>, organization <uuid>","email":"..."}`) - compares the account recorded for the assistant's sign-in with the caller's environment login. `state` is `unrecorded` (no start has recorded it yet), `same`, `other`, `expired` (the environment's Claude token is past its expiry) or `error` with `error`. It reads the login read-only and never refreshes it; see [Same account as your sessions](assistant.md#same-account-as-your-sessions). The assistant's tool socket does not serve this method |
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |

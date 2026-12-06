@@ -861,6 +861,7 @@ func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall 
 	defer f.mu.Unlock()
 	return f.stalls[run]
 }
+func (f *fakeRuns) UsageLimited(domain.RunID) bool                        { return false }
 func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {

@@ -74,6 +74,11 @@ A live session carries a state that says what it is doing. The dashboard and
 When several apply, the first in this order wins: disconnected, needs-you,
 working, failed, finished, waiting-agents, waiting-ci, waiting-tools,
 answered, waiting. An answer never goes stale.
+A waiting or answered summary is the agent's own text, so it is the reason
+only in `waiting-agents`, `waiting-ci`, `waiting-tools` and `answered`. When
+a permission request or another need outranks it, the reason reads
+`turn ended without a report` until the need ends and the summary shows
+again.
 A wait the agent reported with no condition goes stale after three times
 `--stall-threshold` (30 minutes by default) with no activity, unless the session
 still holds background tasks or, as a parent, has a live subsession
@@ -972,6 +977,10 @@ disk, with every process in them, as an idle sleep does
 3. when none is idle, the session holding the most host memory, even while
    its agent works. A VM's host memory is what its unit holds, guest page
    cache included ([vm-guest.md](vm-guest.md)).
+
+Ahead of all of them it saves a VM the brake has kept frozen for 30 seconds
+or more while it holds a lock on a home file, the longest frozen first
+([vm-guest.md](vm-guest.md#the-file-service)).
 
 While less than twice the floor is free it saves one VM each check; above
 that, one more each time a stall lasts 30 seconds again, and never one

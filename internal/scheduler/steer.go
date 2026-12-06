@@ -666,8 +666,9 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	s.mu.Unlock()
 	s.setPaused(entry, false)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
+	var packErr error
 	if acp {
-		s.acp.resumeAfterPause(ctx, entry)
+		packErr = s.acp.resumeAfterPause(ctx, entry)
 		s.mu.Lock()
 		entry.resuming = false
 		s.mu.Unlock()
@@ -677,9 +678,12 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineResume, "")
 	if terminalsErr != nil {
-		return fmt.Errorf("the session resumed, but its terminals were not recovered: %w", terminalsErr)
+		terminalsErr = fmt.Errorf("the session resumed, but its terminals were not recovered: %w", terminalsErr)
 	}
-	return nil
+	if packErr != nil {
+		packErr = fmt.Errorf("the session resumed, but its context pack was not recorded as not given: %w", packErr)
+	}
+	return errors.Join(terminalsErr, packErr)
 }
 
 func (s *Scheduler) setPaused(entry *supervised, paused bool) {

@@ -26,13 +26,18 @@ manual bridge, use the `/tmp` configuration example in
 
 Inside a Docker container, the session directory appears at both
 `/run/cloudfield` and `/run/aether`, two read-only binds of the same host
-directory, so a file the server writes shows at both paths. A session micro
-VM, and a container created by an older server, has only `/run/aether`. The
-paths the server gives an agent (its launch arguments such as `--settings`,
-the co-author rule, and the supervisor's `next-command` file) name
-`/run/cloudfield` only in a container whose read-only bind there has the same
-host directory as its bind at `/run/aether`, and `/run/aether` everywhere
-else. Programs in the session, including the CLI and the MCP bridge, read
+directory, so a file the server writes shows at both paths. In a session
+micro VM the guest helper binds the directory it mounts at `/run/aether` at
+`/run/cloudfield` too, read-only, with `coord3.sock` working at both
+([Forwarded sockets](vm-guest.md#forwarded-sockets)). A container created
+by an older server, and a VM still running an older server's helper (one
+saved before the update, until its next cold boot), has only
+`/run/aether`. The paths the server gives an agent (its launch arguments
+such as `--settings`, the co-author rule, and the supervisor's
+`next-command` file) name `/run/cloudfield` only in a container whose
+read-only bind there has the same host directory as its bind at
+`/run/aether`, and `/run/aether` everywhere else, including every VM: a
+VM's next cold boot may run an older server's helper after a downgrade. Programs in the session, including the CLI and the MCP bridge, read
 `/run/aether`; anything else that reads `/run/cloudfield` must fall back to
 `/run/aether`, which every session has. Only `coord3.sock` is served. A socket from an older wire version is not rebound;
 affected sessions must be reopened with the current server.
@@ -48,9 +53,26 @@ paths:
 
 The first path serves the hidden MCP entry point and the existing agent
 lifecycle hook. The other two are the agent-facing coordination CLI, which
-behaves the same at either path. Containers created before this release lack
-`/usr/local/bin/cloudfield-internal`, so the server's own commands and every
-file written into a member's home call `/usr/local/bin/aether-internal`.
+behaves the same at either path. Containers created before the second path
+was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
+shared by containers of every age, so every file written into it calls
+`/usr/local/bin/aether-internal`.
+
+In a Docker session, the server runs a keeper, of an Enhanced session's agent
+or of a development terminal, and the bridge to it as
+`/usr/local/bin/cloudfield-internal` only where `docker inspect` shows the
+server's own read-only bind at that path from the same host file as the bind at
+`/usr/local/bin/aether-internal`. This holds also for a Docker container a
+server kept after it switched to micro VMs. A container without that bind, one
+whose image declares a volume there get `/usr/local/bin/aether-internal`. When
+the server cannot inspect a container, the bridge to an existing keeper runs
+`/usr/local/bin/aether-internal`; a new keeper does not start there. Micro VM sessions keep
+`/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
+version when the VM is created. Everything else the server
+starts from these two paths, including the `dev-exec` wrapper, the SFTP
+subsystem, SSH port forwarding and the agent hooks, runs
+`/usr/local/bin/aether-internal`.
+`ps` in a Docker session can show both names.
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role
@@ -253,8 +275,9 @@ also enforces these bounds:
   run's state uses a third: one whose `state` is `waiting` (the agent's turn end),
   one with `turn_start` (a prompt starting a turn), one whose `input_updates` open,
   close or clear a question (a full `replace` snapshot, which pi and omp send with
-  every heartbeat, does not count), or a `working` one whose reason is
-  `working in background` (a turn end that waits on background tasks).
+  every heartbeat, does not count), or a `working` one with `tasks` above zero
+  (a turn end that waits on background tasks; an older reporter's exact
+  `working in background: N task(s)` counts the same).
   Native inbox observations and lifecycle reports cannot spend foreground
   orchestration allowance or each other's allowance, and the reports a harness
   sends for every tool use cannot spend the allowance those reports need;

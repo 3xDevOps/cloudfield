@@ -45,7 +45,7 @@ type EvidencePurger interface {
 // version version gives its hash.
 type TeamMemory interface {
 	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
-	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (protocol.KnowledgeContextResult, error)
+	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (pack, route protocol.KnowledgeContextResult, err error)
 }
 
 type GitEngine interface {
@@ -92,6 +92,7 @@ type GitEngine interface {
 
 type PTYHost interface {
 	StartSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error
+	StartFreshSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error
 	SessionGeneration(key ptyhost.SessionKey) uint64
 	StopSession(ctx context.Context, key ptyhost.SessionKey) error
 	RemoveRunTranscripts(ctx context.Context, run domain.RunID) error

@@ -30,16 +30,16 @@ type hookedMemory struct {
 	once     *atomic.Bool
 }
 
-func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(string) int) (protocol.KnowledgeContextResult, error) {
+func (h hookedMemory) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(string) int) (protocol.KnowledgeContextResult, protocol.KnowledgeContextResult, error) {
 	h.calls.Add(1)
 	if h.fail.Load() {
-		return protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
+		return protocol.KnowledgeContextResult{}, protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
 	}
-	pack, err := h.Service.KnowledgePack(ctx, reader, p, quoted, version)
+	pack, route, err := h.Service.KnowledgePack(ctx, reader, p, quoted, version)
 	if err == nil && h.rendered != nil && h.once.CompareAndSwap(false, true) {
 		h.rendered()
 	}
-	return pack, err
+	return pack, route, err
 }
 
 // withHookedMemory serves real team memory through a hookedMemory.
@@ -225,7 +225,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
 			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)) ||
-				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.Body, "\n")) || strings.Contains(got, "<team-memory") {
+				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.InlineBody, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the pack in the brief's slot", got)
 			}
 		})
@@ -251,30 +251,6 @@ func TestKnowledgePackErrorFailsTheLaunch(t *testing.T) {
 	}
 }
 
-// An Enhanced launch carries the pack in its first prompt. A switch to
-// Standard is an open: its terminal gets the team memory brief as with
-// the switch off, and no delivery is recorded.
-func TestKnowledgePackAtLaunchOnly(t *testing.T) {
-	h := &hookedMemory{}
-	e := newSwitchEnv(t, withHookedMemory(t, h))
-	seed := seedKnowledge(t, e.testEnv, h.Service, true)
-	run := e.launch(t, "say pong", domain.LaunchACP)
-	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
-	launch := latestDelivery(t, e.testEnv, run.ID)
-	if launch.Event != store.KnowledgeLaunch || launch.Channel != channelFirstMessage || !strings.Contains(launch.Body, seed.ruleText) {
-		t.Fatalf("launch delivery %+v", launch)
-	}
-	if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
-		t.Fatalf("switch to Standard: %v", err)
-	}
-	if bodies := e.sup.ran(); len(bodies) != 1 || strings.Contains(bodies[0], "<cloudfield-context") || !strings.Contains(bodies[0], "<team-memory") {
-		t.Fatalf("terminal command %q, want the brief and no pack", bodies)
-	}
-	if d := latestDelivery(t, e.testEnv, run.ID); d.ID != launch.ID {
-		t.Fatalf("latest delivery %+v, want only the launch's %d", d, launch.ID)
-	}
-}
-
 func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	h := &hookedMemory{}
 	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
@@ -290,7 +266,7 @@ func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	got, _ := system["append"].(string)
 	d := latestDelivery(t, e, run.ID)
 	if d.Event != store.KnowledgeLaunch || d.Channel != channelSystemPrompt || !strings.Contains(d.Body, seed.ruleText) ||
-		!strings.HasSuffix(got, "\n\n"+d.Body) || strings.Contains(got, "<team-memory") {
+		!strings.HasSuffix(got, "\n\n"+d.InlineBody) || strings.Contains(got, "<team-memory") {
 		t.Fatalf("systemPrompt.append %q with delivery %+v, want the recorded pack in the brief's slot", got, d)
 	}
 }
@@ -326,7 +302,7 @@ func recordUpdate(t *testing.T, e *testEnv, run domain.RunID) *store.KnowledgeDe
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update",
+	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update", Member: e.member.ID,
 		Event: store.KnowledgeUpdate, Channel: "file", Body: "update"})
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +314,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("the same attempt records once", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		first := latestDelivery(t, e, run.ID)
-		again, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+		again, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 		if err != nil || again.delivery == nil || again.delivery.ID != first.ID {
 			t.Fatalf("retried launch = %+v, %v; want delivery %d again", again, err, first.ID)
 		}
@@ -346,7 +322,7 @@ func TestKnowledgePackRetries(t *testing.T) {
 	t.Run("a superseded attempt resolves nothing more", func(t *testing.T) {
 		e, _, _, run := launchPacked(t)
 		update := recordUpdate(t, e, run.ID)
-		got, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+		got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 		if got != nil || !errors.Is(err, store.ErrKnowledgeAttemptSuperseded) {
 			t.Fatalf("retried launch = %+v, %v; want no pack and the attempt superseded", got, err)
 		}
@@ -368,7 +344,7 @@ func TestKnowledgePackResolvedAgainAfterAPurge(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	got, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, nil)
+	got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), nil)
 	if err != nil || got.delivery == nil {
 		t.Fatalf("launch resolved again = %+v, %v", got, err)
 	}

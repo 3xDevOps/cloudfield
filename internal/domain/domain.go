@@ -167,6 +167,17 @@ func (a RunActivity) Quiet(reason string) bool {
 	return false
 }
 
+// ShowsSummary reports whether a live run in this activity may show the
+// summary of its agent's waiting or answered report as its reason: the
+// agent's own text, which says nothing the server decided.
+func (a RunActivity) ShowsSummary() bool {
+	switch a {
+	case ActivityWaitingAgents, ActivityWaitingCI, ActivityWaitingTools, ActivityAnswered:
+		return true
+	}
+	return false
+}
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
 // turn interrupted or ended early, a usage limit Aether does not resume
 // from, or a wait whose wake was never delivered.

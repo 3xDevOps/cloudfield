@@ -26,7 +26,7 @@ func TestFirstAttemptFromAnOlderConnectionIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		_ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
+		_ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}, "")
 	}()
 	t.Cleanup(func() { _ = l.Close() })
 	client := func() guestpb.HomeClient {

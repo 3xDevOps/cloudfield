@@ -347,6 +347,13 @@ describe('state words', () => {
     expect(shown({ status: 'running', state: 'working', reason }).state).toBe('working')
   })
 
+  it('reads a stall from the recorded state, never from a summary that reads like one', () => {
+    const reason = 'stalled: possibly — no progress for 6m0s, awaiting first event, transport open'
+    for (const state of ['waiting-agents', 'waiting-ci', 'waiting-tools', 'answered'] as const) {
+      expect(shown({ status: 'needs-attention', state, reason, cause: 'report' }).state).toBe(state)
+    }
+  })
+
   it('calls a reported wait that went stale a stale wait, not a turn that ended', () => {
     const stale = shown({ status: 'needs-attention', state: 'waiting', reason: 'no update for 30m: CI on #582', cause: 'wait-expired' })
     expect(stateWords(stale)).toEqual({ label: 'Stale wait', detail: 'Reported waiting on CI on #582, no update for 30m' })

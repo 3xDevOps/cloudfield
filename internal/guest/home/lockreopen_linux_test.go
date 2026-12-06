@@ -405,14 +405,17 @@ func TestPendingReleaseEndsWithItsLastLink(t *testing.T) {
 
 // In the table, a pending release holds its owner's later calls; a
 // recovery neither takes its lock again nor fences the file for it, and it
-// is still sent after; a resend answered EBADFD, its handle's Release having
-// run first, stays pending; a new run, which holds none of the VM's locks,
-// ends it, and the owner's calls go.
+// is still sent after; a resend answered EBADFD, the service not holding
+// its handle, stays pending and is sent through the other linked handle; a
+// new run, which holds none of the VM's locks, ends it, and the owner's
+// calls go.
 func TestPendingReleaseAcrossALossAndANewRun(t *testing.T) {
 	tab := lockTableFor(t)
 	id := lockID{node: 1, owner: 5}
 	tab.opened(1, 0, 1)
+	tab.opened(2, 0, 1)
 	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	take(tab, id, 2, 2, 0, 9, unix.F_WRLCK)
 	tab.ownerReleased(testReleasingOwner(tab, id), lockAnswer{run: lockRun, gen: 1, errno: unix.ENOLCK})
 	if _, err := tab.begin(noWait(), id, 1); err == nil {
 		t.Fatal("a later call of the owner began while its release was pending")
@@ -435,8 +438,8 @@ func TestPendingReleaseAcrossALossAndANewRun(t *testing.T) {
 	if _, err = tab.begin(noWait(), id, 1); err == nil {
 		t.Fatal("a later call of the owner began after a resend answered EBADFD")
 	}
-	if c, _, err = tab.resending(noWait(), id); c == nil {
-		t.Fatalf("the release was not sent again after EBADFD: %v", err)
+	if c, h, err = tab.resending(noWait(), id); c == nil || h != 2 {
+		t.Fatalf("resending after EBADFD = %v through %d, %v; want it sent again through handle 2", c, h, err)
 	}
 	tab.newRun("run-b")
 	unhold(tab)

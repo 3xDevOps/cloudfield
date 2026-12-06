@@ -12,5 +12,5 @@ func serve(socket string, cfg home.Config, reserve home.Reserve) error {
 	if err != nil {
 		return fmt.Errorf("vm home: %w", err)
 	}
-	return fmt.Errorf("vm home: the file service stopped: %w", home.Serve(l, cfg, reserve))
+	return fmt.Errorf("vm home: the file service stopped: %w", home.Serve(l, cfg, reserve, ""))
 }

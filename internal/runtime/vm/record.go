@@ -38,6 +38,9 @@ const (
 	consolePipe   = "console.pipe"
 	eventsFile    = "events.json"
 	monitorLog    = "monitor.log"
+	// homeLocksFile is the file service's "1" while the VM holds a home
+	// file lock, "0" while it holds none.
+	homeLocksFile = "home-locks"
 	snapshotDir   = "snapshot"
 	// nextSnapshotDir is where a save writes, and after its rename what it
 	// replaced; usedSnapshotDir is what a wake of an older release left.

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The guest sends these with every call, as gRPC metadata. The operation's
@@ -29,6 +30,12 @@ const (
 	// that changes a file is refused when its stamp is not the current one.
 	LocksKey = "cloudfield-locks"
 )
+
+// LockLease is how long the service keeps the locks of a guest it has not
+// heard a lock call from. It is hostproto.Grace, within which a host and
+// its primary must hear each other for their link to count as up;
+// docs/vm-guest.md states the pair.
+const LockLease = 30 * time.Second
 
 // Port is the vsock port the helper reaches the service on; Cloud
 // Hypervisor relays it to the host socket <vsock socket>_1023.

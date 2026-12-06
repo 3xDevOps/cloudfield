@@ -18,6 +18,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
+import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
@@ -308,6 +309,7 @@ const contextGroups = [
 ] as const
 
 const withheldText: Record<string, string> = {
+  made_for_another: 'Only the member this pack was made for and workspace admins can read its text, because the session changed hands.',
   handed_off: 'Only workspace admins can read this pack\'s text, because the session changed hands.',
   not_owner: 'Only the session\'s owner and workspace admins can read this pack\'s text.',
   unreadable: 'The text is withheld because it names something you cannot read.',
@@ -393,15 +395,30 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
     .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
     .filter((g) => g.lines.length > 0)
   const unreadable = delivery.unreadable ?? 0
+  const reached: Record<string, [Tone, string]> = {
+    given: ['done', 'given'],
+    first_message: ['working', 'waiting for the session\'s first message'],
+    not_written: ['working', 'not yet given: the agent is still starting'],
+    not_given: ['neutral', `not given: ${delivery.state_reason ?? ''}`],
+    not_reached: ['neutral', 'not given: this open sent the running agent nothing'],
+    failed: ['failed', `not given: ${delivery.file_error || `its write is ${delivery.file_state}`}`],
+  }
+  const [tone, outcome] = reached[delivery.state] ?? ['neutral', delivery.state]
   return (
     <>
       <dl className="text-ui-sm">
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq} · built at {delivery.event}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
+              v{delivery.seq}&nbsp;·&nbsp;{delivery.event === 'open' ? 'built when the session reopened' : `built at ${delivery.event}`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
             </span>
-            <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
+            <span className="text-ui-xs text-muted">Goes up when the pack&apos;s contents change.</span>
+          </span>
+        </Row>
+        <Row label="Given">
+          <span className="flex items-start gap-1.5">
+            <StatusDot tone={tone} className="mt-1" />
+            <span role={tone === 'failed' ? 'alert' : undefined}>{outcome}</span>
           </span>
         </Row>
         <Row label="Route">
@@ -411,9 +428,6 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
           </span>
         </Row>
       </dl>
-      {(delivery.file_state === 'failed' || delivery.file_error) && (
-        <p role="alert" className="text-ui-sm break-words text-state-failed">Writing the pack into the session failed: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
-      )}
       {readable && text === undefined && (
         <Button size="sm" variant="secondary" className="self-start" disabled={read.readingText} onClick={onShow}>
           {read.readingText ? 'Reading the pack text…' : 'Show the pack text'}
@@ -484,15 +498,19 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   }, [])
   const textOpen = useRef(false)
   textOpen.current = read?.text !== undefined
+  // A pack waiting for the first message is settled by that message (which titles a taskless session), a
+  // pause, sleep or other open (which changes its status), a switch to Standard, or the session's end.
+  const waiting = read?.result?.delivery?.state === 'first_message'
+  const settles = waiting ? `${run.title}|${run.status}|${run.acp}` : ''
   // Read again whenever what the pack shows may have changed: a launch, a handoff, a note
-  // removed, the switch, a session deleted or access changed. Open text is read again with it, and the reply
-  // replaces both, so the server's answer decides whether the text stays.
+  // removed, the switch, a session deleted or access changed, or what settles a waiting pack. Open text is read
+  // again with it, and the reply replaces both, so the server's answer decides whether the text stays.
   useEffect(() => {
     void load(run.id, textOpen.current)
     return () => {
       reads.current++
     }
-  }, [run.id, starting, run.member_id, memoryChanges, knowledgeChanges, reachChanges, load])
+  }, [run.id, starting, run.member_id, memoryChanges, knowledgeChanges, reachChanges, settles, load])
   const switchedOn = read?.result?.switched_on === true
   const since = run.started_at ?? run.created_at
   const awaiting = switchedOn && !read?.result?.delivery && !starting && !isTerminal(run.status) &&

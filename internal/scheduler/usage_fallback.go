@@ -363,6 +363,16 @@ func (s *Scheduler) awaitUsageLimit(entry *supervised) bool {
 	}
 }
 
+// UsageLimited reports whether the live run's last report, its agent's or a
+// usage move's that found no account to continue on, says its turn stopped
+// on the account's usage limit.
+func (s *Scheduler) UsageLimited(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.agentReport.State == agentstatus.Idle && entry.agentReport.UsageLimit
+}
+
 // markUsageLimit records the adapter's usage-limit signal for a headless
 // run, in the sidecar too, so a restart that finds the agent exited still
 // knows why. A signal read while a move replaces the container, or from a
@@ -414,7 +424,7 @@ func (s *Scheduler) continueStandard(entry *supervised, message string) {
 	case usageEnded:
 		return
 	case usageNoFallback:
-		report.Reason, report.UsageLimit = stopped, false
+		report.Reason = stopped
 	}
 	// Applied directly: this run already had its move.
 	if _, err := s.applyAgentReport(context.Background(), entry.runID, report); err != nil {
@@ -1055,8 +1065,26 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	s.mu.Lock()
 	plan.Egress = entry.egress
 	s.mu.Unlock()
-	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches)
+	// A Standard agent's command gives the pack of the owner read under
+	// the hold, which the move only tries.
+	var move *standardOpen
+	if !run.ACP {
+		if move, err = s.openStandard(ctx, &next, profile); err != nil {
+			unlockCaches()
+			return failed(err)
+		}
+		next.MemberID = move.run.MemberID
+	}
+	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches, move)
 	unlockCaches()
+	started := err
+	if err == nil && move.carried() && run.Mode == domain.LaunchTUI {
+		s.mu.Lock()
+		moved := entry.containerID
+		s.mu.Unlock()
+		started = s.harnessStarted(ctx, moved, tuiSettle)
+	}
+	s.finishStandard(ctx, entry, move, started)
 	if err != nil {
 		return failed(err)
 	}

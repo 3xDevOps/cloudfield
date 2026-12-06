@@ -3,6 +3,7 @@ import { label, signedOutTitle } from '@/components/agents/agent-copy'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { toneClasses } from '@/components/ui/status-dot'
+import { showsSummary } from '@/lib/status'
 import type { AgentInfo } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useAgentList } from '@/routes/agents/use-agents'
@@ -47,7 +48,7 @@ export function SignedOutAlert() {
   const onAgents = useStore((s) => s.route.name === 'agents')
   const inChat = useStore((s) => {
     const run = s.route.name === 'run' ? s.runs[s.route.params.runId ?? ''] : undefined
-    const refused = run?.reason !== undefined && !isTerminal(run.status) && refusable.test(run.reason) && run.reason.includes('Authentication required')
+    const refused = run?.reason !== undefined && !isTerminal(run.status) && !showsSummary(run) && refusable.test(run.reason) && run.reason.includes('Authentication required')
     const own = (run?.account_member_id || run?.member_id) === s.info?.member.id
     const onDefault = !run?.account_login || run.account_login === 'default'
     return refused && own && onDefault && s.shownRunView?.runId === run?.id && s.shownRunView?.view === 'session' ? run?.harness : undefined

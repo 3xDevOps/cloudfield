@@ -128,6 +128,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"knowledge pins", `UPDATE knowledge_items SET pinned_by = ?2 WHERE pinned_by = ?1`},
 		{"knowledge owners", `UPDATE knowledge_items SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"knowledge member scopes", `UPDATE knowledge_items SET scope_ref = ?2 WHERE scope_kind = 'member' AND scope_ref = ?1`},
+		{"context packs given", `UPDATE knowledge_deliveries SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `UPDATE OR IGNORE workspace_grants SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `DELETE FROM workspace_grants WHERE member_id = ?1`},
 		// The absorbed member's home is not the survivor's: which hosts may

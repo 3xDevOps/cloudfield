@@ -48,7 +48,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Unlock()
 	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits}
 	if s.dictationInstalled() {
-		features = append(features, protocol.FeatureDictation)
+		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)

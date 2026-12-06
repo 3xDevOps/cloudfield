@@ -738,6 +738,10 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err := os.Remove(e.path(rec.Key, eventsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: remove the last monitor's events of VM %s: %w", rec.Key, err)
 	}
+	// A killed monitor leaves its marker as it stood.
+	if err := os.Remove(e.path(rec.Key, homeLocksFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: remove the last monitor's home lock marker of VM %s: %w", rec.Key, err)
+	}
 	if ahead {
 		e.limitStartPriority(rec.Key)
 	}

@@ -27,10 +27,10 @@ type handoffEnv struct {
 	to   *domain.Member
 }
 
-func newHandoffEnv(t *testing.T, opts ...func(*Config)) *handoffEnv {
+func newHandoffEnv(t *testing.T) *handoffEnv {
 	t.Helper()
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, append(opts, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
+	e, rt := newACPEnv(t, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
 	installInHome(t, e, "omp")
 	return &handoffEnv{testEnv: e, rt: rt, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
 }
@@ -80,8 +80,8 @@ func (e *handoffEnv) owed() bool {
 func (e *handoffEnv) newOwners(t *testing.T, got string) {
 	t.Helper()
 	d := latestDelivery(t, e.testEnv, e.run.ID)
-	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.Body) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.Body, e.seed.ruleText) {
-		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.Body)
+	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.InlineBody) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.InlineBody, e.seed.ruleText) {
+		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.InlineBody)
 	}
 }
 

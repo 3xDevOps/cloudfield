@@ -973,6 +973,30 @@ func callsOut(tab *lockTable) (n int) {
 	return n
 }
 
+// lockCallsOut counts the calls out that are not Releases, which a
+// recovery admits through a handle holding nothing.
+func lockCallsOut(tab *lockTable) (n int) {
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	calls := map[*lockCall]bool{}
+	for _, r := range tab.records {
+		for c := range r.out {
+			calls[c] = !c.closing
+		}
+	}
+	for _, f := range tab.files {
+		for c := range f.flock.out {
+			calls[c] = !c.closing
+		}
+	}
+	for _, lock := range calls {
+		if lock {
+			n++
+		}
+	}
+	return n
+}
+
 // From a loss until recovered no program call begins: recover decides once
 // the calls out at the loss have ended, a write begun during the recovery
 // comes after its retakes, and a call that waits can give up.
@@ -1128,26 +1152,34 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 		return c
 	}
 	// release sends a Release of h, answered EBUSY first when busy, and
-	// again until it runs.
+	// again under the same call until it runs. It begins during the
+	// recovery only when the table holds nothing through h.
 	release := func(h uint64, busy bool) bool {
-		for {
-			c := started(func(ctx context.Context) (*lockCall, error) { return tab.releasing(ctx, h) })
-			if c == nil {
-				return false
-			}
-			releaseOut.Store(1)
-			runtime.Gosched()
-			releaseOut.Store(0)
-			if busy {
-				refused := answer(0, gen.Load())
-				refused.errno = unix.EBUSY
-				tab.released(c, refused)
-				busy = false
-				continue
-			}
-			tab.released(c, answer(seq.Add(1), gen.Load()))
-			return true
+		before := epoch.Load()
+		c, err := tab.releasing(ctx, h)
+		if err != nil {
+			errs <- "a Release never began: " + err.Error()
+			return false
 		}
+		tab.mu.Lock()
+		unlocked := tab.unlocked(h)
+		tab.mu.Unlock()
+		if before%2 == 1 && epoch.Load() == before && !unlocked {
+			errs <- "a Release through a handle with a lock began during the recovery"
+		}
+		if !unlocked {
+			releaseOut.Store(1)
+		}
+		runtime.Gosched()
+		releaseOut.Store(0)
+		if busy {
+			refused := answer(0, gen.Load())
+			refused.errno = unix.EBUSY
+			tab.released(c, refused)
+			runtime.Gosched()
+		}
+		tab.released(c, answer(seq.Add(1), gen.Load()))
+		return true
 	}
 	begin := func(id lockID, h uint64) *lockCall {
 		return started(func(ctx context.Context) (*lockCall, error) { return tab.begin(ctx, id, h) })
@@ -1246,7 +1278,7 @@ func recoveryRound(t *testing.T, round int) (at outAtLoss) {
 		if err != nil {
 			t.Fatalf("recover: %v", err)
 		}
-		if n := callsOut(tab); n != len(retakes) {
+		if n := lockCallsOut(tab); n != len(retakes) {
 			t.Errorf("recover decided with %d program calls out", n-len(retakes))
 		}
 		if flockOut.Load() == 1 || releaseOut.Load() == 1 {
@@ -1330,33 +1362,34 @@ func TestLossDuringRecoveryExtendsIt(t *testing.T) {
 }
 
 // A Release of a handle that holds only a flock is a call out: recover waits
-// for it, then retakes nothing if it ran, or the flock if it was refused at
-// the kept bound. A flock call whose handle's entry is gone ends.
+// for it, then retakes nothing. One refused at the kept bound (EBUSY) stays
+// out until the Release sent again under it is answered. A flock call whose
+// handle's entry is gone ends.
 func TestReleaseOfAFlockOnlyHandleIsOut(t *testing.T) {
-	for _, ran := range []bool{true, false} {
+	for _, busy := range []bool{false, true} {
 		tab := lockTableFor(t)
 		tab.opened(1, 0, 7)
 		tab.flocked(testBeginFlock(tab, 1), answer(1, 1), false, unix.F_RDLCK)
 		release := testReleasing(tab, 1)
 		tab.heard(lockRun, 2, 2)
 		if _, _, err := tab.recover(noWait()); err == nil {
-			t.Fatalf("Release ran %v: recover decided with the Release out", ran)
+			t.Fatalf("busy %v: recover decided with the Release out", busy)
 		}
-		a := answer(3, 2)
-		if !ran {
-			a = answer(0, 0)
-			a.errno = unix.EBUSY
+		if busy {
+			refused := answer(0, 2)
+			refused.errno = unix.EBUSY
+			tab.released(release, refused)
+			if _, _, err := tab.recover(noWait()); err == nil {
+				t.Fatal("recover decided with a Release answered EBUSY not sent again")
+			}
 		}
-		tab.released(release, a)
+		tab.released(release, answer(3, 2))
 		_, retakes, err := tab.recover(noWait())
-		if want := map[bool]int{true: 0, false: 1}[ran]; err != nil || len(retakes) != want {
-			t.Fatalf("Release ran %v: retakes %+v, %v; want %d", ran, retakes, err, want)
-		}
-		for _, rt := range retakes {
-			tab.flocked(rt.c, answer(4, 2), false, unix.F_RDLCK)
+		if err != nil || len(retakes) != 0 {
+			t.Fatalf("busy %v: retakes %+v, %v; want none", busy, retakes, err)
 		}
 		if !tab.recovered() {
-			t.Errorf("Release ran %v: the recovery did not end", ran)
+			t.Errorf("busy %v: the recovery did not end", busy)
 		}
 	}
 	tab := lockTableFor(t)
@@ -1370,8 +1403,10 @@ func TestReleaseOfAFlockOnlyHandleIsOut(t *testing.T) {
 	}
 }
 
-// A Release out counts for recover but does not make a guest that holds no
-// lock renew its lease or stamp its calls.
+// The Release of a handle that holds nothing, begun before a loss, does not
+// make a guest that holds no lock renew its lease or stamp its calls, and
+// no recovery waits for it: nothing is taken again through that handle. Its
+// answer still forgets the handle.
 func TestReleaseOfAnUnlockedHandleHoldsNothing(t *testing.T) {
 	tab := lockTableFor(t)
 	tab.opened(1, 0, 7)
@@ -1380,11 +1415,11 @@ func TestReleaseOfAnUnlockedHandleHoldsNothing(t *testing.T) {
 		t.Error("holding with only a Release out")
 	}
 	tab.heard(lockRun, 1, 2)
-	if _, _, err := tab.recover(noWait()); err == nil {
-		t.Error("recover decided with a Release out")
+	if _, retakes, err := tab.recover(noWait()); err != nil || len(retakes) != 0 || !tab.recovered() {
+		t.Errorf("recover with the Release out = retakes %+v, %v; want none and the recovery ended", retakes, err)
 	}
 	tab.released(closing, answer(2, 2))
-	if _, _, err := tab.recover(noWait()); err != nil || !tab.recovered() {
-		t.Errorf("recover after the Release: %v", err)
+	if tab.files[1] != nil || callsOut(tab) != 0 {
+		t.Error("the answered Release left the handle's entry or a call out")
 	}
 }

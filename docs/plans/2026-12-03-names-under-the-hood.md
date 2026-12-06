@@ -121,6 +121,17 @@ That review's three findings on the swap are the trial's requirements:
   (a rename between two names of one file does nothing); it should resume
   at the symlink step.
 
+Trial 03 ran on 2026-12-06 over hand-made layouts: every released and merged
+binary runs and updates a swapped layout, but every installer, `install.sh`
+on `main` included, wrote `aether` as a new file over it and left
+`cloudfield` on the old release. The order is therefore: CLI-3 first and
+alone, so that every installer leaves all names on one version over the old
+and the swapped layout, with a test per installer for both, and it must be
+in a verified nightly before anything swaps; then CLI-2, which adds the
+name check that proves `cloudfield` once it is the real file. The swap
+itself stays behind a switch that is off by default, and waits for a second
+trial with the real swapper on Linux, macOS and Windows.
+
 The counts below do not change: CLI-2 and CLI-3 stay in the first build and
 wait.
 
@@ -290,7 +301,7 @@ CFD-3 two).
 | server `AETHER_*` variables (`AETHER_BROWSER_IMAGE`, `AETHER_AGENT_DEFINITIONS`, `AETHER_NO_UPDATE_CHECK`) | `serve --help`, the env file | alias and stop: help names `CLOUDFIELD_*`, both read forever | low | 1 | R1 | - | yes |
 | `sysbox-mgr.service.d/aether.conf` -> `cloudfield.conf` | `systemctl status sysbox-mgr` | rename | low | 1 | R1 | - | |
 | **Laptop (CLI)** | | | | | | | |
-| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes; PRs 2 and 3 (CLI-2, CLI-3) wait for trial 03 |
+| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes; PR 3 (CLI-3) first, PR 2 (CLI-2) after it with its swap behind a default-off switch |
 | Windows `aether.exe`, `aether.exe.old`, `OriginalFilename` | Task Manager, the install folder, Properties | alias and stop: `cloudfield.exe` added, `aether.exe` stays the real file | medium | 1 | R1 | Windows folder | |
 | `%LOCALAPPDATA%\Programs\Aether` and its PATH entry | Explorer, the Environment Variables dialog | rename; rerunning `install.ps1` moves it and leaves a junction | medium | 2 | R1->R2 | daemon task, desktop app | |
 | CLI config directory `~/.config/aether` (macOS, Windows equivalents) | `cloudfield status`, install and uninstall docs | rename; `aether` a link | medium | 1 | R1 | - | |
@@ -306,7 +317,7 @@ CFD-3 two).
 | **Inside a session** | | | | | | | |
 | `aether-internal` in agent text, hook output and `ps` | role card, transcripts, `ps` | rename; old path stays mounted | low | 2 | R1 | switch gate | yes |
 | `/opt/aether/aether-server mcp` -> `/opt/cloudfield/cloudfield-server` | `ps`, an agent's MCP list, `docs/mcp-bridge.md` | rename; old mount kept | low | 1 | R1 | `/run/aether` | yes |
-| `/run/aether` and its files -> `/run/cloudfield` | `ls /run`, `mount`, the co-author instruction | rename: Docker containers in R1, session VMs in their own PR; old mount dropped from new containers in R3 | low | 3 | R1->R3 | `/opt/aether` | yes |
+| `/run/aether` and its files -> `/run/cloudfield` | `ls /run`, `mount`, the co-author instruction | rename: Docker containers in R1; session VMs in their own PR, where the guest helper binds it and the server keeps naming `/run/aether`; old mount dropped from new containers in R3 | low | 3 | R1->R3 | `/opt/aether` | yes |
 | other session paths and labels (`/run/aether-signing`, `/var/log/aether-dockerd.log`, `/tmp/aether-codex/...`, `aether-gate` ...) | `echo $SSH_AUTH_SOCK`, `ps` | rename | low | 2 | R1 | `/run/aether` | |
 | `AETHER_*` variables set in sessions (`AETHER_RUN_ID` ...) | `env`, setup scripts per `docs/environments.md` | alias and stop: `CLOUDFIELD_*` set too, `AETHER_*` forever | low | 1 | R1 | `/aether-cache` | yes |
 | `/aether-cache` and the tool cache variables | `df -h`, `go env GOCACHE` | rename; `/aether-cache` a link | low | 1 | R1 | - | |
@@ -2025,8 +2036,10 @@ directory other than `/usr/local/bin`;
 `daemon_test.go` for both paths; the client upgrade test. No workflow runs on
 macOS (`grep -l macos .github/workflows/*.yml` finds none).
 **Cost and risk.** 3 PRs, R1: (1) `selfPath`, daemon unit, recogniser; (2)
-swap in the CLI updater; (3) `install.sh` layout; (2) and (3) wait for
-trial 03. Medium: moves the running
+swap in the CLI updater; (3) `install.sh` layout; after trial 03, (3)
+goes first and only makes the installers keep both layouts, and (2)'s swap
+stays behind a default-off switch (see [The CLI swap waits for a
+trial](#the-cli-swap-waits-for-a-trial)). Medium: moves the running
 program, with a link as fallback.
 **Moves with.** Server binaries (server-host); the Windows rows. **Release
 note.** On Linux and macOS the program file is now `cloudfield`; `aether` is a
@@ -2728,13 +2741,13 @@ Shared facts for every subsection, stated once:
 ### `/run/aether` and its files -> `/run/cloudfield`
 
 **Readers.** Agents and people in `ls /run`, `mount`, `ps` (the supervisor names `/run/aether/next-command`, `internal/scheduler/supervisor.go:22`, `:30`); the co-author instruction (`coauthors.go:25`, `:30`); the staged binary inside every container (`coordtransport.MountDir`, `paths.go:8`); omp started by hand with `-e /run/aether`; the error `target "/run/aether" is reserved for aether` (`mounts.go:103`).
-**Steps.** 1. R1: Docker containers bind the same host directory at `/run/cloudfield` too, and it is reserved; the server picks the path per container for launch arguments (`coordination.go:160-179`), the supervisor's `next-command` and the co-author text, `/run/cloudfield` only where the container's read-only bind there has the source of its `/run/aether` bind. No switch gate: an old binary passes `/run/aether`, which new containers have, and nothing stored changes. 2. Session VMs get the alias in their own PR: the guest helper binds the directory at the second path, adding no bytes to the kernel command line, proven by a real KVM boot. Until it merges, nothing may read `/run/cloudfield` without falling back to `/run/aether`. 3. R3: new containers no longer get `/run/aether` (owner decision 16 picks this; the alternative is mounting it forever). Containers made from R1 to R3 keep both until they end.
+**Steps.** 1. R1: Docker containers bind the same host directory at `/run/cloudfield` too, and it is reserved; the server picks the path per container for launch arguments (`coordination.go:160-179`), the supervisor's `next-command` and the co-author text, `/run/cloudfield` only where the container's read-only bind there has the source of its `/run/aether` bind. No switch gate: an old binary passes `/run/aether`, which new containers have, and nothing stored changes. 2. Session VMs get the alias in their own PR: the guest helper binds the directory it mounts at `/run/aether` at the second path too, read-only, with its mount shared so the forwarded `coord3.sock` shows at both; nothing is added to the kernel command line, so a line from an older server gets it too. The server keeps naming `/run/aether` to every VM: a VM saved before the update keeps its older helper, and after a downgrade its next cold boot runs an older helper, so only `/run/aether` is in every VM. Proven by a real KVM boot. Until it merges, nothing may read `/run/cloudfield` without falling back to `/run/aether`; after it, a reader in a VM still falls back while VMs saved before the update are left. 3. R3: new containers no longer get `/run/aether` (owner decision 16 picks this; the alternative is mounting it forever). Containers made from R1 to R3 keep both until they end.
 **On a live server.** One host directory serves both paths, so the server writes once; an old container's supervisor keeps reading `/run/aether/next-command`.
 **Downgrade and trial rollback.** Before R3: the old binary passes old paths, which R1 containers have. After R3 the schema step blocks the downgrade.
 **Half-finished.** None; no data moves.
 **By hand.** Nothing.
 **What breaks.** Agent settings that allow reads of `/run/aether/*` ask once more. After R3, omp launched by hand with `-e /run/aether` fails in a new container; no alias covers it, the hook docs give the new path.
-**Tests.** `internal/scheduler/run_dir_test.go` (the path choice, and a pinned kernel command line length for a session VM); in the VM PR, `internal/guest/helper/kvm_linux_test.go:146,162` mounts `/run/aether` in a VM and gets the second target; base tests.
+**Tests.** `internal/scheduler/run_dir_test.go` (the path choice, and a pinned kernel command line length for a session VM); in the VM PR, `internal/guest/helper/sessiondir_linux_test.go` (the helper binds the second path from the mounts on a full line), `TestKVMHelper` (`internal/guest/helper/kvm_linux_test.go`: the socket at both paths, also after a server restart) and `TestKVMSessionDirAtBothPaths` (`internal/runtime/vm/kvm_sessiondir_test.go`: the file service, 17 checkout disks on a line within 16 bytes of the limit, a socket replaced, a save and restore); base tests.
 **Cost and risk.** 3 PRs: (1) R1 second mount in Docker containers; (2) the same in session VMs; (3) R3 drop the old mount. Low in R1, medium in R3. The removal of old host install files is its own R3 PR (host install paths below): it touches server setup, not container mounts.
 **Moves with.** `/opt/aether`, other session paths.
 **Release note.** Session files live in `/run/cloudfield`; from R3 new sessions no longer have `/run/aether`.

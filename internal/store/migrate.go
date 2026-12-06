@@ -3380,6 +3380,80 @@ CREATE INDEX idx_member_events_batch ON member_events(batch_id) WHERE batch_id I
 ALTER TABLE watches ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
 CREATE INDEX idx_watches_held ON watches(created_at) WHERE held = 1;
 `,
+	// v147: the member each context pack was resolved for, '' for a pack
+	// recorded before this, and whether a pack that goes with a session's
+	// first message was given: '' for a pack whose route gives it at
+	// launch, waiting until that message is sent, then given or not_given
+	// with the reason. A session that ends, or switches to Standard, leaves
+	// no pack waiting, in the same write.
+	`
+ALTER TABLE knowledge_deliveries ADD COLUMN member_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_deliveries ADD COLUMN first_message TEXT NOT NULL DEFAULT ''
+	CHECK (first_message IN ('', 'waiting', 'given', 'not_given'));
+ALTER TABLE knowledge_deliveries ADD COLUMN first_message_reason TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER knowledge_first_message_run_end AFTER UPDATE OF status ON runs
+WHEN new.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted') BEGIN
+	UPDATE knowledge_deliveries SET first_message = 'not_given', first_message_reason = 'the session ended before its first message'
+	WHERE run_id = new.id AND first_message = 'waiting';
+END;
+CREATE TRIGGER knowledge_first_message_to_standard AFTER UPDATE OF acp ON runs
+WHEN old.acp = 1 AND new.acp = 0 BEGIN
+	UPDATE knowledge_deliveries SET first_message = 'not_given', first_message_reason = 'the session switched to Standard before its first message'
+	WHERE run_id = new.id AND first_message = 'waiting';
+END;
+`,
+	// v148: a delivery holds two forms of its pack: body, the whole pack,
+	// and inline_body, what its route gave the agent, '' where the route
+	// gave nothing. Each line names its form, and positions count within
+	// it. A pack recorded before this was given on its route whole, so it
+	// is both forms. unreached is an open whose route gave the running
+	// agent nothing, kept on the delivery so a purge of its pack leaves it.
+	// The purge triggers name the rebuilt table, so they are created again
+	// after it.
+	`
+ALTER TABLE knowledge_deliveries ADD COLUMN unreached INTEGER NOT NULL DEFAULT 0 CHECK (unreached IN (0, 1));
+ALTER TABLE knowledge_packs ADD COLUMN inline_body TEXT NOT NULL DEFAULT '';
+UPDATE knowledge_packs SET inline_body = body;
+DROP TRIGGER knowledge_packs_version_purge;
+DROP TRIGGER knowledge_packs_run_purge;
+CREATE TABLE knowledge_delivery_items_v148 (
+	delivery_id INTEGER NOT NULL REFERENCES knowledge_deliveries(id) ON DELETE CASCADE,
+	form        TEXT NOT NULL CHECK (form IN ('inline', 'file')),
+	position    INTEGER NOT NULL,
+	item_id     TEXT NOT NULL DEFAULT '',
+	version     INTEGER NOT NULL DEFAULT 0,
+	run_id      TEXT NOT NULL DEFAULT '',
+	block       TEXT NOT NULL CHECK (block IN ('authority', 'reference')),
+	shown       TEXT NOT NULL CHECK (shown IN ('full', 'indexed', 'title', 'withdrawn', 'omitted', 'purged')),
+	why         TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (delivery_id, form, position),
+	CHECK ((item_id <> '' AND version > 0 AND run_id = '') OR (item_id = '' AND version = 0 AND run_id <> ''))
+);
+INSERT INTO knowledge_delivery_items_v148 (delivery_id, form, position, item_id, version, run_id, block, shown, why)
+SELECT i.delivery_id, f.form, i.position, i.item_id, i.version, i.run_id, i.block, i.shown, i.why
+FROM knowledge_delivery_items i CROSS JOIN (SELECT 'inline' AS form UNION ALL SELECT 'file') f;
+DROP TABLE knowledge_delivery_items;
+ALTER TABLE knowledge_delivery_items_v148 RENAME TO knowledge_delivery_items;
+CREATE INDEX idx_knowledge_delivery_items_version ON knowledge_delivery_items(item_id, version);
+CREATE INDEX idx_knowledge_delivery_items_run ON knowledge_delivery_items(run_id);
+CREATE TRIGGER knowledge_packs_version_purge AFTER DELETE ON knowledge_versions BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE item_id = old.item_id AND version = old.version);
+END;
+CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
+	DELETE FROM knowledge_packs WHERE delivery_id IN (
+		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
+END;
+`,
+	// v149: the model each member's assistant uses, for the agent
+	// model_agent names, '' leaving the agent's default; and the model the
+	// agent reported when it created the assistant's harness session, ''
+	// where unknown (store/assistant.go).
+	`
+ALTER TABLE assistant_settings ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_settings ADD COLUMN model_agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_sessions ADD COLUMN default_model TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

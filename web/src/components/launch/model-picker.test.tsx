@@ -46,7 +46,8 @@ describe('ModelPicker', () => {
     expect(option.textContent).toContain('claude-opus-4-1')
     expect(option.textContent).toContain('Most capable')
     expect(screen.getByRole('option', { name: /^Agent default/ }).textContent).toContain('Sonnet 4.5')
-    expect(screen.getByText("Agent default", { selector: 'span.text-muted' })).toBeDefined()
+    expect(trigger.textContent).toBe('Agent default · Sonnet 4.5')
+    expect(trigger.querySelector('span.text-muted')).toBeNull()
   })
 
   it('filters by id, name and description', async () => {

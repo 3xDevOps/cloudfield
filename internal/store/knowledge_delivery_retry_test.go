@@ -25,7 +25,7 @@ func TestPurgedPackIsResolvedAgain(t *testing.T) {
 			('note-b', 'w1', 'gotcha', 'workspace', 'agent', '', 'Pinned tapir', 'Pinned tapir', 'm-ada', 'r2', 'h2', 'm-root', 2, 2, 2);`)
 	ctx := context.Background()
 	line := func(id string) KnowledgePackLine {
-		return KnowledgePackLine{ItemID: id, Version: 1, Block: "reference", Shown: "title"}
+		return KnowledgePackLine{Form: KnowledgeFormFile, ItemID: id, Version: 1, Block: "reference", Shown: "title"}
 	}
 	settle := func(d *KnowledgeDelivery) {
 		t.Helper()
@@ -122,7 +122,7 @@ func TestFailedResolveStaysPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "argv", Hash: "h1", Body: "pack v1", Resolve: first}); err != nil {
+	if _, err = tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeUpdate, Channel: "argv", Hash: "h1", Body: "pack v1", Resolve: first}); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.FailKnowledgeResolve(ctx, run, first, errors.New("stale failure")); err != nil {
@@ -131,7 +131,7 @@ func TestFailedResolveStaysPending(t *testing.T) {
 	if got := resolve(); got == nil || got.Cause != "directive kn-2 expired" || got.Error != "read the knowledge store: disk I/O error" {
 		t.Errorf("pending after an older resolve and failure = %+v; want the newer mark, the last real error", got)
 	}
-	if _, err = tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "argv", Hash: "h1", Body: "pack v1", Resolve: second}); err != nil {
+	if _, err = tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeUpdate, Channel: "argv", Hash: "h1", Body: "pack v1", Resolve: second}); err != nil {
 		t.Fatal(err)
 	}
 	if got := resolve(); got != nil {
@@ -158,7 +158,7 @@ func TestReopenRecordsItsOwnDelivery(t *testing.T) {
 	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
 	pack := func(event KnowledgeDeliveryEvent, channel, attempt string) *KnowledgeDelivery {
 		t.Helper()
-		d, err := tryPack(db, &KnowledgePack{RunID: run, Event: event, Channel: channel, Attempt: attempt, Hash: "h1", Body: "pack v1"})
+		d, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: event, Channel: channel, Attempt: attempt, Hash: "h1", Body: "pack v1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestRecordAgainReportsItsCommitError(t *testing.T) {
 	ws := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
-	if _, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1"}); err != nil {
+	if _, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1"}); err != nil {
 		t.Fatal(err)
 	}
 	gen, err := db.MarkKnowledgeResolve(ctx, run, "rule kn-1 activated")
@@ -217,7 +217,7 @@ func TestRecordAgainReportsItsCommitError(t *testing.T) {
 		CREATE TRIGGER commit_probe_fail AFTER UPDATE ON knowledge_resolves BEGIN INSERT INTO commit_probe VALUES ('m-missing'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	d, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1", Resolve: gen})
+	d, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeLaunch, Channel: "argv", Attempt: "launch-1", Hash: "h1", Body: "pack v1", Resolve: gen})
 	if d != nil || err == nil || !strings.Contains(err.Error(), "record context pack for session "+string(run)) || !strings.Contains(err.Error(), "commit") {
 		t.Errorf("record again with a failing commit = %+v, %v; want no delivery and the commit error naming the session", d, err)
 	}
@@ -244,14 +244,14 @@ func TestSupersededResolveIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: newer})
+	again, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: newer})
 	if err != nil {
 		t.Fatalf("the newer resolve, which changed nothing: %v", err)
 	}
 	if again.ID != launch.ID {
 		t.Fatalf("the newer resolve, which changed nothing = delivery %d; want %d", again.ID, launch.ID)
 	}
-	stale := &KnowledgePack{RunID: run, After: launch.ID, Resolve: older, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "file", Body: "pack B"}
+	stale := &KnowledgePack{Member: packMember, RunID: run, After: launch.ID, Resolve: older, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "file", Body: "pack B"}
 	if _, err = db.RecordKnowledgePack(ctx, stale); !errors.Is(err, ErrConflict) {
 		t.Errorf("the older resolve's changed pack after the newer settled = %v; want a conflict", err)
 	}
@@ -293,7 +293,7 @@ func TestUnreachedOpenKeepsTheNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	adopted, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "adopt-1", Unreached: true,
+	adopted, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "adopt-1", Unreached: true,
 		Hash: "h2", Body: "pack v2, rule, on adopt"})
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestUnreachedOpenKeepsTheNotice(t *testing.T) {
 	if adopted.Seq != 2 || adopted.Notice != KnowledgeNoticeOwed || adopted.NoticeKey != rule.NoticeKey {
 		t.Errorf("an adopted open after the restart = seq %d, notice %s %q; want seq 2 owed under %q", adopted.Seq, adopted.Notice, adopted.NoticeKey, rule.NoticeKey)
 	}
-	resumed, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "resume-1",
+	resumed, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "resume-1",
 		Hash: "h2", Body: "pack v2, rule, on resume"})
 	if err != nil {
 		t.Fatal(err)
@@ -328,13 +328,13 @@ func TestWithdrawnLineNeedsItsVersion(t *testing.T) {
 	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, 1, "m-root"); err != nil {
 		t.Fatal(err)
 	}
-	shown := recordPack(t, db, "r4", KnowledgeLaunch, "h1", "pack: okapiquartz", KnowledgePackLine{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "full"})
+	shown := recordPack(t, db, "r4", KnowledgeLaunch, "h1", "pack: okapiquartz", KnowledgePackLine{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "full"})
 	if err := db.RecordKnowledgeWrite(ctx, shown.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	built := &KnowledgePack{RunID: "r4", After: shown.ID, Resolve: mark(t, db, "r4"), Seq: 2, Event: KnowledgeUpdate, Channel: "file",
+	built := &KnowledgePack{Member: packMember, RunID: "r4", After: shown.ID, Resolve: mark(t, db, "r4"), Seq: 2, Event: KnowledgeUpdate, Channel: "file",
 		Hash: "h2", Body: "pack: withdrawn since okapiquartz",
-		Lines: []KnowledgePackLine{{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "withdrawn"}}}
+		Lines: []KnowledgePackLine{{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "withdrawn"}}}
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM knowledge_versions WHERE item_id = ? AND version = 1`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -344,8 +344,8 @@ func TestWithdrawnLineNeedsItsVersion(t *testing.T) {
 	if _, err := db.RecordKnowledgePack(ctx, built); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a withdrawn line rendered before its version was purged = %v; want a conflict", err)
 	}
-	purged, err := tryPack(db, &KnowledgePack{RunID: "r4", Event: KnowledgeUpdate, Channel: "file", Hash: "h3", Body: "pack: rule v1 purged",
-		Lines: []KnowledgePackLine{{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "purged"}}})
+	purged, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: "r4", Event: KnowledgeUpdate, Channel: "file", Hash: "h3", Body: "pack: rule v1 purged",
+		Lines: []KnowledgePackLine{{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "purged"}}})
 	if err != nil {
 		t.Fatalf("a purged line for the missing version: %v", err)
 	}
@@ -377,11 +377,11 @@ func TestRecordedResolveFencesUnderAPendingMark(t *testing.T) {
 	first := mark(t, db, run)
 	second := mark(t, db, run)
 	third := mark(t, db, run)
-	again, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: second})
+	again, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: second})
 	if err != nil || again.ID != launch.ID {
 		t.Fatalf("resolve 2, which changed nothing = %+v, %v; want delivery %d", again, err, launch.ID)
 	}
-	stale := &KnowledgePack{RunID: run, After: launch.ID, Resolve: first, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "file", Body: "pack B"}
+	stale := &KnowledgePack{Member: packMember, RunID: run, After: launch.ID, Resolve: first, Seq: 2, Hash: "h2", Event: KnowledgeUpdate, Channel: "file", Body: "pack B"}
 	if _, err = db.RecordKnowledgePack(ctx, stale); !errors.Is(err, ErrConflict) {
 		t.Errorf("resolve 1's pack after resolve 2 recorded = %v; want a conflict", err)
 	}
@@ -407,16 +407,16 @@ func TestUnmarkedOrDelayedOpenIsRefused(t *testing.T) {
 	if err := db.RecordKnowledgeWrite(ctx, launch.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	unmarked := &KnowledgePack{RunID: run, After: launch.ID, Seq: 2, Hash: "h2", Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-0", Body: "pack B"}
+	unmarked := &KnowledgePack{Member: packMember, RunID: run, After: launch.ID, Seq: 2, Hash: "h2", Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-0", Body: "pack B"}
 	if _, err := db.RecordKnowledgePack(ctx, unmarked); err == nil {
 		t.Error("an open with no resolve mark was recorded; want a refusal")
 	}
 	open := mark(t, db, run)
 	update := mark(t, db, run)
-	if _, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: update}); err != nil {
+	if _, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h1", Body: "pack A", Resolve: update}); err != nil {
 		t.Fatal(err)
 	}
-	delayed := &KnowledgePack{RunID: run, After: launch.ID, Resolve: open, Seq: 2, Hash: "h2", Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-1", Body: "pack B"}
+	delayed := &KnowledgePack{Member: packMember, RunID: run, After: launch.ID, Resolve: open, Seq: 2, Hash: "h2", Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-1", Body: "pack B"}
 	if _, err := db.RecordKnowledgePack(ctx, delayed); !errors.Is(err, ErrConflict) {
 		t.Errorf("an open that read before a settled update = %v; want a conflict", err)
 	}
@@ -435,7 +435,7 @@ func TestReplayedOpenAttemptChangesNothing(t *testing.T) {
 	if err := db.RecordKnowledgeWrite(ctx, launch.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	open, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-x", Hash: "h1", Body: "pack A, on open"})
+	open, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-x", Hash: "h1", Body: "pack A, on open"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestReplayedOpenAttemptChangesNothing(t *testing.T) {
 	if err = db.RecordKnowledgeNotice(ctx, update.ID, ErrInboxFull); err != nil {
 		t.Fatal(err)
 	}
-	replay := &KnowledgePack{RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-x", Hash: "h2", Body: "pack B, on open"}
+	replay := &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeOpen, Channel: "system_prompt", Attempt: "open-x", Hash: "h2", Body: "pack B, on open"}
 	if _, err = tryPack(db, replay); !errors.Is(err, ErrKnowledgeAttemptSuperseded) {
 		t.Errorf("replay of open attempt X after an update = %v; want ErrKnowledgeAttemptSuperseded", err)
 	}

@@ -34,6 +34,8 @@ type fixture struct {
 	ws   *domain.Workspace
 	dana *domain.Member
 	seq  int
+	// path is the store's database file.
+	path string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -62,7 +64,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := db.CreateWorkspace(ctx, ws); err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, db: db, log: log, bus: bus, svc: svc, ws: ws}
+	f := &fixture{t: t, db: db, log: log, bus: bus, svc: svc, ws: ws, path: path}
 	f.dana = f.member("Dana", domain.RoleCollaborator)
 	return f
 }

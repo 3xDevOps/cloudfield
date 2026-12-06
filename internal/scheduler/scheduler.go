@@ -319,6 +319,9 @@ type Scheduler struct {
 	vmMemoryMu         sync.Mutex
 	vmMemoryLow        bool
 	vmMemoryStallSince time.Time
+	// vmLockReadFailing holds, under vmMemoryMu, the VMs whose last read of
+	// whether they hold a home file lock failed.
+	vmLockReadFailing map[runtime.ID]bool
 	// vmMemoryBraked holds from the brake's first freeze until every VM
 	// runs again, and vmBrakeTargets are the VMs its next check freezes;
 	// only the brake's own goroutine touches them.
@@ -634,6 +637,9 @@ type supervised struct {
 	// one left with the agent, once this one reattached to its keeper.
 	keeperDelivered []string
 	keeperAdopted   bool
+	// openCause is why the next Enhanced open happens, when the kind of
+	// open does not say it: a pause or sleep its open restores after.
+	openCause string
 	// resuming is set while Resume reconnects to the agent's keeper.
 	resuming bool
 	// spendMu orders charge calls; uncharged holds the tokens of a spend

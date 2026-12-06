@@ -785,6 +785,10 @@ export async function applyEvent(
       if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: knowledge set to')) {
         store.getState().noteKnowledgeChange(ev.workspace_id)
       }
+      // So does a session's note that an open recorded its pack or gave none.
+      if (kind === 'note' && ev.run_id && ev.workspace_id && message?.startsWith('context pack ')) {
+        store.getState().noteKnowledgeChange(ev.workspace_id)
+      }
       const steering = !!message?.startsWith('workspace settings: steer_others set to')
       const knowledge = !!message?.startsWith('workspace settings: knowledge set to')
       const switched = knowledge || !!message?.startsWith('workspace settings: questions set to')
