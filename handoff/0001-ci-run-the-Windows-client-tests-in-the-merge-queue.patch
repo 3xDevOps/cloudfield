@@ -1,0 +1,364 @@
+From 529cd8fe09b555967c0407c7e1f16a4b32aae8cb Mon Sep 17 00:00:00 2001
+From: ilovecrayons <huangfeiyang2008@gmail.com>
+Date: Sat, 5 Dec 2026 14:41:26 +0000
+Subject: [PATCH] ci: run the Windows client tests in the merge queue for
+ client changes
+
+Since #1961 the merge queue leaves the windows job to the push to main,
+so a client test that passes only on Linux reaches main before anything
+runs it on Windows. #2134 did that: it went through the queue at 12:26Z
+on 2026-12-05 with a Linux-only error-text assertion in
+TestClaimCutOffSaysItWasNotConfirmed/reset, main's push CI was red in
+suite / windows from 12:45Z, and the nightly skipped for about two
+hours.
+
+scripts/ci-classify-areas.sh gets a client mode, true for cmd/aether,
+every package it is built from for Windows or macOS (the set make
+vet-client vets), the packages their Windows tests compile, the files
+they embed, and go.mod and go.sum. ci.yml computes it in the changes job
+from the same file list as vm, and runs it when the list or the
+classifier fails. ci-suite.yml runs the windows job when full is set, or
+when core and client are. The script's test fails when the client or its
+Windows tests start to compile a package or embed a file outside the
+list, as it does for the VM tests.
+
+The cost is one windows-latest job per queue run that touches the
+client (3 to 4 minutes in two push runs on 2026-12-05); queue runs for
+other changes do not run it. windows-install, the Defender scan and
+release-build stay on the push to main.
+---
+ .github/workflows/ci-ready.yml    |  1 +
+ .github/workflows/ci-suite.yml    | 29 +++++++++++--------
+ .github/workflows/ci.yml          | 32 +++++++++++++--------
+ docs/testing.md                   | 17 ++++++++----
+ scripts/ci-classify-areas-test.sh | 37 ++++++++++++++++++++++++-
+ scripts/ci-classify-areas.sh      | 46 ++++++++++++++++++++++++-------
+ 6 files changed, 123 insertions(+), 39 deletions(-)
+
+diff --git a/.github/workflows/ci-ready.yml b/.github/workflows/ci-ready.yml
+index 22df41001..b7ca354c3 100644
+--- a/.github/workflows/ci-ready.yml
++++ b/.github/workflows/ci-ready.yml
+@@ -19,3 +19,4 @@ jobs:
+     with:
+       full: false
+       vm: false
++      client: false
+diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
+index 7bedef63f..3cadf66de 100644
+--- a/.github/workflows/ci-suite.yml
++++ b/.github/workflows/ci-suite.yml
+@@ -3,28 +3,32 @@ name: CI suite
+ # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
+ # run that skips it (a pull request) reports one skipped check rather than
+ # one per job. core is the four integration jobs, dashboard-e2e and, for a
+-# change that can affect them, the VM tests; full is the rest. ci-ready.yml
+-# and the merge queue run core alone, the push to main whose commit the
+-# queue passed runs full alone, and the nightly run and any other push run
+-# both. The full jobs save their caches only in a run of both: one save of
+-# each for every merge would turn over the repository's 10 GB of caches
+-# every ten merges. The cache lanes each job owns are described at the
+-# top of ci.yml.
++# change that can affect them, the VM tests and the Windows job; full is
++# the rest, Windows included. ci-ready.yml and the merge queue run core
++# alone, the push to main whose commit the queue passed runs full alone,
++# and the nightly run and any other push run both. The full jobs save
++# their caches only in a run of both: one save of each for every merge
++# would turn over the repository's 10 GB of caches every ten merges. The
++# cache lanes each job owns are described at the top of ci.yml.
+ on:
+   workflow_call:
+     inputs:
+       core:
+-        description: Whether to run the integration, VM and dashboard end-to-end jobs
++        description: Whether to run the integration and dashboard end-to-end jobs, and the VM and Windows jobs when vm or client says the change can affect them
+         type: boolean
+         default: true
+       full:
+-        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build), which the merge queue leaves to the push to main
++        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build), which the merge queue leaves to the push to main; the queue still runs Windows when client is true
+         type: boolean
+         required: true
+       vm:
+         description: Whether the change can affect the tests that boot VMs
+         type: boolean
+         required: true
++      client:
++        description: Whether the change can affect the Windows client tests
++        type: boolean
++        required: true
+ 
+ permissions:
+   contents: read
+@@ -347,9 +351,12 @@ jobs:
+ 
+   # The client ships for Windows, so it gets a real Windows runner. Only the
+   # client's package closure is built and tested: the server is Linux-only by
+-  # design and internal/gitengine does not compile for Windows.
++  # design and internal/gitengine does not compile for Windows. The merge
++  # queue runs it for a change that can affect the client
++  # (ci-classify-areas.sh client), so a test that passes only on Linux does
++  # not reach main.
+   windows:
+-    if: ${{ inputs.full }}
++    if: ${{ inputs.full || (inputs.core && inputs.client) }}
+     runs-on: windows-latest
+     timeout-minutes: 30
+     steps:
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 9fcdf6bd6..dfcfff8eb 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -6,8 +6,9 @@ on:
+   # A pull request runs changes, audit, lint, script-tests, build-and-test,
+   # unit-tests, store-tests and dashboard only. The merge queue runs those
+   # and the integration and dashboard end-to-end jobs, which ci-ready.yml
+-  # runs on a branch by hand, and boots VMs only for a change
+-  # that can affect them; it leaves arm64, the edge image, Windows and the
++  # runs on a branch by hand, boots VMs only for a change that can affect
++  # them, and runs the Windows client tests only for a change that can
++  # affect the client; it leaves arm64, the edge image, Windows and the
+   # release build to the push to main, which runs only audit and those when
+   # its commit passed the merge queue and changed nothing a cache key hashes,
+   # and every job otherwise. The nightly run on main runs every job. A
+@@ -70,7 +71,8 @@ jobs:
+   # embeds or checks, which the script lists, still run them. One that no
+   # dashboard input can see skips dashboard. A merge-queue entry or a push to
+   # main also sets vm from the files it changes, which decides whether the
+-  # suite boots VMs. Each classifier is the base revision's copy: a pull
++  # suite boots VMs, and client, which decides whether the merge queue runs
++  # the Windows client tests. Each classifier is the base revision's copy: a pull
+   # request can edit its own, and that copy is not what this job runs. A
+   # rename is classified by its old path as well as its new one, so a move
+   # into docs/ still runs the code jobs. A failed file list, or a failure of
+@@ -91,6 +93,7 @@ jobs:
+       core: ${{ steps.classify.outputs.core }}
+       full: ${{ steps.classify.outputs.full }}
+       vm: ${{ steps.classify.outputs.vm }}
++      client: ${{ steps.classify.outputs.client }}
+     steps:
+       - uses: actions/checkout@v4
+         with:
+@@ -117,9 +120,10 @@ jobs:
+           BEFORE: ${{ github.event.before }}
+           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+         run: |
+-          # What the suite runs: core is the integration, VM and dashboard
+-          # end-to-end jobs, full is every job the merge queue leaves to the
+-          # push that follows it.
++          # What the suite runs: core is the integration and dashboard
++          # end-to-end jobs, and the VM and Windows jobs as vm and client
++          # say; full is every job the merge queue leaves to the push that
++          # follows it.
+           verdict=
+           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+             verdict=$(sh scripts/ci-queue-verdict.sh "$GITHUB_REPOSITORY" "$BEFORE" "$GITHUB_SHA") || verdict=
+@@ -142,14 +146,19 @@ jobs:
+             *) range= ;;
+             esac
+             # A failed or truncated file list, or a failed classifier, runs
+-            # the VM tests.
++            # the VM tests and the Windows client tests.
+             vm=true
++            client=true
+             if [ -n "$range" ] &&
+-              files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/$range" --jq 'if (.files | length) >= 300 then error("at the file limit") else .files[] | .filename, (.previous_filename // empty) end') &&
+-              out=$(printf '%s\n' "$files" | sh scripts/ci-classify-areas.sh vm); then
+-              vm=$out
++              files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/$range" --jq 'if (.files | length) >= 300 then error("at the file limit") else .files[] | .filename, (.previous_filename // empty) end'); then
++              if out=$(printf '%s\n' "$files" | sh scripts/ci-classify-areas.sh vm); then
++                vm=$out
++              fi
++              if out=$(printf '%s\n' "$files" | sh scripts/ci-classify-areas.sh client); then
++                client=$out
++              fi
+             fi
+-            echo "vm=$vm" >> "$GITHUB_OUTPUT"
++            printf '%s\n' "vm=$vm" "client=$client" >> "$GITHUB_OUTPUT"
+             exit 0
+           fi
+           echo suite=false >> "$GITHUB_OUTPUT"
+@@ -455,6 +464,7 @@ jobs:
+       core: ${{ needs.changes.outputs.core != 'false' }}
+       full: ${{ needs.changes.outputs.full != 'false' }}
+       vm: ${{ needs.changes.outputs.vm != 'false' }}
++      client: ${{ needs.changes.outputs.client != 'false' }}
+ 
+   # The one required check on main, for pull requests and merge queue
+   # entries. It fails when any job failed or was cancelled; outside the merge
+diff --git a/docs/testing.md b/docs/testing.md
+index bbc9cc0a2..eaf8926e0 100644
+--- a/docs/testing.md
++++ b/docs/testing.md
+@@ -1900,9 +1900,11 @@ is required. A second run on the same branch cancels the first.
+ The merge queue runs the jobs a change is likely to break: the pull request
+ jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,
+ before `main` moves. It also runs `kvm`, which boots VMs, when the change can
+-affect the VM tests (the `vm` mode below). It leaves `arm64`, `edge-image`,
+-`windows`, `windows-install` and `release-build` to the push to `main` that
+-follows: they failed queue runs for reasons that were seldom the change (a
++affect the VM tests (the `vm` mode below), and `windows`, which builds, vets
++and tests the client on Windows, when the change can affect the client (the
++`client` mode below). It leaves `arm64`, `edge-image`, `windows-install`,
++`release-build` and, for any other change, `windows` to the push to `main`
++that follows: they failed queue runs for reasons that were seldom the change (a
+ package mirror's rate limit, a Windows runner), each such failure rebuilt
+ every entry behind it, and they held most of the hosted runners a queue run
+ used. A change that breaks one of them therefore reaches `main`, and the
+@@ -2034,16 +2036,19 @@ A pull request that changes only `docs/**` or root-level `*.md` files runs
+ | `web` | `dashboard` | `web/`, `cmd/aether/`, `internal/localgw/`, `internal/webgate/`, `go.mod`, `Makefile`, `.github/actions/`, `ci.yml` |
+ | `caches` | The full suite on a push to `main` | `go.mod`, `go.sum`, `.golangci.yml`, `.github/`, `images/`, the fonts and licence the browser image copies from `web/src/fonts/` and `web/public/fonts/`, the web and desktop package manifests and lockfiles, `web/.bun-version`, the Gradle files |
+ | `vm` | `kvm` in the merge queue and on a push to `main` | `internal/runtime/vm/`, `internal/vmimage/`, the packages the VM code runs (`internal/guest/`, `internal/acpkeeper/`, `internal/version/`, `internal/devexec/`, `internal/disk/`, `internal/egress/`, `internal/gitengine/`, `internal/rootfs/`), `images/kernel/`, the `kvm*_test.go` files, the files of `internal/runtime/` the VM engine shares (`session.go`, `stream.go`, `managed_exec.go`, `docker_image.go`, `docker_cgroup.go`), files named `vm*.go` or `*_vm.go` (and their tests) anywhere under `internal/`, the scheduler files that restart a killed agent and start its keeper (`acp_end.go`, `acp_keeper.go`), `go.mod`, `go.sum`, `vm.mk`, `kvm.yml` and `cmd/aether-server/vm.go` |
++| `client` | `windows` in the merge queue | `cmd/aether/` and every package it is built from for Windows or macOS, the packages their Windows tests compile, with their `testdata` and embedded files (`desktop/`, the Markdown files at the top of `docs/`, `web/embed.go`, `web/dist/`), `go.mod` and `go.sum` |
+ 
+ VM code outside the VM packages goes in files named for the `vm` mode, so the
+ merge queue still runs `kvm` for it. `make test-scripts` fails when the KVM
+ tests compile a package that is neither in the list nor in the exclusions in
+ `scripts/ci-classify-areas-test.sh`, each with the reason it needs no VM run,
+-or when a test file with the `kvm` tag is outside the list. `make lint` builds
+-the VM tests on every pull request. The merge queue classifies the files
++or when a test file with the `kvm` tag is outside the list. It fails as well
++when the client, or its Windows tests, compile a package or embed a file
++outside the `client` list. `make lint` builds the VM tests on every pull
++request. The merge queue classifies the files
+ GitHub's compare lists between `main` and the group, because a group also
+ carries the entries ahead of it; a push compares with the commit before it;
+-past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
++past its 300-file limit, or when the lookup fails, `kvm` and `windows` run. The guest
+ kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
+ it once for every shard. It is an artifact named by a hash of
+ `images/kernel/` and the `make kernel` recipe: the job takes the one an
+diff --git a/scripts/ci-classify-areas-test.sh b/scripts/ci-classify-areas-test.sh
+index 0c5615681..5fa12da21 100644
+--- a/scripts/ci-classify-areas-test.sh
++++ b/scripts/ci-classify-areas-test.sh
+@@ -103,6 +103,20 @@ expect vm false cmd/aether-server/main.go
+ expect vm false internal/scheduler/envmerge.go web/src/app.tsx docs/testing.md
+ expect vm false images/standard/Dockerfile .github/workflows/ci-suite.yml Makefile
+ 
++expect client true cmd/aether/account.go
++expect client true internal/cli/claim_test.go
++expect client true internal/cli/agent_windows.go
++expect client true internal/cli/profile/testdata/x.json
++expect client true desktop/main.js
++expect client true docs/harnesses.md
++expect client true web/embed.go
++expect client true internal/guest/config.go
++expect client true docs/testing.md go.sum
++expect client false internal/guest/helper/main_linux.go internal/guest/home/x.go
++expect client false cmd/aether-server/main.go internal/server/server.go internal/scheduler/environment.go
++expect client false web/src/app.tsx docs/media/README.md android/app/build.gradle.kts
++expect client false .github/workflows/ci-suite.yml Makefile scripts/install.sh
++
+ # Every package the KVM tests compile is in the vm list or here, with the
+ # reason the merge queue need not boot VMs for it, so a new dependency of
+ # the VM code is a decision rather than a silent skip.
+@@ -180,7 +194,28 @@ $pkg: "*) continue ;;
+ 	fi
+ done
+ 
+-for mode in web go caches vm; do
++# Every package the Windows job builds, vets or tests, every package make
++# vet-client vets for macOS, and every file they embed, is in the client
++# list, so a new dependency of the client cannot skip the Windows job.
++module=$(go list -m)
++client_pkgs=
++for os in windows darwin; do
++	pkgs=$(GOOS=$os CGO_ENABLED=0 go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether)
++	client_pkgs="$client_pkgs $pkgs"
++done
++test_pkgs=$(GOOS=windows CGO_ENABLED=0 go list -deps -test -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' $client_pkgs | grep -v -e '\.test$' -e ' \[')
++for pkg in $(printf '%s\n' $client_pkgs $test_pkgs | sort -u); do
++	files=$(GOOS=windows CGO_ENABLED=0 go list -f '{{.Dir}}/x.go{{range .EmbedFiles}} {{$.Dir}}/{{.}}{{end}}{{range .TestEmbedFiles}} {{$.Dir}}/{{.}}{{end}}' "$pkg")
++	for file in $files; do
++		path=${file#"$PWD"/}
++		if [ "$(printf '%s\n' "$path" | sh "$script" client)" != true ]; then
++			echo "ci-classify-areas-test: the Windows client job compiles or embeds $path (package ${pkg#"$module"/}); add it to client in ci-classify-areas.sh" >&2
++			exit 1
++		fi
++	done
++done
++
++for mode in web go caches vm client; do
+ 	got=$(sh "$script" "$mode" </dev/null)
+ 	if [ "$got" != true ]; then
+ 		echo "ci-classify-areas-test: $mode empty stdin gave $got, wanted true" >&2
+diff --git a/scripts/ci-classify-areas.sh b/scripts/ci-classify-areas.sh
+index a21461046..5ac7252c8 100644
+--- a/scripts/ci-classify-areas.sh
++++ b/scripts/ci-classify-areas.sh
+@@ -1,9 +1,10 @@
+ #!/bin/sh
+ # Whether a pull request's changed paths can affect the web or go jobs,
+-# whether a push to main changed what a CI cache key hashes, or whether a
+-# change can affect the tests that boot VMs.
++# whether a push to main changed what a CI cache key hashes, whether a
++# change can affect the tests that boot VMs, or whether it can affect the
++# Windows client tests.
+ #
+-# usage: ci-classify-areas.sh web|go|caches|vm
++# usage: ci-classify-areas.sh web|go|caches|vm|client
+ # stdin: newline-separated repo paths. Prints true or false.
+ # web covers the dashboard checks: the dashboard source and everything that
+ # builds or serves it. go covers the Go unit and lint jobs: everything
+@@ -17,14 +18,18 @@
+ # helpers the VM engine shares with Docker, the dependencies, the VM files
+ # other packages name vm*.go or *_vm.go, the scheduler files that restart a
+ # killed agent and start its keeper, vm.mk, kvm.yml and the vm install
+-# command the job runs; any other path is outside it. false only when at
+-# least one path is present and every path is in the unrelated set for the
+-# mode. Empty input prints true. Blank lines are ignored. For web and go, a
+-# path in neither set prints true.
++# command the job runs; any other path is outside it. client covers what
++# the Windows job in ci-suite.yml builds, vets and tests: every package
++# cmd/aether compiles for Windows or macOS (make vet-client), the packages
++# their Windows tests compile, their testdata and embedded files, and the
++# dependencies; any other path is outside it. false only when at least one
++# path is present and every path is in the unrelated set for the mode.
++# Empty input prints true. Blank lines are ignored. For web and go, a path
++# in neither set prints true.
+ set -eu
+ 
+ if [ "$#" -ne 1 ]; then
+-	echo "usage: ci-classify-areas.sh web|go|caches|vm" >&2
++	echo "usage: ci-classify-areas.sh web|go|caches|vm|client" >&2
+ 	exit 2
+ fi
+ mode=$1
+@@ -95,10 +100,31 @@ vm() {
+ 	return 1
+ }
+ 
++client() {
++	case $1 in
++	internal/guest/helper/* | internal/guest/home/* | docs/*/*) return 1 ;;
++	cmd/aether/* | desktop/* | internal/acphost/* | internal/acpkeeper/* | internal/agentstatus/* | internal/attribution/* | \
++		internal/cli/* | internal/coordhooks/* | internal/coordtransport/* | internal/ctxlock/* | \
++		internal/devexec/* | internal/disk/* | internal/domain/* | internal/edge/addrlimit/* | \
++		internal/edge/client/* | internal/edge/proto/* | internal/edge/regional/* | internal/envname/* | \
++		internal/events/* | internal/gitview/* | internal/guest/* | internal/harness/* | \
++		internal/hostproc/* | internal/jsonc/* | internal/linear/* | internal/localgw/* | \
++		internal/localops/* | internal/macinstall/* | internal/memberhome/* | internal/overlay/* | \
++		internal/permissions/* | internal/portable/* | internal/profile/* | internal/protocol/* | \
++		internal/reachability/* | internal/rootfs/* | internal/secretscan/* | internal/selfupdate/* | \
++		internal/serverunit/* | internal/shellquote/* | internal/signinfile/* | internal/store/* | \
++		internal/syncd/* | internal/testhome/* | internal/version/* | internal/webgate/* | \
++		docs/* | web/*.go | web/dist/* | go.mod | go.sum)
++		return 0
++		;;
++	esac
++	return 1
++}
++
+ case $mode in
+-web | go | caches | vm) ;;
++web | go | caches | vm | client) ;;
+ *)
+-	echo "usage: ci-classify-areas.sh web|go|caches|vm" >&2
++	echo "usage: ci-classify-areas.sh web|go|caches|vm|client" >&2
+ 	exit 2
+ 	;;
+ esac
+-- 
+2.43.0
+
