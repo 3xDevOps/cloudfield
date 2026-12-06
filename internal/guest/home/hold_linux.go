@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -17,25 +18,24 @@ import (
 // (docs/vm-guest.md). It is nil on a mount without pinned shares.
 type pins struct {
 	shares map[int]bool
+	// noCut is the service run that answered WriteCut Unimplemented: while
+	// it is the one heard, nothing is held.
+	noCut atomic.Pointer[string]
 
 	mu sync.Mutex
 	// nodes has a pin for each host file a write handle of this mount has
 	// open, by its node.
 	nodes map[uint64]*pin
-	// noCut is the service run that answered WriteCut Unimplemented: while
-	// it is the one heard, nothing is held.
-	noCut  string
-	cutOff bool
 }
 
-// pin is one host file's open write handles, and the truncate held for
-// holder. busy is held across every decision on the held truncate and the
-// call that sends or replaces it, and is taken before pins.mu, which
-// guards the rest.
+// pin is one host file's open write handles, guarded by pins.mu, and the
+// truncate held for holder. busy is held across every decision on the
+// held truncate and the call that sends or replaces it, and is taken
+// before pins.mu.
 type pin struct {
 	busy    sync.Mutex
 	writers map[*file]bool
-	holder  *file
+	holder  atomic.Pointer[file]
 	cut     *guestpb.HomeSetattrRequest
 }
 
@@ -50,28 +50,21 @@ func newPins(shares []int) *pins {
 	return p
 }
 
-// held returns the pin of node while it holds a truncate.
-func (p *pins) held(node uint64) *pin {
+func (p *pins) pin(node uint64) *pin {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if pn := p.nodes[node]; pn != nil && pn.holder != nil {
+	return p.nodes[node]
+}
+
+// held returns the pin of node while it holds a truncate.
+func (p *pins) held(node uint64) *pin {
+	if pn := p.pin(node); pn != nil && pn.holder.Load() != nil {
 		return pn
 	}
 	return nil
-}
-
-func canHold(f *file) bool {
-	flags := f.handle.GetFlags()
-	return flags&unix.O_ACCMODE != unix.O_RDONLY && flags&unix.O_APPEND == 0
-}
-
-// truncatesOnly reports whether req sets the size to zero and nothing else.
-func truncatesOnly(req *guestpb.HomeSetattrRequest) bool {
-	return req.Size != nil && req.GetSize() == 0 && req.Mode == nil && req.AtimeNs == nil && req.MtimeNs == nil &&
-		!req.GetAtimeNow() && !req.GetMtimeNow()
 }
 
 func (o *ops) service() string {
@@ -103,26 +96,22 @@ func (fsys *filesystem) opened(ctx context.Context, f *file) syscall.Errno {
 // released forgets f and drops the truncate it holds, reporting whether it
 // held one: the file keeps its old content.
 func (fsys *filesystem) released(f *file) bool {
-	p := fsys.pins
-	if p == nil {
-		return false
-	}
 	node := f.handle.GetNode()
-	p.mu.Lock()
-	pn := p.nodes[node]
-	p.mu.Unlock()
+	pn := fsys.pins.pin(node)
 	if pn == nil {
 		return false
 	}
 	pn.busy.Lock()
 	defer pn.busy.Unlock()
+	dropped := pn.holder.Load() == f
+	if dropped {
+		pn.holder.Store(nil)
+		pn.cut = nil
+	}
+	p := fsys.pins
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(pn.writers, f)
-	dropped := pn.holder == f
-	if dropped {
-		pn.holder, pn.cut = nil, nil
-	}
 	if len(pn.writers) == 0 && p.nodes[node] == pn {
 		delete(p.nodes, node)
 	}
@@ -131,64 +120,67 @@ func (fsys *filesystem) released(f *file) bool {
 
 // apply sends the truncate pn holds. pn.busy is held.
 func (fsys *filesystem) apply(ctx context.Context, pn *pin) syscall.Errno {
-	fsys.pins.mu.Lock()
-	cut := pn.cut
-	fsys.pins.mu.Unlock()
-	if cut == nil {
+	if pn.cut == nil {
 		return 0
 	}
-	_, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return fsys.api.Setattr(ctx, cut) })
+	_, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return fsys.api.Setattr(ctx, pn.cut) })
 	if errno == 0 {
-		fsys.pins.mu.Lock()
-		pn.holder, pn.cut = nil, nil
-		fsys.pins.mu.Unlock()
+		pn.holder.Store(nil)
+		pn.cut = nil
 	}
 	return errno
 }
 
-// setattr sends req, of the file node in share, or of f's file. A
-// truncate to zero of a pinned share's file through a write handle, or by
-// path while one write handle has it open, is held on that handle and
-// answered with the file's attributes; any other size change sends a held
-// truncate first.
+// holderOf returns the handle req, of a file in share, is held on: a
+// truncate to zero and nothing else through a write handle f that is not
+// O_APPEND, or by path while the file has one write handle open and it is
+// such. pn.busy is held.
+func (fsys *filesystem) holderOf(share int, pn *pin, f *file, req *guestpb.HomeSetattrRequest) *file {
+	p := fsys.pins
+	cutOnly := req.Size != nil && req.GetSize() == 0 && req.Mode == nil && req.AtimeNs == nil && req.MtimeNs == nil &&
+		!req.GetAtimeNow() && !req.GetMtimeNow()
+	if no := p.noCut.Load(); no != nil && *no == fsys.ops.service() || !p.shares[share] || !cutOnly {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if f == nil && len(pn.writers) == 1 {
+		for w := range pn.writers {
+			f = w
+		}
+	}
+	if f == nil || !pn.writers[f] {
+		return nil
+	}
+	if flags := f.handle.GetFlags(); flags&unix.O_ACCMODE == unix.O_RDONLY || flags&unix.O_APPEND != 0 {
+		return nil
+	}
+	if h := pn.holder.Load(); h != nil && h != f {
+		return nil
+	}
+	return f
+}
+
+// setattr sends req, of the file node in share, or of f's file, unless it
+// is held: then the kernel is answered with the file's attributes. A size
+// change sends a held truncate first.
 func (fsys *filesystem) setattr(ctx context.Context, share int, node uint64, f *file, req *guestpb.HomeSetattrRequest) (*guestpb.HomeEntryReply, syscall.Errno) {
 	send := func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return fsys.api.Setattr(ctx, req) }
-	p := fsys.pins
-	if p == nil {
-		return call(ctx, fsys, send)
-	}
 	if f != nil {
 		node = f.handle.GetNode()
 	}
-	heard := fsys.ops.service()
-	p.mu.Lock()
-	pn := p.nodes[node]
-	off := p.cutOff && p.noCut == heard
-	p.mu.Unlock()
+	pn := fsys.pins.pin(node)
 	if pn == nil {
 		return call(ctx, fsys, send)
 	}
 	pn.busy.Lock()
 	defer pn.busy.Unlock()
-	p.mu.Lock()
-	holder := f
-	if holder == nil && len(pn.writers) == 1 {
-		for w := range pn.writers {
-			holder = w
-		}
-	}
-	hold := !off && p.shares[share] && truncatesOnly(req) && holder != nil && pn.writers[holder] && canHold(holder) &&
-		(pn.holder == nil || pn.holder == holder)
-	p.mu.Unlock()
-	if hold {
+	if holder := fsys.holderOf(share, pn, f, req); holder != nil {
 		get := &guestpb.HomeNodeRequest{Path: req.GetPath(), Handle: req.GetHandle()}
 		r, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return fsys.api.Getattr(ctx, get) })
-		if errno == 0 {
-			p.mu.Lock()
-			if pn.holder == nil {
-				pn.holder, pn.cut = holder, req
-			}
-			p.mu.Unlock()
+		if errno == 0 && pn.cut == nil {
+			pn.holder.Store(holder)
+			pn.cut = req
 		}
 		return r, errno
 	}
@@ -206,17 +198,13 @@ func (fsys *filesystem) setattr(ctx context.Context, share int, node uint64, f *
 // first.
 func (fsys *filesystem) write(ctx context.Context, f *file, req *guestpb.HomeWriteRequest) (*guestpb.HomeWriteReply, syscall.Errno) {
 	send := func(ctx context.Context) (*guestpb.HomeWriteReply, error) { return fsys.api.Write(ctx, req) }
-	p := fsys.pins
-	pn := p.held(f.handle.GetNode())
+	pn := fsys.pins.held(f.handle.GetNode())
 	if pn == nil {
 		return call(ctx, fsys, send)
 	}
 	pn.busy.Lock()
 	defer pn.busy.Unlock()
-	p.mu.Lock()
-	mine := pn.holder == f
-	p.mu.Unlock()
-	if mine && req.GetOffset() == 0 && len(req.GetData()) > 0 {
+	if pn.holder.Load() == f && req.GetOffset() == 0 && len(req.GetData()) > 0 {
 		unimplemented := false
 		r, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) {
 			r, err := fsys.api.WriteCut(ctx, req)
@@ -228,16 +216,13 @@ func (fsys *filesystem) write(ctx context.Context, f *file, req *guestpb.HomeWri
 		})
 		if !unimplemented {
 			if errno == 0 {
-				p.mu.Lock()
-				pn.holder, pn.cut = nil, nil
-				p.mu.Unlock()
+				pn.holder.Store(nil)
+				pn.cut = nil
 			}
 			return r, errno
 		}
 		heard := fsys.ops.service()
-		p.mu.Lock()
-		p.cutOff, p.noCut = true, heard
-		p.mu.Unlock()
+		fsys.pins.noCut.Store(&heard)
 	}
 	if errno := fsys.apply(ctx, pn); errno != 0 {
 		return nil, errno
@@ -251,10 +236,7 @@ func (fsys *filesystem) fsync(ctx context.Context, f *file, req *guestpb.HomeHan
 	if pn := fsys.pins.held(f.handle.GetNode()); pn != nil {
 		pn.busy.Lock()
 		defer pn.busy.Unlock()
-		fsys.pins.mu.Lock()
-		mine := pn.holder == f
-		fsys.pins.mu.Unlock()
-		if mine {
+		if pn.holder.Load() == f {
 			if errno := fsys.apply(ctx, pn); errno != 0 {
 				return errno
 			}
