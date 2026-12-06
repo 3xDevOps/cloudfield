@@ -35,6 +35,16 @@ var trackedModes = map[int]bool{
 // here starts off.
 var modeDefaults = map[int]bool{7: true, 25: true}
 
+// freshTerminalReset undoes what a full-screen program that died without
+// restoring the terminal leaves for a new shell: an unfinished string
+// sequence, the alternate screen, mouse and focus reports, bracketed paste,
+// application cursor keys, a hidden cursor, no autowrap, and its colors.
+// RIS would also erase the scrollback. It leaves the alternate screen with
+// 1047, not 1049: 1049 also restores the saved cursor when the normal
+// screen is already active, and a shell that never saved one would find its
+// prompt in the top-left corner.
+const freshTerminalReset = "\x1b\\\x1b[?1047;1;9;1000;1002;1003;1004;1005;1006;1015;1016;2004l\x1b[?7;25h\x1b[0m"
+
 type modeScanState uint8
 
 const (
