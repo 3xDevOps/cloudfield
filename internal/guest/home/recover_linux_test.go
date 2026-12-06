@@ -532,6 +532,29 @@ func TestOneResenderPerRecord(t *testing.T) {
 	}
 }
 
+// A retake whose handle was reopened is sent again only for a lock still
+// believed held: a close whose LockRelease ended without an answer while
+// the reopen was out gave the lock up.
+func TestRetakeAfterAReopenOnlyForALockStillHeld(t *testing.T) {
+	tab := lockTableFor(t)
+	id := lockID{node: 1, owner: 5}
+	tab.opened(1, 0, 1)
+	take(tab, id, 1, 1, 0, 9, unix.F_RDLCK)
+	closing := testReleasingOwner(tab, id)
+	tab.newRun("run-b")
+	_, retakes, err := tab.recover(noWait())
+	if err != nil || len(retakes) != 1 {
+		t.Fatalf("recover = retakes %+v, %v; want one", retakes, err)
+	}
+	again, why := tab.retook(&retakes[0], lockAnswer{run: "run-b", errno: unix.EBADFD}, false, func() syscall.Errno {
+		tab.lostOwnerRelease(closing)
+		return 0
+	})
+	if again || why != "" {
+		t.Errorf("retook = again %v, fence %q; want neither for a lock given up", again, why)
+	}
+}
+
 // A new run forgets the Release out of a handle, which may still run: the
 // recovery takes nothing again through that handle.
 func TestRecoveryTakesNothingThroughAClosingHandle(t *testing.T) {
