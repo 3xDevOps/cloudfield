@@ -73,6 +73,7 @@ stays_line() {
 \\%^$1:[0-9]+:$2\$%d"
 }
 
+stays 'docs/edge\.md' 'the same command is `aether device approve <id>` \(and `aether device list`\)' # people on a client older than v0.8.7-beta.15, which lacks the new name
 stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
@@ -138,14 +139,12 @@ stays_line 'packaging/systemd/aether-edge\.service' 'Description=Aether edge \(s
 stays_line 'packaging/systemd/aether-edge-update\.service' 'Description=Aether edge automatic update' # systemctl on edge hosts: edge owner, #1421
 stays_line 'packaging/systemd/aether-edge-update\.timer' 'Description=Aether edge automatic update window' # systemctl on edge hosts: edge owner, #1421
 stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Description=Aether edge: finish an update a reboot interrupted' # systemctl on edge hosts: edge owner, #1421
-stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.description="Aether edge: GitHub sign-in and relay for Aether servers" \\' # docker inspect: edge owner, #1421
 # GitHub redirects these; the rename plan's "Phase 4: the repositories"
 # keeps them under 3xDevOps/Aether.
 stays_line 'packaging/systemd/aether-edge\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md' # systemctl, then GitHub's redirect
 stays_line 'packaging/systemd/aether-edge-update\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
 stays_line 'packaging/systemd/aether-edge-update\.timer' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
 stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
-stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.source="https://github\.com/3xDevOps/Aether" \\' # registries, then GitHub's redirect
 
 # Hints that still tell a person to type aether or aether-server. Each
 # group is one reason the old spelling must stay, from the pull requests
@@ -175,10 +174,9 @@ stays 'cmd/aether-server/install\.go' '"aether (login|link|mcp)' # a person at a
 stays 'cmd/aether/init\.go' 'aether link <host>:2222' # a person at a client that has not connected yet
 stays 'internal/sshd/server\.go' '(on this machine run `aether login\%\[1\]s`, then `aether link --claim <code>\%\[1\]s`|in another terminal `aether link 127\.0\.0\.1:\%\[2\]s`)' # the first-admin banner, before any client gate; --claim also takes aether:// links
 stays 'internal/sshd/connector\.go' '(a code from aether mcp|binds it with aether member link --reviewer|role with aether member role)' # a browser on the connector consent page, for another computer
-stays 'internal/edge/proto/refused\.go' '(\\n|")  (aether device (approve \%s|list)|sudo aether-server device (approve \%s|review))(\\n|")' # the edge's refusal banner: nothing gates client or server version
-stays 'internal/edge/service/account\.go' '"aether member transfer' # an edge page: the edge gates no version
-stays 'internal/edge/service/pages\.go' 'run aether login again' # an edge page: the edge gates no version
-stays 'docs/edge\.md' '(  aether device approve <device id>|  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
+stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
+stays 'internal/edge/proto/refused\.go' '(\\n|")  sudo aether-server device (approve \%s|review)(\\n|")' # the edge's refusal banner: the server host it names may predate cloudfield-server
+stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
 stays 'docs/install\.md' '`aether (login` and|link --claim <code>` on your computer)' # people comparing setup's steps in cmd/aether-server/install.go
 stays 'docs/quickstart\.md' ' {7}aether (login|link --claim <server id>-<secret>|mcp|link my-server\.tail1234\.ts\.net)$' # people comparing setup's steps in cmd/aether-server/install.go
 stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer

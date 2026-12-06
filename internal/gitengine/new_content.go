@@ -442,8 +442,11 @@ func newContentError(limitErr error, held heldContent, need, limit uint64, files
 // first: the caller holds repoMaintenanceMu, so no evidence prune can drop
 // an object counted as held before the copy, and the pack is indexed with
 // --strict, so a copy that names an object nobody holds fails rather than
-// retaining a broken tree.
-func (e *Engine) retainNewObjects(ctx context.Context, staging string, held heldContent, commit, base, ref string) error {
+// retaining a broken tree. ref moves only once every object commit's tree
+// reaches in the repository came in the copy, was given to the session or
+// is its own, in store or checkout (refuseUnheld); the commit is the
+// server's, over base.
+func (e *Engine) retainNewObjects(ctx context.Context, run domain.RunID, store, checkout, staging string, held heldContent, commit, base, ref string) error {
 	listingLimit := MaxEvidenceInputBytes + (1 << 20)
 	listing, over, err := e.gitBareBounded(ctx, staging, listingLimit, "rev-list", "--objects", commit, "--not", base)
 	if err != nil {
@@ -494,6 +497,14 @@ func (e *Engine) retainNewObjects(ctx context.Context, staging string, held held
 		return newContentError(ErrEvidenceStorageLimit, held, total, MaxEvidenceInputBytes, largest(blobs), false)
 	}
 	if err = e.copyObjects(ctx, staging, held.repo, names.String()); err != nil {
+		return err
+	}
+	given, err := e.givenTips(ctx, run, held.repo, store, store, checkout)
+	if err != nil {
+		return err
+	}
+	s := sessionObjects{run: run, store: store, checkout: checkout, repo: held.repo, given: given}
+	if err = e.refuseUnheld(ctx, s, held.repo, e.gitEnv(), []string{commit + "^{tree}"}, missing); err != nil {
 		return err
 	}
 	if _, err = e.git(ctx, held.repo, "update-ref", ref, commit, ""); err != nil {

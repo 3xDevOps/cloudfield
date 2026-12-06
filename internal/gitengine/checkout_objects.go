@@ -22,6 +22,10 @@ const maxObjectPasses = 5
 // objectLinked, when set, runs after each object file is linked.
 var objectLinked func(name string)
 
+// looseFolderOpened, when set, runs with a loose-object folder's destination
+// after the folder is opened and before it is listed.
+var looseFolderOpened func(dst string)
+
 // errDeletedFile is linkOpenFile's error for a file no name leads to any more.
 var errDeletedFile = errors.New("the file was deleted")
 
@@ -102,6 +106,9 @@ func linkObjectsPass(ctx context.Context, objects *os.Root, dst string, copies *
 		if name == "pack" {
 			folderChanged, err = linkPacks(ctx, src, filepath.Join(dst, name), copies)
 		} else {
+			if looseFolderOpened != nil {
+				looseFolderOpened(filepath.Join(dst, name))
+			}
 			folderChanged, err = linkLoose(ctx, src, filepath.Join(dst, name), copies)
 		}
 		_ = src.Close()
@@ -115,7 +122,9 @@ func linkObjectsPass(ctx context.Context, objects *os.Root, dst string, copies *
 
 func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
 	files, err := fs.ReadDir(src.FS(), ".")
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
 		return false, err
 	}
 	if err = os.MkdirAll(dst, 0o700); err != nil {

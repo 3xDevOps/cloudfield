@@ -295,7 +295,20 @@ and reads no system or user git configuration. A git outside any view
 reads objects a view's git wrote only as a pack it indexes itself. The session-end commit object is
 written outside a view, from the tree and parents git wrote in one, because
 `ssh-keygen` signs it; the pack, branch and index it adds to the checkout's
-`.git` are written by the server through handles that follow no link. A
+`.git` are written by the server through handles that follow no link.
+For a checkout on the server, before the session-end commit, a publish
+of the session's branch or an evidence capture moves a ref, the server
+indexes the objects the new commit reaches (for a capture, its tree) by
+their content into a scratch repository that borrows only the workspace
+repository's objects. There it lists every object the commit reaches that
+what the session was given does not: the fork point, the tips of the
+workspace repository's refs the session holds with content that hashes to
+their ids and, for a publish, the branch's tip. Each listed object must
+have come from the session as bytes the server indexed, be in the
+session's own objects with content that hashes to its id, or, for the
+commit, be what the file or link the index names it for hashes to. A
+folder's tree counts when every entry it lists does. Otherwise the server refuses with `session <id> names
+object <id>, which it does not hold under that id`, and no ref moves. A
 view that cannot be set up refuses the command with the step that failed,
 for example `git view: bind <path>: <error>`; it is never run again without
 one. The server starts git in a view of its checkouts folder at startup, before it
@@ -304,8 +317,9 @@ back. Each view copies the host's mounts as it starts, so on a host with
 more than 3,000 mounts every start logs `serve: this host has <n> mounts`. A
 server that does not run as root, or runs in a container whose profile
 forbids mounts, cannot set up a view and needs
-`cloudfield-server config set git-view false`. With it off, every start
-logs `staging git is not confined` and `cloudfield-server status` says so.
+`cloudfield-server config set git-view false`. With it off, staging git
+is no longer limited to the checkout's own objects, every start logs
+`staging git is not confined` and `cloudfield-server status` says so.
 A session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers

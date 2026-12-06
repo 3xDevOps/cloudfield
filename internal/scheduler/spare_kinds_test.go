@@ -133,7 +133,7 @@ func TestAClaimSendsTheInstructionsAnAgentWithoutASystemPromptIsOwed(t *testing.
 		t.Fatalf("the launch made %v, %v; want the spare %s", run, err, spare)
 	}
 	e.opened(t, spare)
-	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI}))
+	want := withInstructions("say pong again", e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}))
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
 		t.Fatalf("prompts %+v, want the task with the instructions", prompts)
 	}
@@ -259,7 +259,7 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	e.opened(t, spare)
 	// The conversation the claim opens is the subsession's: its
 	// instructions name the lead.
-	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI})
+	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
 	meta, _ := agent.sessionNew(t)
 	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.conversations() != 1 {
 		t.Fatalf("the claimed spare's agent opened its conversation with %v, want once with instructions that name the lead %s", meta, parent.ID)

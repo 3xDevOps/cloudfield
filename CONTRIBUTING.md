@@ -182,8 +182,9 @@ change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
 `docs/` or root-level `*.md` files runs the public audit and nothing else.
-Marking a pull request ready runs the integration and dashboard end-to-end
-suites once. The merge queue runs those and the pull request jobs on every change before it reaches `main`,
+The merge queue runs those and the integration and dashboard end-to-end
+suites on every change before it reaches `main` (`gh workflow run
+ci-ready.yml --ref <branch>` runs the latter on a branch before then),
 and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
 Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
@@ -919,7 +920,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
 `packaging/edge/upgrade.json` records what an edge upgrade needs:
 `min_upgrade_from`, the `manual_steps` an operator must take, and the edge
 store schema, protocol and file hashes. A pull request that adds an edge
-migration, protocol version or `AETHER_EDGE_*` variable, or changes the edge
+migration, protocol version or `CLOUDFIELD_EDGE_*` variable, or changes the edge
 image or unit, updates it; `go test ./internal/edge/cmd/release-edge` fails
 until it does. Never remove a step. `min_upgrade_from` and each step's `since`
 name a beta or stable release, never a `-nightly.N` tag: an edge orders itself

@@ -107,6 +107,21 @@ type mockHost struct {
 	execs []*mockExec
 	// hold, when set, runs before each adapter starts.
 	hold func()
+	// prepared counts the containers asked for the next start.
+	prepared int
+}
+
+func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prepared++
+	return nil
+}
+
+func (h *mockHost) preparedCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.prepared
 }
 
 func (*mockHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
@@ -488,7 +503,7 @@ func TestAnEntryListsEachCardOnce(t *testing.T) {
 
 // TestATurnsEndStopsItsAdapterAndStartsTheNext: the adapter that ran a turn
 // is stopped once the turn ends, a new one is started for the next turn, and
-// the next prompt goes to it.
+// the next prompt goes to it. Each start asks for a container for the next.
 func TestATurnsEndStopsItsAdapterAndStartsTheNext(t *testing.T) {
 	w := newQueueWorld(t)
 	first := w.prompt("run echo one", "k0")
@@ -502,6 +517,12 @@ func TestATurnsEndStopsItsAdapterAndStartsTheNext(t *testing.T) {
 	}
 	if !w.host.started()[0].stopped() {
 		t.Fatal("the adapter whose turn ended still runs")
+	}
+	for w.host.preparedCount() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d containers prepared, want one after each of the 2 starts", w.host.preparedCount())
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	second := w.prompt("run echo two", "k1")
 	if e := w.until(second.ID, protocol.AssistantQueueDone); e.Reply != "two\n" {
@@ -530,6 +551,20 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.until(first.ID, protocol.AssistantQueueFailed)
+	// endTurn may have started the next adapter under the queue lock that
+	// ended the entry; stop it so the prompt below starts the one held.
+	m := w.svc.member(w.member)
+	m.queue.Lock()
+	restarted := m.live() != nil
+	m.queue.Unlock()
+	if restarted {
+		m.op.Lock()
+		err := w.svc.stop(t.Context(), m)
+		m.op.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	spy := &pauseSpy{reached: make(chan struct{})}
 	w.svc.cfg.Caller = func(domain.MemberID) tools.Caller { return spy }
@@ -546,6 +581,13 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		next <- err
 	}()
 	<-starting
+	m.mu.Lock()
+	running := m.running
+	m.mu.Unlock()
+	if running == "" {
+		close(release)
+		t.Fatal("the next adapter starts with no entry running, want the next entry's start")
+	}
 	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), socketName)
 	called := make(chan error, 1)
 	go func() {

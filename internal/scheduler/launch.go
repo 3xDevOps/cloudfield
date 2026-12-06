@@ -706,7 +706,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	coordination := s.coordinationSeam()
 	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI {
 		var err error
-		native, err = profile.PrepareNativeLaunch(coordtransport.MountDir, argv, plan.Env)
+		native, err = profile.PrepareNativeLaunch(s.createdDir(), argv, plan.Env)
 		if err != nil {
 			return nil, fmt.Errorf("prepare native coordination: %w", err)
 		}
@@ -734,11 +734,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 			}
 		}
 		s.keepLaunchHold(run.ID, release)
-		if !run.ACP {
-			var ownerErr error
-			if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
-				return nil, ownerErr
-			}
+		var ownerErr error
+		if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+			return nil, ownerErr
 		}
 	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.
@@ -1010,7 +1008,7 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: agent %q has no model flag; launch it without a model", harnessName)
 	}
 	if task != "" && !profile.CarriesInstructions() && !packed {
-		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI()),
+		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()),
 			&domain.Run{WorkspaceID: workspace, MemberID: member, Extras: extras}, false, nil)
 		if ierr != nil {
 			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
@@ -1030,7 +1028,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 	if run.ACP || pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI()), run, true, pack)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()), run, true, pack)
 	if err != nil {
 		return nil, err
 	}

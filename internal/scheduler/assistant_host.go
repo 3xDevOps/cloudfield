@@ -51,7 +51,7 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 // a reset could not discard. Codex keeps none in a fresh home.
 var assistantEnv = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
-// StartAssistantExec starts spec in a new assistant container for the
+// StartAssistantExec starts spec in a container no exec ran in for the
 // member, installing agent's adapter first when needed and calling
 // installing before an install. Each start replaces the container and
 // prepares the home, so nothing the agent wrote outside its sign-in and
@@ -137,10 +137,10 @@ func (s *Scheduler) removeAssistantLoginTranscripts(ctx context.Context, member 
 }
 
 // freshAssistantContainer removes the member's assistant container,
-// installs agent's adapter, prepares the assistant home and starts a new
-// container. A new container would end a running sign-in, so it refuses
-// while one runs; for signIn, the agent being signed in, a running sign-in of
-// that agent returns no container and no error. A start, but not a sign-in,
+// installs agent's adapter, prepares the assistant home and starts the ready
+// container or a new one. A new container would end a running sign-in, so it
+// refuses while one runs; for signIn, the agent being signed in, a running
+// sign-in of that agent returns no container and no error. A start, but not a sign-in,
 // is refused once a sign-in file held keys Aether does not keep.
 func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.MemberID, agent string, installing func(), signIn string) (runtime.ID, error) {
 	profile, ok := harness.Lookup(agent)
@@ -195,7 +195,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 		if err = s.markAssistantSignIn(member, signIn); err != nil {
 			return "", err
 		}
-		return s.createAssistantContainer(ctx, member)
+		return s.takeAssistantContainer(ctx, member)
 	}
 	if len(removed) > 0 {
 		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Cloudfield does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
@@ -203,7 +203,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	if err = s.verifyAssistantSignIn(ctx, member, agent); err != nil {
 		return "", err
 	}
-	return s.createAssistantContainer(ctx, member)
+	return s.takeAssistantContainer(ctx, member)
 }
 
 // StopAssistantExec stops an adapter an earlier session or server process

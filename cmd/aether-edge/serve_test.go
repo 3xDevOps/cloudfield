@@ -244,7 +244,7 @@ func TestServeWithoutConfigurationSaysWhatIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	out, err := edgeCommand(dir, []string{"AETHER_EDGE_DATA=" + filepath.Join(dir, "data")}, "serve").CombinedOutput()
 	var exit *exec.ExitError
-	want := `aether-edge: --signin-origin must be https://host[:port], not ""; set it or AETHER_EDGE_SIGNIN_ORIGIN` + "\n"
+	want := `aether-edge: --signin-origin must be https://host[:port], not ""; set it or CLOUDFIELD_EDGE_SIGNIN_ORIGIN` + "\n"
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || string(out) != want {
 		t.Fatalf("serve with no configuration: %v\n%s", err, out)
 	}

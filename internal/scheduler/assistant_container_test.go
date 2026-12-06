@@ -52,7 +52,7 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		writeHomeFile(t, memberHome, rel, content)
 	}
 
-	cid, err := e.sched.createAssistantContainer(ctx, e.member.ID)
+	cid, _, err := e.sched.createAssistantContainer(ctx, e.member.ID, assistantCreationKey(e.member.ID))
 	if err != nil {
 		t.Fatalf("createAssistantContainer: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestDiscardAssistantStateKeepsOnlyTheSignIns(t *testing.T) {
 		}
 	})
 	withCoordination(t, e)
-	cid, err := e.sched.createAssistantContainer(t.Context(), e.member.ID)
+	cid, _, err := e.sched.createAssistantContainer(t.Context(), e.member.ID, assistantCreationKey(e.member.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -165,7 +165,9 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
 		return
 	}
-	if strings.HasPrefix(method, "knowledge.") {
+	// knowledge.delivery names a session, not a workspace, and answers
+	// nothing but the switch where it is off.
+	if strings.HasPrefix(method, "knowledge.") && method != protocol.MethodKnowledgeDelivery {
 		if perr := refuseKnowledge(r.Context(), backend, method, params); perr != nil {
 			writeError(w, StatusFor(perr.Code), perr)
 			return

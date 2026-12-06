@@ -871,7 +871,7 @@ func TestAClosedVMKeepsOnlyItsDisksAndRelaunchStartsItFromThem(t *testing.T) {
 	if _, err := s2.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Relaunch: %v", err)
 	}
-	if containerState(e.container(t, run.ID)) != "running" || !slices.Equal(sr.command(cid), wrapTUICommand(nil)) {
+	if containerState(e.container(t, run.ID)) != "running" || !slices.Equal(sr.command(cid), wrapTUICommand(coordtransport.MountDir, nil)) {
 		t.Fatalf("Relaunch left the VM %s with the command %q, want it running a bare shell", containerState(e.container(t, run.ID)), sr.command(cid))
 	}
 	if methods := rt.all()[before].agent.Methods(); !slices.Contains(methods, acp.AgentMethodSessionResume) {
@@ -958,9 +958,9 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 			if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.IdleWake {
 				t.Fatalf("sidecar %+v (%v), want the idle wake the new terminal loads", sc, err)
 			}
-			supervisor := wrapTUICommand(nil)
+			supervisor := wrapTUICommand(coordtransport.CloudfieldMountDir, nil)
 			if session != "" {
-				supervisor = wrapResumeCommand(nil)
+				supervisor = wrapResumeCommand(coordtransport.CloudfieldMountDir, nil)
 			}
 			command := sr.command(e.cid(t, run.ID))
 			if len(command) < 3 || !slices.Equal(command[:len(command)-3], supervisor) {

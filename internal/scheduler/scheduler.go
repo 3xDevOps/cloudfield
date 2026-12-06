@@ -371,6 +371,9 @@ type Scheduler struct {
 	loginLocks            map[domain.MemberID]*sync.Mutex
 	terminals             map[domain.MemberID]*terminalSupervision
 	credentialUsers       map[*credentialUserReservation]struct{}
+	// assistantReady holds each member's ready assistant container. Guarded
+	// by mu; an entry changes only under the member's assistantLock.
+	assistantReady map[domain.MemberID]*readyAssistant
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
@@ -631,6 +634,9 @@ type supervised struct {
 	// one left with the agent, once this one reattached to its keeper.
 	keeperDelivered []string
 	keeperAdopted   bool
+	// openCause is why the next Enhanced open happens, when the kind of
+	// open does not say it: a pause or sleep its open restores after.
+	openCause string
 	// resuming is set while Resume reconnects to the agent's keeper.
 	resuming bool
 	// spendMu orders charge calls; uncharged holds the tokens of a spend
@@ -1207,7 +1213,8 @@ func recoveryError(ctx context.Context, err error) error {
 	return err
 }
 
-// Close stops supervision and the Start loops. Containers keep running.
+// Close stops supervision and the Start loops and destroys the ready
+// assistant containers. Other containers keep running.
 func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	s.superCancel()
@@ -1219,11 +1226,16 @@ func (s *Scheduler) Close() error {
 		})
 	}
 	step("github sign-ins", "GitHub sign-ins under way to end", s.closeGitHubOAuth)
-	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, and the start of an Enhanced session's agent", s.wg.Wait)
+	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, the start of an Enhanced session's agent, and the restart of a killed one", s.wg.Wait)
 	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
 	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
 	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
-	return stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals)
+	released := stoplog.Step("scheduler: ready assistant containers", "each to be destroyed, for 30 seconds at most", func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.ReleaseReadyAssistantContainers(ctx)
+	})
+	return errors.Join(released, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {
@@ -1421,7 +1433,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		env[coordtransport.BackgroundEnv] = "1"
 	}
 	if run.Mode.Interactive() || run.ACP {
-		argv = wrapTUICommand(argv)
+		argv = wrapTUICommand(s.createdDir(), argv)
 	}
 	return runtime.Spec{
 		Name:              string(run.ID),

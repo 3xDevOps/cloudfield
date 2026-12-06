@@ -30,6 +30,10 @@ const (
 	evidencePruneKeep    = "aether-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
+	// evidencePushWait bounds the gc's wait for pushes in flight, so a push
+	// held open cannot postpone it past one attempt, and leaves it the rest
+	// of evidencePruneTimeout to run.
+	evidencePushWait = evidencePruneTimeout / 2
 
 	// Evidence diff statistics are metadata, not patch content. Keep both the
 	// subprocess output and the parsed facts bounded before either can grow a
@@ -197,7 +201,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	} else {
 		var held heldContent
 		if held, err = e.heldRepo(run); err == nil {
-			err = e.retainNewObjects(ctx, staging, held, commit, base, ref)
+			err = e.retainNewObjects(ctx, run, store, checkout, staging, held, commit, base, ref)
 		}
 	}
 	if err != nil {
@@ -388,27 +392,51 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	// tries the other, and goes round again until one try succeeds: a
 	// stream of launches leaves the engine locks to try, and a busy engine
 	// lock leaves the moments the workspace has no clone running.
+	// Once it holds them all, it waits for the pushes in flight holding
+	// nothing, up to evidencePushWait, then runs anyway; a push takes none
+	// of these locks, and waits only for a running gc (startGC).
 	lock := e.repoLock(ws)
+	pushWait := time.NewTimer(e.evidencePushWait)
+	defer pushWait.Stop()
+	overdue := false
+	var end func()
 	for {
-		lock.Lock()
-		if e.fileWriteMu.TryLock() {
-			if e.repoMaintenanceMu.TryLock() {
+		for {
+			lock.Lock()
+			if e.fileWriteMu.TryLock() {
+				if e.repoMaintenanceMu.TryLock() {
+					break
+				}
+				e.fileWriteMu.Unlock()
+			}
+			lock.Unlock()
+			e.fileWriteMu.Lock()
+			e.repoMaintenanceMu.Lock()
+			if lock.TryLock() {
 				break
 			}
+			e.repoMaintenanceMu.Unlock()
 			e.fileWriteMu.Unlock()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 		}
-		lock.Unlock()
-		e.fileWriteMu.Lock()
-		e.repoMaintenanceMu.Lock()
-		if lock.TryLock() {
+		var pushed <-chan struct{}
+		if pushed, end = e.startGC(ws, overdue); end != nil {
 			break
 		}
 		e.repoMaintenanceMu.Unlock()
 		e.fileWriteMu.Unlock()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+		lock.Unlock()
+		select {
+		case <-pushed:
+		case <-pushWait.C:
+			overdue = true
+		case <-ctx.Done():
+			return fmt.Errorf("gitengine: wait for the pushes into %s: %w", ws, ctx.Err())
 		}
 	}
+	defer end()
 	defer e.fileWriteMu.Unlock()
 	defer e.repoMaintenanceMu.Unlock()
 	defer lock.Unlock()

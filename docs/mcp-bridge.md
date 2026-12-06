@@ -32,6 +32,10 @@ assets:
 /run/aether/co-authors            server-generated commit trailers
 ```
 
+A Docker session created by this release also shows the same directory at
+`/run/cloudfield`; a session micro VM has only `/run/aether`, so a
+configuration that names `/run/cloudfield` must fall back to `/run/aether`.
+
 These are Cloudfield-owned surfaces, not caller-provided mounts. Caller mounts
 cannot shadow the coordination directory, `/opt/aether`, `/opt/cloudfield` or
 either CLI path; a workspace mount targeting one is refused with

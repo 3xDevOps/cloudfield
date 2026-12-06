@@ -17,6 +17,7 @@ import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberS
 import { counted, escapeInvisible, quoted, Sha256Row, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
+import { loadLinear } from '@/store/linear'
 
 /** signinfile.MinPassphrase, counted in code points as the server counts runes. */
 export const minPassphrase = 15
@@ -219,13 +220,15 @@ function Reason({ text }: { text: string }) {
 }
 
 function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
-  const action = s.outcome === 'add' ? `as login ${quoted(s.login)}, not shared` : <Reason text={s.reason ?? ''} />
+  const linearKey = s.outcome === 'add' && s.agent === 'linear'
+  const action = linearKey ? 'as your Linear key' : s.outcome === 'add' ? `as login ${quoted(s.login)}, not shared` : <Reason text={s.reason ?? ''} />
+  const words = linearKey ? ['Would save', 'Saved'] : outcomeWords[s.outcome]
   return (
     <InsetListItem className="flex-wrap items-start">
       <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
         <span className="text-ui break-words text-text">{s.agent} · {visible(s.login)}</span>
         <span className="text-ui-sm break-words text-muted">{visible(s.kind)}{s.account && <>; the file says {visible(s.account)}</>}</span>
-        <span className="text-ui-sm break-words text-muted">{outcomeWords[s.outcome][done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
+        <span className="text-ui-sm break-words text-muted">{words[done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
       </span>
       {s.moves && s.outcome === 'add' && <Badge tone="needs-you">Moves</Badge>}
     </InsetListItem>
@@ -234,16 +237,19 @@ function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
 
 /** What a finished import did, as `cloudfield import --logins` prints it after the rows. */
 function importedLines(res: MemberSignInsImportResult): string[] {
-  const added = res.sign_ins.filter((s) => s.outcome === 'add')
+  const adds = res.sign_ins.filter((s) => s.outcome === 'add')
+  const added = adds.filter((s) => s.agent !== 'linear')
   const moved = added.filter((s) => s.moves)
   const failed = res.sign_ins.filter((s) => s.outcome === 'failed').length
   const lines = [added.length > 0 ? `Added as logins: ${added.map((s) => `${visible(s.login)} (${s.agent})`).join(', ')}.` : 'Added no logins.']
   if (moved.length > 0) lines.push(`Moved here: ${moved.map((s) => `${s.agent} ${visible(s.login)}`).join(', ')}. The vendor replaces these at each refresh, so each works on one server at a time: stop using them on the old server.`)
-  if (failed > 0) lines.push(`${counted(failed, 'sign-in')} of ${res.sign_ins.length} failed; ${added.length} added, ${res.sign_ins.length - added.length - failed} skipped.`)
+  if (failed > 0) lines.push(`${counted(failed, 'sign-in')} of ${res.sign_ins.length} failed; ${adds.length} added, ${res.sign_ins.length - adds.length - failed} skipped.`)
   return lines
 }
 
 /** Import of a sign-ins file (`.age`): its passphrase, the server's preview, then the import of what the preview showed. The passphrase and file stay in this component's state only, gone when it closes. */
+const savesLinear = (r: MemberSignInsImportResult) => r.sign_ins.some((s) => s.agent === 'linear' && s.outcome === 'add')
+
 export function SignInsImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const [content, setContent] = useState<string | null>(null)
   const [passphrase, setPassphrase] = useState('')
@@ -304,11 +310,14 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
       setContent(null)
       setPassphrase('')
       onImported()
+      if (savesLinear(result)) void loadLinear(useStore, client)
     } catch (err) {
       if (!open.current) return
       if (outcomeUnknown(err)) {
-        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
+        const where = savesLinear(preview) ? 'your logins in Settings → Agents, your Linear key in Settings → Connections → Linear' : 'your logins in Settings → Agents'
+        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
         onImported()
+        if (savesLinear(preview)) void loadLinear(useStore, client)
       } else {
         setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
       }

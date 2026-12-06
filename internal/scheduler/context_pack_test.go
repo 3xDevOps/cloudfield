@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memory"
@@ -223,7 +224,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				!strings.Contains(d.Body, seed.ruleText) || !strings.Contains(d.Body, `<cloudfield-context session="`+string(run.ID)+`" version="1" hash="`) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
-			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction, coordhooks.NewCLI)) ||
+			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)) ||
 				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.Body, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the pack in the brief's slot", got)
 			}
@@ -325,7 +326,7 @@ func recordUpdate(t *testing.T, e *testEnv, run domain.RunID) *store.KnowledgeDe
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update",
+	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update", Member: e.member.ID,
 		Event: store.KnowledgeUpdate, Channel: "file", Body: "update"})
 	if err != nil {
 		t.Fatal(err)

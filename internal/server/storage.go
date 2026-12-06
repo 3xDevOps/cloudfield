@@ -349,6 +349,7 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 var memberVMs = []struct{ prefix, reason string }{
 	{"terminal-", "Environment VM disks, with what the member installed; deleted when the environment is removed"},
 	{"assistant-install-", "VM that installs the assistant's agent; deleted when the install ends"},
+	{"assistant-next-", "Assistant VM disks, of the second VM the assistant takes turns with; deleted when the member's assistant is removed, or 5 minutes after the last start while it waits unused"},
 	{"assistant-", "Assistant VM disks; deleted when the member's assistant is removed"},
 	{"harness-update-", "Agent updater VM disks; deleted when the update ends"},
 }

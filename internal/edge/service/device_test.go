@@ -3,10 +3,12 @@ package edge
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -340,7 +342,7 @@ func TestPagesRender(t *testing.T) {
 	b.post(t, "/device/confirm", url.Values{"user_code": {start.UserCode}, "decision": {"approve"}})
 	pollDevice(t, h, start.DeviceCode)
 	for path, want := range map[string]string{
-		"/device":   "aether login",
+		"/device":   "cloudfield login",
 		"/servers":  "No servers yet",
 		"/devices":  "laptop",
 		"/account":  "Delete this account",
@@ -399,5 +401,62 @@ func TestJoinPage(t *testing.T) {
 	}
 	if len(b.setCookies) != 0 {
 		t.Errorf("join page set cookies %q", b.setCookies)
+	}
+}
+
+// The pages name a client command as cloudfield, then as aether: a client
+// before v0.8.7-beta.15 has only aether, and a page cannot tell which
+// client its reader has. aether link stays alone: an aether:// link on
+// Windows goes through cmd.exe, which splits it at its &, and
+// cloudfield.cmd passes it on that way. aether-server stays: the server
+// host that runs it may predate cloudfield-server.
+func TestPagesNameTheClientAsCloudfield(t *testing.T) {
+	both := regexp.MustCompile(`<code>cloudfield ([^<]+)</code> or <code>aether ([^<]+)</code>`)
+	old := regexp.MustCompile(`aether (login|mcp|device|member|status|\{\{)`)
+	cloudfield := regexp.MustCompile(`<code>cloudfield (login|mcp|device|member|status|\{\{)`)
+	named := map[string]bool{}
+	err := fs.WalkDir(templateFS, "templates", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
+			return err
+		}
+		body, err := templateFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		pairs := both.FindAllSubmatch(body, -1)
+		for _, p := range pairs {
+			if !bytes.Equal(p[1], p[2]) {
+				t.Errorf("%s names cloudfield %q but aether %q", path, p[1], p[2])
+			}
+		}
+		if n := len(old.FindAll(body, -1)); n != len(pairs) {
+			t.Errorf("%s names an aether command %d times, %d of them after the cloudfield one", path, n, len(pairs))
+		}
+		if n := len(cloudfield.FindAll(body, -1)); n != len(pairs) {
+			t.Errorf("%s names a cloudfield command %d times, %d of them before the aether one", path, n, len(pairs))
+		}
+		named[path] = len(pairs) > 0
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []string{"account", "choose", "device", "devices", "retired"} {
+		if !named["templates/"+page+".html"] {
+			t.Errorf("templates/%s.html names no command as cloudfield, then aether", page)
+		}
+	}
+	h := newRecordingHarness(t)
+	b := signedInBrowser(t, h)
+	resp, page := b.post(t, "/device", url.Values{"user_code": {"BCDF-GHJK"}})
+	if want := "run cloudfield login or aether login again"; resp.StatusCode != http.StatusNotFound || !strings.Contains(page, want) {
+		t.Errorf("POST /device with an unknown code: %s, want a page containing %q\n%s", resp.Status, want, page)
+	}
+	start := startDevice(t, h)
+	h.exec(t, `UPDATE device_authorizations SET relay_origin = 'https://relay9.example.test'`)
+	resp, page = b.post(t, "/device", url.Values{"user_code": {start.UserCode}})
+	want := "cloudfield login --edge " + testRelay + " or aether login --edge " + testRelay
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(page, want) {
+		t.Errorf("POST /device for a sign-in started for another relay origin: %s, want a page containing %q\n%s", resp.Status, want, page)
 	}
 }
