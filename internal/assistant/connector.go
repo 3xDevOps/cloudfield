@@ -276,8 +276,8 @@ func (s *Service) GrantTurn(ctx context.Context, member domain.MemberID, grant, 
 
 // grantGate refuses the calls that pass without a card, the reversible
 // ones, in a connector turn whose grant was revoked, no longer acts for the
-// member, or does not cover the method, and, for a member who uses grants,
-// every one no running turn vouches for. A call the approver passed, such as
+// member, or does not cover the method, and every one no running turn
+// vouches for. A call the approver passed, such as
 // a relaying watch whose card was approved, is held and goes through: the
 // approver judged it, and the turn running when a parked card runs may be
 // another.
@@ -294,7 +294,7 @@ func (g grantGate) Call(ctx context.Context, method string, params json.RawMessa
 		if err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + err.Error()}
 		}
-		d, err := g.s.grants.Decide(ctx, grant.Call{Origin: live.ForGrant(entry != ""), Member: g.m.id, Method: method, Params: params})
+		d, err := g.s.authority(ctx, grant.Call{Origin: live.ForGrant(entry != ""), Member: g.m.id, Method: method, Params: params})
 		if err != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", g.m.id, "method", method, "error", err)
 		}
@@ -307,6 +307,15 @@ func (g grantGate) Call(ctx context.Context, method string, params json.RawMessa
 		}
 	}
 	return g.Caller.Call(ctx, method, params)
+}
+
+// authority is grant.Decide, except that a call no running turn vouches for
+// is unattended for every member, not only one who uses grants.
+func (s *Service) authority(ctx context.Context, c grant.Call) (grant.Decision, error) {
+	if !c.Origin.Running {
+		return s.grants.Unattended(ctx, c)
+	}
+	return s.grants.Decide(ctx, c)
 }
 
 // holds reports whether a call with method and params was passed and has

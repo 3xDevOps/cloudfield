@@ -51,9 +51,7 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 		c.exitNow(0)
 	})
 
-	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
-		t.Fatalf("assistant.start: %v", perr)
-	}
+	env.holdTurn(nil)
 	frames := env.watch(ctx, 0)
 	conn, err := net.Dial("unix", filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock"))
 	if err != nil {

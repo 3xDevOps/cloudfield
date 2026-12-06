@@ -159,6 +159,15 @@ func (m *memStore) DeleteAssistantQueue(_ context.Context, member domain.MemberI
 	return nil
 }
 
+// inTurn marks a queued turn running on m, as a person's prompt from the
+// dashboard does, so its calls are vouched for.
+func inTurn(m *member) *member {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
+	return m
+}
+
 // pendingCards waits until m has a pending card and returns those it has.
 func pendingCards(t *testing.T, svc *Service, m *member) []protocol.AssistantConfirmation {
 	t.Helper()

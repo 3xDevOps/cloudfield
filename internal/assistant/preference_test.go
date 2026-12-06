@@ -62,7 +62,7 @@ func newPrefFixture(t *testing.T) *prefFixture {
 	fake := &actionServer{}
 	f.svc = New(Config{Dir: filepath.Join(f.dir, "assistant"), Store: db, Host: f.host, Preferences: f.prefs, Caller: func(domain.MemberID) tools.Caller { return fake }})
 	t.Cleanup(func() { _ = f.svc.Close() })
-	f.m = f.svc.member(alice.ID)
+	f.m = inTurn(f.svc.member(alice.ID))
 
 	sock, err := os.MkdirTemp("", "pref-")
 	if err != nil {
