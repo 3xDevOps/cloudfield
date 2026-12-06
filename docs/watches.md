@@ -406,9 +406,9 @@ or `assistant`; neither offers the preferences methods.
 
 The built-in assistant's calls take their `source` from its connection:
 `watch.create` from it is always `assistant`, and naming another `source`
-is refused. Its `watch.update` that sets `relay_to`, or makes a watch that
-relays active again, makes the watch an assistant watch, adopted if you
-made it. An assistant watch of a member who uses
+is refused. Its `watch.update` that adds a session to `relay_to`, or makes
+a watch that relays active again, makes the watch an assistant watch,
+adopted if you made it. Any other change keeps the watch's source. An assistant watch of a member who uses
 [grants](assistant.md#grants-and-pause) relays nothing while they are paused
 and nothing into another member's session.
 

@@ -310,7 +310,7 @@ func TestTheAssistantsRelayStopsWhilePausedAndAtAnotherOwner(t *testing.T) {
 // TestAnAssistantUpdateThatRelaysTakesTheAssistantsChecks: while Ada is
 // paused, a relay her Assistant sets on her own watch, or resumes, is
 // refused as its own watch's would be and makes the watch adopted; her own
-// relay, and an Assistant change that leaves relaying alone, keep the
+// relay, and an Assistant change that adds no session to it, keep the
 // watch hers.
 func TestAnAssistantUpdateThatRelaysTakesTheAssistantsChecks(t *testing.T) {
 	t.Parallel()
@@ -341,8 +341,8 @@ func TestAnAssistantUpdateThatRelaysTakesTheAssistantsChecks(t *testing.T) {
 			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Paused: &resumed})
 			return err
 		}, protocol.WatchSourceAssistant, protocol.WatchStatusFailed},
-		{"the Assistant renames a relaying watch", true, func(id string, _ domain.RunID) error {
-			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Label: &label})
+		{"the Assistant renames a relaying watch, its card naming the same relay", true, func(id string, target domain.RunID) error {
+			_, err := h.svc.AssistantUpdate(h.ctx, h.ada.ID, protocol.WatchUpdateParams{WatchID: id, Label: &label, RelayTo: &[]string{string(target)}})
 			return err
 		}, protocol.WatchSourceDashboard, protocol.WatchStatusDelivered},
 	} {

@@ -601,7 +601,7 @@ func (s *Service) update(ctx context.Context, member domain.MemberID, p protocol
 			return protocol.WatchResult{}, s.heldRefusal(ctx, w, "take an end date")
 		}
 		now := s.now()
-		was := w.State
+		was, relayed := w.State, w.RelayTo
 		if len(p.Conditions) > 0 {
 			if w.Conditions, err = s.normalize(w.TargetKind, p.Conditions); err != nil {
 				return protocol.WatchResult{}, err
@@ -640,7 +640,8 @@ func (s *Service) update(ctx context.Context, member domain.MemberID, p protocol
 			}
 		}
 		resumed := w.State == protocol.WatchActive && was != protocol.WatchActive
-		if assistant && len(w.RelayTo) > 0 && (p.RelayTo != nil || resumed) && w.Source != protocol.WatchSourceAssistant {
+		added := slices.ContainsFunc(w.RelayTo, func(run domain.RunID) bool { return !slices.Contains(relayed, run) })
+		if assistant && len(w.RelayTo) > 0 && (added || resumed) && w.Source != protocol.WatchSourceAssistant {
 			w.Source, w.Adopted = protocol.WatchSourceAssistant, true
 		}
 		w.UpdatedAt = now
