@@ -41,7 +41,7 @@ machine has no microphone.
 | --- | --- | --- |
 | Platform | linux/amd64 or linux/arm64 | linux/amd64 with an NVIDIA GPU and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) |
 | Disk | 690 MB in the data directory, 1.2 GB free while installing, and a Debian image of about 100 MB | 1.9 GB in the data directory, 3.1 GB free while installing, and the `nvidia/cuda` CUDA 12 and cuDNN 9 runtime image, several GB |
-| Memory | about 0.8 GB while the engine runs, up to about 1.75 GB on a 120 s clip, near 1 GB during live dictation with no more per person | not measured |
+| Memory | about 0.8 GB while the engine runs and about 1 GB while it decodes, however long the clip and however many people dictate | not measured |
 | CPU | one decode at a time on `nproc / 4` cores (1 to 4), at nice 10; about 0.1 CPU-second per second of a recorded clip, and about 0.45 CPU-second per second of live speech, so half a core per person speaking | the engine runs with `--provider=cuda` |
 
 The engine starts only while the host's `MemAvailable` in `/proc/meminfo` is
@@ -132,6 +132,11 @@ through either [dashboard gateway](local-gateway.md)) with
 when the clip has no speech. Any approved member may call it; pending members,
 [connectors](connectors.md) and the [assistant](assistant.md) cannot.
 
+The server decodes a clip in pieces of under 10 s, so the engine's memory
+stays near 1 GB however long the clip is: while 10 s or more are left, it cuts
+at the quietest 0.3 s between 2 s and 9.67 s in. Each piece is padded,
+capitalized and joined as in [live dictation](#how-live-dictation-works).
+
 Limits:
 
 - Audio is a RIFF WAV of 16-bit little-endian PCM, mono, 16000 Hz, at most
@@ -180,10 +185,13 @@ quietest 0.3 s from 2 s in, and cuts there when it is quieter than 0.15 of the
 median loudness, or anyway once the piece reaches 10 s. A closed piece is
 decoded once and joins `committed`; the open piece is decoded again on each
 call. A piece under 3 s is padded to 3 s with silence first: alone, a pause
-that short makes the engine write a word nobody said, such as "Okay.". The
-first call and each call that decodes wait for the same one-at-a-time slot as
-`dictation.transcribe`, without its queue limit, so the engine is checked and
-restarted only while nothing decodes on it.
+that short makes the engine write a word nobody said, such as "Okay."; a piece
+under 0.25 s is not decoded. A piece that follows a full stop, question mark
+or exclamation mark starts with a capital letter: the engine ends most pieces
+with a full stop, yet starts one it hears as the middle of a sentence in lower
+case. The first call and each call that decodes wait for the same
+one-at-a-time slot as `dictation.transcribe`, without its queue limit, so the
+engine is checked and restarted only while nothing decodes on it.
 
 Limits: a dictation holds at most 120 s of audio; a member has one dictation
 at a time, and a new one replaces the old; at most 16 dictations exist at

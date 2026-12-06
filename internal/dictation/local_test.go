@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -202,6 +203,46 @@ func TestLiveCutsAtPauses(t *testing.T) {
 	}
 	if engine.warms != 1 {
 		t.Fatalf("the engine was warmed %d times; want once", engine.warms)
+	}
+}
+
+// A clip is decoded in pieces under 10 s that add up to it, and their text
+// is joined in order with hints applied.
+func TestTranscribeDecodesAClipInPieces(t *testing.T) {
+	engine := &recordingEngine{}
+	clip := slices.Concat(tone(7), silence(0.5), tone(9), silence(0.7), tone(8.3))
+	text, err := NewLocal(installedDir(t), engine).Transcribe(t.Context(), "m1", clip, []string{"syncd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := engine.decoded()
+	total, want := 0, make([]string, len(decoded))
+	for i, piece := range decoded {
+		if piece >= maxPiece {
+			t.Errorf("piece %d is %d bytes; want under %d", i, piece, maxPiece)
+		}
+		total += piece
+		want[i] = fmt.Sprintf("syncd %dms", piece/32)
+	}
+	if len(decoded) != 3 || total != len(clip) {
+		t.Fatalf("decoded %v; want 3 pieces that add up to the clip's %d bytes", decoded, len(clip))
+	}
+	if text != strings.Join(want, " ") {
+		t.Fatalf("Transcribe = %q; want %q", text, strings.Join(want, " "))
+	}
+}
+
+func TestSentenceCase(t *testing.T) {
+	for _, c := range []struct{ before, piece, want string }{
+		{"", "the start", "the start"},
+		{" so has my stick.", "the sentence", "The sentence"},
+		{" is it? ", "élan", "Élan"},
+		{" rose bushes, however", "and a number", "and a number"},
+		{" done!", "", ""},
+	} {
+		if got := sentenceCase(c.before, c.piece); got != c.want {
+			t.Errorf("sentenceCase(%q, %q) = %q; want %q", c.before, c.piece, got, c.want)
+		}
 	}
 }
 

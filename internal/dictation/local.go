@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -54,11 +56,7 @@ func (b *local) Transcribe(ctx context.Context, member domain.MemberID, pcm []by
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, protocol.DictationTimeout)
 	defer cancel()
-	text, err := b.engine.Transcribe(ctx, pcm)
-	if err != nil {
-		return "", err
-	}
-	return ApplyHints(text, hints), nil
+	return (&live{backend: b, hints: hints, pcm: pcm}).finish(ctx)
 }
 
 func (b *local) Open(ctx context.Context, _ domain.MemberID, hints []string) (Live, error) {
@@ -175,7 +173,7 @@ func (l *live) Text(ctx context.Context) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	return ApplyHints(l.text, l.hints), ApplyHints(tentative, l.hints), nil
+	return ApplyHints(l.text, l.hints), ApplyHints(sentenceCase(l.text, tentative), l.hints), nil
 }
 
 func (l *live) Finish(ctx context.Context) (string, error) {
@@ -186,12 +184,18 @@ func (l *live) Finish(ctx context.Context) (string, error) {
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, protocol.DictationTimeout)
 	defer cancel()
+	return l.finish(ctx)
+}
+
+// finish decodes the audio not yet committed in pieces under 10 s, so the
+// engine's memory does not grow with the length of a clip.
+func (l *live) finish(ctx context.Context) (string, error) {
 	for len(l.pcm) >= maxPiece {
-		if err = l.commit(ctx, cutAt(l.pcm)); err != nil {
+		if err := l.commit(ctx, cutAt(l.pcm)); err != nil {
 			return "", err
 		}
 	}
-	if err = l.commit(ctx, len(l.pcm)); err != nil {
+	if err := l.commit(ctx, len(l.pcm)); err != nil {
 		return "", err
 	}
 	return ApplyHints(l.text, l.hints), nil
@@ -204,9 +208,21 @@ func (l *live) commit(ctx context.Context, at int) error {
 	if err != nil {
 		return err
 	}
-	l.text += " " + text
+	l.text += " " + sentenceCase(l.text, text)
 	l.pcm = l.pcm[at:]
 	return nil
+}
+
+// sentenceCase returns piece, the text that follows before, with its first
+// letter in upper case when before ends a sentence: the engine ends most
+// pieces with a full stop, yet starts a piece it hears as the middle of a
+// sentence in lower case.
+func sentenceCase(before, piece string) string {
+	if before = strings.TrimSpace(before); before == "" || !strings.ContainsAny(before[len(before)-1:], ".?!") {
+		return piece
+	}
+	_, n := utf8.DecodeRuneInString(piece)
+	return strings.ToUpper(piece[:n]) + piece[n:]
 }
 
 // decode pads a piece under 3 s with silence: alone, a pause that short
