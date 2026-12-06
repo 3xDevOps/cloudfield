@@ -189,19 +189,19 @@ func TestOpenTerminalPreservesUpdaterPrecreateAndUnknownKeys(t *testing.T) {
 	}
 }
 
-// lateMemberStore runs after once, right after sweepCaches reads the members,
-// as a member who joins while a sweep runs would land.
+// lateMemberStore runs one function from after following each of
+// sweepCaches' member reads, as a member who joins while a sweep runs would land.
 type lateMemberStore struct {
 	store.Store
-	after func()
+	after []func()
 }
 
 func (s *lateMemberStore) ListMembers(ctx context.Context) ([]*domain.Member, error) {
 	members, err := s.Store.ListMembers(ctx)
 	pc, _, _, _ := goruntime.Caller(1)
-	if strings.HasSuffix(goruntime.FuncForPC(pc).Name(), ".sweepCaches") && s.after != nil {
-		after := s.after
-		s.after = nil
+	if strings.HasSuffix(goruntime.FuncForPC(pc).Name(), ".sweepCaches") && len(s.after) > 0 {
+		after := s.after[0]
+		s.after = s.after[1:]
 		after()
 	}
 	return members, err
@@ -251,11 +251,11 @@ func TestSweepKeepsTheHomeOfAMemberWhoJoinsDuringIt(t *testing.T) {
 	late := &lateMemberStore{Store: e.sched.cfg.Store}
 	e.sched.cfg.Store = late
 	var agent string
-	late.after = func() {
+	late.after = []func(){func() {
 		home := memberHome(t, e, createCacheTestMember(t, e, "New"))
 		writeHomeFile(t, home, ".local/bin/claude", "agent")
 		agent = filepath.Join(home, ".local/bin/claude")
-	}
+	}}
 	e.sched.sweepCaches(t.Context(), false)
 	if _, err := os.Stat(agent); err != nil {
 		t.Fatalf("new member's home removed: %v", err)
@@ -269,10 +269,26 @@ func TestSweepKeepsTheCacheOfAMemberWhoJoinsDuringIt(t *testing.T) {
 	late := &lateMemberStore{Store: e.sched.cfg.Store}
 	e.sched.cfg.Store = late
 	var cache string
-	late.after = func() {
+	late.after = []func(){func() {
 		cache = writeCacheFixture(t, e, createCacheTestMember(t, e, "New"), "runs", 4096)
-	}
+	}}
 	e.sched.sweepCaches(t.Context(), false)
 	requireCacheExists(t, cache, true)
+	swept()
+}
+
+func TestSweepKeepsTheCacheOfAMemberWhoJoinsAfterTheSecondRead(t *testing.T) {
+	e := newTestEnv(t, nil)
+	swept := removedMemberLeftovers(t, e)
+	late := &lateMemberStore{Store: e.sched.cfg.Store}
+	e.sched.cfg.Store = late
+	var first, second string
+	late.after = []func(){
+		func() { first = writeCacheFixture(t, e, createCacheTestMember(t, e, "First"), "runs", 4096) },
+		func() { second = writeCacheFixture(t, e, createCacheTestMember(t, e, "Second"), "runs", 4096) },
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	requireCacheExists(t, first, true)
+	requireCacheExists(t, second, true)
 	swept()
 }
