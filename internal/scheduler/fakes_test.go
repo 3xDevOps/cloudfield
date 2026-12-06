@@ -1107,6 +1107,7 @@ type fakePTY struct {
 type fakePTYSession struct {
 	att        runtime.Attachment
 	generation uint64
+	fresh      bool
 
 	mu    sync.Mutex
 	out   bytes.Buffer
@@ -1158,6 +1159,23 @@ func (p *fakePTY) StartSession(_ context.Context, key ptyhost.SessionKey, att ru
 		}
 	}()
 	return nil
+}
+
+func (p *fakePTY) StartFreshSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error {
+	if err := p.StartSession(ctx, key, att); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.sessions[key].fresh = true
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *fakePTY) startedFresh(key ptyhost.SessionKey) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sess := p.sessions[key]
+	return sess != nil && sess.fresh
 }
 
 func (p *fakePTY) SessionGeneration(key ptyhost.SessionKey) uint64 {

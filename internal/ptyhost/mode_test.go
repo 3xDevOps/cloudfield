@@ -6,7 +6,10 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	xterm "github.com/gitpod-io/xterm-go"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -140,6 +143,93 @@ func TestModePreambleOutlivesTheReplayRing(t *testing.T) {
 	if !bytes.HasPrefix(replay, []byte("\x1b[?2004h")) {
 		t.Fatalf("replay does not restore bracketed paste: %q", head(replay))
 	}
+}
+
+// A full-screen program killed under a member terminal leaves mouse and
+// focus reporting and the alternate screen in the recording; a new shell on
+// the tab must not inherit them, or every mouse move prints at its prompt.
+func TestFreshShellDropsTheStateADeadProgramLeft(t *testing.T) {
+	ctx := context.Background()
+	key := TerminalSession("m1", "main")
+	const deadTUI = "before-tui\r\n\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004htui-screen\x1b]0;unfinished title"
+	start := func(t *testing.T, h *Host, fresh bool, output string) {
+		t.Helper()
+		startSession := h.StartSession
+		if fresh {
+			startSession = h.StartFreshSession
+		}
+		att := newFakeAtt()
+		if err := startSession(ctx, key, att); err != nil {
+			t.Fatal(err)
+		}
+		att.writeOutput(t, output)
+		s := h.lookup(key)
+		waitFor(t, "output delivered", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return bytes.HasSuffix(s.ring.bytes(), []byte(output))
+		})
+	}
+	attachedClient := func(t *testing.T, h *Host, snapshot bool) *xterm.Terminal {
+		t.Helper()
+		kr, kw := io.Pipe()
+		conn := &replayConn{r: kr}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- h.Attach(ctx, key, AttachClient{Member: "m1", Cols: 80, Rows: 24, ReadOnly: true, Snapshot: snapshot}, conn, nil)
+		}()
+		waitFor(t, "replay", func() bool { return len(conn.replayBytes()) == 1 })
+		_ = kw.Close()
+		if err := <-errCh; err != nil {
+			t.Fatalf("Attach: %v", err)
+		}
+		return restoreScreenSnapshot(t, ScreenSnapshot{Cols: 80, Rows: 24, Data: conn.replayBytes()[0]})
+	}
+	assertClean := func(t *testing.T, client *xterm.Terminal) {
+		t.Helper()
+		modes := client.DecPrivateModes()
+		tracking := modes.MouseTrackingMode != "" && modes.MouseTrackingMode != "NONE"
+		encoding := modes.MouseEncoding != "" && modes.MouseEncoding != "DEFAULT"
+		if client.IsAltBufferActive() || tracking || encoding || modes.SendFocus {
+			t.Fatalf("client inherited the dead program's state: alternate screen %v, modes %+v", client.IsAltBufferActive(), modes)
+		}
+	}
+
+	for _, restartHost := range []bool{false, true} {
+		t.Run(map[bool]string{false: "shell exited", true: "host restarted"}[restartHost], func(t *testing.T) {
+			h, dir := newTestHost(t)
+			start(t, h, false, deadTUI)
+			h.StopSessionsWithPrefix(ctx, string(key))
+			if restartHost {
+				if err := h.Close(); err != nil {
+					t.Fatal(err)
+				}
+				h, _ = newTestHost(t, func(c *Config) { c.TranscriptDir = dir })
+			}
+			start(t, h, true, "prompt$")
+			for _, snapshot := range []bool{true, false} {
+				client := attachedClient(t, h, snapshot)
+				assertClean(t, client)
+				if screen := client.String(); !strings.Contains(screen, "before-tui") || !strings.Contains(screen, "prompt$") {
+					t.Fatalf("snapshot=%v screen = %q, want the old scrollback and the new prompt", snapshot, screen)
+				}
+			}
+			h.StopSessionsWithPrefix(ctx, string(key))
+			start(t, h, false, "adopted")
+			assertClean(t, attachedClient(t, h, true))
+		})
+	}
+
+	t.Run("adopted program keeps its modes", func(t *testing.T) {
+		h, _ := newTestHost(t)
+		start(t, h, false, deadTUI)
+		h.StopSessionsWithPrefix(ctx, string(key))
+		start(t, h, false, "redraw")
+		client := attachedClient(t, h, true)
+		if modes := client.DecPrivateModes(); !client.IsAltBufferActive() || modes.MouseTrackingMode != "ANY" || modes.MouseEncoding != "SGR" || !modes.SendFocus {
+			t.Fatalf("adopted program lost its state: alternate screen %v, modes %+v", client.IsAltBufferActive(), modes)
+		}
+	})
 }
 
 func readClientReplay(t *testing.T, c *client) []byte {
