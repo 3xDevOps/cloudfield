@@ -39,6 +39,12 @@ func (s *Service) Connect(ctx context.Context, member domain.MemberID, key strin
 	return status, nil
 }
 
+// SaveIfNone saves key without asking Linear, only while member has no
+// key, and returns ErrConnected when member has one.
+func (s *Service) SaveIfNone(member domain.MemberID, key string) error {
+	return s.Keys.PutIfNone(member, key)
+}
+
 // Key returns member's saved key, or ErrNotConnected.
 func (s *Service) Key(member domain.MemberID) (string, error) { return s.Keys.Get(member) }
 

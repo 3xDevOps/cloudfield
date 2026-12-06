@@ -359,6 +359,45 @@ describe('sign-ins import', () => {
     expect(document.body.innerHTML).not.toContain(pass)
   })
 
+  it('says a Linear key is saved as your Linear key, not added as a login', async () => {
+    const signIns = [importPreview().sign_ins[0], { agent: 'linear', login: 'default', kind: 'API key', outcome: 'add' } as const]
+    const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview({ sign_ins: signIns, sign_in_again: [] }))
+    const dialog = await pick(fakeApi({ memberSignInsImport }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
+    expect(within(rows).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keyWould save as your Linear key')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 sign-ins' }))
+    await within(dialog).findByText('Added as logins: imported (claude).')
+    expect(within(within(dialog).getByRole('list', { name: 'Sign-ins in the file' })).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keySaved as your Linear key')
+  })
+
+  it('reads the Linear status again after the import saves a Linear key', async () => {
+    useStore.setState({ linear: { connected: false }, capabilities: { gateway: 'test', methods: ['*'], ws: [] } })
+    const signIns = [importPreview().sign_ins[0], { agent: 'linear', login: 'default', kind: 'API key', outcome: 'add' } as const]
+    const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview({ sign_ins: signIns, sign_in_again: [] }))
+    const linearStatus = vi.fn(async () => ({ connected: true, name: 'Ada Lovelace' }))
+    const dialog = await pick(fakeApi({ memberSignInsImport, linearStatus }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 sign-ins' }))
+    await within(dialog).findByText('Added as logins: imported (claude).')
+    await waitFor(() => expect(useStore.getState().linear).toEqual({ connected: true, name: 'Ada Lovelace' }))
+  })
+
+  it('names Settings → Connections → Linear when a lost reply may have saved a Linear key', async () => {
+    const signIns = [importPreview().sign_ins[0], { agent: 'linear', login: 'default', kind: 'API key', outcome: 'add' } as const]
+    const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (p.dry_run) return importPreview({ sign_ins: signIns, sign_in_again: [] })
+      throw new ApiError(503, 'member.signins.import: server unreachable: connection reset', -32004)
+    })
+    const dialog = await pick(fakeApi({ memberSignInsImport }))
+    await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 sign-ins' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('check your logins in Settings → Agents, your Linear key in Settings → Connections → Linear and the Last sign-ins import line')
+  })
+
   it('shows a wrong passphrase and a changed plan in the server’s words, and previews again', async () => {
     const memberSignInsImport = vi.fn(async (_p: { dry_run?: boolean }) => importPreview())
     memberSignInsImport.mockRejectedValueOnce(new ApiError(400, 'member.signins.import: the passphrase is wrong or the file is damaged', -32602))

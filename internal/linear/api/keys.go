@@ -15,6 +15,9 @@ import (
 // ErrNotConnected means the member has saved no key.
 var ErrNotConnected = errors.New("linear: no key saved")
 
+// ErrConnected means the member has saved a key already.
+var ErrConnected = errors.New("linear: a key is saved already")
+
 // Dir is where the server keeps members' keys under dataDir. Nothing under
 // it is mounted into a container or passed to an agent.
 func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
@@ -23,8 +26,8 @@ func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
 // aether.db.
 type Keys struct {
 	dir string
-	// mu keeps a Put from landing between DeleteIfUnchanged's read and
-	// its remove.
+	// mu orders every write, so no write lands between the read and the
+	// write of DeleteIfUnchanged or PutIfNone.
 	mu sync.Mutex
 }
 
@@ -55,12 +58,31 @@ func (k *Keys) Get(member domain.MemberID) (string, error) {
 }
 
 func (k *Keys) Put(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.put(member, key)
+}
+
+// PutIfNone saves key only while member has no key, and returns
+// ErrConnected when member has one.
+func (k *Keys) PutIfNone(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	_, err := k.Get(member)
+	if err == nil {
+		return ErrConnected
+	}
+	if !errors.Is(err, ErrNotConnected) {
+		return err
+	}
+	return k.put(member, key)
+}
+
+func (k *Keys) put(member domain.MemberID, key string) error {
 	path, err := k.path(member)
 	if err != nil {
 		return err
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	if err = os.MkdirAll(k.dir, 0o700); err != nil {
 		return fmt.Errorf("linear: create directory: %w", err)
 	}

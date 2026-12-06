@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,19 +22,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// coAuthorsPath is where the run's co-author list appears inside its
-// container, under the read-only coordination mount.
-var coAuthorsPath = path.Join(coordtransport.MountDir, coord.CoAuthorsName)
-
-// coAuthorInstruction tells the agent to credit the people steering it.
+// coAuthorInstruction tells the agent to credit the people steering it,
+// reading the list under dir, the container path of the session directory.
 // The list changes while the agent works, so re-reading it is part of the
 // instruction.
-var coAuthorInstruction = "Before each commit, read " + coAuthorsPath +
-	". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
-	" and it changes while you work. End every commit message you write, and the description of any pull" +
-	" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
-	" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
-	" aether-internal status reports."
+func coAuthorInstruction(dir string) string {
+	return "Before each commit, read " + path.Join(dir, coord.CoAuthorsName) +
+		". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
+		" and it changes while you work. End every commit message you write, and the description of any pull" +
+		" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
+		" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
+		" aether-internal status reports."
+}
 
 // runInstructions are the rules a run's agent follows: its role card, with
 // the report rules only while lifecycle reporting is enabled, and the
@@ -47,7 +47,7 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 	if !c.enabled {
 		g.Role = ""
 	}
-	return coordhooks.RoleCard(g) + "\n\n" + coordhooks.Named(coAuthorInstruction, g.CLI)
+	return coordhooks.RoleCard(g) + "\n\n" + coordhooks.Named(coAuthorInstruction(cmp.Or(g.Dir, coordtransport.MountDir)), g.CLI)
 }
 
 // briefedInstructions are the run instructions followed by the team memory
@@ -83,9 +83,10 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 
 // runGuide is what a run's role card depends on: background marks a
 // headless run, wake a launch that Aether resumes when mail arrives while it
-// is idle, and cli the command name its container has.
-func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli string) coordhooks.Guide {
-	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli}
+// is idle, cli the command name its container has and dir its path of the
+// session directory.
+func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
+	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli, Dir: dir}
 	var r *domain.Run
 	if run != "" {
 		r, _ = s.cfg.Store.GetRun(ctx, run)
@@ -111,11 +112,11 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 // with the brief or, where packed, pack. A member's own
 // developer_instructions, which the launch's setting would replace, come
 // first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string, packed bool, pack *contextPack) (string, error) {
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli, dir string, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run, packed, pack)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli, dir), run, packed, pack)
 	if err != nil {
 		return "", err
 	}

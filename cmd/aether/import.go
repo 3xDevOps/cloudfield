@@ -43,7 +43,7 @@ func runImport(args []string) error {
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
-	logins := fs.Bool("logins", false, "the file is a sign-ins file from cloudfield export --logins: add each of its Claude Code sign-ins as an added login, its default one named imported; Codex and GitHub are signed in again here; asks for its passphrase at the terminal")
+	logins := fs.Bool("logins", false, "the file is a sign-ins file from cloudfield export --logins: add each of its Claude Code sign-ins as an added login, its default one named imported, and save its Linear key if you have none; Codex and GitHub are signed in again here; asks for its passphrase at the terminal")
 	overwrite := fs.Bool("overwrite", false, "replace an agent file or environment recipe that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost; not with --logins")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
@@ -64,7 +64,7 @@ func runImport(args []string) error {
 	}
 	if *logins {
 		if *only != "" || len(workspaces) > 0 || len(leaveOut) > 0 || *agentFiles || *agentMemory || *overwrite {
-			return errors.New("--logins imports a sign-ins file alone and only adds logins; --only, --workspace, --leave-out, --agent-files, --agent-memory and --overwrite do not apply to it")
+			return errors.New("--logins imports a sign-ins file alone and adds logins and a Linear key, nothing else; --only, --workspace, --leave-out, --agent-files, --agent-memory and --overwrite do not apply to it")
 		}
 		content, err := readSignInsFile(files[0])
 		if err != nil {

@@ -17,17 +17,17 @@ import (
 const supervisorStateFile = "/tmp/aether-supervisor"
 
 // Harness arguments stay positional parameters so argv can never become
-// shell source.
-func wrapTUICommand(argv []string) []string {
-	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, 0, argv)
+// shell source. dir is the container path of the session directory.
+func wrapTUICommand(dir string, argv []string) []string {
+	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, 0, argv)
 }
 
 // wrapResumeCommand is wrapTUICommand for argv that reopens the agent's
 // conversation, with the next-command file holding a new one: an argv that
 // fails within tuiSettle, as it does when the conversation is gone, makes
 // the supervisor run that instead.
-func wrapResumeCommand(argv []string) []string {
-	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, tuiSettle, argv)
+func wrapResumeCommand(dir string, argv []string) []string {
+	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, tuiSettle, argv)
 }
 
 func supervisorCommand(nextFile, stateFile string, resumeSettle time.Duration, argv []string) []string {

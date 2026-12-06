@@ -359,9 +359,9 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 		return err
 	}
 	s.mu.Lock()
-	native := harness.NativeLaunch{IdleWake: entry.idleWake}
+	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), false, nil)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), false, nil)
 	if err != nil {
 		return err
 	}
