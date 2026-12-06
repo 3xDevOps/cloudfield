@@ -297,7 +297,7 @@ describe('what the session was given', () => {
   it('says the pack is empty only when no line was left unread', async () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ lines: [], overflow: 0, unreadable: 1 }) })
     await mount()
-    expect(screen.queryByText('The pack named no rules, notes or sessions.')).toBeNull()
+    expect(screen.queryByText('The pack names nothing you can read.')).toBeNull()
     expect(screen.getByText(/^1 line you cannot read/)).toBeDefined()
   })
 

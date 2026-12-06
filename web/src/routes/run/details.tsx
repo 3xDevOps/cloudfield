@@ -452,7 +452,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
           </span>
         </p>
       )}
-      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack named no rules, notes or sessions.</p>}
+      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack names nothing you can read.</p>}
       {groups.map((g) => (
         <div key={g.key} className="mt-1 flex flex-col gap-2">
           <div>
