@@ -97,6 +97,9 @@ type fakeRuntime struct {
 	exportHook func()
 	// imageStartErr fails Start of a container created from the image.
 	imageStartErr map[string]error
+	// imageIDs re-point an image reference to another ID; any other is
+	// id-of-<ref>.
+	imageIDs map[string]string
 }
 
 type fakeCommitCall struct {
@@ -137,6 +140,8 @@ func (r *fakeRuntime) setWaitError(err error) {
 type fakeContainer struct {
 	id   runtime.ID
 	spec runtime.Spec
+	// imageID is the ID spec.Image named at Create.
+	imageID string
 
 	mu    sync.Mutex
 	state string // created | running | paused | stopped
@@ -218,8 +223,21 @@ func (r *fakeRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, 
 	if r.idByName {
 		id = runtime.ID("fc-" + spec.Name)
 	}
-	r.containers[id] = &fakeContainer{id: id, spec: spec, state: "created", done: make(chan struct{})}
+	r.containers[id] = &fakeContainer{id: id, spec: spec, imageID: r.imageIDLocked(spec.Image), state: "created", done: make(chan struct{})}
 	return id, nil
+}
+
+func (r *fakeRuntime) imageIDLocked(ref string) string {
+	if id, ok := r.imageIDs[ref]; ok {
+		return id
+	}
+	return "id-of-" + ref
+}
+
+func (r *fakeRuntime) ImageID(_ context.Context, ref string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.imageIDLocked(ref), nil
 }
 
 func (r *fakeRuntime) get(id runtime.ID) (*fakeContainer, error) {
@@ -546,7 +564,7 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 	}
 	info := runtime.ContainerInfo{
 		Image:   c.spec.Image,
-		ImageID: "id-of-" + c.spec.Image,
+		ImageID: c.imageID,
 		User:    c.spec.User,
 		Env:     env,
 

@@ -146,6 +146,16 @@ func (d *Docker) tagAtDigest(ctx context.Context, source, target, digest string)
 	return true, d.TagImage(ctx, source, target)
 }
 
+// ImageID returns the ID of the local image ref names now, which Inspect
+// reports as the ImageID of a container created from ref.
+func (d *Docker) ImageID(ctx context.Context, ref string) (string, error) {
+	info, err := d.cli.ImageInspect(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("runtime: inspect image %s: %w", ref, err)
+	}
+	return info.ID, nil
+}
+
 // ImageExists reports whether the daemon holds ref locally, without pulling.
 func (d *Docker) ImageExists(ctx context.Context, ref string) (bool, error) {
 	_, err := d.cli.ImageInspect(ctx, ref)

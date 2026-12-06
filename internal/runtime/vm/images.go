@@ -93,6 +93,17 @@ func (r *Runtime) ImageUser(ctx context.Context, ref string) (string, error) {
 	return b.Config.User, nil
 }
 
+// ImageID returns the id of the base disk a VM created from ref now boots
+// from, which Inspect reports as the VM's ImageID. It overrides the embedded
+// Docker runtime's, whose IDs a VM never reports.
+func (r *Runtime) ImageID(ctx context.Context, ref string) (string, error) {
+	b, err := r.vms.cfg.Images.BaseDisk(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("vm runtime: image %s: %w", ref, err)
+	}
+	return b.ID, nil
+}
+
 func (r *Runtime) ImageCacheEnvironment(ctx context.Context, ref string) (map[string]string, error) {
 	b, err := r.vms.cfg.Images.BaseDisk(ctx, ref)
 	if err != nil {
